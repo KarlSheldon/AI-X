@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+r"""
+Assembles AmigaOS68k-AmigaDOS-USB.img (GPT UEFI bootable USB image):
+  Partition 1 (64 MiB, FAT32 ESP, EF00):
+    \EFI\BOOT\BOOTX64.EFI
+    \boot\ukernel.elf
+    \boot\kickstart31.rom
+    \boot\kickstart31_ext.rom
+    \boot\kmods\sample_drv.kmod
+  Partition 2 (64 MiB, Amiga PFS3 'AmigaSys' SYS:/ /):
+    S/Startup-Sequence, S/User-Startup, C/, LIBS/, DEVS/, L/,
+    Plugins/*.plugin, REXX/*.rexx, Tests/{hunk_lvo_test, posix_test.elf}, ENVARC/
+"""
+import os, shutil, subprocess, sys, tempfile
+
+def main():
+    build_dir = sys.argv[1]
+    out_img   = sys.argv[2]
+    fs_tool   = os.path.join(build_dir, "fs_host_tool")
+
+    esp_mb = 64
+    sys_mb = 64
+    total_mb = 2 + esp_mb + sys_mb + 2 # 132 MiB GPT disk
+    esp_lba = 2048
+    esp_secs = esp_mb * 2048
+    sys_lba = esp_lba + esp_secs
+    sys_secs = sys_mb * 2048
+
+    with tempfile.TemporaryDirectory() as td:
+        # 1. Build FAT32 ESP
+        esp_img = os.path.join(td, "esp.img")
+        with open(esp_img, "wb") as f:
+            f.truncate(esp_mb * 1024 * 1024)
+        subprocess.check_call(["mkfs.vfat", "-F", "32", "-n", "ESP", esp_img], stdout=subprocess.DEVNULL)
+        for sub in ["::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/kmods"]:
+            subprocess.check_call(["mmd", "-i", esp_img, sub])
+        subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI"])
+        subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "ukernel.elf"), "::/boot/ukernel.elf"])
+        subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "kickstart31.rom"), "::/boot/kickstart31.rom"])
+        subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "kickstart31_ext.rom"), "::/boot/kickstart31_ext.rom"])
+        subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "sample_drv.kmod"), "::/boot/kmods/sample_drv.kmod"])
+
+        # 2. Populate PFS3 AmigaSys rootfs skeleton
+        sys_dir = os.path.join(td, "sys")
+        for d in ["S", "C", "LIBS", "DEVS", "L", "Plugins", "REXX", "Tests", "ENVARC", "bin", "etc"]:
+            os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
+
+        with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
+            f.write(
+                "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + POSIX)\n"
+                "SetPatch QUIET\n"
+                "BindDrivers\n"
+                "AddBuffers >NIL: DF0: 15\n"
+                "Echo \"AmigaDOS 3.1 (Kickstart 40.68 / PFS3) booted on emulated MC68060!\"\n"
+                "CPU\n"
+                "Info\n"
+                "Echo \"Type 'HDInstall' to install to HDD, 'RX <script>' for ARexx, 'PosixSh' for POSIX.\"\n"
+            )
+        with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
+            f.write("; User-Startup\n")
+        with open(os.path.join(sys_dir, "etc", "hostname"), "w") as f:
+            f.write("amiga060\n")
+        with open(os.path.join(sys_dir, "etc", "os-release"), "w") as f:
+            f.write("NAME=\"AmigaOS68k POSIX+Exec\"\nVERSION=\"3.1.40\"\nID=amigaos68k\nARCH=m68k\n")
+
+        # 3 Sample AMPL OS Plugins
+        with open(os.path.join(sys_dir, "Plugins", "hello_cmd.plugin"), "w") as f:
+            f.write("AMPL\nNAME=HelloCmd\nVERSION=1.0\nKIND=DOS\nCMD=HelloPlug\nEXEC=Echo \"[Plugin HelloCmd] Dynamic AMPL DOS plugin active!\"\n")
+        with open(os.path.join(sys_dir, "Plugins", "iff_meta.plugin"), "w") as f:
+            f.write("AMPL\nNAME=IFFMeta\nVERSION=1.0\nKIND=DATATYPE\nCMD=IFFInfo\nEXEC=Echo \"[Plugin IFFMeta] EA IFF-85 ILBM/8SVX DataType ready!\"\n")
+        with open(os.path.join(sys_dir, "Plugins", "rexx_math.plugin"), "w") as f:
+            f.write("AMPL\nNAME=RexxMath\nVERSION=1.0\nKIND=AREXX\nCMD=RxSquare\nEXEC=SAY 'ARexx Plugin OK! 12*12=' || 12*12\n")
+
+        # Sample ARexx scripts
+        with open(os.path.join(sys_dir, "REXX", "test_ipc.rexx"), "w") as f:
+            f.write(
+                "/* ARexx Exec MsgPort IPC & BIF test */\n"
+                "SAY 'ARexx Ports: ' || SHOW('P')\n"
+                "SAY 'ARexx Libs: ' || SHOW('L')\n"
+                "A = 10 + 32\n"
+                "SAY 'ARexx Math: 10+32=' || A || ' HEX=' || D2X(A)\n"
+                "SAY 'ARexx UPPER: ' || UPPER('amigaos68k')\n"
+                "ADDRESS COMMAND 'Echo [AREXX-IPC] Sent via Exec MsgPort to COMMAND!'\n"
+                "SAY '[AREXX] PASS!'\n"
+            )
+
+        # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
+        shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
+        shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
+
+        # 3. Assemble final GPT USB disk image
+        with open(out_img, "wb") as f:
+            f.truncate(total_mb * 1024 * 1024)
+        subprocess.check_call([
+            "sgdisk", "-o",
+            "-n", f"1:{esp_lba}:+{esp_mb}M", "-t", "1:EF00", "-c", "1:ESP",
+            "-n", f"2:{sys_lba}:+{sys_mb}M", "-t", "2:8300", "-c", "2:AmigaSys",
+            out_img
+        ], stdout=subprocess.DEVNULL)
+        with open(out_img, "r+b") as out, open(esp_img, "rb") as src:
+            out.seek(esp_lba * 512)
+            out.write(src.read())
+
+        # Format & populate PFS3 partition 2 directly inside the GPT disk image!
+        subprocess.check_call([
+            fs_tool, "mkpfs3", out_img, str(sys_lba), str(sys_secs), "AmigaSys", sys_dir
+        ])
+    print(f"Built bootable GPT UEFI USB image: {out_img} ({os.path.getsize(out_img) // (1024*1024)} MiB)")
+
+if __name__ == "__main__":
+    main()

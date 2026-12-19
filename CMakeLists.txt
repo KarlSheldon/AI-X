@@ -1,0 +1,208 @@
+cmake_minimum_required(VERSION 3.20)
+project(AmigaOS68k C ASM)
+
+option(BUILD_HOST_TESTS "Build host unit tests (cpu_m68060, filesystems)" ON)
+option(BUILD_UEFI_TARGET "Build BOOTX64.EFI, ukernel.elf, and .kmod drivers" ON)
+option(BUILD_M68K_OS "Build 68060 Kickstart 3.1 + Kernel + AmigaDOS + ARexx + Tests" ON)
+option(BUILD_USB_IMAGE "Assemble GPT UEFI USB boot image" ON)
+
+set(CMAKE_C_STANDARD 11)
+
+# 1. Host unit tests & fs_host_tool (works with MSVC on Windows 11 AND Clang/GCC on Linux!)
+if(BUILD_HOST_TESTS)
+    enable_testing()
+    add_executable(test_m68060
+        cpu_m68060/core/cpu_060.c
+        cpu_m68060/fpu/fpu_soft80.c
+        cpu_m68060/fpu/fline_060.c
+        cpu_m68060/mmu/mmu_060.c
+        tests/cpu_m68060/test_m68060.c
+    )
+    target_include_directories(test_m68060 PRIVATE cpu_m68060/include)
+    if(UNIX)
+        target_link_libraries(test_m68060 PRIVATE m)
+    endif()
+    add_test(NAME mc68060_cpu_fpu_mmu COMMAND test_m68060)
+
+    if(UNIX)
+        add_executable(fs_host_tool
+            filesystems/partition/part_engine.c
+            filesystems/pfs3/pfs3_fs.c
+            filesystems/amigafs/amigafs.c
+            filesystems/modules/fat_fs.c
+            filesystems/modules/ext_fs.c
+            filesystems/modules/exfat_fs.c
+            filesystems/modules/ntfs_fs.c
+            filesystems/modules/hfsplus_fs.c
+            filesystems/modules/other_fs.c
+            tests/filesystems/fs_host_tool.c
+        )
+        target_include_directories(fs_host_tool PRIVATE filesystems/include)
+        target_compile_definitions(fs_host_tool PRIVATE _FILE_OFFSET_BITS=64)
+        add_test(NAME multifs_and_partitions COMMAND fs_host_tool selftest)
+    endif()
+endif()
+
+# 2. UEFI BOOTX64.EFI + Bare-metal x86_64 ukernel.elf + sample_drv.kmod
+if(BUILD_UEFI_TARGET)
+    find_program(CLANG_EXE clang REQUIRED)
+    find_program(LLD_LINK_EXE lld-link REQUIRED)
+    find_program(LD_LLD_EXE ld.lld REQUIRED)
+
+    set(BOOTX64_OBJ ${CMAKE_BINARY_DIR}/bootx64.obj)
+    set(BOOTX64_EFI ${CMAKE_BINARY_DIR}/BOOTX64.EFI)
+    add_custom_command(
+        OUTPUT ${BOOTX64_EFI}
+        COMMAND ${CLANG_EXE} --target=x86_64-unknown-windows -ffreestanding -fno-stack-protector
+                -mno-red-zone -fshort-wchar -O2 -Wall
+                -c ${CMAKE_SOURCE_DIR}/boot/efi/bootx64.c -o ${BOOTX64_OBJ}
+        COMMAND ${LLD_LINK_EXE} /subsystem:efi_application /entry:efi_main /nodefaultlib
+                /out:${BOOTX64_EFI} ${BOOTX64_OBJ}
+        DEPENDS boot/efi/bootx64.c boot/efi/efi_types.h host_ukernel/include/bootinfo.h
+    )
+    add_custom_target(bootx64_efi ALL DEPENDS ${BOOTX64_EFI})
+
+    set(SAMPLE_KMOD ${CMAKE_BINARY_DIR}/sample_drv.kmod)
+    add_custom_command(
+        OUTPUT ${SAMPLE_KMOD}
+        COMMAND ${CLANG_EXE} --target=x86_64-unknown-elf -ffreestanding -mno-red-zone
+                -mno-sse -mno-sse2 -mno-mmx -mgeneral-regs-only -fno-pic -fno-stack-protector -O2 -Wall
+                -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/sample_kmod.c -o ${SAMPLE_KMOD}
+        DEPENDS host_ukernel/drivers/sample_kmod.c
+    )
+    add_custom_target(sample_kmod ALL DEPENDS ${SAMPLE_KMOD})
+
+    set(UK_SRCS
+        host_ukernel/arch/x86_64/entry.S
+        host_ukernel/arch/x86_64/isr.S
+        host_ukernel/arch/x86_64/libk.c
+        host_ukernel/arch/x86_64/gdt_idt.c
+        host_ukernel/arch/x86_64/acpi_apic_smp.c
+        host_ukernel/mm/mm.c
+        host_ukernel/sched/sched_ipc.c
+        host_ukernel/kmod/kmod_loader.c
+        host_ukernel/drivers/serial_rtc.c
+        host_ukernel/drivers/gop_fb.c
+        host_ukernel/drivers/pci_blk_hid.c
+        host_ukernel/drivers/nvme.c
+        host_ukernel/drivers/ahci.c
+        host_ukernel/drivers/xhci_usb.c
+        host_ukernel/drivers/hda_printer.c
+        host_ukernel/ukernel_main.c
+        cpu_m68060/core/cpu_060.c
+        cpu_m68060/fpu/fpu_soft80.c
+        cpu_m68060/fpu/fline_060.c
+        cpu_m68060/mmu/mmu_060.c
+        cpu_m68060/paravirt/paravirt_bridge.c
+    )
+    set(UK_OBJS "")
+    foreach(src ${UK_SRCS})
+        string(REPLACE "/" "_" objname ${src})
+        set(obj ${CMAKE_BINARY_DIR}/uk_${objname}.o)
+        add_custom_command(
+            OUTPUT ${obj}
+            COMMAND ${CLANG_EXE} --target=x86_64-unknown-elf -ffreestanding -mcmodel=kernel
+                    -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mgeneral-regs-only -fno-pic
+                    -fno-stack-protector -O2 -Wall
+                    -I${CMAKE_SOURCE_DIR}/host_ukernel/include
+                    -I${CMAKE_SOURCE_DIR}/cpu_m68060/include
+                    -c ${CMAKE_SOURCE_DIR}/${src} -o ${obj}
+            DEPENDS ${CMAKE_SOURCE_DIR}/${src}
+        )
+        list(APPEND UK_OBJS ${obj})
+    endforeach()
+    set(UKERNEL_ELF ${CMAKE_BINARY_DIR}/ukernel.elf)
+    add_custom_command(
+        OUTPUT ${UKERNEL_ELF}
+        COMMAND ${LD_LLD_EXE} -T ${CMAKE_SOURCE_DIR}/host_ukernel/linker.ld ${UK_OBJS} -o ${UKERNEL_ELF}
+        DEPENDS ${UK_OBJS} host_ukernel/linker.ld
+    )
+    add_custom_target(ukernel_elf ALL DEPENDS ${UKERNEL_ELF})
+endif()
+
+# 3. 68060 Kickstart 3.1 + Unified Kernel + AmigaDOS 3.1 + ARexx + Plugins + Storage Tools
+if(BUILD_M68K_OS)
+    find_program(M68K_GCC m68k-linux-gnu-gcc REQUIRED)
+    find_program(M68K_OBJCOPY m68k-linux-gnu-objcopy REQUIRED)
+    find_program(PYTHON3_EXE python3 REQUIRED)
+
+    set(KS_SRCS
+        m68k_kernel/boot/entry.S
+        m68k_kernel/boot/kmain.c
+        m68k_kernel/mm/libk68_mm.c
+        m68k_kernel/sched/exec_core.c
+        m68k_kernel/vfs/console_blk_vfs.c
+        m68k_kernel/posix/posix_loaders.c
+        filesystems/partition/part_engine.c
+        filesystems/pfs3/pfs3_fs.c
+        filesystems/amigafs/amigafs.c
+        filesystems/modules/fat_fs.c
+        filesystems/modules/ext_fs.c
+        filesystems/modules/exfat_fs.c
+        filesystems/modules/ntfs_fs.c
+        filesystems/modules/hfsplus_fs.c
+        filesystems/modules/other_fs.c
+        arexx/engine/arexx.c
+        plugins/manager/plugins.c
+        tools/storage_tools.c
+        amigados/shell/amigados.c
+    )
+    set(KS_OBJS "")
+    foreach(src ${KS_SRCS})
+        string(REPLACE "/" "_" objname ${src})
+        set(obj ${CMAKE_BINARY_DIR}/ks_${objname}.o)
+        add_custom_command(
+            OUTPUT ${obj}
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-stack-protector
+                    -fno-builtin -Wall -DPFS3_FREESTANDING
+                    -I${CMAKE_SOURCE_DIR}/kickstart/include
+                    -I${CMAKE_SOURCE_DIR}/m68k_kernel/include
+                    -I${CMAKE_SOURCE_DIR}/filesystems/include
+                    -c ${CMAKE_SOURCE_DIR}/${src} -o ${obj}
+            DEPENDS ${CMAKE_SOURCE_DIR}/${src}
+        )
+        list(APPEND KS_OBJS ${obj})
+    endforeach()
+
+    set(KS_ELF ${CMAKE_BINARY_DIR}/kickstart31.elf)
+    set(KS_ROM ${CMAKE_BINARY_DIR}/kickstart31.rom)
+    set(KS_EXT ${CMAKE_BINARY_DIR}/kickstart31_ext.rom)
+    add_custom_command(
+        OUTPUT ${KS_ROM} ${KS_EXT}
+        COMMAND ${M68K_GCC} -m68060 -nostdlib -Wl,--build-id=none -T ${CMAKE_SOURCE_DIR}/m68k_kernel/kickstart31.ld
+                ${KS_OBJS} -lgcc -o ${KS_ELF}
+        COMMAND ${M68K_OBJCOPY} -O binary --pad-to=0x01000000 --gap-fill=0xFF ${KS_ELF} ${KS_ROM}
+        COMMAND ${PYTHON3_EXE} -c "open('${KS_EXT}','wb').write(bytes([0x4E,0x71])*262144)"
+        DEPENDS ${KS_OBJS} m68k_kernel/kickstart31.ld
+        VERBATIM
+    )
+    add_custom_target(kickstart31_roms ALL DEPENDS ${KS_ROM} ${KS_EXT})
+
+    # Amiga Hunk LVO test & m68k POSIX ELF32 test
+    set(HUNK_TEST ${CMAKE_BINARY_DIR}/hunk_lvo_test)
+    add_custom_command(
+        OUTPUT ${HUNK_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_hunk_test.py ${HUNK_TEST}
+        DEPENDS tests/amigados_arexx/mk_hunk_test.py
+    )
+    set(POSIX_ELF ${CMAKE_BINARY_DIR}/posix_test.elf)
+    add_custom_command(
+        OUTPUT ${POSIX_ELF}
+        COMMAND ${M68K_GCC} -m68060 -O2 -ffreestanding -nostdlib
+                -T ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/posix_test.ld
+                ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/posix_test.c -o ${POSIX_ELF}
+        DEPENDS tests/amigados_arexx/posix_test.c tests/amigados_arexx/posix_test.ld
+    )
+    add_custom_target(guest_tests ALL DEPENDS ${HUNK_TEST} ${POSIX_ELF})
+endif()
+
+# 4. Bootable GPT UEFI USB Image
+if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
+    set(USB_IMG ${CMAKE_BINARY_DIR}/AmigaOS68k-AmigaDOS-USB.img)
+    add_custom_command(
+        OUTPUT ${USB_IMG}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG}
+        DEPENDS bootx64_efi ukernel_elf sample_kmod kickstart31_roms guest_tests fs_host_tool image/mkusbimg.py
+    )
+    add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
+endif()

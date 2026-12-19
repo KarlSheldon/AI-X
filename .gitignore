@@ -1,0 +1,21 @@
+# Build outputs
+build/
+out/
+*.img
+*.iso
+*.ppm
+*.o
+*.a
+*.elf
+*.EFI
+*.efi
+*.kmod
+*.rom
+*.bin
+*.tmp
+__pycache__/
+*.pyc
+# Never commit external reference books or fetched upstream tarballs
+/books/
+posix_gnu/tarballs/
+posix_gnu/build/

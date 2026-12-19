@@ -1,0 +1,44 @@
+ENTRY(_k68_cold_boot)
+
+MEMORY
+{
+    ROM     (rx)  : ORIGIN = 0x00F80000, LENGTH = 512K
+    EXT_ROM (rx)  : ORIGIN = 0x00E00000, LENGTH = 512K
+    KRAM    (rwx) : ORIGIN = 0x00100000, LENGTH = 2M
+}
+
+SECTIONS
+{
+    /* Vector table at $00F80000 (copied to $00000000 by x86_64 bridge) */
+    .vectors 0x00F80000 : {
+        LONG(0x002F0000)         /* Initial SSP */
+        LONG(_k68_cold_boot)     /* Initial PC */
+        KEEP(*(.vectors))
+    } > ROM
+
+    .text 0x00F80040 : {
+        *(.text.boot)
+        *(.text*)
+        *(.rodata*)
+    } > ROM
+
+    _data_lma = LOADADDR(.data);
+    .data 0x00100000 : AT(ADDR(.text) + SIZEOF(.text)) {
+        _data_start = .;
+        *(.data*)
+        _data_end = .;
+    } > KRAM
+
+    .bss (NOLOAD) : {
+        _bss_start = .;
+        *(.bss*)
+        *(COMMON)
+        _bss_end = .;
+    } > KRAM
+
+    /DISCARD/ : {
+        *(.comment*)
+        *(.eh_frame*)
+        *(.note*)
+    }
+}

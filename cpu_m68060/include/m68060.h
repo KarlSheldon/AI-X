@@ -1,0 +1,280 @@
+#ifndef AMIGAOS68K_M68060_H
+#define AMIGAOS68K_M68060_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* MC68060 Status Register bits */
+#define M68K_SR_C    0x0001U
+#define M68K_SR_V    0x0002U
+#define M68K_SR_Z    0x0004U
+#define M68K_SR_N    0x0008U
+#define M68K_SR_X    0x0010U
+#define M68K_SR_IPL  0x0700U
+#define M68K_SR_M    0x1000U
+#define M68K_SR_S    0x2000U
+#define M68K_SR_T0   0x4000U
+#define M68K_SR_T1   0x8000U
+
+/* MC68060 PCR: Authentic Rev 1 MC68060 ID = 0x0430xxxx */
+#define M68060_PCR_DEFAULT 0x04300100U
+
+/* Exception vectors */
+#define VEC_ACCESS_FAULT   2
+#define VEC_ADDRESS_ERROR  3
+#define VEC_ILLEGAL        4
+#define VEC_DIV_ZERO       5
+#define VEC_CHK            6
+#define VEC_TRAPV          7
+#define VEC_PRIV_VIOL      8
+#define VEC_TRACE          9
+#define VEC_LINE_A         10
+#define VEC_LINE_F         11
+#define VEC_FORMAT_ERR     14
+#define VEC_AUTO_IRQ_BASE  24  /* + level 1..7 */
+#define VEC_TRAP_BASE      32  /* + 0..15 */
+
+/* 68060 Fault Status Long Word (FSLW) bits */
+#define FSLW_READ     (1U << 24)
+#define FSLW_WRITE    (1U << 23)
+#define FSLW_TM_UDATA (1U << 16)
+#define FSLW_TM_UCODE (2U << 16)
+#define FSLW_TM_SDATA (5U << 16)
+#define FSLW_TM_SCODE (6U << 16)
+#define FSLW_TWE      (1U << 15) /* transfer write error */
+#define FSLW_RE       (1U << 14) /* read error */
+#define FSLW_SP       (1U << 12) /* supervisor protection */
+#define FSLW_WP       (1U << 11) /* write protection (COW!) */
+#define FSLW_TTR      (1U << 10)
+#define FSLW_PTA      (1U << 9)
+#define FSLW_PTB      (1U << 8)
+#define FSLW_IL       (1U << 7)
+#define FSLW_PF       (1U << 6)  /* page fault / invalid descriptor */
+#define FSLW_SBE      (1U << 5)
+
+/* Software IEEE-754 80-bit extended float (pure integer — zero SSE/x87!) */
+typedef struct {
+    uint16_t exp_sign; /* bit15 = sign, bits 14..0 = biased exponent (bias 16383) */
+    uint64_t mant;     /* explicit integer bit at bit 63 */
+} fp80_t;
+
+/* Fast software ATC/TLB entry (4096 entries indexed by (va >> 12) & 0xFFF) */
+#define M68K_ATC_SIZE 4096U
+typedef struct {
+    uint32_t va_tag;     /* va & 0xFFFFF000 (invalid if flags == 0) */
+    uint32_t pa_base;    /* pa & 0xFFFFF000 */
+    uint8_t *host_ptr;   /* direct host RAM pointer if RAM-backed, else NULL */
+    uint8_t  flags;      /* bit0=valid, bit1=supervisor_only, bit2=write_protect, bit3=mmio */
+    uint8_t  pad[3];
+} m68k_atc_entry_t;
+
+#define ATC_VALID   0x01U
+#define ATC_SUPERV  0x02U
+#define ATC_WP      0x04U
+#define ATC_MMIO    0x08U
+
+/* Memory / MMIO / Paravirt host bridge callbacks */
+typedef struct m68060_cpu m68060_cpu_t;
+
+typedef struct {
+    /* Translate a physical address to direct host pointer (or NULL for MMIO) */
+    uint8_t *(*phys_to_host)(void *ctx, uint32_t paddr, uint32_t size, bool *out_readonly);
+    /* Physical MMIO read/write (big-endian values returned/passed in host endian) */
+    uint32_t (*mmio_read)(void *ctx, uint32_t paddr, int size);
+    void     (*mmio_write)(void *ctx, uint32_t paddr, int size, uint32_t val);
+    /* Optional hook for RESET / HALT / STOP */
+    void     (*on_reset)(void *ctx);
+    void     (*on_halt)(void *ctx, uint32_t reason);
+    void    *ctx;
+} m68k_host_ops_t;
+
+struct m68060_cpu {
+    uint32_t d[8];
+    uint32_t a[8];
+    uint32_t usp, isp, msp;
+    uint32_t pc;
+    uint32_t fault_pc;
+    uint16_t sr;
+    uint32_t vbr;
+    uint32_t sfc, dfc;
+    uint32_t cacr;
+    uint32_t pcr;
+    /* 68060 Paged MMU control registers */
+    uint32_t urp, srp;
+    uint32_t tc;
+    uint32_t itt0, itt1, dtt0, dtt1;
+    uint32_t mmusr;
+    uint32_t bus_error_addr;
+    uint32_t bus_error_fslw;
+    bool     faulted;
+
+    /* 68060 IEEE-754 FPU */
+    fp80_t   fp[8];
+    uint32_t fpcr, fpsr, fpiar;
+
+    /* Runtime state */
+    uint8_t  pending_irq; /* highest pending autovector level 0..7 */
+    bool     stopped;
+    bool     halted;
+    bool     in_exc_frame;
+    uint64_t cycles;
+    uint64_t insns;
+
+    m68k_host_ops_t host;
+    m68k_atc_entry_t atc_r[M68K_ATC_SIZE];
+    m68k_atc_entry_t atc_w[M68K_ATC_SIZE];
+};
+
+/* Core API */
+void m68060_init(m68060_cpu_t *cpu, const m68k_host_ops_t *ops);
+void m68060_reset(m68060_cpu_t *cpu);
+void m68060_set_sr(m68060_cpu_t *cpu, uint16_t new_sr);
+void m68060_set_irq(m68060_cpu_t *cpu, uint8_t level);
+void m68060_raise_exception(m68060_cpu_t *cpu, int vec, uint32_t pc_frame);
+void m68060_raise_access_fault(m68060_cpu_t *cpu, uint32_t fa, uint32_t fslw);
+int  m68060_step(m68060_cpu_t *cpu);
+uint64_t m68060_run(m68060_cpu_t *cpu, uint64_t max_insns);
+
+/* MMU API */
+void m68060_atc_flush_all(m68060_cpu_t *cpu);
+void m68060_atc_flush_page(m68060_cpu_t *cpu, uint32_t va);
+bool m68060_translate(m68060_cpu_t *cpu, uint32_t va, bool is_write, bool is_code,
+                      bool is_super, uint32_t *out_pa, uint8_t **out_host, bool *out_mmio);
+
+/* Checked Virtual Memory Accessors (big-endian) */
+uint8_t  m68k_read8 (m68060_cpu_t *cpu, uint32_t va);
+uint16_t m68k_read16(m68060_cpu_t *cpu, uint32_t va);
+uint32_t m68k_read32(m68060_cpu_t *cpu, uint32_t va);
+uint16_t m68k_fetch16(m68060_cpu_t *cpu);
+uint32_t m68k_fetch32(m68060_cpu_t *cpu);
+void     m68k_write8 (m68060_cpu_t *cpu, uint32_t va, uint8_t  val);
+void     m68k_write16(m68060_cpu_t *cpu, uint32_t va, uint16_t val);
+void     m68k_write32(m68060_cpu_t *cpu, uint32_t va, uint32_t val);
+
+/* Physical helpers (used by MMU table walker) */
+uint32_t m68k_phys_read32(m68060_cpu_t *cpu, uint32_t pa);
+void     m68k_phys_write32(m68060_cpu_t *cpu, uint32_t pa, uint32_t val);
+
+/* Soft-float 80-bit FPU API */
+fp80_t fp80_from_int32(int32_t v);
+int32_t fp80_to_int32(fp80_t x, int trunc);
+fp80_t fp80_from_f32(uint32_t bits);
+uint32_t fp80_to_f32(fp80_t x);
+fp80_t fp80_from_f64(uint64_t bits);
+uint64_t fp80_to_f64(fp80_t x);
+fp80_t fp80_add(fp80_t a, fp80_t b);
+fp80_t fp80_sub(fp80_t a, fp80_t b);
+fp80_t fp80_mul(fp80_t a, fp80_t b);
+fp80_t fp80_div(fp80_t a, fp80_t b);
+fp80_t fp80_abs(fp80_t a);
+fp80_t fp80_neg(fp80_t a);
+fp80_t fp80_sqrt(fp80_t a);
+fp80_t fp80_sin(fp80_t a);
+fp80_t fp80_cos(fp80_t a);
+fp80_t fp80_tan(fp80_t a);
+fp80_t fp80_atan(fp80_t a);
+fp80_t fp80_exp(fp80_t a);
+fp80_t fp80_log(fp80_t a);
+fp80_t fp80_log10(fp80_t a);
+int    fp80_cmp(fp80_t a, fp80_t b); /* -1, 0, 1, or 2 for NaN */
+int    fp80_is_zero(fp80_t a);
+int    fp80_is_neg(fp80_t a);
+int    fp80_is_nan(fp80_t a);
+int    fp80_is_inf(fp80_t a);
+fp80_t fp80_const(int rom_offset);
+void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
+
+/* Paravirtualized Hardware Bridge ($FF000000 - $FFFFFFFF) */
+#define PV_BASE        0xFF000000U
+#define PV_SYS_BASE    0xFF000000U
+#define PV_SER_BASE    0xFF001000U
+#define PV_FB_BASE     0xFF002000U
+#define PV_HID_BASE    0xFF003000U
+#define PV_BLK_BASE    0xFF004000U
+#define PV_AUDIO_BASE  0xFF005000U
+#define PV_PRN_BASE    0xFF006000U
+#define PV_RTC_BASE    0xFF007000U
+#define PV_TIMER_BASE  0xFF008000U
+
+/* PV_SYS registers */
+#define PV_SYS_MAGIC       0x00 /* RO: 0x414D3036 "AM06" */
+#define PV_SYS_RAM_SIZE    0x04 /* RO: 68060 usable RAM bytes */
+#define PV_SYS_ROM_BASE    0x08 /* RO: 0x00F80000 */
+#define PV_SYS_ROM_SIZE    0x0C /* RO: 512KB */
+#define PV_SYS_EXT_BASE    0x10 /* RO: 0x00E00000 */
+#define PV_SYS_EXT_SIZE    0x14 /* RO: 512KB */
+#define PV_SYS_KMOD_COUNT  0x18 /* RO */
+#define PV_SYS_CMD         0x20 /* WO: 1=poweroff, 2=reboot, 3=kmod_info, 4=kmod_unload, 5=cpu_info */
+#define PV_SYS_ARG0        0x24
+#define PV_SYS_ARG1        0x28
+#define PV_SYS_RESULT      0x2C
+#define PV_SYS_CPU_COUNT   0x30
+#define PV_SYS_PCI_COUNT   0x34
+
+/* PV_SER registers */
+#define PV_SER_TX          0x00 /* WO: write byte */
+#define PV_SER_RX          0x04 /* RO: read byte or 0xFFFFFFFF */
+#define PV_SER_STATUS      0x08 /* RO: bit0=rx_ready, bit1=tx_ready */
+
+/* PV_FB registers */
+#define PV_FB_WIDTH        0x00
+#define PV_FB_HEIGHT       0x04
+#define PV_FB_PITCH        0x08
+#define PV_FB_CMD          0x0C /* 1=clear, 2=fill_rect, 3=draw_char, 4=blit, 5=console_putc */
+#define PV_FB_X            0x10
+#define PV_FB_Y            0x14
+#define PV_FB_W            0x18
+#define PV_FB_H            0x1C
+#define PV_FB_FG           0x20
+#define PV_FB_BG           0x24
+#define PV_FB_DATA         0x28 /* char or 68060 guest phys addr for blit */
+
+/* PV_HID registers */
+#define PV_HID_POLL        0x00 /* RO: 1 if event popped */
+#define PV_HID_TYPE        0x04
+#define PV_HID_KEY         0x08 /* rawkey | (ascii << 8) | (mod << 16) */
+#define PV_HID_MOUSE_XY    0x0C /* dx | (dy << 16) */
+#define PV_HID_BUTTONS     0x10
+
+/* PV_BLK registers */
+#define PV_BLK_COUNT       0x00 /* RO: number of block devs */
+#define PV_BLK_SEL         0x04 /* RW: selected disk index */
+#define PV_BLK_SEC_SIZE    0x08 /* RO */
+#define PV_BLK_TOTAL_LO    0x0C /* RO */
+#define PV_BLK_TOTAL_HI    0x10 /* RO */
+#define PV_BLK_LBA_LO      0x14 /* RW */
+#define PV_BLK_LBA_HI      0x18 /* RW */
+#define PV_BLK_NSEC        0x1C /* RW */
+#define PV_BLK_BUF_PA      0x20 /* RW: 68060 guest phys buffer addr */
+#define PV_BLK_CMD         0x24 /* WO: 1=read, 2=write, 3=flush, 4=copy_name_to_buf, 5=copy_model_to_buf */
+#define PV_BLK_STATUS      0x28 /* RO: 0=ok, else error */
+
+/* PV_AUDIO / PV_PRN / PV_RTC / PV_TIMER */
+#define PV_AUD_CMD         0x00 /* 1=open, 2=write, 3=close */
+#define PV_AUD_RATE        0x04
+#define PV_AUD_FMT         0x08
+#define PV_AUD_BUF_PA      0x0C
+#define PV_AUD_LEN         0x10
+#define PV_AUD_STATUS      0x14
+
+#define PV_PRN_DATA        0x00 /* WO byte */
+#define PV_PRN_STATUS      0x04 /* RO */
+
+#define PV_RTC_EPOCH_LO    0x00
+#define PV_RTC_EPOCH_HI    0x04
+#define PV_RTC_MS_LO       0x08
+#define PV_RTC_MS_HI       0x0C
+
+#define PV_TMR_PERIOD_MS   0x00 /* RW: 0 disables, else Level 6 IRQ period */
+#define PV_TMR_ACK         0x04 /* WO: acknowledge Level 6 timer IRQ */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* AMIGAOS68K_M68060_H */

@@ -1,0 +1,299 @@
+#include "ukernel.h"
+#include "m68060.h"
+
+/* Paravirtualized MC68060 -> x86_64 Microkernel Bridge ($FF000000 - $FFFFFFFF)
+ * Allocates 68060 guest RAM + Kickstart 3.1 ROMs, wires all PV_* MMIO registers
+ * (PV_SYS, PV_SER, PV_FB, PV_HID, PV_BLK, PV_AUDIO, PV_PRN, PV_RTC, PV_TIMER),
+ * and runs the emulated MC68060 CPU! */
+
+#define GUEST_RAM_SIZE (64U * 1024U * 1024U) /* 64 MiB guest physical RAM */
+#define ROM_BASE       0x00F80000U
+#define ROM_SIZE       (512U * 1024U)
+#define EXT_BASE       0x00E00000U
+#define EXT_SIZE       (512U * 1024U)
+
+typedef struct {
+    uint8_t *ram;          /* 64 MiB physical RAM mapped at 0x00000000..0x03FFFFFF */
+    uint8_t *rom;          /* 512 KB Kickstart 3.1 primary ROM */
+    uint8_t *ext;          /* 512 KB Kickstart 3.1 ext ROM */
+    uint32_t ram_size;
+
+    uint32_t sys_arg0, sys_arg1, sys_res;
+    uint32_t fb_x, fb_y, fb_w, fb_h, fb_fg, fb_bg, fb_data;
+    uk_hid_event_t last_hid;
+
+    uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
+    uint32_t aud_rate, aud_fmt, aud_buf_pa, aud_len, aud_status;
+
+    uint32_t tmr_period_ms;
+    uint64_t tmr_last_ms;
+    uint64_t boot_epoch;
+} pv_state_t;
+
+static pv_state_t g_pv;
+static m68060_cpu_t g_cpu;
+
+static uint8_t *pv_phys_to_host(void *ctx, uint32_t paddr, uint32_t size, bool *out_ro) {
+    pv_state_t *s = (pv_state_t *)ctx;
+    if (paddr >= PV_BASE) return NULL;
+    if (paddr >= ROM_BASE && (paddr + size) <= (ROM_BASE + ROM_SIZE)) {
+        if (out_ro) *out_ro = true;
+        return s->rom + (paddr - ROM_BASE);
+    }
+    if (paddr >= EXT_BASE && (paddr + size) <= (EXT_BASE + EXT_SIZE)) {
+        if (out_ro) *out_ro = true;
+        return s->ext + (paddr - EXT_BASE);
+    }
+    if (paddr < s->ram_size && (uint64_t)paddr + size <= s->ram_size) {
+        if (out_ro) *out_ro = false;
+        return s->ram + paddr;
+    }
+    return NULL;
+}
+
+static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
+    pv_state_t *s = (pv_state_t *)ctx;
+    uint32_t page = paddr & 0xFFFFF000U;
+    uint32_t off  = paddr & 0xFFFU;
+    (void)size;
+
+    if (page == PV_SYS_BASE) {
+        switch (off) {
+            case PV_SYS_MAGIC:      return 0x414D3036U; /* "AM06" */
+            case PV_SYS_RAM_SIZE:   return s->ram_size;
+            case PV_SYS_ROM_BASE:   return ROM_BASE;
+            case PV_SYS_ROM_SIZE:   return ROM_SIZE;
+            case PV_SYS_EXT_BASE:   return EXT_BASE;
+            case PV_SYS_EXT_SIZE:   return EXT_SIZE;
+            case PV_SYS_KMOD_COUNT: return (uint32_t)kmod_count();
+            case PV_SYS_RESULT:     return s->sys_res;
+            case PV_SYS_CPU_COUNT:  return g_acpi.cpu_count ? g_acpi.cpu_count : 1;
+            case PV_SYS_PCI_COUNT:  return (uint32_t)pci_dev_count();
+        }
+    } else if (page == PV_SER_BASE) {
+        if (off == PV_SER_RX) {
+            int ch = serial_try_getc();
+            return (ch >= 0) ? (uint32_t)ch : 0xFFFFFFFFU;
+        }
+        if (off == PV_SER_STATUS) {
+            return 2U; /* TX always ready */
+        }
+    } else if (page == PV_FB_BASE) {
+        if (off == PV_FB_WIDTH)  return fb_width();
+        if (off == PV_FB_HEIGHT) return fb_height();
+        if (off == PV_FB_PITCH)  return fb_pitch();
+    } else if (page == PV_HID_BASE) {
+        if (off == PV_HID_POLL) {
+            hid_poll_drivers();
+            if (hid_pop_event(&s->last_hid) == 0) return 1U;
+            return 0U;
+        }
+        if (off == PV_HID_TYPE)     return s->last_hid.type;
+        if (off == PV_HID_KEY)      return (uint32_t)s->last_hid.amiga_rawkey |
+                                           ((uint32_t)s->last_hid.ascii << 8) |
+                                           ((uint32_t)s->last_hid.modifiers << 16);
+        if (off == PV_HID_MOUSE_XY) return ((uint32_t)(uint16_t)s->last_hid.dx) |
+                                           ((uint32_t)(uint16_t)s->last_hid.dy << 16);
+        if (off == PV_HID_BUTTONS)  return s->last_hid.buttons;
+    } else if (page == PV_BLK_BASE) {
+        uk_blk_dev_t *d = uk_blk_get((int)s->blk_sel);
+        switch (off) {
+            case PV_BLK_COUNT:    return (uint32_t)uk_blk_count();
+            case PV_BLK_SEL:      return s->blk_sel;
+            case PV_BLK_SEC_SIZE: return d ? d->sector_size : 0;
+            case PV_BLK_TOTAL_LO: return d ? (uint32_t)d->total_sectors : 0;
+            case PV_BLK_TOTAL_HI: return d ? (uint32_t)(d->total_sectors >> 32) : 0;
+            case PV_BLK_STATUS:   return s->blk_status;
+        }
+    } else if (page == PV_AUDIO_BASE) {
+        if (off == PV_AUD_STATUS) return s->aud_status;
+    } else if (page == PV_PRN_BASE) {
+        const uk_printer_ops_t *p = uk_printer_get();
+        if (off == PV_PRN_STATUS) return p ? (uint32_t)p->get_status() : 1U;
+    } else if (page == PV_RTC_BASE) {
+        uint64_t ms = timer_ms();
+        uint64_t ep = s->boot_epoch + (ms / 1000ULL);
+        if (off == PV_RTC_EPOCH_LO) return (uint32_t)ep;
+        if (off == PV_RTC_EPOCH_HI) return (uint32_t)(ep >> 32);
+        if (off == PV_RTC_MS_LO)    return (uint32_t)ms;
+        if (off == PV_RTC_MS_HI)    return (uint32_t)(ms >> 32);
+    } else if (page == PV_TIMER_BASE) {
+        if (off == PV_TMR_PERIOD_MS) return s->tmr_period_ms;
+    }
+    return 0;
+}
+
+static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
+    pv_state_t *s = (pv_state_t *)ctx;
+    uint32_t page = paddr & 0xFFFFF000U;
+    uint32_t off  = paddr & 0xFFFU;
+    (void)size;
+
+    if (page == PV_SYS_BASE) {
+        if (off == PV_SYS_ARG0) s->sys_arg0 = val;
+        else if (off == PV_SYS_ARG1) s->sys_arg1 = val;
+        else if (off == PV_SYS_CMD) {
+            if (val == 1) { g_cpu.halted = true; acpi_poweroff(); }
+            else if (val == 2) { acpi_reboot(); }
+            else if (val == 3) { /* copy kmod info string into guest RAM addr sys_arg1 */
+                const uk_kmod_info_t *ki = kmod_get((int)s->sys_arg0);
+                if (ki && s->sys_arg1 < s->ram_size - 128) {
+                    char *dst = (char *)(s->ram + s->sys_arg1);
+                    ksnprintf(dst, 128, "%s|%u|%s", ki->name, ki->active ? 1U : 0U, ki->desc);
+                    s->sys_res = 0;
+                } else s->sys_res = 1;
+            } else if (val == 4) { /* unload kmod by name at sys_arg0 */
+                if (s->sys_arg0 < s->ram_size - 32) {
+                    s->sys_res = (uint32_t)kmod_unload((const char *)(s->ram + s->sys_arg0));
+                }
+            }
+        }
+    } else if (page == PV_SER_BASE) {
+        if (off == PV_SER_TX) serial_putc((char)(val & 0xFF));
+    } else if (page == PV_FB_BASE) {
+        switch (off) {
+            case PV_FB_X:    s->fb_x = val; break;
+            case PV_FB_Y:    s->fb_y = val; break;
+            case PV_FB_W:    s->fb_w = val; break;
+            case PV_FB_H:    s->fb_h = val; break;
+            case PV_FB_FG:   s->fb_fg = val; break;
+            case PV_FB_BG:   s->fb_bg = val; break;
+            case PV_FB_DATA: s->fb_data = val; break;
+            case PV_FB_CMD:
+                if (val == 1) fb_clear(s->fb_bg);
+                else if (val == 2) fb_fill_rect(s->fb_x, s->fb_y, s->fb_w, s->fb_h, s->fb_fg);
+                else if (val == 3) fb_draw_char(s->fb_x, s->fb_y, (char)(s->fb_data & 0xFF), s->fb_fg, s->fb_bg);
+                else if (val == 4 && s->fb_data < s->ram_size) {
+                    fb_blit_rgb32(s->fb_x, s->fb_y, s->fb_w, s->fb_h,
+                                  (const uint32_t *)(s->ram + s->fb_data), s->fb_w);
+                } else if (val == 5) {
+                    fb_console_set_colors(s->fb_fg ? s->fb_fg : 0xFFFFFFFFU,
+                                          s->fb_bg ? s->fb_bg : 0xFF0055AAU);
+                    fb_console_putc((char)(s->fb_data & 0xFF));
+                }
+                break;
+        }
+    } else if (page == PV_BLK_BASE) {
+        switch (off) {
+            case PV_BLK_SEL:    s->blk_sel = val; break;
+            case PV_BLK_LBA_LO: s->blk_lba_lo = val; break;
+            case PV_BLK_LBA_HI: s->blk_lba_hi = val; break;
+            case PV_BLK_NSEC:   s->blk_nsec = val; break;
+            case PV_BLK_BUF_PA: s->blk_buf_pa = val; break;
+            case PV_BLK_CMD: {
+                uk_blk_dev_t *d = uk_blk_get((int)s->blk_sel);
+                if (!d) { s->blk_status = 1; break; }
+                uint64_t lba = ((uint64_t)s->blk_lba_hi << 32) | s->blk_lba_lo;
+                uint32_t bytes = s->blk_nsec * d->sector_size;
+                if (val == 1) {
+                    if (s->blk_buf_pa + bytes <= s->ram_size)
+                        s->blk_status = (uint32_t)d->read(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
+                    else s->blk_status = 2;
+                } else if (val == 2) {
+                    if (s->blk_buf_pa + bytes <= s->ram_size)
+                        s->blk_status = (uint32_t)d->write(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
+                    else s->blk_status = 2;
+                } else if (val == 3) {
+                    s->blk_status = (uint32_t)(d->flush ? d->flush(d) : 0);
+                } else if (val == 4 && s->blk_buf_pa + 32 <= s->ram_size) {
+                    kstrncpy((char *)(s->ram + s->blk_buf_pa), d->name, 32);
+                    s->blk_status = 0;
+                } else if (val == 5 && s->blk_buf_pa + 40 <= s->ram_size) {
+                    kstrncpy((char *)(s->ram + s->blk_buf_pa), d->model, 40);
+                    s->blk_status = 0;
+                }
+                break;
+            }
+        }
+    } else if (page == PV_AUDIO_BASE) {
+        const uk_audio_ops_t *a = uk_audio_get();
+        if (off == PV_AUD_RATE) s->aud_rate = val;
+        else if (off == PV_AUD_FMT) s->aud_fmt = val;
+        else if (off == PV_AUD_BUF_PA) s->aud_buf_pa = val;
+        else if (off == PV_AUD_LEN) s->aud_len = val;
+        else if (off == PV_AUD_CMD) {
+            if (!a) { s->aud_status = 1; return; }
+            if (val == 1) s->aud_status = (uint32_t)a->open(s->aud_rate, (uint8_t)(s->aud_fmt >> 8), (uint8_t)s->aud_fmt);
+            else if (val == 2 && s->aud_buf_pa + s->aud_len <= s->ram_size)
+                s->aud_status = (uint32_t)a->write_pcm(s->ram + s->aud_buf_pa, s->aud_len);
+            else if (val == 3) { a->close(); s->aud_status = 0; }
+        }
+    } else if (page == PV_PRN_BASE) {
+        const uk_printer_ops_t *p = uk_printer_get();
+        if (off == PV_PRN_DATA && p) {
+            uint8_t b = (uint8_t)(val & 0xFF);
+            p->write_bytes(&b, 1);
+        }
+    } else if (page == PV_TIMER_BASE) {
+        if (off == PV_TMR_PERIOD_MS) { s->tmr_period_ms = val; s->tmr_last_ms = timer_ms(); }
+    }
+}
+
+static void pv_on_halt(void *ctx, uint32_t reason) {
+    (void)ctx;
+    kprintf("[68060] CPU halted (reason=0x%x pc=0x%08x sr=0x%04x fa=0x%08x fslw=0x%08x)\n",
+            reason, g_cpu.pc, g_cpu.sr, g_cpu.bus_error_addr, g_cpu.bus_error_fslw);
+}
+
+void m68060_boot_and_run(const BootInfo *bi) {
+    kmemset(&g_pv, 0, sizeof(g_pv));
+    g_pv.ram_size = GUEST_RAM_SIZE;
+    uint64_t ram_phys = pmm_alloc_pages(GUEST_RAM_SIZE / 4096ULL);
+    uint64_t rom_phys = pmm_alloc_pages(ROM_SIZE / 4096ULL);
+    uint64_t ext_phys = pmm_alloc_pages(EXT_SIZE / 4096ULL);
+    if (!ram_phys || !rom_phys || !ext_phys) kpanic("Cannot allocate 68060 guest RAM/ROM");
+    g_pv.ram = (uint8_t *)(uintptr_t)ram_phys;
+    g_pv.rom = (uint8_t *)(uintptr_t)rom_phys;
+    g_pv.ext = (uint8_t *)(uintptr_t)ext_phys;
+
+    g_pv.fb_fg = 0xFFFFFFFFU;
+    g_pv.fb_bg = 0xFF0055AAU;
+
+    uk_rtc_time_t rt;
+    rtc_read_time(&rt);
+    g_pv.boot_epoch = rtc_to_unix_epoch(&rt);
+
+    if (bi->kickstart_rom.phys_addr && bi->kickstart_rom.size > 0) {
+        size_t sz = bi->kickstart_rom.size < ROM_SIZE ? (size_t)bi->kickstart_rom.size : ROM_SIZE;
+        kmemcpy(g_pv.rom, (const void *)(uintptr_t)bi->kickstart_rom.phys_addr, sz);
+        kprintf("[68060] Loaded Kickstart 3.1 ROM (%lu bytes) -> $00F80000\n", (unsigned long)sz);
+    } else {
+        kpanic("Missing kickstart31.rom from UEFI boot volume!");
+    }
+    if (bi->kickstart_ext.phys_addr && bi->kickstart_ext.size > 0) {
+        size_t sz = bi->kickstart_ext.size < EXT_SIZE ? (size_t)bi->kickstart_ext.size : EXT_SIZE;
+        kmemcpy(g_pv.ext, (const void *)(uintptr_t)bi->kickstart_ext.phys_addr, sz);
+        kprintf("[68060] Loaded Extended Kickstart 3.1 ROM (%lu bytes) -> $00E00000\n", (unsigned long)sz);
+    }
+
+    /* Copy initial reset vectors (SSP, PC) from Kickstart ROM into low RAM $00000000 */
+    kmemcpy(g_pv.ram, g_pv.rom, 8);
+
+    m68k_host_ops_t ops;
+    kmemset(&ops, 0, sizeof(ops));
+    ops.phys_to_host = pv_phys_to_host;
+    ops.mmio_read    = pv_mmio_read;
+    ops.mmio_write   = pv_mmio_write;
+    ops.on_halt      = pv_on_halt;
+    ops.ctx          = &g_pv;
+
+    m68060_init(&g_cpu, &ops);
+    kprintf("[68060] Cold boot! PCR=0x%08x SSP=0x%08x PC=0x%08x\n",
+            g_cpu.pcr, g_cpu.a[7], g_cpu.pc);
+
+    /* Main execution loop with cooperative timer IRQ delivery */
+    while (!g_cpu.halted) {
+        m68060_run(&g_cpu, 25000);
+        if (g_pv.tmr_period_ms > 0) {
+            uint64_t now = timer_ms();
+            if ((now - g_pv.tmr_last_ms) >= g_pv.tmr_period_ms) {
+                g_pv.tmr_last_ms = now;
+                m68060_set_irq(&g_cpu, 6);
+            }
+        }
+        if (g_cpu.stopped && g_cpu.pending_irq == 0) {
+            /* Wake on serial RX or HID event */
+            __asm__ volatile("hlt");
+        }
+    }
+}

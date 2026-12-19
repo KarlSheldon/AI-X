@@ -1,0 +1,225 @@
+#ifndef AMIGAOS68K_K68_KERNEL_H
+#define AMIGAOS68K_K68_KERNEL_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdarg.h>
+#include "exec/types.h"
+#include "vfs_fs.h"
+
+/* Paravirtualized Host Bridge MMIO offsets (supervisor DTT0 at $FF000000) */
+#define KPV_SYS_BASE    0xFF000000U
+#define KPV_SER_BASE    0xFF001000U
+#define KPV_FB_BASE     0xFF002000U
+#define KPV_HID_BASE    0xFF003000U
+#define KPV_BLK_BASE    0xFF004000U
+#define KPV_AUD_BASE    0xFF005000U
+#define KPV_PRN_BASE    0xFF006000U
+#define KPV_RTC_BASE    0xFF007000U
+#define KPV_TMR_BASE    0xFF008000U
+
+static inline uint32_t pv_r32(uint32_t addr) { return *(volatile uint32_t *)addr; }
+static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t *)addr = val; }
+
+/* Fixed 68060 Memory Map (64 MiB guest RAM at $00000000..$03FFFFFF) */
+#define K68_SHARED_EXEC_VA   0x80000000U  /* 16 MiB mapped to PA $01000000..$01FFFFFF */
+#define K68_SHARED_EXEC_PA   0x01000000U
+#define K68_SHARED_EXEC_SZ   (16U * 1024U * 1024U)
+
+#define K68_POSIX_POOL_PA    0x02000000U  /* 32 MiB physical frames for POSIX VM */
+#define K68_POSIX_POOL_SZ    (32U * 1024U * 1024U)
+#define K68_POSIX_VA_BASE    0x01000000U
+#define K68_POSIX_VA_END     0x7FFFFFFFU
+
+#define K68_KHEAP_BASE       0x00300000U  /* 8 MiB kernel heap (VFS/FS/MMU tables) */
+#define K68_KHEAP_SZ         (8U * 1024U * 1024U)
+
+/* Freestanding string/mem helpers */
+void  *k68_memset(void *d, int c, size_t n);
+void  *k68_memcpy(void *d, const void *s, size_t n);
+int    k68_memcmp(const void *a, const void *b, size_t n);
+size_t k68_strlen(const char *s);
+int    k68_strcmp(const char *a, const char *b);
+int    k68_stricmp(const char *a, const char *b);
+int    k68_strncmp(const char *a, const char *b, size_t n);
+int    k68_strnicmp(const char *a, const char *b, size_t n);
+char  *k68_strcpy(char *d, const char *s);
+char  *k68_strncpy(char *d, const char *s, size_t n);
+char  *k68_strcat(char *d, const char *s);
+char  *k68_strchr(const char *s, int c);
+char  *k68_strstr(const char *hay, const char *ndl);
+int    k68_atoi(const char *s);
+long   k68_strtol(const char *s, char **end, int base);
+int    k68_vsnprintf(char *buf, size_t sz, const char *fmt, va_list ap);
+int    k68_snprintf(char *buf, size_t sz, const char *fmt, ...);
+
+/* Kernel Heap & Shared Exec Pool */
+void   k68_heap_init(void);
+void  *k68_malloc(size_t n);
+void  *k68_zalloc(size_t n);
+void   k68_free(void *p);
+
+void   exec_mem_init(void);
+APTR   exec_alloc_mem(ULONG size, ULONG flags);
+void   exec_free_mem(APTR ptr, ULONG size);
+APTR   exec_alloc_vec(ULONG size, ULONG flags);
+void   exec_free_vec(APTR ptr);
+ULONG  exec_avail_mem(ULONG flags);
+
+/* Console (GOP Framebuffer + ANSI/CSI + Serial Mirror + USB HID + Serial RX) */
+void kcon_init(void);
+void kcon_putc(char c);
+void kcon_puts(const char *s);
+void kcon_printf(const char *fmt, ...);
+void kcon_set_colors(uint32_t fg, uint32_t bg);
+void kcon_clear(void);
+int  kcon_getc(void);          /* blocking: polls USB HID + Serial RX */
+int  kcon_try_getc(void);      /* non-blocking */
+int  kcon_readline(char *buf, int max_len);
+
+/* Exec Core Lists, Ports, Messages, Libraries, Devices */
+void exec_init(void);
+void exec_new_list(struct List *l, UBYTE type);
+void exec_add_tail(struct List *l, struct Node *n);
+void exec_add_head(struct List *l, struct Node *n);
+void exec_remove(struct Node *n);
+struct Node *exec_find_name(struct List *l, const char *name);
+struct MsgPort *exec_create_port(const char *name, BYTE pri);
+void exec_delete_port(struct MsgPort *mp);
+void exec_put_msg(struct MsgPort *mp, struct Message *msg);
+struct Message *exec_get_msg(struct MsgPort *mp);
+struct Message *exec_wait_port(struct MsgPort *mp);
+void exec_reply_msg(struct Message *msg);
+struct Library *exec_open_library(const char *name, ULONG ver);
+void exec_close_library(struct Library *lib);
+void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *id, APTR lvo_table, UWORD neg_sz);
+void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id);
+void exec_register_resource(const char *name, UWORD ver, UWORD rev, const char *id);
+extern struct ExecBase *g_sysbase;
+
+/* 68060 MMU & Physical Frame Allocator (POSIX Isolation + COW fork!) */
+void     mmu68_init(void);
+uint32_t mmu68_alloc_frame(void);
+void     mmu68_free_frame(uint32_t pa);
+uint32_t mmu68_create_user_space(void);
+int      mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+uint32_t mmu68_clone_cow(uint32_t src_urp);
+int      mmu68_handle_access_fault(uint32_t fa, uint32_t fslw);
+void     mmu68_switch_urp(uint32_t urp);
+
+/* Block Device Layer (backed by PV_BLK: NVMe, AHCI, USB MSC) */
+#define K68_MAX_BLKDEVS 16
+typedef struct {
+    char     name[24];
+    char     model[40];
+    uint64_t total_sectors;
+    uint32_t sector_size;
+    int      pv_index;
+    fs_bdev_t bdev;
+} k68_disk_t;
+void k68_blk_init(void);
+int  k68_blk_count(void);
+k68_disk_t *k68_blk_get(int idx);
+k68_disk_t *k68_blk_find(const char *name);
+
+/* Unified VFS + AmigaDOS Volumes & Assigns */
+#define K68_MAX_MOUNTS 16
+typedef struct {
+    char       dev_name[16];  /* e.g. "DH0", "DH1", "VOL0" */
+    char       mount_path[32];/* e.g. "/sys", "/mnt/dh1" */
+    char       disk_name[24]; /* e.g. "usb0", "nvme0n1" */
+    uint64_t   part_lba;
+    uint64_t   part_secs;
+    fs_bdev_t  bdev;
+    fs_mount_t *mnt;
+    bool       is_sys;
+} k68_mount_t;
+
+typedef struct {
+    char name[24];   /* e.g. "C", "S", "LIBS", "SYS" */
+    char target[96]; /* POSIX path e.g. "/sys/C" */
+} k68_assign_t;
+
+void vfs_init(void);
+void vfs_rescan_and_mount(void);
+int  vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs);
+int  vfs_translate_path(const char *in_path, const char *cwd, char *out_posix, size_t out_sz);
+int  vfs_mount_count(void);
+k68_mount_t *vfs_get_mount(int idx);
+int  vfs_assign_set(const char *name, const char *target_amiga_or_posix, const char *cwd);
+int  vfs_assign_remove(const char *name);
+int  vfs_assign_list(k68_assign_t *out, int max);
+
+int  vfs_stat(const char *path, fs_stat_t *st);
+int  vfs_readdir(const char *path, fs_dirent_t *ents, int max_e);
+int  vfs_read_all(const char *path, void *buf, uint32_t max_len, uint32_t *out_len);
+int  vfs_write_all(const char *path, const void *buf, uint32_t len);
+int  vfs_mkdir(const char *path);
+int  vfs_unlink(const char *path);
+int  vfs_rmdir(const char *path);
+int  vfs_rename(const char *oldp, const char *newp);
+int  vfs_set_comment(const char *path, const char *comment);
+
+/* Unified Task / POSIX Process + TRAP #0 Syscall Dispatcher */
+typedef struct {
+    uint32_t d[8], a[8];
+    uint16_t sr;
+    uint32_t pc;
+} m68k_trap_frame_t;
+
+void sched68_init(void);
+uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t a0);
+int  elf32_m68k_exec(const char *posix_path, int argc, char **argv);
+int  hunk_amiga_exec(const char *path, const char *args);
+int  exec_any_binary(const char *path, const char *args);
+
+/* AmigaDOS 3.1 Shell, ENV, Aliases, Resident, Script Engine */
+void dos_init(void);
+int  dos_run_command_line(const char *line);
+void dos_shell_loop(void);
+int  dos_get_var(const char *name, char *out, size_t sz, int global);
+int  dos_set_var(const char *name, const char *val, int global);
+int  dos_unset_var(const char *name, int global);
+extern char g_cwd[256];
+extern char g_prompt[64];
+extern int  g_last_rc;
+extern int  g_failat;
+extern int  g_ioerr;
+
+/* Built-in Clean-Room ARexx / REXX Engine & RexxMast */
+void arexx_init(void);
+int  arexx_exec_string(const char *script, const char *argstr, char *result_out, size_t res_sz);
+int  arexx_exec_file(const char *path, const char *argstr, char *result_out, size_t res_sz);
+int  arexx_send_to_port(const char *port_name, const char *cmd, char *reply_out, size_t rsz);
+
+/* OS Plugin Framework (AMPL ABI) */
+typedef struct {
+    char name[32];
+    char version[16];
+    char kind[16];     /* "DOS", "DATATYPE", "AREXX", "WORKBENCH" */
+    char cmd_name[24]; /* command added when loaded */
+    bool loaded;
+    uint8_t *code_buf;
+    uint32_t code_sz;
+    int (*entry)(const char *args);
+} ampl_plugin_t;
+void plugins_init(void);
+int  plugins_load(const char *path);
+int  plugins_unload(const char *name);
+int  plugins_count(void);
+const ampl_plugin_t *plugins_get(int idx);
+int  plugins_try_run_cmd(const char *cmd, const char *args);
+
+/* Early Stage-1 Storage & System Tools */
+int cmd_hdpart(const char *args);
+int cmd_format(const char *args);
+int cmd_hdinstall(const char *args);
+int cmd_kmodctl(const char *args);
+int cmd_pluginctl(const char *args);
+int cmd_posixsh(const char *args);
+
+/* Kickstart 3.1 ROM Builder Table Initializer */
+void kickstart_register_all_modules(void);
+
+#endif /* AMIGAOS68K_K68_KERNEL_H */
