@@ -368,11 +368,35 @@ if [ ! -f "${SYSROOT}/.stamp_coreutils" ]; then
     touch "${SYSROOT}/.stamp_coreutils"
 fi
 
-# Final pruning, stripping, /etc config, and /usr/src/hello sample project
-echo "=== Pruning docs/locales and stripping executables/.so* (keeping .o/.a intact) ==="
+# Final pruning, stripping, essential gconv/locale, /etc config, and /usr/src/hello sample project
+echo "=== Pruning docs/unused locales and stripping executables/.so* (keeping .o/.a intact) ==="
 rm -rf "${SYSROOT}/usr/share/man" "${SYSROOT}/usr/share/info" "${SYSROOT}/usr/share/doc" \
-       "${SYSROOT}/usr/share/locale" "${SYSROOT}/usr/lib/gconv" \
+       "${SYSROOT}/usr/share/locale" \
        "${SYSROOT}/usr/lib/gcc/m68k-linux-gnu/13.3.0/plugin" 2>/dev/null || true
+
+# Retain only essential gconv modules (UTF-16, UTF-32, ISO8859-1, ISO8859-15, CP1252)
+if [ -d "${BLD_DIR}/glibc-2.39/iconvdata" ]; then
+    mkdir -p "${SYSROOT}/usr/lib/gconv/gconv-modules.d"
+    rm -f "${SYSROOT}/usr/lib/gconv/"*.so 2>/dev/null || true
+    for m in UTF-16.so UTF-32.so ISO8859-1.so ISO8859-15.so CP1252.so; do
+        [ -f "${BLD_DIR}/glibc-2.39/iconvdata/${m}" ] && cp -f "${BLD_DIR}/glibc-2.39/iconvdata/${m}" "${SYSROOT}/usr/lib/gconv/"
+    done
+    [ -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules" ] && cp -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules" "${SYSROOT}/usr/lib/gconv/"
+    [ -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules.d/gconv-modules-extra.conf" ] && \
+        cp -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules.d/gconv-modules-extra.conf" "${SYSROOT}/usr/lib/gconv/gconv-modules.d/"
+fi
+
+# Generate big-endian C.utf8 locale for m68k glibc
+if command -v localedef >/dev/null 2>&1 && \
+   [ -f "${SRC_DIR}/glibc-2.39/localedata/locales/C" ] && \
+   [ -f "${SRC_DIR}/glibc-2.39/localedata/charmaps/UTF-8" ]; then
+    mkdir -p "${SYSROOT}/usr/lib/locale"
+    rm -rf "${SYSROOT}/usr/lib/locale/C.utf8"
+    localedef --big-endian --no-archive \
+        -i "${SRC_DIR}/glibc-2.39/localedata/locales/C" \
+        -f "${SRC_DIR}/glibc-2.39/localedata/charmaps/UTF-8" \
+        "${SYSROOT}/usr/lib/locale/C.utf8"
+fi
 
 find "${SYSROOT}" -type f \( -perm -0100 -o -name '*.so*' \) | while read -r f; do
     if file -b "${f}" | grep -q "ELF 32-bit MSB"; then
@@ -391,8 +415,46 @@ EOF
 cat > "${SYSROOT}/etc/group" <<'EOF'
 root:x:0:
 EOF
+cat > "${SYSROOT}/etc/hosts" <<'EOF'
+127.0.0.1 localhost amiga060
+::1 localhost
+EOF
+cat > "${SYSROOT}/etc/nsswitch.conf" <<'EOF'
+passwd: files
+group: files
+hosts: files dns
+services: files
+protocols: files
+EOF
+cat > "${SYSROOT}/etc/services" <<'EOF'
+echo		7/tcp
+echo		7/udp
+ftp-data	20/tcp
+ftp		21/tcp
+ssh		22/tcp
+telnet		23/tcp
+smtp		25/tcp
+domain		53/tcp
+domain		53/udp
+http		80/tcp
+pop3		110/tcp
+ntp		123/udp
+imap		143/tcp
+https		443/tcp
+EOF
+cat > "${SYSROOT}/etc/protocols" <<'EOF'
+ip	0	IP
+icmp	1	ICMP
+tcp	6	TCP
+udp	17	UDP
+ipv6	41	IPv6
+icmpv6	58	IPv6-ICMP
+EOF
+if [ -f /usr/share/zoneinfo/UTC ]; then
+    cp -fL /usr/share/zoneinfo/UTC "${SYSROOT}/etc/localtime"
+fi
 cat > "${SYSROOT}/etc/profile" <<'EOF'
-export PATH=/usr/bin:/bin
+export PATH=/usr/bin:/bin:/sbin:/usr/sbin
 export HOME=/root
 export TMPDIR=/tmp
 export TERM=vt100

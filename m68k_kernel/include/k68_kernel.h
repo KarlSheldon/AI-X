@@ -124,8 +124,11 @@ void     mmu68_ref_frame(uint32_t pa);
 uint32_t mmu68_create_user_space(void);
 void     mmu68_free_user_space(uint32_t urp);
 int      mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+int      mmu68_map_user_page_shared(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+uint32_t mmu68_translate_pa(uint32_t urp, uint32_t va);
 void     mmu68_unmap_user_page(uint32_t urp, uint32_t va);
 int      mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable);
+int      mmu68_protect_user_page_prot(uint32_t urp, uint32_t va, bool readable, bool writable);
 uint32_t mmu68_clone_cow(uint32_t src_urp);
 int      mmu68_resolve_cow(uint32_t urp, uint32_t fa);
 int      mmu68_translate_user(uint32_t urp, uint32_t va, bool write, uint32_t *out_pa);
@@ -169,6 +172,7 @@ typedef struct {
     char target[96]; /* POSIX path e.g. "/sys/C" */
 } k68_assign_t;
 
+uint32_t k68_rtc_now_sec(void);
 void vfs_init(void);
 void vfs_rescan_and_mount(void);
 int  vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs);
@@ -181,9 +185,14 @@ int  vfs_assign_list(k68_assign_t *out, int max);
 
 int  vfs_stat(const char *path, fs_stat_t *st);
 int  vfs_lstat(const char *path, fs_stat_t *st);
+int  vfs_stat_posix(const char *path, fs_stat_t *st, bool follow_links);
 int  vfs_symlink(const char *target, const char *linkpath);
 int  vfs_readlink(const char *path, char *buf, uint32_t bufsz);
 int  vfs_chmod(const char *path, uint32_t mode);
+int  vfs_set_mtime(const char *path, uint64_t mtime);
+int  vfs_set_prot(const char *path, uint32_t amiga_prot);
+int  vfs_set_owner(const char *path, uint32_t uid, uint32_t gid);
+int  vfs_sync_all(void);
 int  vfs_truncate(const char *path, uint64_t size);
 int  vfs_readdir(const char *path, fs_dirent_t *ents, int max_e);
 int  vfs_read_at(const char *path, uint64_t off, void *buf, uint32_t len, uint32_t *out_len);
@@ -194,8 +203,11 @@ int  vfs_mkdir(const char *path);
 int  vfs_unlink(const char *path);
 int  vfs_rmdir(const char *path);
 int  vfs_rename(const char *oldp, const char *newp);
+int  vfs_rename_posix(const char *oldp, const char *newp, uint32_t flags);
 int  vfs_set_comment(const char *path, const char *comment);
 int  vfs_statfs(const char *path, uint64_t *total_bytes, uint64_t *free_bytes);
+int  vfs_get_mount_info(int idx, char *dev_out, char *mnt_out, const char **fsname_out);
+int  kcon_has_key(void);
 
 /* Unified Task / POSIX Process + TRAP #0 Syscall Dispatcher */
 typedef struct __attribute__((packed)) {
@@ -216,6 +228,7 @@ void k68_restore_fpu(const uint8_t *buf);
 trapframe_t *posix_syscall_trap(trapframe_t *tf);
 trapframe_t *posix_timer_preempt_trap(trapframe_t *tf);
 trapframe_t *mmu68_handle_fault_trap(trapframe_t *tf);
+trapframe_t *posix_cpu_exception_trap(trapframe_t *tf);
 uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t a0);
 int  elf32_m68k_exec(const char *posix_path, int argc, char **argv);
 int  hunk_amiga_exec(const char *path, const char *args);

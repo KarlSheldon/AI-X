@@ -76,7 +76,13 @@ void kcon_printf(const char *fmt, ...) {
     kcon_puts(buf);
 }
 
-int kcon_try_getc(void) {
+static int g_peek_ch = -1;
+
+uint32_t k68_rtc_now_sec(void) {
+    return pv_r32(KPV_RTC_BASE + 0x00);
+}
+
+static int kcon_try_getc_hw(void) {
     if (g_gui_try_getc) return g_gui_try_getc();
     /* 1. Poll serial RX (QEMU automated stdin / serial console) */
     int sc = kcon_serial_try_getc();
@@ -91,6 +97,22 @@ int kcon_try_getc(void) {
         }
     }
     return -1;
+}
+
+int kcon_has_key(void) {
+    if (g_peek_ch >= 0) return 1;
+    int ch = kcon_try_getc_hw();
+    if (ch >= 0) { g_peek_ch = ch; return 1; }
+    return 0;
+}
+
+int kcon_try_getc(void) {
+    if (g_peek_ch >= 0) {
+        int ch = g_peek_ch;
+        g_peek_ch = -1;
+        return ch;
+    }
+    return kcon_try_getc_hw();
 }
 
 int kcon_getc(void) {
@@ -220,32 +242,58 @@ k68_disk_t *k68_blk_find(const char *name) {
 }
 
 /* ==================== RAM: In-Memory Filesystem ==================== */
-#define RAM_MAX_FILES 48
-#define RAM_MAX_DATA  8192
+#define RAM_MAX_FILES 256
 typedef struct {
     bool     used;
     bool     is_dir;
-    char     path[96];
+    bool     is_symlink;
+    char     path[128];
+    char     link_target[128];
     char     comment[64];
+    uint32_t mode;
+    uint32_t uid, gid;
+    uint32_t amiga_prot;
+    uint64_t mtime;
     uint8_t *data;
     uint32_t size;
     uint32_t cap;
 } ram_node_t;
 static ram_node_t g_ram_nodes[RAM_MAX_FILES];
 
+static ram_node_t *ram_find_exact(const char *rel) {
+    for (int i = 0; i < RAM_MAX_FILES; i++) {
+        if (g_ram_nodes[i].used && k68_strcmp(g_ram_nodes[i].path, rel) == 0) return &g_ram_nodes[i];
+    }
+    return NULL;
+}
 static ram_node_t *ram_find(const char *rel) {
+    ram_node_t *ex = ram_find_exact(rel);
+    if (ex) return ex;
     for (int i = 0; i < RAM_MAX_FILES; i++) {
         if (g_ram_nodes[i].used && k68_stricmp(g_ram_nodes[i].path, rel) == 0) return &g_ram_nodes[i];
     }
     return NULL;
 }
+static bool ram_has_children(const char *rel) {
+    size_t rl = k68_strlen(rel);
+    for (int i = 0; i < RAM_MAX_FILES; i++) {
+        if (!g_ram_nodes[i].used || k68_stricmp(g_ram_nodes[i].path, rel) == 0) continue;
+        const char *np = g_ram_nodes[i].path;
+        if (rl == 1 && rel[0] == '/' && np[0] == '/' && np[1] != '\0') return true;
+        if (rl > 1 && k68_strnicmp(np, rel, rl) == 0 && np[rl] == '/') return true;
+    }
+    return false;
+}
 static ram_node_t *ram_alloc(const char *rel, bool is_dir) {
-    ram_node_t *r = ram_find(rel); if (r) return r;
+    ram_node_t *r = ram_find_exact(rel);
+    if (r) return r;
     for (int i = 0; i < RAM_MAX_FILES; i++) {
         if (!g_ram_nodes[i].used) {
             r = &g_ram_nodes[i]; k68_memset(r, 0, sizeof(*r));
             r->used = true; r->is_dir = is_dir;
-            k68_strncpy(r->path, rel, sizeof(r->path));
+            r->mode = is_dir ? (FS_MODE_IFDIR | 0755U) : (FS_MODE_IFREG | 0644U);
+            r->mtime = (uint64_t)k68_rtc_now_sec();
+            k68_strncpy(r->path, rel, sizeof(r->path) - 1);
             return r;
         }
     }
@@ -266,6 +314,7 @@ void vfs_init(void) {
     ram_alloc("/", true);
     ram_alloc("/T", true);
     ram_alloc("/ENV", true);
+    ram_alloc("/.shm", true);
     vfs_rescan_and_mount();
     /* Default AmigaDOS 3.1 Assigns */
     vfs_assign_set("SYS",    "/sys", NULL);
@@ -354,6 +403,13 @@ void vfs_rescan_and_mount(void) {
 
 int vfs_mount_count(void) { return g_mount_count; }
 k68_mount_t *vfs_get_mount(int idx) { return (idx >= 0 && idx < g_mount_count) ? &g_mounts[idx] : NULL; }
+int vfs_get_mount_info(int idx, char *dev_out, char *mnt_out, const char **fsname_out) {
+    if (idx < 0 || idx >= g_mount_count) return -1;
+    if (dev_out) k68_strncpy(dev_out, g_mounts[idx].dev_name, 16);
+    if (mnt_out) k68_strncpy(mnt_out, g_mounts[idx].mount_path, 32);
+    if (fsname_out) *fsname_out = (g_mounts[idx].mnt && g_mounts[idx].mnt->drv) ? g_mounts[idx].mnt->drv->name : "unknown";
+    return 0;
+}
 
 int vfs_assign_set(const char *name, const char *target, const char *cwd) {
     char clean[24]; k68_strncpy(clean, name, 24);
@@ -392,8 +448,8 @@ int vfs_assign_list(k68_assign_t *out, int max) {
 }
 
 static void vfs_normalize_path(const char *in, char *out, size_t out_sz) {
-    const char *segs[32];
-    size_t lens[32];
+    const char *segs[64];
+    size_t lens[64];
     int n = 0;
     const char *p = in;
     while (*p) {
@@ -404,7 +460,7 @@ static void vfs_normalize_path(const char *in, char *out, size_t out_sz) {
         size_t l = (size_t)(p - s);
         if (l == 1 && s[0] == '.') continue;
         if (l == 2 && s[0] == '.' && s[1] == '.') { if (n > 0) n--; continue; }
-        if (n < 32) { segs[n] = s; lens[n] = l; n++; }
+        if (n < 64) { segs[n] = s; lens[n] = l; n++; }
     }
     size_t pos = 0;
     if (out_sz < 2) return;
@@ -427,41 +483,50 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
         return 0;
     }
     const char *colon = k68_strchr(in_path, ':');
-    if (colon) {
-        char vol[32]; size_t vl = (size_t)(colon - in_path); if (vl > 31) vl = 31;
-        k68_memcpy(vol, in_path, vl); vol[vl] = '\0';
-        const char *rest = colon + 1;
-        if (*rest == '/') rest++;
-        if (k68_stricmp(vol, "RAM") == 0) {
-            k68_snprintf(raw, sizeof(raw), rest[0] ? "/ram/%s" : "/ram", rest);
-            vfs_normalize_path(raw, out, out_sz);
-            return 0;
-        }
-        if (k68_stricmp(vol, "ROOT") == 0) {
-            k68_snprintf(raw, sizeof(raw), rest[0] ? "/%s" : "/", rest);
-            vfs_normalize_path(raw, out, out_sz);
-            return 0;
-        }
-        for (int i = 0; i < g_assign_count; i++) {
-            if (k68_stricmp(g_assigns[i].name, vol) == 0) {
-                if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", g_assigns[i].target, rest);
-                else k68_strncpy(raw, g_assigns[i].target, sizeof(raw));
+    const char *first_slash = k68_strchr(in_path, '/');
+    /* Only treat prefix: as an AmigaDOS volume/assign if ':' precedes any '/' and matches a known volume/assign */
+    if (colon && (!first_slash || colon < first_slash)) {
+        char vol[32]; size_t vl = (size_t)(colon - in_path);
+        if (vl > 0 && vl <= 31) {
+            k68_memcpy(vol, in_path, vl); vol[vl] = '\0';
+            const char *rest = colon + 1;
+            if (*rest == '/') rest++;
+            if (k68_stricmp(vol, "RAM") == 0) {
+                k68_snprintf(raw, sizeof(raw), rest[0] ? "/ram/%s" : "/ram", rest);
+                vfs_normalize_path(raw, out, out_sz);
+                return 0;
+            }
+            if (k68_stricmp(vol, "ROOT") == 0) {
+                k68_snprintf(raw, sizeof(raw), rest[0] ? "/%s" : "/", rest);
+                vfs_normalize_path(raw, out, out_sz);
+                return 0;
+            }
+            for (int i = 0; i < g_assign_count; i++) {
+                if (k68_stricmp(g_assigns[i].name, vol) == 0) {
+                    if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", g_assigns[i].target, rest);
+                    else k68_strncpy(raw, g_assigns[i].target, sizeof(raw));
+                    vfs_normalize_path(raw, out, out_sz);
+                    return 0;
+                }
+            }
+            for (int i = 0; i < g_mount_count; i++) {
+                if (k68_stricmp(g_mounts[i].dev_name, vol) == 0 ||
+                    k68_stricmp(g_mounts[i].mnt->label, vol) == 0) {
+                    if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", g_mounts[i].mount_path, rest);
+                    else k68_strncpy(raw, g_mounts[i].mount_path, sizeof(raw));
+                    vfs_normalize_path(raw, out, out_sz);
+                    return 0;
+                }
+            }
+            /* Well-known AmigaDOS assigns that might not be explicitly registered */
+            if (k68_stricmp(vol, "FONTS") == 0 || k68_stricmp(vol, "REXXC") == 0 ||
+                k68_stricmp(vol, "KEYMAPS") == 0 || k68_stricmp(vol, "PRINTERS") == 0 ||
+                k68_stricmp(vol, "LOCALE") == 0 || k68_stricmp(vol, "CLASSES") == 0) {
+                k68_snprintf(raw, sizeof(raw), rest[0] ? "/sys/%s/%s" : "/sys/%s", vol, rest);
                 vfs_normalize_path(raw, out, out_sz);
                 return 0;
             }
         }
-        for (int i = 0; i < g_mount_count; i++) {
-            if (k68_stricmp(g_mounts[i].dev_name, vol) == 0 ||
-                k68_stricmp(g_mounts[i].mnt->label, vol) == 0) {
-                if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", g_mounts[i].mount_path, rest);
-                else k68_strncpy(raw, g_mounts[i].mount_path, sizeof(raw));
-                vfs_normalize_path(raw, out, out_sz);
-                return 0;
-            }
-        }
-        k68_snprintf(raw, sizeof(raw), "/sys/%s", rest);
-        vfs_normalize_path(raw, out, out_sz);
-        return -1;
     }
     char base[384];
     vfs_translate_path(cwd ? cwd : "SYS:", NULL, base, sizeof(base));
@@ -505,15 +570,14 @@ static int route_raw(const char *px, k68_mount_t **out_m, char *rel_out, size_t 
             return 0;
         }
     }
-    return -1;
+    return -2; /* -ENOENT */
 }
 
 static int route_vfs_ex(const char *path, k68_mount_t **out_m, char *rel_out, size_t rel_sz, int *out_is_ram, int follow_last) {
     char cur[512];
     vfs_translate_path(path, g_cwd, cur, sizeof(cur));
-    for (int depth = 0; depth < 8; depth++) {
-        if (k68_strcmp(cur, "/") == 0) break;
-        if (k68_strncmp(cur, "/ram", 4) == 0 && (cur[4] == '\0' || cur[4] == '/')) break;
+    for (int depth = 0; depth < 40; depth++) {
+        if (k68_strcmp(cur, "/") == 0) return route_raw(cur, out_m, rel_out, rel_sz, out_is_ram);
         char prefix[512];
         size_t cur_len = k68_strlen(cur);
         size_t pos = 1;
@@ -527,57 +591,97 @@ static int route_vfs_ex(const char *path, k68_mount_t **out_m, char *rel_out, si
             k68_memcpy(prefix, cur, end);
             prefix[end] = '\0';
             k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-            if (route_raw(prefix, &m, rel, sizeof(rel), &is_ram) == 0 && !is_ram &&
-                m->mnt->drv->lstat && m->mnt->drv->readlink) {
-                fs_stat_t st;
-                if (m->mnt->drv->lstat(m->mnt, rel, &st) == 0 &&
-                    (st.mode & FS_MODE_IFMT) == FS_MODE_IFLNK) {
-                    char target[256];
-                    if (m->mnt->drv->readlink(m->mnt, rel, target, sizeof(target)) > 0) {
+            if (route_raw(prefix, &m, rel, sizeof(rel), &is_ram) == 0) {
+                if (is_ram) {
+                    ram_node_t *rn = ram_find(rel);
+                    if (rn && rn->is_symlink && rn->link_target[0]) {
                         char joined[512];
                         const char *rest = cur + end;
-                        if (target[0] == '/') {
-                            k68_snprintf(joined, sizeof(joined), "%s%s", target, rest);
-                        } else {
-                            char parent[384];
-                            k68_memcpy(parent, prefix, end);
-                            parent[end] = '\0';
-                            char *ps = NULL;
-                            for (char *q = parent; *q; q++) if (*q == '/') ps = q;
-                            if (ps && ps != parent) *ps = '\0';
-                            else { parent[0] = '/'; parent[1] = '\0'; }
-                            if (k68_strcmp(parent, "/") == 0)
-                                k68_snprintf(joined, sizeof(joined), "/%s%s", target, rest);
-                            else
-                                k68_snprintf(joined, sizeof(joined), "%s/%s%s", parent, target, rest);
+                        if (rn->link_target[0] == '/') k68_snprintf(joined, sizeof(joined), "%s%s", rn->link_target, rest);
+                        else {
+                            char parent[384]; k68_memcpy(parent, prefix, end); parent[end] = '\0';
+                            char *ps = NULL; for (char *q = parent; *q; q++) if (*q == '/') ps = q;
+                            if (ps && ps != parent) *ps = '\0'; else { parent[0] = '/'; parent[1] = '\0'; }
+                            if (k68_strcmp(parent, "/") == 0) k68_snprintf(joined, sizeof(joined), "/%s%s", rn->link_target, rest);
+                            else k68_snprintf(joined, sizeof(joined), "%s/%s%s", parent, rn->link_target, rest);
                         }
                         vfs_normalize_path(joined, cur, sizeof(cur));
                         restarted = true;
                         break;
+                    }
+                } else if (m->mnt->drv->lstat && m->mnt->drv->readlink) {
+                    fs_stat_t st;
+                    if (m->mnt->drv->lstat(m->mnt, rel, &st) == 0 &&
+                        (st.mode & FS_MODE_IFMT) == FS_MODE_IFLNK) {
+                        char target[256];
+                        if (m->mnt->drv->readlink(m->mnt, rel, target, sizeof(target)) > 0) {
+                            char joined[512];
+                            const char *rest = cur + end;
+                            if (target[0] == '/') {
+                                k68_snprintf(joined, sizeof(joined), "%s%s", target, rest);
+                            } else {
+                                char parent[384];
+                                k68_memcpy(parent, prefix, end);
+                                parent[end] = '\0';
+                                char *ps = NULL;
+                                for (char *q = parent; *q; q++) if (*q == '/') ps = q;
+                                if (ps && ps != parent) *ps = '\0';
+                                else { parent[0] = '/'; parent[1] = '\0'; }
+                                if (k68_strcmp(parent, "/") == 0)
+                                    k68_snprintf(joined, sizeof(joined), "/%s%s", target, rest);
+                                else
+                                    k68_snprintf(joined, sizeof(joined), "%s/%s%s", parent, target, rest);
+                            }
+                            vfs_normalize_path(joined, cur, sizeof(cur));
+                            restarted = true;
+                            break;
+                        }
                     }
                 }
             }
             if (is_last) break;
             pos = end + 1;
         }
-        if (!restarted) break;
+        if (!restarted) return route_raw(cur, out_m, rel_out, rel_sz, out_is_ram);
     }
-    return route_raw(cur, out_m, rel_out, rel_sz, out_is_ram);
+    return -40; /* -ELOOP */
+}
+
+static void ram_fill_stat(const ram_node_t *r, fs_stat_t *st) {
+    k68_memset(st, 0, sizeof(*st));
+    st->ino = (uint32_t)(r - g_ram_nodes) + 100000U;
+    st->mode = r->mode ? r->mode : (r->is_symlink ? (FS_MODE_IFLNK | 0777U) : (r->is_dir ? (FS_MODE_IFDIR | 0755U) : (FS_MODE_IFREG | 0644U)));
+    st->uid = r->uid;
+    st->gid = r->gid;
+    st->amiga_prot = r->amiga_prot;
+    st->mtime = r->mtime ? r->mtime : (uint64_t)k68_rtc_now_sec();
+    st->size = r->is_symlink ? k68_strlen(r->link_target) : r->size;
+    k68_strncpy(st->comment, r->comment, 79);
 }
 
 /* Unified VFS ops */
-int vfs_lstat(const char *path, fs_stat_t *st) {
-    char px[512]; vfs_translate_path(path, g_cwd, px, sizeof(px));
-    if (k68_strncmp(px, "/proc", 5) == 0) { k68_memset(st, 0, sizeof(*st)); st->mode = FS_MODE_IFREG | 0444; st->size = 64; return 0; }
+int vfs_stat_posix(const char *path, fs_stat_t *st, bool follow_links) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, follow_links ? 1 : 0);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_find(rel); if (!r) return -1;
-        k68_memset(st, 0, sizeof(*st));
-        st->ino = (uint32_t)(r - g_ram_nodes) + 100000U;
-        st->mode = r->is_dir ? (FS_MODE_IFDIR | 0755) : (FS_MODE_IFREG | 0644);
-        st->size = r->size;
-        k68_strncpy(st->comment, r->comment, 79);
+        ram_node_t *r = ram_find_exact(rel);
+        if (!r) return -2; /* -ENOENT */
+        ram_fill_stat(r, st);
+        return 0;
+    }
+    if (m->mnt->drv->stat_exact) return m->mnt->drv->stat_exact(m->mnt, rel, st, follow_links);
+    if (!follow_links && m->mnt->drv->lstat) return m->mnt->drv->lstat(m->mnt, rel, st);
+    return m->mnt->drv->stat(m->mnt, rel, st);
+}
+
+int vfs_lstat(const char *path, fs_stat_t *st) {
+    k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
+        ram_fill_stat(r, st);
         return 0;
     }
     if (m->mnt->drv->lstat) return m->mnt->drv->lstat(m->mnt, rel, st);
@@ -585,17 +689,12 @@ int vfs_lstat(const char *path, fs_stat_t *st) {
 }
 
 int vfs_stat(const char *path, fs_stat_t *st) {
-    char px[512]; vfs_translate_path(path, g_cwd, px, sizeof(px));
-    if (k68_strncmp(px, "/proc", 5) == 0) { k68_memset(st, 0, sizeof(*st)); st->mode = FS_MODE_IFREG | 0444; st->size = 64; return 0; }
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_find(rel); if (!r) return -1;
-        k68_memset(st, 0, sizeof(*st));
-        st->ino = (uint32_t)(r - g_ram_nodes) + 100000U;
-        st->mode = r->is_dir ? (FS_MODE_IFDIR | 0755) : (FS_MODE_IFREG | 0644);
-        st->size = r->size;
-        k68_strncpy(st->comment, r->comment, 79);
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
+        ram_fill_stat(r, st);
         return 0;
     }
     return m->mnt->drv->stat(m->mnt, rel, st);
@@ -603,51 +702,147 @@ int vfs_stat(const char *path, fs_stat_t *st) {
 
 int vfs_symlink(const char *target, const char *linkpath) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(linkpath, &m, rel, sizeof(rel), &is_ram, 0) != 0) return -1;
-    if (is_ram || m->mnt->drv->read_only || !m->mnt->drv->symlink) return -1;
+    int rrc = route_vfs_ex(linkpath, &m, rel, sizeof(rel), &is_ram, 0);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        if (ram_find_exact(rel)) return -17; /* -EEXIST */
+        ram_node_t *r = ram_alloc(rel, false);
+        if (!r) return -28;
+        r->is_symlink = true;
+        r->mode = FS_MODE_IFLNK | 0777U;
+        k68_strncpy(r->link_target, target, sizeof(r->link_target) - 1);
+        return 0;
+    }
+    if (m->mnt->drv->read_only || !m->mnt->drv->symlink) return -30; /* -EROFS */
     return m->mnt->drv->symlink(m->mnt, target, rel);
 }
 
 int vfs_readlink(const char *path, char *buf, uint32_t bufsz) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0) != 0) return -1;
-    if (is_ram || !m->mnt->drv->readlink) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel);
+        if (!r) return -2;
+        if (!r->is_symlink) return -22; /* -EINVAL */
+        if (bufsz == 0) return 0;
+        size_t tl = k68_strlen(r->link_target);
+        if (tl >= bufsz) tl = bufsz - 1;
+        k68_memcpy(buf, r->link_target, tl);
+        buf[tl] = '\0';
+        return (int)tl;
+    }
+    if (!m->mnt->drv->readlink) return -22;
     return m->mnt->drv->readlink(m->mnt, rel, buf, bufsz);
 }
 
 int vfs_chmod(const char *path, uint32_t mode) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
-    if (is_ram) return 0;
-    if (m->mnt->drv->read_only || !m->mnt->drv->chmod) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
+        r->mode = (r->mode & FS_MODE_IFMT) | (mode & 07777U);
+        return 0;
+    }
+    if (m->mnt->drv->read_only || !m->mnt->drv->chmod) return -30;
     return m->mnt->drv->chmod(m->mnt, rel, mode);
+}
+
+int vfs_set_mtime(const char *path, uint64_t mtime) {
+    k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
+        r->mtime = mtime;
+        return 0;
+    }
+    if (m->mnt->drv->read_only) return -30;
+    if (m->mnt->drv->set_mtime) return m->mnt->drv->set_mtime(m->mnt, rel, mtime);
+    fs_stat_t st;
+    if (m->mnt->drv->stat(m->mnt, rel, &st) != 0) return -2;
+    return 0;
+}
+
+int vfs_set_prot(const char *path, uint32_t amiga_prot) {
+    k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
+        r->amiga_prot = amiga_prot;
+        return 0;
+    }
+    if (m->mnt->drv->read_only || !m->mnt->drv->set_prot) return -30;
+    return m->mnt->drv->set_prot(m->mnt, rel, amiga_prot);
+}
+
+int vfs_set_owner(const char *path, uint32_t uid, uint32_t gid) {
+    k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
+        r->uid = uid; r->gid = gid;
+        return 0;
+    }
+    if (m->mnt->drv->read_only) return -30;
+    if (m->mnt->drv->set_owner) return m->mnt->drv->set_owner(m->mnt, rel, uid, gid);
+    return 0;
+}
+
+int vfs_sync_all(void) {
+    for (int i = 0; i < g_mount_count; i++) {
+        if (g_mounts[i].bdev.flush) g_mounts[i].bdev.flush(&g_mounts[i].bdev);
+    }
+    return 0;
 }
 
 int vfs_truncate(const char *path, uint64_t size) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_find(rel); if (!r || r->is_dir) return -1;
-        if (size == 0) { if (r->data) k68_free(r->data); r->data = NULL; r->size = r->cap = 0; return 0; }
-        if (size < r->size) { r->size = (uint32_t)size; return 0; }
+        ram_node_t *r = ram_find(rel);
+        if (!r) return -2;
+        if (r->is_dir) return -21; /* -EISDIR */
+        if (size == 0) {
+            if (r->data) k68_free(r->data);
+            r->data = NULL; r->size = r->cap = 0;
+            r->mtime = (uint64_t)k68_rtc_now_sec();
+            return 0;
+        }
+        if (size < r->size) {
+            r->size = (uint32_t)size;
+            r->mtime = (uint64_t)k68_rtc_now_sec();
+            return 0;
+        }
         if (size > r->cap) {
             uint8_t *nd = (uint8_t *)k68_zalloc((size_t)size);
-            if (!nd) return -1;
+            if (!nd) return -12;
             if (r->data && r->size) k68_memcpy(nd, r->data, r->size);
             if (r->data) k68_free(r->data);
             r->data = nd; r->cap = (uint32_t)size;
+        } else if (size > r->size && r->data) {
+            k68_memset(r->data + r->size, 0, (size_t)(size - r->size));
         }
         r->size = (uint32_t)size;
+        r->mtime = (uint64_t)k68_rtc_now_sec();
         return 0;
     }
-    if (m->mnt->drv->read_only || !m->mnt->drv->truncate) return -1;
+    if (m->mnt->drv->read_only || !m->mnt->drv->truncate) return -30;
     return m->mnt->drv->truncate(m->mnt, rel, size);
 }
 
 int vfs_readdir(const char *path, fs_dirent_t *ents, int max_e) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
+        ram_node_t *dir = ram_find(rel);
+        if (!dir) return -2;
+        if (!dir->is_dir) return -20; /* -ENOTDIR */
         int cnt = 0;
         size_t rl = k68_strlen(rel);
         for (int i = 0; i < RAM_MAX_FILES && cnt < max_e; i++) {
@@ -661,6 +856,7 @@ int vfs_readdir(const char *path, fs_dirent_t *ents, int max_e) {
             k68_strncpy(ents[cnt].name, rest, 127);
             ents[cnt].ino = (uint32_t)i + 100000U;
             ents[cnt].is_dir = g_ram_nodes[i].is_dir;
+            ents[cnt].is_symlink = g_ram_nodes[i].is_symlink;
             ents[cnt].size = g_ram_nodes[i].size;
             cnt++;
         }
@@ -672,9 +868,12 @@ int vfs_readdir(const char *path, fs_dirent_t *ents, int max_e) {
 int vfs_read_at(const char *path, uint64_t off, void *buf, uint32_t len, uint32_t *out_len) {
     if (out_len) *out_len = 0;
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_find(rel); if (!r || r->is_dir) return -1;
+        ram_node_t *r = ram_find(rel);
+        if (!r) return -2;
+        if (r->is_dir) return -21;
         if (off >= r->size) return 0;
         uint32_t n = r->size - (uint32_t)off;
         if (n > len) n = len;
@@ -682,34 +881,39 @@ int vfs_read_at(const char *path, uint64_t off, void *buf, uint32_t len, uint32_
         if (out_len) *out_len = n;
         return 0;
     }
-    if (!m->mnt->drv->read_file) return -1;
+    if (!m->mnt->drv->read_file) return -5;
     return m->mnt->drv->read_file(m->mnt, rel, off, buf, len, out_len);
 }
 
 int vfs_write_at(const char *path, uint64_t off, const void *buf, uint32_t len, uint32_t *out_wr) {
     if (out_wr) *out_wr = 0;
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_alloc(rel, false); if (!r) return -1;
+        ram_node_t *r = ram_alloc(rel, false);
+        if (!r) return -28;
+        if (r->is_dir) return -21;
         uint32_t end = (uint32_t)off + len;
         if (end > r->cap) {
             uint32_t nc = end < 256 ? 256 : end;
             uint8_t *nd = (uint8_t *)k68_zalloc(nc);
-            if (!nd) return -1;
+            if (!nd) return -12;
             if (r->data && r->size) k68_memcpy(nd, r->data, r->size);
             if (r->data) k68_free(r->data);
             r->data = nd; r->cap = nc;
         }
         if (len) k68_memcpy(r->data + off, buf, len);
         if (end > r->size) r->size = end;
+        r->mtime = (uint64_t)k68_rtc_now_sec();
         if (out_wr) *out_wr = len;
         return 0;
     }
-    if (m->mnt->drv->read_only || !m->mnt->drv->write_file) return -1;
+    if (m->mnt->drv->read_only || !m->mnt->drv->write_file) return -30;
     fs_stat_t st;
     if (m->mnt->drv->stat(m->mnt, rel, &st) != 0 && m->mnt->drv->create) {
-        m->mnt->drv->create(m->mnt, rel, 0644);
+        int crc = m->mnt->drv->create(m->mnt, rel, 0644);
+        if (crc != 0) return crc;
     }
     return m->mnt->drv->write_file(m->mnt, rel, off, buf, len, out_wr);
 }
@@ -720,16 +924,20 @@ int vfs_read_all(const char *path, void *buf, uint32_t max_len, uint32_t *out_le
 
 int vfs_write_all(const char *path, const void *buf, uint32_t len) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_alloc(rel, false); if (!r) return -1;
+        ram_node_t *r = ram_alloc(rel, false);
+        if (!r) return -28;
+        if (r->is_dir) return -21;
         if (r->data) k68_free(r->data);
         r->data = len ? (uint8_t *)k68_malloc(len) : NULL;
         if (len && r->data) k68_memcpy(r->data, buf, len);
         r->size = len; r->cap = len;
+        r->mtime = (uint64_t)k68_rtc_now_sec();
         return 0;
     }
-    if (m->mnt->drv->read_only || !m->mnt->drv->write_file) return -1;
+    if (m->mnt->drv->read_only || !m->mnt->drv->write_file) return -30;
     if (m->mnt->drv->truncate) m->mnt->drv->truncate(m->mnt, rel, 0);
     uint32_t wr = 0;
     return m->mnt->drv->write_file(m->mnt, rel, 0, buf, len, &wr);
@@ -737,49 +945,105 @@ int vfs_write_all(const char *path, const void *buf, uint32_t len) {
 
 int vfs_mkdir(const char *path) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0) != 0) return -1;
-    if (is_ram) return ram_alloc(rel, true) ? 0 : -1;
-    return (m->mnt->drv->mkdir) ? m->mnt->drv->mkdir(m->mnt, rel, 0755) : -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        if (ram_find_exact(rel)) return -17; /* -EEXIST */
+        return ram_alloc(rel, true) ? 0 : -28;
+    }
+    return (m->mnt->drv->mkdir) ? m->mnt->drv->mkdir(m->mnt, rel, 0755) : -30;
 }
 
 int vfs_unlink(const char *path) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_find(rel); if (!r) return -1;
+        ram_node_t *r = ram_find(rel);
+        if (!r) return -2;
+        if (r->is_dir) return -21; /* -EISDIR */
         if (r->data) k68_free(r->data);
-        r->used = false; return 0;
+        r->data = NULL;
+        r->used = false;
+        return 0;
     }
-    return (m->mnt->drv->unlink) ? m->mnt->drv->unlink(m->mnt, rel) : -1;
+    return (m->mnt->drv->unlink) ? m->mnt->drv->unlink(m->mnt, rel) : -30;
 }
 
 int vfs_rmdir(const char *path) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0) != 0) return -1;
-    if (is_ram) return vfs_unlink(path);
-    return (m->mnt->drv->rmdir) ? m->mnt->drv->rmdir(m->mnt, rel) : -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
+    if (rrc != 0) return rrc;
+    if (is_ram) {
+        ram_node_t *r = ram_find(rel);
+        if (!r) return -2;
+        if (!r->is_dir) return -20; /* -ENOTDIR */
+        if (k68_strcmp(rel, "/") == 0) return -16; /* -EBUSY */
+        if (ram_has_children(rel)) return -39; /* -ENOTEMPTY */
+        r->used = false;
+        return 0;
+    }
+    return (m->mnt->drv->rmdir) ? m->mnt->drv->rmdir(m->mnt, rel) : -30;
+}
+
+int vfs_rename_posix(const char *oldp, const char *newp, uint32_t flags) {
+    k68_mount_t *m1 = NULL, *m2 = NULL; char r1[384], r2[384]; int ram1 = 0, ram2 = 0;
+    int rc1 = route_vfs_ex(oldp, &m1, r1, sizeof(r1), &ram1, 0);
+    if (rc1 != 0) return rc1;
+    int rc2 = route_vfs_ex(newp, &m2, r2, sizeof(r2), &ram2, 0);
+    if (rc2 != 0) return rc2;
+    if (ram1 != ram2 || (!ram1 && m1 != m2)) return -18; /* -EXDEV */
+    if (flags & 1U /* RENAME_NOREPLACE */) {
+        fs_stat_t dst_st;
+        if (vfs_stat_posix(newp, &dst_st, false) == 0) return -17; /* -EEXIST */
+    }
+    if (flags & 2U /* RENAME_EXCHANGE */) {
+        if (ram1) {
+            ram_node_t *a = ram_find_exact(r1), *b = ram_find_exact(r2);
+            if (!a || !b) return -2;
+            k68_strncpy(a->path, r2, sizeof(a->path) - 1);
+            k68_strncpy(b->path, r1, sizeof(b->path) - 1);
+            return 0;
+        }
+        char tmp_p[400];
+        k68_snprintf(tmp_p, sizeof(tmp_p), "%s.__exch__", r1);
+        if (m1->mnt->drv->rename(m1->mnt, r1, tmp_p) != 0) return -2;
+        if (m1->mnt->drv->rename(m1->mnt, r2, r1) != 0) { m1->mnt->drv->rename(m1->mnt, tmp_p, r1); return -2; }
+        return m1->mnt->drv->rename(m1->mnt, tmp_p, r2);
+    }
+    if (ram1) {
+        ram_node_t *n = ram_find_exact(r1);
+        if (!n) return -2;
+        ram_node_t *dst = ram_find_exact(r2);
+        if (dst && dst != n) {
+            if (dst->is_dir && !n->is_dir) return -21;
+            if (!dst->is_dir && n->is_dir) return -20;
+            if (dst->is_dir && ram_has_children(r2)) return -39;
+            if (dst->data) k68_free(dst->data);
+            dst->used = false;
+        }
+        k68_strncpy(n->path, r2, sizeof(n->path) - 1);
+        n->mtime = (uint64_t)k68_rtc_now_sec();
+        return 0;
+    }
+    if (!m1->mnt->drv->rename) return -30;
+    return m1->mnt->drv->rename(m1->mnt, r1, r2);
 }
 
 int vfs_rename(const char *oldp, const char *newp) {
-    k68_mount_t *m1 = NULL, *m2 = NULL; char r1[384], r2[384]; int ram1 = 0, ram2 = 0;
-    if (route_vfs_ex(oldp, &m1, r1, sizeof(r1), &ram1, 0) != 0 ||
-        route_vfs_ex(newp, &m2, r2, sizeof(r2), &ram2, 0) != 0) return -1;
-    if (ram1 && ram2) {
-        ram_node_t *n = ram_find(r1); if (!n) return -1;
-        k68_strncpy(n->path, r2, sizeof(n->path)); return 0;
-    }
-    if (!ram1 && !ram2 && m1 == m2 && m1->mnt->drv->rename) return m1->mnt->drv->rename(m1->mnt, r1, r2);
-    /* Cross-device streaming copy+delete */
+    int rc = vfs_rename_posix(oldp, newp, 0);
+    if (rc != -18) return rc;
+    /* Cross-device copy+delete fallback for AmigaDOS Rename */
     uint8_t *tmp = (uint8_t *)k68_malloc(32768);
-    if (!tmp) return -1;
+    if (!tmp) return -12;
     vfs_truncate(newp, 0);
     uint64_t off = 0;
-    int rc = 0;
+    rc = 0;
     for (;;) {
         uint32_t rd = 0, wr = 0;
-        if (vfs_read_at(oldp, off, tmp, 32768, &rd) != 0) { rc = -1; break; }
+        if (vfs_read_at(oldp, off, tmp, 32768, &rd) != 0) { rc = -5; break; }
         if (rd == 0) break;
-        if (vfs_write_at(newp, off, tmp, rd, &wr) != 0 || wr != rd) { rc = -1; break; }
+        if (vfs_write_at(newp, off, tmp, rd, &wr) != 0 || wr != rd) { rc = -28; break; }
         off += rd;
     }
     k68_free(tmp);
@@ -789,9 +1053,10 @@ int vfs_rename(const char *oldp, const char *newp) {
 
 int vfs_set_comment(const char *path, const char *comment) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
-        ram_node_t *r = ram_find(rel); if (!r) return -1;
+        ram_node_t *r = ram_find(rel); if (!r) return -2;
         k68_strncpy(r->comment, comment, 63); return 0;
     }
     return m->mnt->drv->set_comment ? m->mnt->drv->set_comment(m->mnt, rel, comment) : 0;
@@ -799,7 +1064,8 @@ int vfs_set_comment(const char *path, const char *comment) {
 
 int vfs_statfs(const char *path, uint64_t *total_bytes, uint64_t *free_bytes) {
     k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
-    if (route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1) != 0) return -1;
+    int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
+    if (rrc != 0) return rrc;
     if (is_ram) {
         if (total_bytes) *total_bytes = 2ULL * 1024ULL * 1024ULL;
         if (free_bytes) *free_bytes = 1024ULL * 1024ULL;

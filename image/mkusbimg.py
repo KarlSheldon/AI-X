@@ -157,7 +157,7 @@ def main():
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
-        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn"]:
+        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so"]:
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))

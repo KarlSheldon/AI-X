@@ -72,14 +72,18 @@ typedef struct {
 
 /* Portable allocator hook so PFS3 compiles in both host libc & freestanding 68k kernel */
 #ifdef PFS3_FREESTANDING
-extern void *k68_malloc(size_t n);
-extern void  k68_free(void *p);
+extern void    *k68_malloc(size_t n);
+extern void     k68_free(void *p);
+extern uint32_t k68_rtc_now_sec(void);
 #define FS_ALLOC(n) k68_malloc(n)
 #define FS_FREE(p)  k68_free(p)
+static uint64_t pfs3_now_sec(void) { return (uint64_t)k68_rtc_now_sec(); }
 #else
 #include <stdlib.h>
+#include <time.h>
 #define FS_ALLOC(n) calloc(1, (n))
 #define FS_FREE(p)  free(p)
+static uint64_t pfs3_now_sec(void) { return (uint64_t)time(NULL); }
 #endif
 
 static void p_zero(void *p, size_t n) { uint8_t *b = (uint8_t *)p; while (n--) *b++ = 0; }
@@ -466,6 +470,26 @@ static void pfs3_unmount(fs_mount_t *m) {
     FS_FREE(m);
 }
 
+static uint32_t pfs3_find_child_exact(pfs3_priv_t *p, uint32_t parent_ino, const char *name) {
+    if (p->hash_head) {
+        uint32_t h = pfs3_hash(parent_ino, name);
+        for (uint32_t i = p->hash_head[h]; i != 0; i = p->hash_next[i]) {
+            uint8_t *in = ino_ptr(p, i);
+            if (fs_rd32be(in + INO_OFF_PARENT) != parent_ino) continue;
+            if (p_scmp_exact((const char *)(in + INO_OFF_NAME), name) == 0) return i;
+        }
+        return 0;
+    }
+    for (uint32_t i = 2; i < p->inode_count; i++) {
+        uint8_t *in = ino_ptr(p, i);
+        uint32_t t = fs_rd32be(in + INO_OFF_TYPE);
+        if (t == PFS3_TYPE_FREE || t == PFS3_TYPE_DELETED) continue;
+        if (fs_rd32be(in + INO_OFF_PARENT) != parent_ino) continue;
+        if (p_scmp_exact((const char *)(in + INO_OFF_NAME), name) == 0) return i;
+    }
+    return 0;
+}
+
 static uint32_t pfs3_find_child(pfs3_priv_t *p, uint32_t parent_ino, const char *name) {
     uint32_t ci_match = 0;
     if (p->hash_head) {
@@ -491,7 +515,7 @@ static uint32_t pfs3_find_child(pfs3_priv_t *p, uint32_t parent_ino, const char 
     return ci_match;
 }
 
-static uint32_t pfs3_resolve(pfs3_priv_t *p, const char *path) {
+static uint32_t pfs3_resolve_mode(pfs3_priv_t *p, const char *path, int exact) {
     while (*path == '/') path++;
     if (*path == '\0') return 1; /* root */
     uint32_t cur = 1;
@@ -506,17 +530,21 @@ static uint32_t pfs3_resolve(pfs3_priv_t *p, const char *path) {
             cur = fs_rd32be(ino_ptr(p, cur) + INO_OFF_PARENT);
             continue;
         }
-        cur = pfs3_find_child(p, cur, comp);
+        cur = exact ? pfs3_find_child_exact(p, cur, comp) : pfs3_find_child(p, cur, comp);
         if (!cur) return 0;
     }
     return cur;
+}
+
+static uint32_t pfs3_resolve(pfs3_priv_t *p, const char *path) {
+    return pfs3_resolve_mode(p, path, 0);
 }
 
 static int pfs3_split_parent(pfs3_priv_t *p, const char *path, uint32_t *out_parent, char *out_name) {
     while (*path == '/') path++;
     size_t pl = p_slen(path);
     while (pl > 0 && path[pl - 1] == '/') pl--;
-    if (!pl) return -1;
+    if (!pl) return -22;
     char clean[512]; if (pl >= sizeof(clean)) pl = sizeof(clean) - 1;
     p_copy(clean, path, pl); clean[pl] = '\0';
     const char *last_slash = NULL;
@@ -525,18 +553,19 @@ static int pfs3_split_parent(pfs3_priv_t *p, const char *path, uint32_t *out_par
         *out_parent = 1;
         size_t l = p_slen(clean); if (l > PFS3_NAME_MAX) l = PFS3_NAME_MAX;
         p_copy(out_name, clean, l); out_name[l] = '\0';
-        return l > 0 ? 0 : -1;
+        return l > 0 ? 0 : -22;
     }
     char dirp[512];
     size_t dlen = (size_t)(last_slash - clean);
-    if (dlen >= sizeof(dirp)) return -1;
+    if (dlen >= sizeof(dirp)) return -36;
     p_copy(dirp, clean, dlen); dirp[dlen] = '\0';
     uint32_t par = pfs3_resolve(p, dirp);
-    if (!par || fs_rd32be(ino_ptr(p, par) + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -1;
+    if (!par) return -2; /* -ENOENT */
+    if (fs_rd32be(ino_ptr(p, par) + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -20; /* -ENOTDIR */
     *out_parent = par;
     size_t l = p_slen(last_slash + 1); if (l > PFS3_NAME_MAX) l = PFS3_NAME_MAX;
     p_copy(out_name, last_slash + 1, l); out_name[l] = '\0';
-    return l > 0 ? 0 : -1;
+    return l > 0 ? 0 : -22;
 }
 
 static uint32_t pfs3_alloc_inode(pfs3_priv_t *p) {
@@ -563,10 +592,7 @@ static uint32_t pfs3_alloc_inode(pfs3_priv_t *p) {
     return 0;
 }
 
-static int pfs3_stat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
-    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
-    uint32_t ino = pfs3_resolve(p, path);
-    if (!ino) return -1;
+static void pfs3_fill_stat(pfs3_priv_t *p, uint32_t ino, fs_stat_t *st) {
     uint8_t *in = ino_ptr(p, ino);
     p_zero(st, sizeof(*st));
     st->ino = ino;
@@ -577,6 +603,22 @@ static int pfs3_stat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
     st->mtime = fs_rd64be(in + INO_OFF_MTIME);
     st->size = fs_rd64be(in + INO_OFF_SIZE);
     p_copy(st->comment, in + INO_OFF_COMMENT, 71);
+}
+
+static int pfs3_stat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve(p, path);
+    if (!ino) return -2;
+    pfs3_fill_stat(p, ino, st);
+    return 0;
+}
+
+static int pfs3_stat_exact_op(fs_mount_t *m, const char *path, fs_stat_t *st, bool follow_last) {
+    (void)follow_last;
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve_mode(p, path, 1);
+    if (!ino) return -2;
+    pfs3_fill_stat(p, ino, st);
     return 0;
 }
 
@@ -587,7 +629,8 @@ static int pfs3_lstat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
 static int pfs3_readdir_op(fs_mount_t *m, const char *path, fs_dirent_t *entries, int max_entries) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t dir = pfs3_resolve(p, path);
-    if (!dir || fs_rd32be(ino_ptr(p, dir) + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -1;
+    if (!dir) return -2;
+    if (fs_rd32be(ino_ptr(p, dir) + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -20;
     int cnt = 0;
     if (p->dir_head && dir < p->inode_count) {
         for (uint32_t i = p->dir_head[dir]; i != 0 && cnt < max_entries; i = p->dir_next[i]) {
@@ -622,13 +665,14 @@ static int pfs3_readdir_op(fs_mount_t *m, const char *path, fs_dirent_t *entries
 static int pfs3_create_node(fs_mount_t *m, const char *path, uint32_t type, uint32_t mode) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t par = 0; char name[PFS3_NAME_MAX + 1];
-    if (pfs3_split_parent(p, path, &par, name) != 0) return -1;
-    uint32_t existing = pfs3_find_child(p, par, name);
-    if (existing != 0 && p_scmp_exact((const char *)(ino_ptr(p, existing) + INO_OFF_NAME), name) == 0) {
-        return (type == PFS3_TYPE_FILE) ? 0 : -1;
+    int sprc = pfs3_split_parent(p, path, &par, name);
+    if (sprc != 0) return sprc;
+    uint32_t existing = pfs3_find_child_exact(p, par, name);
+    if (existing != 0) {
+        return (type == PFS3_TYPE_FILE && fs_rd32be(ino_ptr(p, existing) + INO_OFF_TYPE) == PFS3_TYPE_FILE) ? 0 : -17;
     }
     uint32_t ino = pfs3_alloc_inode(p);
-    if (!ino) return -1;
+    if (!ino) return -28;
     uint8_t *in = ino_ptr(p, ino);
     p_zero(in, PFS3_INODE_SIZE);
     fs_wr32be(in + INO_OFF_TYPE, type);
@@ -636,6 +680,7 @@ static int pfs3_create_node(fs_mount_t *m, const char *path, uint32_t type, uint
     uint32_t fmt = (type == PFS3_TYPE_DIR) ? FS_MODE_IFDIR :
                    (type == PFS3_TYPE_SYMLINK ? FS_MODE_IFLNK : FS_MODE_IFREG);
     fs_wr32be(in + INO_OFF_MODE, fmt | (mode & 07777U));
+    fs_wr64be(in + INO_OFF_MTIME, pfs3_now_sec());
     p_copy(in + INO_OFF_NAME, name, p_slen(name));
     pfs3_index_insert(p, ino);
     return pfs3_flush_ino(m, ino, 0);
@@ -651,10 +696,38 @@ static int pfs3_mkdir_op(fs_mount_t *m, const char *path, uint32_t mode) {
 static int pfs3_chmod_op(fs_mount_t *m, const char *path, uint32_t mode) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (!ino) return -1;
+    if (!ino) return -2;
     uint8_t *in = ino_ptr(p, ino);
     uint32_t cur = fs_rd32be(in + INO_OFF_MODE);
     fs_wr32be(in + INO_OFF_MODE, (cur & FS_MODE_IFMT) | (mode & 07777U));
+    return pfs3_flush_ino(m, ino, 0);
+}
+
+static int pfs3_set_mtime_op(fs_mount_t *m, const char *path, uint64_t mtime) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve(p, path);
+    if (!ino) return -2;
+    uint8_t *in = ino_ptr(p, ino);
+    fs_wr64be(in + INO_OFF_MTIME, mtime);
+    return pfs3_flush_ino(m, ino, 0);
+}
+
+static int pfs3_set_prot_op(fs_mount_t *m, const char *path, uint32_t amiga_prot) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve(p, path);
+    if (!ino) return -2;
+    uint8_t *in = ino_ptr(p, ino);
+    fs_wr32be(in + INO_OFF_PROT, amiga_prot);
+    return pfs3_flush_ino(m, ino, 0);
+}
+
+static int pfs3_set_owner_op(fs_mount_t *m, const char *path, uint32_t uid, uint32_t gid) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve(p, path);
+    if (!ino) return -2;
+    uint8_t *in = ino_ptr(p, ino);
+    fs_wr32be(in + INO_OFF_UID, uid);
+    fs_wr32be(in + INO_OFF_GID, gid);
     return pfs3_flush_ino(m, ino, 0);
 }
 
@@ -666,8 +739,9 @@ static int pfs3_read_file_op(fs_mount_t *m, const char *path, uint64_t off,
                              void *buf, uint32_t len, uint32_t *out_read) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (!ino) return -1;
+    if (!ino) return -2; /* -ENOENT */
     uint8_t *in = ino_ptr(p, ino);
+    if (fs_rd32be(in + INO_OFF_TYPE) == PFS3_TYPE_DIR) return -21; /* -EISDIR */
     uint64_t fsz = fs_rd64be(in + INO_OFF_SIZE);
     if (off >= fsz) { if (out_read) *out_read = 0; return 0; }
     if (off + len > fsz) len = (uint32_t)(fsz - off);
@@ -767,9 +841,10 @@ static int pfs3_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
     if (!ino) {
-        if (pfs3_create_op(m, path, 0644U) != 0) return -1;
+        int crc = pfs3_create_op(m, path, 0644U);
+        if (crc != 0) return crc;
         ino = pfs3_resolve(p, path);
-        if (!ino) return -1;
+        if (!ino) return -2;
     }
     uint8_t *in = ino_ptr(p, ino);
     uint64_t end_pos = off + len;
@@ -821,15 +896,17 @@ static int pfs3_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
     }
     uint64_t fsz = fs_rd64be(in + INO_OFF_SIZE);
     if (off + done > fsz) fs_wr64be(in + INO_OFF_SIZE, off + done);
+    fs_wr64be(in + INO_OFF_MTIME, pfs3_now_sec());
     if (out_written) *out_written = done;
     return pfs3_flush_ino(m, ino, grew);
 }
 
 static int pfs3_symlink_op(fs_mount_t *m, const char *target, const char *linkpath) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
-    if (pfs3_create_node(m, linkpath, PFS3_TYPE_SYMLINK, 0777U) != 0) return -1;
+    int crc = pfs3_create_node(m, linkpath, PFS3_TYPE_SYMLINK, 0777U);
+    if (crc != 0) return crc;
     uint32_t ino = pfs3_resolve(p, linkpath);
-    if (!ino) return -1;
+    if (!ino) return -2;
     uint32_t wr = 0;
     uint32_t tl = (uint32_t)p_slen(target);
     if (tl == 0) return 0;
@@ -839,11 +916,11 @@ static int pfs3_symlink_op(fs_mount_t *m, const char *target, const char *linkpa
 static int pfs3_readlink_op(fs_mount_t *m, const char *path, char *buf, uint32_t bufsz) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (!ino) return -1;
-    if (fs_rd32be(ino_ptr(p, ino) + INO_OFF_TYPE) != PFS3_TYPE_SYMLINK) return -1;
+    if (!ino) return -2;
+    if (fs_rd32be(ino_ptr(p, ino) + INO_OFF_TYPE) != PFS3_TYPE_SYMLINK) return -22;
     uint32_t got = 0;
     if (bufsz == 0) return 0;
-    if (pfs3_read_file_op(m, path, 0, buf, bufsz - 1, &got) != 0) return -1;
+    if (pfs3_read_file_op(m, path, 0, buf, bufsz - 1, &got) != 0) return -5;
     buf[got] = '\0';
     return (int)got;
 }
@@ -851,9 +928,10 @@ static int pfs3_readlink_op(fs_mount_t *m, const char *path, char *buf, uint32_t
 static int pfs3_unlink_op(fs_mount_t *m, const char *path) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (ino < 3) return -1;
+    if (!ino) return -2;
+    if (ino < 3) return -21;
     uint8_t *in = ino_ptr(p, ino);
-    if (fs_rd32be(in + INO_OFF_TYPE) == PFS3_TYPE_DIR) return -1;
+    if (fs_rd32be(in + INO_OFF_TYPE) == PFS3_TYPE_DIR) return -21; /* -EISDIR */
     pfs3_free_inode_extents(p, in);
     pfs3_index_remove(p, ino);
     fs_wr32be(in + INO_OFF_TYPE, PFS3_TYPE_DELETED);
@@ -864,16 +942,17 @@ static int pfs3_unlink_op(fs_mount_t *m, const char *path) {
 static int pfs3_rmdir_op(fs_mount_t *m, const char *path) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (ino < 3) return -1;
+    if (!ino) return -2;
+    if (ino < 3) return -16; /* -EBUSY */
     uint8_t *in = ino_ptr(p, ino);
-    if (fs_rd32be(in + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -1;
+    if (fs_rd32be(in + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -20; /* -ENOTDIR */
     if (p->dir_head && ino < p->inode_count) {
-        if (p->dir_head[ino] != 0) return -1;
+        if (p->dir_head[ino] != 0) return -39; /* -ENOTEMPTY */
     } else {
         for (uint32_t i = 3; i < p->inode_count; i++) {
             uint8_t *c = ino_ptr(p, i);
             uint32_t t = fs_rd32be(c + INO_OFF_TYPE);
-            if (t != PFS3_TYPE_FREE && t != PFS3_TYPE_DELETED && fs_rd32be(c + INO_OFF_PARENT) == ino) return -1;
+            if (t != PFS3_TYPE_FREE && t != PFS3_TYPE_DELETED && fs_rd32be(c + INO_OFF_PARENT) == ino) return -39;
         }
     }
     pfs3_index_remove(p, ino);
@@ -885,24 +964,43 @@ static int pfs3_rmdir_op(fs_mount_t *m, const char *path) {
 static int pfs3_rename_op(fs_mount_t *m, const char *oldp, const char *newp) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, oldp);
-    if (ino < 3) return -1;
+    if (!ino) return -2;
+    if (ino < 3) return -16;
     uint32_t new_par = 0; char new_name[PFS3_NAME_MAX + 1];
-    if (pfs3_split_parent(p, newp, &new_par, new_name) != 0) return -1;
-    uint32_t dst_ino = pfs3_find_child(p, new_par, new_name);
-    if (dst_ino >= 3 && dst_ino != ino &&
-        p_scmp_exact((const char *)(ino_ptr(p, dst_ino) + INO_OFF_NAME), new_name) == 0 &&
-        fs_rd32be(ino_ptr(p, dst_ino) + INO_OFF_TYPE) != PFS3_TYPE_DIR) {
-        pfs3_free_inode_extents(p, ino_ptr(p, dst_ino));
+    int sprc = pfs3_split_parent(p, newp, &new_par, new_name);
+    if (sprc != 0) return sprc;
+    uint8_t *src_in = ino_ptr(p, ino);
+    uint32_t src_type = fs_rd32be(src_in + INO_OFF_TYPE);
+    /* Prevent moving a directory into itself or any descendant */
+    if (src_type == PFS3_TYPE_DIR) {
+        uint32_t walk = new_par;
+        for (int g = 0; g < 64 && walk >= 3; g++) {
+            if (walk == ino) return -22; /* -EINVAL */
+            walk = fs_rd32be(ino_ptr(p, walk) + INO_OFF_PARENT);
+        }
+    }
+    uint32_t dst_ino = pfs3_find_child_exact(p, new_par, new_name);
+    if (dst_ino >= 3 && dst_ino != ino) {
+        uint8_t *dst_in = ino_ptr(p, dst_ino);
+        uint32_t dst_type = fs_rd32be(dst_in + INO_OFF_TYPE);
+        if (src_type != PFS3_TYPE_DIR && dst_type == PFS3_TYPE_DIR) return -21; /* -EISDIR */
+        if (src_type == PFS3_TYPE_DIR && dst_type != PFS3_TYPE_DIR) return -20; /* -ENOTDIR */
+        if (dst_type == PFS3_TYPE_DIR) {
+            if (p->dir_head && dst_ino < p->inode_count) {
+                if (p->dir_head[dst_ino] != 0) return -39; /* -ENOTEMPTY */
+            }
+        }
+        pfs3_free_inode_extents(p, dst_in);
         pfs3_index_remove(p, dst_ino);
-        fs_wr32be(ino_ptr(p, dst_ino) + INO_OFF_TYPE, PFS3_TYPE_FREE);
+        fs_wr32be(dst_in + INO_OFF_TYPE, PFS3_TYPE_FREE);
         if (dst_ino < p->alloc_hint) p->alloc_hint = dst_ino;
         pfs3_mark_ino_dirty(p, dst_ino);
     }
     pfs3_index_remove(p, ino);
-    uint8_t *in = ino_ptr(p, ino);
-    fs_wr32be(in + INO_OFF_PARENT, new_par);
-    p_zero(in + INO_OFF_NAME, PFS3_NAME_MAX + 1);
-    p_copy(in + INO_OFF_NAME, new_name, p_slen(new_name));
+    fs_wr32be(src_in + INO_OFF_PARENT, new_par);
+    fs_wr64be(src_in + INO_OFF_MTIME, pfs3_now_sec());
+    p_zero(src_in + INO_OFF_NAME, PFS3_NAME_MAX + 1);
+    p_copy(src_in + INO_OFF_NAME, new_name, p_slen(new_name));
     pfs3_index_insert(p, ino);
     return pfs3_flush_ino(m, ino, 1);
 }
@@ -910,18 +1008,77 @@ static int pfs3_rename_op(fs_mount_t *m, const char *oldp, const char *newp) {
 static int pfs3_truncate_op(fs_mount_t *m, const char *path, uint64_t sz) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (ino < 3) return -1;
+    if (!ino) return -2;
     uint8_t *in = ino_ptr(p, ino);
+    if (fs_rd32be(in + INO_OFF_TYPE) == PFS3_TYPE_DIR) return -21; /* -EISDIR */
+    uint64_t cur_sz = fs_rd64be(in + INO_OFF_SIZE);
     int chg_bmp = 0;
-    if (sz == 0) { pfs3_free_inode_extents(p, in); chg_bmp = 1; }
+    if (sz == 0) {
+        pfs3_free_inode_extents(p, in);
+        chg_bmp = 1;
+    } else if (sz > cur_sz) {
+        uint8_t zbuf[512];
+        p_zero(zbuf, sizeof(zbuf));
+        uint64_t pos = cur_sz;
+        while (pos < sz) {
+            uint64_t rem = sz - pos;
+            uint32_t ch = (rem > sizeof(zbuf)) ? (uint32_t)sizeof(zbuf) : (uint32_t)rem;
+            uint32_t wr = 0;
+            if (pfs3_write_file_op(m, path, pos, zbuf, ch, &wr) != 0 || wr != ch) return -28;
+            pos += ch;
+        }
+        return 0;
+    } else if (sz < cur_sz) {
+        uint32_t keep_cl = (uint32_t)((sz + PFS3_CLUSTER_BYTES - 1) / PFS3_CLUSTER_BYTES);
+        uint32_t next = fs_rd32be(in + INO_OFF_NEXT);
+        uint32_t seen = 0, new_next = 0;
+        for (uint32_t e = 0; e < next && e < INO_MAX_EXTENTS; e++) {
+            uint32_t st = fs_rd32be(in + INO_OFF_EXT0 + e * 8);
+            uint32_t cnt = fs_rd32be(in + INO_OFF_EXT0 + e * 8 + 4);
+            if (seen >= keep_cl) {
+                for (uint32_t k = 0; k < cnt && (st + k) < p->total_clusters; k++) {
+                    if (bmp_get(p, st + k)) { bmp_set(p, st + k, 0); p->free_clusters++; }
+                }
+                chg_bmp = 1;
+            } else if (seen + cnt > keep_cl) {
+                uint32_t keep_here = keep_cl - seen;
+                for (uint32_t k = keep_here; k < cnt && (st + k) < p->total_clusters; k++) {
+                    if (bmp_get(p, st + k)) { bmp_set(p, st + k, 0); p->free_clusters++; }
+                }
+                fs_wr32be(in + INO_OFF_EXT0 + new_next * 8, st);
+                fs_wr32be(in + INO_OFF_EXT0 + new_next * 8 + 4, keep_here);
+                new_next++;
+                seen += keep_here;
+                chg_bmp = 1;
+            } else {
+                fs_wr32be(in + INO_OFF_EXT0 + new_next * 8, st);
+                fs_wr32be(in + INO_OFF_EXT0 + new_next * 8 + 4, cnt);
+                new_next++;
+                seen += cnt;
+            }
+        }
+        fs_wr32be(in + INO_OFF_NEXT, new_next);
+        /* Zero unused tail of the final kept cluster */
+        uint32_t tail_off = (uint32_t)(sz % PFS3_CLUSTER_BYTES);
+        if (tail_off > 0 && new_next > 0) {
+            uint32_t last_st = fs_rd32be(in + INO_OFF_EXT0 + (new_next - 1) * 8);
+            uint32_t last_cnt = fs_rd32be(in + INO_OFF_EXT0 + (new_next - 1) * 8 + 4);
+            uint32_t last_cl = last_st + last_cnt - 1;
+            if (fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, last_cl), PFS3_CLUSTER_SECS, p->io_buf) == 0) {
+                p_zero(p->io_buf + tail_off, PFS3_CLUSTER_BYTES - tail_off);
+                fs_bdev_write(m->bdev, pfs3_cluster_to_lba(p, last_cl), PFS3_CLUSTER_SECS, p->io_buf);
+            }
+        }
+    }
     fs_wr64be(in + INO_OFF_SIZE, sz);
+    fs_wr64be(in + INO_OFF_MTIME, pfs3_now_sec());
     return pfs3_flush_ino(m, ino, chg_bmp);
 }
 
 static int pfs3_set_comment_op(fs_mount_t *m, const char *path, const char *comment) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t ino = pfs3_resolve(p, path);
-    if (ino < 1) return -1;
+    if (ino < 1) return -2;
     uint8_t *in = ino_ptr(p, ino);
     p_zero(in + INO_OFF_COMMENT, 72);
     size_t l = p_slen(comment); if (l > 71) l = 71;
@@ -961,4 +1118,6 @@ const fs_driver_t g_pfs3_driver = {
     .lstat = pfs3_lstat_op, .chmod = pfs3_chmod_op,
     .set_defer_flush = pfs3_set_defer_flush_op,
     .format = pfs3_format, .check = pfs3_check_op, .statfs = pfs3_statfs_op,
+    .set_mtime = pfs3_set_mtime_op, .set_prot = pfs3_set_prot_op,
+    .set_owner = pfs3_set_owner_op, .stat_exact = pfs3_stat_exact_op,
 };

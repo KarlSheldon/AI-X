@@ -15,7 +15,9 @@
 #define K68_IPPROTO_UDP  17
 #define K68_IPPROTO_ICMP 1
 
+#define K68_MSG_PEEK     0x02U
 #define K68_MSG_DONTWAIT 0x40U
+#define K68_MSG_NOSIGNAL 0x4000U
 
 typedef struct {
     uint16_t sin_family;
@@ -72,6 +74,9 @@ void    *bsd_gethostbyname(const char *name);
 int      bsd_gethostname(char *buf, int len);
 uint32_t bsd_gethostid(void);
 int      bsd_poll_readable(int s);
+int      bsd_poll_events(int s);
+int      bsd_accept_nb(int s, void *addr, uint32_t *addrlen);
+int      bsd_recvfrom_nb(int s, void *buf, uint32_t len, uint32_t flags, void *from, uint32_t *fromlen);
 int      bsd_set_nonblock(int s, bool nb);
 int      bsd_bytes_avail(int s);
 

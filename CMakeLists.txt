@@ -324,7 +324,46 @@ if(BUILD_M68K_OS)
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_bsdsocket_test.py ${BSD_LVO_TEST}
         DEPENDS tests/amigados_arexx/mk_bsdsocket_test.py
     )
-    add_custom_target(guest_tests ALL DEPENDS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF})
+    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF})
+    set(GLIBC_TEST_DEPS "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
+        set(GLT_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glibc_compliance_test.c)
+        set(GLT_PLUGIN_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glt_plugin.c)
+        set(GLT_STATIC ${CMAKE_BINARY_DIR}/glibc_compliance_test_static)
+        set(GLT_DYN ${CMAKE_BINARY_DIR}/glibc_compliance_test_dyn)
+        set(GLT_PLUGIN_SO ${CMAKE_BINARY_DIR}/libglt_plugin.so)
+        set(GLT_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+        add_custom_command(
+            OUTPUT ${GLT_STATIC}
+            COMMAND ${M68K_GCC} -m68060 --sysroot=${GLT_SYSROOT}
+                    -B${GLT_SYSROOT}/usr/lib -L${GLT_SYSROOT}/usr/lib -L${GLT_SYSROOT}/lib
+                    -isystem ${GLT_SYSROOT}/usr/include
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS
+                    -O2 -static -DSTATIC_BUILD ${GLT_SRC} -lm -lpthread -lrt -ldl -o ${GLT_STATIC}
+            DEPENDS ${GLT_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${GLT_DYN}
+            COMMAND ${M68K_GCC} -m68060 --sysroot=${GLT_SYSROOT}
+                    -B${GLT_SYSROOT}/usr/lib -L${GLT_SYSROOT}/usr/lib -L${GLT_SYSROOT}/lib
+                    -isystem ${GLT_SYSROOT}/usr/include
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS
+                    -O2 ${GLT_SRC} -lm -lpthread -lrt -ldl -o ${GLT_DYN}
+            DEPENDS ${GLT_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${GLT_PLUGIN_SO}
+            COMMAND ${M68K_GCC} -m68060 --sysroot=${GLT_SYSROOT}
+                    -B${GLT_SYSROOT}/usr/lib -L${GLT_SYSROOT}/usr/lib -L${GLT_SYSROOT}/lib
+                    -isystem ${GLT_SYSROOT}/usr/include
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS
+                    -O2 -fPIC -shared ${GLT_PLUGIN_SRC} -o ${GLT_PLUGIN_SO}
+            DEPENDS ${GLT_PLUGIN_SRC}
+        )
+        set(GLIBC_TEST_DEPS ${GLT_STATIC} ${GLT_DYN} ${GLT_PLUGIN_SO})
+        list(APPEND GUEST_TEST_DEPS ${GLIBC_TEST_DEPS})
+    endif()
+    add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
 endif()
 
 # 4. Bootable GPT UEFI USB Image
@@ -337,7 +376,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

@@ -8,20 +8,52 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <signal.h>
+#include <setjmp.h>
+#include <spawn.h>
+#include <poll.h>
+#include <sched.h>
+#include <time.h>
+#include <pthread.h>
+#include <regex.h>
+#include <dlfcn.h>
+#include <iconv.h>
+#include <locale.h>
+#include <wchar.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
 #include <sys/utsname.h>
 #include <sys/random.h>
-#include <time.h>
-#include <pthread.h>
-#include <regex.h>
-#include <dlfcn.h>
+#include <sys/sysinfo.h>
+#include <sys/resource.h>
+#include <sys/select.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/timerfd.h>
+#include <sys/time.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+extern char **environ;
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(cond, name) do { \
+    errno = 0; \
+    int _ok = (cond); \
+    int _e = errno; \
+    if (_ok) { g_pass++; printf("  PASS: %s\n", name); } \
+    else { g_fail++; printf("  FAIL: %s (errno=%d)\n", name, _e); } \
+    fflush(stdout); \
+} while (0)
+
+#define CHECK_MSG(cond, name, e_save) do { \
     if (cond) { g_pass++; printf("  PASS: %s\n", name); } \
-    else { g_fail++; printf("  FAIL: %s (errno=%d)\n", name, errno); } \
+    else { g_fail++; printf("  FAIL: %s (errno=%d)\n", name, (e_save)); } \
     fflush(stdout); \
 } while (0)
 
@@ -32,7 +64,81 @@ static int cmp_int(const void *a, const void *b) {
     return (*(const int *)a - *(const int *)b);
 }
 
+static uint64_t now_ns_mono(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
+    return (uint64_t)t.tv_sec * 1000000000ULL + (uint64_t)t.tv_nsec;
+}
+
+static sigjmp_buf g_segv_jmp;
+static volatile sig_atomic_t g_segv_got = 0;
+static volatile uintptr_t g_segv_addr = 0;
+static volatile int g_segv_on_alt = 0;
+static void *g_alt_base = NULL;
+static size_t g_alt_sz = 0;
+
+static void segv_handler(int sig, siginfo_t *info, void *uctx) {
+    (void)uctx;
+    int local = 0;
+    uintptr_t sp = (uintptr_t)&local;
+    if (sig == SIGSEGV) {
+        g_segv_got = 1;
+        g_segv_addr = info ? (uintptr_t)info->si_addr : 0;
+        g_segv_on_alt = (g_alt_base != NULL &&
+                         sp >= (uintptr_t)g_alt_base &&
+                         sp < (uintptr_t)g_alt_base + g_alt_sz);
+        siglongjmp(g_segv_jmp, 1);
+    }
+}
+
+static volatile sig_atomic_t g_alrm_got = 0;
+static void alrm_handler(int sig) {
+    if (sig == SIGALRM) g_alrm_got = 1;
+}
+
+static void dummy_usr2_handler(int sig) {
+    (void)sig;
+}
+
+static ssize_t write_all(int fd, const void *buf, size_t len) {
+    const unsigned char *p = (const unsigned char *)buf;
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = write(fd, p + done, len - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
+static ssize_t read_all(int fd, void *buf, size_t len) {
+    unsigned char *p = (unsigned char *)buf;
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = read(fd, p + done, len - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) break;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
 int main(int argc, char **argv) {
+    /* Helper mode for execve() signal handler reset verification */
+    if (argc >= 2 && strcmp(argv[1], "--check-sig-reset") == 0) {
+        struct sigaction old;
+        if (sigaction(SIGUSR2, NULL, &old) == 0 && old.sa_handler == SIG_DFL) {
+            return 42;
+        }
+        return 99;
+    }
+
     printf("[GLIBC-TEST] argc=%d argv0=%s\n", argc, argc > 0 ? argv[0] : "(null)");
     fflush(stdout);
 
@@ -58,14 +164,14 @@ int main(int argc, char **argv) {
     free(arr);
 
     /* 4. math.h (68060 FPU + libm) */
-    double m_ok = fabs(sin(0.0)) < 1e-6 &&
-                  fabs(cos(0.0) - 1.0) < 1e-6 &&
-                  fabs(sqrt(144.0) - 12.0) < 1e-6 &&
-                  fabs(exp(1.0) - 2.7182818) < 1e-4 &&
-                  fabs(log(exp(2.0)) - 2.0) < 1e-4 &&
-                  fabs(pow(2.0, 10.0) - 1024.0) < 1e-3 &&
-                  fabs(atan2(1.0, 1.0) - 0.785398) < 1e-4 &&
-                  floor(3.9) == 3.0 && ceil(3.1) == 4.0;
+    int m_ok = fabs(sin(0.0)) < 1e-6 &&
+               fabs(cos(0.0) - 1.0) < 1e-6 &&
+               fabs(sqrt(144.0) - 12.0) < 1e-6 &&
+               fabs(exp(1.0) - 2.7182818) < 1e-4 &&
+               fabs(log(exp(2.0)) - 2.0) < 1e-4 &&
+               fabs(pow(2.0, 10.0) - 1024.0) < 1e-3 &&
+               fabs(atan2(1.0, 1.0) - 0.785398) < 1e-4 &&
+               floor(3.9) == 3.0 && ceil(3.1) == 4.0;
     CHECK(m_ok, "math.h sin/cos/sqrt/exp/log/pow/atan2/floor/ceil");
 
     /* 5. stdio + file I/O + stat/lstat/symlink/readlink/chmod/rename/opendir/readdir */
@@ -78,7 +184,7 @@ int main(int argc, char **argv) {
         fprintf(f, "HELLO_GLIBC_%d\n", 239);
         fseek(f, 0, SEEK_SET);
         char rb[64] = {0};
-        fgets(rb, sizeof(rb), f);
+        if (fgets(rb, sizeof(rb), f) == NULL) rb[0] = '\0';
         fclose(f);
         CHECK(strcmp(rb, "HELLO_GLIBC_239\n") == 0, "stdio fprintf/fseek/fgets");
     }
@@ -148,7 +254,7 @@ int main(int argc, char **argv) {
     CHECK(getcwd(cwd, sizeof(cwd)) != NULL && chdir("/tmp") == 0, "getcwd/chdir");
     char cwd2[256] = {0};
     CHECK(getcwd(cwd2, sizeof(cwd2)) != NULL && strcmp(cwd2, "/tmp") == 0, "chdir persisted /tmp");
-    if (cwd[0]) chdir(cwd);
+    if (cwd[0] && chdir(cwd) != 0) {}
 
     /* 10. fork + pipe + dup2 + waitpid */
     int pfd[2];
@@ -159,7 +265,7 @@ int main(int argc, char **argv) {
         dup2(pfd[1], 10);
         close(pfd[1]);
         const char *msg = "CHILD_PIPE_OK";
-        write(10, msg, strlen(msg));
+        write_all(10, msg, strlen(msg));
         close(10);
         _exit(7);
     }
@@ -172,11 +278,907 @@ int main(int argc, char **argv) {
     CHECK(pid > 0 && wp == pid && WIFEXITED(status) && WEXITSTATUS(status) == 7 &&
           pn == 13 && strcmp(pbuf, "CHILD_PIPE_OK") == 0, "fork/pipe/dup2/waitpid");
 
-    /* 11. dlopen/dlsym (dynamic mode works on self or libm.so.6) */
+    /* 11. dlopen(NULL) */
     void *dl = dlopen(NULL, RTLD_LAZY);
     CHECK(dl != NULL, "dlopen(NULL)");
     if (dl) dlclose(dl);
 
+    /* ================================================================
+     * Phase 2 Extended POSIX & glibc 2.39 Compliance Suite
+     * ================================================================ */
+
+    /* 12. sysinfo */
+    struct sysinfo si;
+    CHECK(sysinfo(&si) == 0 && si.totalram > 0 && si.procs >= 1, "sysinfo totalram & procs");
+
+    /* 13. sched_getaffinity */
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    CHECK(sched_getaffinity(0, sizeof(cpuset), &cpuset) == 0 && CPU_ISSET(0, &cpuset), "sched_getaffinity cpu0");
+
+    /* 14. prlimit64 / getrlimit */
+    struct rlimit rlim;
+    CHECK(getrlimit(RLIMIT_NOFILE, &rlim) == 0 && rlim.rlim_cur > 0, "getrlimit RLIMIT_NOFILE");
+
+    /* 15. clock_getres */
+    struct timespec cres;
+    CHECK(clock_getres(CLOCK_MONOTONIC, &cres) == 0 && (cres.tv_sec > 0 || cres.tv_nsec > 0), "clock_getres MONOTONIC");
+
+    /* 16. nanosleep >= 20 ms */
+    uint64_t t0 = now_ns_mono();
+    struct timespec nreq = { 0, 30 * 1000 * 1000 };
+    int nrc = nanosleep(&nreq, NULL);
+    uint64_t t1 = now_ns_mono();
+    CHECK(nrc == 0 && (t1 - t0) >= 20ULL * 1000000ULL, "nanosleep >= 20ms");
+
+    /* 17. pthread_cond_timedwait ETIMEDOUT */
+    {
+        pthread_mutex_t cm = PTHREAD_MUTEX_INITIALIZER;
+        pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+        struct timespec dl_ts;
+        clock_gettime(CLOCK_REALTIME, &dl_ts);
+        dl_ts.tv_nsec += 30 * 1000 * 1000;
+        if (dl_ts.tv_nsec >= 1000000000L) { dl_ts.tv_sec += 1; dl_ts.tv_nsec -= 1000000000L; }
+        pthread_mutex_lock(&cm);
+        int crc = pthread_cond_timedwait(&cv, &cm, &dl_ts);
+        pthread_mutex_unlock(&cm);
+        CHECK_MSG(crc == ETIMEDOUT, "pthread_cond_timedwait ETIMEDOUT", crc);
+    }
+
+    /* 18. poll / ppoll / select / pselect */
+    {
+        int pf[2];
+        int ok_p = 0, ok_pp = 0, ok_s = 0, ok_ps = 0;
+        if (pipe(pf) == 0) {
+            struct pollfd pfd_ev = { pf[0], POLLIN, 0 };
+            int r0 = poll(&pfd_ev, 1, 0);
+            if (write(pf[1], "X", 1) == 1) {
+                pfd_ev.revents = 0;
+                int r1 = poll(&pfd_ev, 1, 50);
+                ok_p = (r0 == 0 && r1 == 1 && (pfd_ev.revents & POLLIN));
+
+                struct timespec zts = { 0, 50 * 1000 * 1000 };
+                pfd_ev.revents = 0;
+                int rp = ppoll(&pfd_ev, 1, &zts, NULL);
+                ok_pp = (rp == 1 && (pfd_ev.revents & POLLIN));
+
+                fd_set rfds;
+                FD_ZERO(&rfds);
+                FD_SET(pf[0], &rfds);
+                struct timeval tv = { 0, 50000 };
+                int rs = select(pf[0] + 1, &rfds, NULL, NULL, &tv);
+                ok_s = (rs == 1 && FD_ISSET(pf[0], &rfds));
+
+                FD_ZERO(&rfds);
+                FD_SET(pf[0], &rfds);
+                int rps = pselect(pf[0] + 1, &rfds, NULL, NULL, &zts, NULL);
+                ok_ps = (rps == 1 && FD_ISSET(pf[0], &rfds));
+
+                char ch;
+                if (read(pf[0], &ch, 1) < 0) {}
+            }
+            close(pf[0]);
+            close(pf[1]);
+        }
+        CHECK(ok_p, "poll pipe ready & timeout");
+        CHECK(ok_pp, "ppoll pipe ready");
+        CHECK(ok_s, "select pipe ready");
+        CHECK(ok_ps, "pselect pipe ready");
+    }
+
+    /* 19. epoll */
+    {
+        int pf[2];
+        int ep = epoll_create1(EPOLL_CLOEXEC);
+        int ok_ep = 0;
+        if (ep >= 0 && pipe(pf) == 0) {
+            struct epoll_event ev, out;
+            memset(&ev, 0, sizeof(ev));
+            memset(&out, 0, sizeof(out));
+            ev.events = EPOLLIN;
+            ev.data.u32 = 0x12345678U;
+            if (epoll_ctl(ep, EPOLL_CTL_ADD, pf[0], &ev) == 0) {
+                int w0 = epoll_wait(ep, &out, 1, 0);
+                if (write(pf[1], "E", 1) == 1) {
+                    int w1 = epoll_wait(ep, &out, 1, 100);
+                    ok_ep = (w0 == 0 && w1 == 1 && (out.events & EPOLLIN) && out.data.u32 == 0x12345678U);
+                }
+            }
+            close(pf[0]);
+            close(pf[1]);
+        }
+        if (ep >= 0) close(ep);
+        CHECK(ok_ep, "epoll_create1/ctl/wait");
+    }
+
+    /* 20. eventfd normal + EFD_SEMAPHORE */
+    {
+        int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        int ok_e1 = 0, ok_e2 = 0;
+        if (efd >= 0) {
+            uint64_t v1 = 1, v2 = 2, vr = 0;
+            if (write(efd, &v1, 8) == 8 && write(efd, &v2, 8) == 8 && read(efd, &vr, 8) == 8) {
+                ok_e1 = (vr == 3);
+            }
+            close(efd);
+        }
+        int sfd = eventfd(0, EFD_SEMAPHORE | EFD_NONBLOCK | EFD_CLOEXEC);
+        if (sfd >= 0) {
+            uint64_t v = 2, r1 = 0, r2 = 0;
+            if (write(sfd, &v, 8) == 8 && read(sfd, &r1, 8) == 8 && read(sfd, &r2, 8) == 8) {
+                ok_e2 = (r1 == 1 && r2 == 1);
+            }
+            close(sfd);
+        }
+        CHECK(ok_e1, "eventfd normal accumulate");
+        CHECK(ok_e2, "eventfd EFD_SEMAPHORE");
+    }
+
+    /* 21. timerfd */
+    {
+        int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+        int ok_t = 0;
+        if (tfd >= 0) {
+            struct itimerspec its;
+            memset(&its, 0, sizeof(its));
+            its.it_value.tv_nsec = 20 * 1000 * 1000;
+            if (timerfd_settime(tfd, 0, &its, NULL) == 0) {
+                struct timespec sl = { 0, 50 * 1000 * 1000 };
+                nanosleep(&sl, NULL);
+                uint64_t exp = 0;
+                if (read(tfd, &exp, 8) == 8 && exp >= 1) ok_t = 1;
+            }
+            close(tfd);
+        }
+        CHECK(ok_t, "timerfd_create/settime/read");
+    }
+
+    /* 22. posix_spawn /usr/bin/true + ENOENT */
+    {
+        pid_t sp = -1;
+        char *sargv[] = { (char *)"/usr/bin/true", NULL };
+        int src = posix_spawn(&sp, "/usr/bin/true", NULL, NULL, sargv, environ);
+        int sst = -1;
+        int ok_sp = 0;
+        if (src == 0 && sp > 0) {
+            ok_sp = (waitpid(sp, &sst, 0) == sp && WIFEXITED(sst) && WEXITSTATUS(sst) == 0);
+        }
+        CHECK_MSG(ok_sp, "posix_spawn /usr/bin/true", src);
+
+        pid_t sp2 = -1;
+        char *sargv2[] = { (char *)"/nonexistent_amiga_bin", NULL };
+        int src2 = posix_spawn(&sp2, "/nonexistent_amiga_bin", NULL, NULL, sargv2, environ);
+        int ok_enoent = (src2 == ENOENT);
+        if (src2 == 0 && sp2 > 0) {
+            int st2 = 0;
+            waitpid(sp2, &st2, 0);
+            ok_enoent = (WIFEXITED(st2) && WEXITSTATUS(st2) == 127);
+        }
+        CHECK_MSG(ok_enoent, "posix_spawn ENOENT", src2);
+    }
+
+    /* 23. popen & system */
+    {
+        FILE *pp = popen("echo POPEN_OK_68060", "r");
+        char pb[64] = {0};
+        int prc = -1;
+        if (pp) {
+            if (fgets(pb, sizeof(pb), pp) == NULL) pb[0] = '\0';
+            prc = pclose(pp);
+        }
+        CHECK(prc == 0 && strncmp(pb, "POPEN_OK_68060", 14) == 0, "popen echo");
+        int syrc = system("true");
+        CHECK(syrc != -1 && WIFEXITED(syrc) && WEXITSTATUS(syrc) == 0, "system(true)");
+    }
+
+    /* 24. tmpfile() + unlink-while-open */
+    {
+        FILE *tf = tmpfile();
+        int ok_tf = 0;
+        if (tf) {
+            fputs("TMPFILE_DATA", tf);
+            fflush(tf);
+            fseek(tf, 0, SEEK_SET);
+            char tb[32] = {0};
+            if (fgets(tb, sizeof(tb), tf) && strcmp(tb, "TMPFILE_DATA") == 0) ok_tf = 1;
+            fclose(tf);
+        }
+        CHECK(ok_tf, "tmpfile() write/read");
+
+        const char *up = "/tmp/glt_unlink_open";
+        unlink(up);
+        int ufd = open(up, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int ok_uo = 0;
+        if (ufd >= 0) {
+            write_all(ufd, "UNLINKED_OK", 11);
+            if (unlink(up) == 0 && access(up, F_OK) != 0) {
+                lseek(ufd, 0, SEEK_SET);
+                char ub[32] = {0};
+                if (read_all(ufd, ub, 11) == 11 && strcmp(ub, "UNLINKED_OK") == 0) ok_uo = 1;
+            }
+            close(ufd);
+        }
+        CHECK(ok_uo, "unlink-while-open preserves data");
+    }
+
+    /* 25. utimensat */
+    {
+        const char *utp = "/tmp/glt_utime";
+        unlink(utp);
+        int fd = open(utp, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int ok_ut = 0;
+        if (fd >= 0) {
+            close(fd);
+            struct timespec uts2[2] = { { 1700000000, 0 }, { 1700000123, 0 } };
+            struct stat ust;
+            if (utimensat(AT_FDCWD, utp, uts2, 0) == 0 && stat(utp, &ust) == 0) {
+                ok_ut = (ust.st_mtime == 1700000123);
+            }
+            unlink(utp);
+        }
+        CHECK(ok_ut, "utimensat sets mtime");
+    }
+
+    /* 26. truncate / ftruncate (shrink + zero-extend) */
+    {
+        const char *trp = "/tmp/glt_trunc";
+        unlink(trp);
+        int fd = open(trp, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int ok_tr = 0;
+        if (fd >= 0) {
+            write_all(fd, "0123456789ABCDEF", 16);
+            struct stat tst1, tst2, tst3;
+            int s1 = (ftruncate(fd, 6) == 0 && fstat(fd, &tst1) == 0 && tst1.st_size == 6);
+            int s2 = (ftruncate(fd, 20) == 0 && fstat(fd, &tst2) == 0 && tst2.st_size == 20);
+            unsigned char tb[20];
+            memset(tb, 0xFF, sizeof(tb));
+            lseek(fd, 0, SEEK_SET);
+            ssize_t rn = read_all(fd, tb, 20);
+            int z_ok = (rn == 20 && memcmp(tb, "012345", 6) == 0);
+            for (int i = 6; i < 20; i++) if (tb[i] != 0) z_ok = 0;
+            close(fd);
+            int s3 = (truncate(trp, 4) == 0 && stat(trp, &tst3) == 0 && tst3.st_size == 4);
+            ok_tr = (s1 && s2 && z_ok && s3);
+            unlink(trp);
+        }
+        CHECK(ok_tr, "truncate/ftruncate shrink & zero-extend");
+    }
+
+    /* 27. /dev/* distinct st_ino + /dev/full ENOSPC */
+    {
+        struct stat s_n, s_z, s_f, s_u;
+        int ok_ino = (stat("/dev/null", &s_n) == 0 &&
+                      stat("/dev/zero", &s_z) == 0 &&
+                      stat("/dev/full", &s_f) == 0 &&
+                      stat("/dev/urandom", &s_u) == 0 &&
+                      s_n.st_ino != s_z.st_ino &&
+                      s_n.st_ino != s_f.st_ino &&
+                      s_n.st_ino != s_u.st_ino &&
+                      s_z.st_ino != s_f.st_ino &&
+                      s_z.st_ino != s_u.st_ino &&
+                      s_f.st_ino != s_u.st_ino);
+        CHECK(ok_ino, "/dev/* distinct st_ino");
+
+        int ffd = open("/dev/full", O_WRONLY);
+        int fe = 0, fw = 0;
+        if (ffd >= 0) {
+            errno = 0;
+            fw = (int)write(ffd, "X", 1);
+            fe = errno;
+            close(ffd);
+        }
+        CHECK_MSG(ffd >= 0 && fw == -1 && fe == ENOSPC, "/dev/full write ENOSPC", fe);
+    }
+
+    /* 28. opendir(/dev), opendir(/proc), /proc/self/maps */
+    {
+        DIR *dd = opendir("/dev");
+        int d_null = 0, d_zero = 0;
+        if (dd) {
+            struct dirent *de;
+            while ((de = readdir(dd)) != NULL) {
+                if (strcmp(de->d_name, "null") == 0) d_null = 1;
+                if (strcmp(de->d_name, "zero") == 0) d_zero = 1;
+            }
+            closedir(dd);
+        }
+        CHECK(d_null && d_zero, "opendir(/dev) lists null & zero");
+
+        DIR *pd = opendir("/proc");
+        int p_self = 0;
+        if (pd) {
+            struct dirent *de;
+            while ((de = readdir(pd)) != NULL) {
+                if (strcmp(de->d_name, "self") == 0) p_self = 1;
+            }
+            closedir(pd);
+        }
+        CHECK(p_self, "opendir(/proc) lists self");
+
+        int mfd = open("/proc/self/maps", O_RDONLY);
+        char mbuf[256] = {0};
+        ssize_t mn = (mfd >= 0) ? read(mfd, mbuf, sizeof(mbuf) - 1) : -1;
+        if (mfd >= 0) close(mfd);
+        CHECK(mn > 0 && strchr(mbuf, '-') != NULL, "/proc/self/maps non-empty");
+    }
+
+    /* 29. shm_open + ftruncate + mmap(MAP_SHARED) across fork + shm_unlink */
+    {
+        const char *sname = "/glt_shm_test";
+        shm_unlink(sname);
+        int shfd = shm_open(sname, O_CREAT | O_RDWR, 0600);
+        int ok_shm = 0;
+        if (shfd >= 0 && ftruncate(shfd, 4096) == 0) {
+            volatile uint32_t *sm = (volatile uint32_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, shfd, 0);
+            if (sm != MAP_FAILED) {
+                *sm = 0x11223344U;
+                pid_t cp = fork();
+                if (cp == 0) {
+                    *sm = 0xCAFEBABEU;
+                    _exit(0);
+                }
+                if (cp > 0) {
+                    int cst = 0;
+                    waitpid(cp, &cst, 0);
+                    ok_shm = (*sm == 0xCAFEBABEU);
+                }
+                munmap((void *)sm, 4096);
+            }
+        }
+        if (shfd >= 0) close(shfd);
+        int ul = shm_unlink(sname);
+        CHECK(ok_shm && ul == 0, "shm_open/MAP_SHARED fork/shm_unlink");
+    }
+
+    /* 30. Exact errnos: ENOTEMPTY, EISDIR, ELOOP, EEXIST dangling symlink, EXDEV */
+    {
+        const char *ne_dir = "/tmp/glt_ne_dir";
+        const char *ne_file = "/tmp/glt_ne_dir/f";
+        unlink(ne_file); rmdir(ne_dir);
+        mkdir(ne_dir, 0755);
+        int f = open(ne_file, O_CREAT | O_RDWR, 0644);
+        if (f >= 0) close(f);
+        errno = 0;
+        int rr = rmdir(ne_dir);
+        int re_ne = errno;
+        CHECK_MSG(rr == -1 && re_ne == ENOTEMPTY, "rmdir non-empty ENOTEMPTY", re_ne);
+
+        errno = 0;
+        int dfd = open(ne_dir, O_WRONLY);
+        int re_dir = errno;
+        if (dfd >= 0) close(dfd);
+        CHECK_MSG(dfd == -1 && re_dir == EISDIR, "open dir O_WRONLY EISDIR", re_dir);
+        unlink(ne_file); rmdir(ne_dir);
+
+        const char *loop_p = "/tmp/glt_loop_sym";
+        unlink(loop_p);
+        if (symlink(loop_p, loop_p) != 0) {}
+        errno = 0;
+        int lfd = open(loop_p, O_RDONLY);
+        int re_loop = errno;
+        if (lfd >= 0) close(lfd);
+        unlink(loop_p);
+        CHECK_MSG(lfd == -1 && re_loop == ELOOP, "open symlink loop ELOOP", re_loop);
+
+        const char *dang_p = "/tmp/glt_dangling";
+        unlink(dang_p);
+        if (symlink("/tmp/glt_does_not_exist_99", dang_p) != 0) {}
+        errno = 0;
+        int exfd = open(dang_p, O_CREAT | O_EXCL | O_RDWR, 0644);
+        int re_ex = errno;
+        if (exfd >= 0) close(exfd);
+        unlink(dang_p);
+        CHECK_MSG(exfd == -1 && re_ex == EEXIST, "open dangling symlink O_CREAT|O_EXCL EEXIST", re_ex);
+
+        const char *xsrc = "/tmp/glt_exdev_src";
+        const char *xdst = "/ram/glt_exdev_dst";
+        unlink(xsrc); unlink(xdst);
+        int xf = open(xsrc, O_CREAT | O_RDWR, 0644);
+        if (xf >= 0) close(xf);
+        errno = 0;
+        int xrc = rename(xsrc, xdst);
+        int re_x = errno;
+        unlink(xsrc); unlink(xdst);
+        CHECK_MSG(xrc == -1 && re_x == EXDEV, "cross-fs rename EXDEV", re_x);
+    }
+
+    /* 31. Case-sensitive PFS3 stat */
+    {
+        const char *c1 = "/tmp/glt_CaseTest";
+        const char *c2 = "/tmp/glt_casetest";
+        unlink(c1);
+        int cf = open(c1, O_CREAT | O_RDWR, 0644);
+        int ok_cs = 0;
+        int ce = 0;
+        if (cf >= 0) {
+            close(cf);
+            struct stat s1, s2;
+            int r1 = stat(c1, &s1);
+            errno = 0;
+            int r2 = stat(c2, &s2);
+            ce = errno;
+            ok_cs = (r1 == 0 && r2 == -1 && ce == ENOENT);
+            unlink(c1);
+        }
+        CHECK_MSG(ok_cs, "case-sensitive PFS3 stat", ce);
+    }
+
+    /* 32. mprotect COW isolation after fork */
+    {
+        volatile unsigned char *cm = (volatile unsigned char *)mmap(
+            NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        int ok_cow = 0;
+        if (cm != MAP_FAILED) {
+            cm[0] = 0x11;
+            cm[4096] = 0x33;
+            pid_t cp = fork();
+            if (cp == 0) {
+                cm[0] = 0x22;
+                cm[4096] = 0x44;
+                _exit(0);
+            }
+            if (cp > 0) {
+                int cst = 0;
+                waitpid(cp, &cst, 0);
+                int prot_ok = (mprotect((void *)cm, 4096, PROT_READ) == 0 &&
+                               mprotect((void *)cm, 4096, PROT_READ | PROT_WRITE) == 0);
+                ok_cow = (cm[0] == 0x11 && cm[4096] == 0x33 && prot_ok);
+            }
+            munmap((void *)cm, 8192);
+        }
+        CHECK(ok_cow, "mprotect COW isolation after fork");
+    }
+
+    /* 33. mremap > 1 MiB */
+    {
+        size_t old_sz = 65536;
+        size_t new_sz = 1536 * 1024;
+        unsigned char *mr = (unsigned char *)mmap(
+            NULL, old_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        int ok_mr = 0;
+        if (mr != MAP_FAILED) {
+            for (size_t i = 0; i < old_sz; i += 4096) mr[i] = (unsigned char)(0xA0 + (i >> 12));
+            unsigned char *mr2 = (unsigned char *)mremap(mr, old_sz, new_sz, MREMAP_MAYMOVE);
+            if (mr2 != MAP_FAILED) {
+                ok_mr = 1;
+                for (size_t i = 0; i < old_sz; i += 4096) {
+                    if (mr2[i] != (unsigned char)(0xA0 + (i >> 12))) ok_mr = 0;
+                }
+                mr2[1024 * 1024] = 0x7E;
+                if (mr2[1024 * 1024] != 0x7E) ok_mr = 0;
+                munmap(mr2, new_sz);
+            } else {
+                munmap(mr, old_sz);
+            }
+        }
+        CHECK(ok_mr, "mremap > 1 MiB preserves & extends");
+    }
+
+    /* 34. PROT_NONE SIGSEGV SA_SIGINFO si_addr + sigaltstack + siglongjmp */
+    {
+        g_alt_sz = (size_t)(SIGSTKSZ > 16384 ? SIGSTKSZ : 16384);
+        g_alt_base = malloc(g_alt_sz);
+        int ok_segv = 0;
+        if (g_alt_base) {
+            stack_t ss, oss;
+            ss.ss_sp = g_alt_base;
+            ss.ss_size = g_alt_sz;
+            ss.ss_flags = 0;
+            if (sigaltstack(&ss, &oss) == 0) {
+                struct sigaction sa, osa;
+                memset(&sa, 0, sizeof(sa));
+                sa.sa_sigaction = segv_handler;
+                sigemptyset(&sa.sa_mask);
+                sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+                if (sigaction(SIGSEGV, &sa, &osa) == 0) {
+                    volatile char *np = (volatile char *)mmap(
+                        NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                    if (np != MAP_FAILED) {
+                        g_segv_got = 0;
+                        g_segv_addr = 0;
+                        g_segv_on_alt = 0;
+                        if (sigsetjmp(g_segv_jmp, 1) == 0) {
+                            volatile char sink = *np;
+                            (void)sink;
+                        }
+                        ok_segv = (g_segv_got == 1 &&
+                                   g_segv_addr == (uintptr_t)np &&
+                                   g_segv_on_alt == 1);
+                        munmap((void *)np, 4096);
+                    }
+                    sigaction(SIGSEGV, &osa, NULL);
+                }
+                stack_t dis = { NULL, SS_DISABLE, 0 };
+                sigaltstack(&dis, NULL);
+            }
+            free(g_alt_base);
+            g_alt_base = NULL;
+        }
+        CHECK(ok_segv, "PROT_NONE SIGSEGV SA_SIGINFO si_addr + sigaltstack + siglongjmp");
+    }
+
+    /* 35. sigprocmask + sigpending */
+    {
+        sigset_t blk, old, pend;
+        sigemptyset(&blk);
+        sigaddset(&blk, SIGUSR1);
+        int ok_sp = 0;
+        if (sigprocmask(SIG_BLOCK, &blk, &old) == 0) {
+            kill(getpid(), SIGUSR1);
+            sigemptyset(&pend);
+            int p_ok = (sigpending(&pend) == 0 && sigismember(&pend, SIGUSR1));
+            struct sigaction sa, osa;
+            memset(&sa, 0, sizeof(sa));
+            sa.sa_handler = SIG_IGN;
+            sigemptyset(&sa.sa_mask);
+            sigaction(SIGUSR1, &sa, &osa);
+            sigprocmask(SIG_SETMASK, &old, NULL);
+            sigaction(SIGUSR1, &osa, NULL);
+            ok_sp = p_ok;
+        }
+        CHECK(ok_sp, "sigprocmask + sigpending");
+    }
+
+    /* 36. setitimer / SIGALRM */
+    {
+        struct sigaction sa, osa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = alrm_handler;
+        sigemptyset(&sa.sa_mask);
+        g_alrm_got = 0;
+        int ok_al = 0;
+        if (sigaction(SIGALRM, &sa, &osa) == 0) {
+            struct itimerval it;
+            memset(&it, 0, sizeof(it));
+            it.it_value.tv_usec = 40000;
+            if (setitimer(ITIMER_REAL, &it, NULL) == 0) {
+                for (int i = 0; i < 40 && !g_alrm_got; i++) {
+                    struct timespec sl = { 0, 15 * 1000 * 1000 };
+                    nanosleep(&sl, NULL);
+                }
+                ok_al = (g_alrm_got == 1);
+            }
+            memset(&it, 0, sizeof(it));
+            setitimer(ITIMER_REAL, &it, NULL);
+            sigaction(SIGALRM, &osa, NULL);
+        }
+        CHECK(ok_al, "setitimer ITIMER_REAL SIGALRM");
+    }
+
+    /* 37. execve resets caught signal handlers to SIG_DFL */
+    {
+        const char *self_path = (argc > 0 && argv[0] && access(argv[0], X_OK) == 0)
+            ? argv[0]
+#ifdef STATIC_BUILD
+            : "/sys/Tests/glibc_compliance_test_static";
+#else
+            : "/sys/Tests/glibc_compliance_test_dyn";
+#endif
+        pid_t cp = fork();
+        if (cp == 0) {
+            struct sigaction sa;
+            memset(&sa, 0, sizeof(sa));
+            sa.sa_handler = dummy_usr2_handler;
+            sigemptyset(&sa.sa_mask);
+            sigaction(SIGUSR2, &sa, NULL);
+            char *ea[] = { (char *)self_path, (char *)"--check-sig-reset", NULL };
+            execve(self_path, ea, environ);
+            _exit(98);
+        }
+        int cst = 0;
+        pid_t wp2 = (cp > 0) ? waitpid(cp, &cst, 0) : -1;
+        CHECK(wp2 == cp && WIFEXITED(cst) && WEXITSTATUS(cst) == 42, "execve resets signal handler");
+    }
+
+    /* 38. AF_UNIX socketpair + sendmsg/recvmsg + SCM_RIGHTS */
+    {
+        int sv[2];
+        int ok_ux = 0, ok_scm = 0;
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) {
+            int pf[2];
+            if (pipe(pf) == 0) {
+                write_all(pf[1], "SCM_OK", 6);
+                close(pf[1]);
+
+                pid_t cp = fork();
+                if (cp == 0) {
+                    close(sv[0]);
+                    char byte = 'R';
+                    struct iovec iov = { &byte, 1 };
+                    union {
+                        char buf[CMSG_SPACE(sizeof(int))];
+                        struct cmsghdr align;
+                    } u;
+                    memset(&u, 0, sizeof(u));
+                    struct msghdr msg;
+                    memset(&msg, 0, sizeof(msg));
+                    msg.msg_iov = &iov;
+                    msg.msg_iovlen = 1;
+                    msg.msg_control = u.buf;
+                    msg.msg_controllen = sizeof(u.buf);
+                    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+                    cm->cmsg_level = SOL_SOCKET;
+                    cm->cmsg_type = SCM_RIGHTS;
+                    cm->cmsg_len = CMSG_LEN(sizeof(int));
+                    memcpy(CMSG_DATA(cm), &pf[0], sizeof(int));
+                    ssize_t sn = sendmsg(sv[1], &msg, 0);
+                    close(pf[0]);
+                    close(sv[1]);
+                    _exit(sn == 1 ? 0 : 1);
+                }
+                close(sv[1]);
+                close(pf[0]);
+                char rbyte = 0;
+                struct iovec iov = { &rbyte, 1 };
+                union {
+                    char buf[CMSG_SPACE(sizeof(int))];
+                    struct cmsghdr align;
+                } u;
+                memset(&u, 0, sizeof(u));
+                struct msghdr msg;
+                memset(&msg, 0, sizeof(msg));
+                msg.msg_iov = &iov;
+                msg.msg_iovlen = 1;
+                msg.msg_control = u.buf;
+                msg.msg_controllen = sizeof(u.buf);
+                ssize_t rn = recvmsg(sv[0], &msg, 0);
+                ok_ux = (rn == 1 && rbyte == 'R');
+                struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+                if (cm && cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) {
+                    int rfd = -1;
+                    memcpy(&rfd, CMSG_DATA(cm), sizeof(int));
+                    if (rfd >= 0) {
+                        char sb[16] = {0};
+                        if (read_all(rfd, sb, 6) == 6 && strcmp(sb, "SCM_OK") == 0) ok_scm = 1;
+                        close(rfd);
+                    }
+                }
+                close(sv[0]);
+                int cst = 0;
+                if (cp > 0) waitpid(cp, &cst, 0);
+            } else {
+                close(sv[0]); close(sv[1]);
+            }
+        }
+        CHECK(ok_ux, "AF_UNIX socketpair sendmsg/recvmsg");
+        CHECK(ok_scm, "AF_UNIX SCM_RIGHTS FD passing");
+    }
+
+    /* 39. Loopback TCP across fork + SO_REUSEADDR + EADDRINUSE + shutdown */
+    {
+        int ls = socket(AF_INET, SOCK_STREAM, 0);
+        int one = 1;
+        int ok_reuse = 0, ok_eaddr = 0, ok_tcp = 0, ok_shut = 0;
+        int ae = 0;
+        if (ls >= 0) {
+            ok_reuse = (setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) == 0);
+            struct sockaddr_in sin;
+            memset(&sin, 0, sizeof(sin));
+            sin.sin_family = AF_INET;
+            sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            sin.sin_port = htons(34567);
+            if (bind(ls, (struct sockaddr *)&sin, sizeof(sin)) == 0 && listen(ls, 4) == 0) {
+                int ls2 = socket(AF_INET, SOCK_STREAM, 0);
+                if (ls2 >= 0) {
+                    errno = 0;
+                    int br = bind(ls2, (struct sockaddr *)&sin, sizeof(sin));
+                    ae = errno;
+                    ok_eaddr = (br == -1 && ae == EADDRINUSE);
+                    close(ls2);
+                }
+                pid_t cp = fork();
+                if (cp == 0) {
+                    close(ls);
+                    int cs = socket(AF_INET, SOCK_STREAM, 0);
+                    if (cs < 0) _exit(1);
+                    if (connect(cs, (struct sockaddr *)&sin, sizeof(sin)) != 0) _exit(2);
+                    const char *m = "TCP_PING";
+                    if (send(cs, m, 8, 0) != 8) _exit(3);
+                    shutdown(cs, SHUT_WR);
+                    char rb[16] = {0};
+                    ssize_t n = recv(cs, rb, sizeof(rb) - 1, 0);
+                    close(cs);
+                    _exit((n == 8 && strcmp(rb, "TCP_PONG") == 0) ? 0 : 4);
+                }
+                struct sockaddr_in cli;
+                socklen_t clen = sizeof(cli);
+                int as = accept(ls, (struct sockaddr *)&cli, &clen);
+                if (as >= 0) {
+                    char rb[16] = {0};
+                    ssize_t n = recv(as, rb, sizeof(rb) - 1, 0);
+                    char eofb[4];
+                    ssize_t eofn = recv(as, eofb, sizeof(eofb), 0);
+                    ok_shut = (eofn == 0);
+                    send(as, "TCP_PONG", 8, 0);
+                    close(as);
+                    int cst = 0;
+                    if (cp > 0) waitpid(cp, &cst, 0);
+                    ok_tcp = (n == 8 && strcmp(rb, "TCP_PING") == 0 && WIFEXITED(cst) && WEXITSTATUS(cst) == 0);
+                }
+            }
+            close(ls);
+        }
+        CHECK(ok_reuse, "setsockopt SO_REUSEADDR");
+        CHECK_MSG(ok_eaddr, "TCP bind duplicate EADDRINUSE", ae);
+        CHECK(ok_tcp, "loopback TCP across fork");
+        CHECK(ok_shut, "TCP shutdown(SHUT_WR) delivers EOF");
+    }
+
+    /* 40. Framed loopback UDP MSG_PEEK + 2 datagrams */
+    {
+        int rx = socket(AF_INET, SOCK_DGRAM, 0);
+        int tx = socket(AF_INET, SOCK_DGRAM, 0);
+        int ok_udp = 0;
+        if (rx >= 0 && tx >= 0) {
+            struct sockaddr_in sin;
+            memset(&sin, 0, sizeof(sin));
+            sin.sin_family = AF_INET;
+            sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            sin.sin_port = htons(34568);
+            if (bind(rx, (struct sockaddr *)&sin, sizeof(sin)) == 0) {
+                sendto(tx, "DG1", 3, 0, (struct sockaddr *)&sin, sizeof(sin));
+                sendto(tx, "DG222", 5, 0, (struct sockaddr *)&sin, sizeof(sin));
+                char b0[16] = {0}, b1[16] = {0}, b2[16] = {0};
+                ssize_t n0 = recv(rx, b0, sizeof(b0), MSG_PEEK);
+                ssize_t n1 = recv(rx, b1, sizeof(b1), 0);
+                ssize_t n2 = recv(rx, b2, sizeof(b2), 0);
+                ok_udp = (n0 == 3 && strcmp(b0, "DG1") == 0 &&
+                          n1 == 3 && strcmp(b1, "DG1") == 0 &&
+                          n2 == 5 && strcmp(b2, "DG222") == 0);
+            }
+        }
+        if (rx >= 0) close(rx);
+        if (tx >= 0) close(tx);
+        CHECK(ok_udp, "framed loopback UDP MSG_PEEK + 2 datagrams");
+    }
+
+    /* 41. getaddrinfo / getservbyname / getprotobyname */
+    {
+        struct addrinfo hints, *res = NULL;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        int gai = getaddrinfo("localhost", "http", &hints, &res);
+        int ok_gai = 0;
+        if (gai == 0 && res && res->ai_addr) {
+            struct sockaddr_in *sa = (struct sockaddr_in *)res->ai_addr;
+            ok_gai = (ntohl(sa->sin_addr.s_addr) == INADDR_LOOPBACK && ntohs(sa->sin_port) == 80);
+        }
+        if (res) freeaddrinfo(res);
+        CHECK_MSG(ok_gai, "getaddrinfo(localhost, http)", gai);
+
+        struct servent *sv = getservbyname("http", "tcp");
+        CHECK(sv != NULL && ntohs((uint16_t)sv->s_port) == 80, "getservbyname(http, tcp)");
+
+        struct protoent *pr = getprotobyname("tcp");
+        CHECK(pr != NULL && pr->p_proto == 6, "getprotobyname(tcp)");
+    }
+
+    /* 42. fcntl(F_SETLK/F_GETLK) + flock */
+    {
+        const char *lfp = "/tmp/glt_lockfile";
+        unlink(lfp);
+        int lfd = open(lfp, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int ok_flk = 0, ok_flock = 0;
+        if (lfd >= 0) {
+            struct flock fl;
+            memset(&fl, 0, sizeof(fl));
+            fl.l_type = F_WRLCK;
+            fl.l_whence = SEEK_SET;
+            fl.l_start = 0;
+            fl.l_len = 16;
+            pid_t ppid = getpid();
+            if (fcntl(lfd, F_SETLK, &fl) == 0) {
+                pid_t cp = fork();
+                if (cp == 0) {
+                    int cfd = open(lfp, O_RDWR);
+                    if (cfd < 0) _exit(1);
+                    struct flock q;
+                    memset(&q, 0, sizeof(q));
+                    q.l_type = F_WRLCK;
+                    q.l_whence = SEEK_SET;
+                    q.l_start = 0;
+                    q.l_len = 16;
+                    if (fcntl(cfd, F_GETLK, &q) != 0) _exit(2);
+                    if (q.l_type != F_WRLCK || q.l_pid != ppid) _exit(3);
+                    struct flock t;
+                    memset(&t, 0, sizeof(t));
+                    t.l_type = F_WRLCK;
+                    t.l_whence = SEEK_SET;
+                    t.l_start = 0;
+                    t.l_len = 16;
+                    errno = 0;
+                    if (fcntl(cfd, F_SETLK, &t) != -1 || (errno != EAGAIN && errno != EACCES)) _exit(4);
+                    close(cfd);
+                    _exit(0);
+                }
+                int cst = 0;
+                if (cp > 0 && waitpid(cp, &cst, 0) == cp && WIFEXITED(cst) && WEXITSTATUS(cst) == 0) {
+                    ok_flk = 1;
+                }
+            }
+            ok_flock = (flock(lfd, LOCK_EX | LOCK_NB) == 0 && flock(lfd, LOCK_UN) == 0);
+            close(lfd);
+            unlink(lfp);
+        }
+        CHECK(ok_flk, "fcntl F_SETLK/F_GETLK across fork");
+        CHECK(ok_flock, "flock LOCK_EX/LOCK_UN");
+    }
+
+    /* 43. mkfifo across fork */
+    {
+        const char *ffp = "/tmp/glt_fifo";
+        unlink(ffp);
+        int ok_ff = 0;
+        if (mkfifo(ffp, 0644) == 0) {
+            pid_t cp = fork();
+            if (cp == 0) {
+                int wfd = open(ffp, O_WRONLY);
+                if (wfd < 0) _exit(1);
+                write_all(wfd, "FIFO_OK", 7);
+                close(wfd);
+                _exit(0);
+            }
+            int rfd = open(ffp, O_RDONLY);
+            char fb[16] = {0};
+            ssize_t rn = (rfd >= 0) ? read_all(rfd, fb, 7) : -1;
+            if (rfd >= 0) close(rfd);
+            int cst = 0;
+            if (cp > 0) waitpid(cp, &cst, 0);
+            ok_ff = (rn == 7 && strcmp(fb, "FIFO_OK") == 0 && WIFEXITED(cst) && WEXITSTATUS(cst) == 0);
+            unlink(ffp);
+        }
+        CHECK(ok_ff, "mkfifo across fork");
+    }
+
+    /* 44. iconv UTF-8 -> UTF-16LE + setlocale C.UTF-8 + mbrtowc */
+    {
+        int ok_ic = 0;
+        iconv_t cd = iconv_open("UTF-16LE", "UTF-8");
+        if (cd != (iconv_t)-1) {
+            char in_b[] = "\xE2\x82\xAC"; /* U+20AC Euro sign */
+            char *ip = in_b;
+            size_t il = 3;
+            unsigned char out_b[8] = {0};
+            char *op = (char *)out_b;
+            size_t ol = sizeof(out_b);
+            size_t ir = iconv(cd, &ip, &il, &op, &ol);
+            if (ir != (size_t)-1 && (sizeof(out_b) - ol) == 2 &&
+                out_b[0] == 0xAC && out_b[1] == 0x20) {
+                ok_ic = 1;
+            }
+            iconv_close(cd);
+        }
+        CHECK(ok_ic, "iconv UTF-8 -> UTF-16LE (Euro)");
+
+        const char *loc = setlocale(LC_CTYPE, "C.UTF-8");
+        if (!loc) loc = setlocale(LC_CTYPE, "C.utf8");
+        wchar_t wc = 0;
+        mbstate_t mbs;
+        memset(&mbs, 0, sizeof(mbs));
+        size_t ml = mbrtowc(&wc, "\xE2\x82\xAC", 3, &mbs);
+        CHECK(loc != NULL && ml == 3 && wc == 0x20AC, "setlocale(C.UTF-8) + mbrtowc(Euro)");
+        setlocale(LC_CTYPE, "C");
+    }
+
+#ifndef STATIC_BUILD
+    /* 45. dlopen/dlsym real shared plugin */
+    {
+        void *h = dlopen("/sys/Tests/libglt_plugin.so", RTLD_NOW);
+        int ok_so = 0;
+        if (h) {
+            typedef int (*add_fn)(int, int);
+            add_fn fn = (add_fn)dlsym(h, "glt_plugin_add");
+            if (fn && fn(10, 20) == 68090) ok_so = 1;
+            dlclose(h);
+        } else {
+            printf("  dlerror: %s\n", dlerror());
+        }
+        CHECK(ok_so, "dlopen/dlsym libglt_plugin.so");
+    }
+#endif
+
     printf("[GLIBC-TEST] SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
+    fflush(stdout);
     return g_fail ? 1 : 0;
 }

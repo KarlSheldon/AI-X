@@ -91,6 +91,10 @@ typedef struct {
     int  (*format)(fs_bdev_t *bd, const char *label, int fs_type);
     int  (*check)(fs_bdev_t *bd);
     int  (*statfs)(fs_mount_t *m, uint64_t *total_bytes, uint64_t *free_bytes, char *label_out);
+    int  (*set_mtime)(fs_mount_t *m, const char *path, uint64_t mtime);
+    int  (*set_prot)(fs_mount_t *m, const char *path, uint32_t amiga_prot);
+    int  (*set_owner)(fs_mount_t *m, const char *path, uint32_t uid, uint32_t gid);
+    int  (*stat_exact)(fs_mount_t *m, const char *path, fs_stat_t *st, bool follow_last);
 } fs_driver_t;
 
 struct fs_mount {

@@ -60,7 +60,7 @@
 #define TCP_PSH 0x08U
 #define TCP_ACK 0x10U
 
-#define MAX_SOCKS    16
+#define MAX_SOCKS    32
 #define SOCK_RX_CAP  8192U
 #define ACCEPT_Q_CAP 4
 #define ARP_CACHE_SZ 16
@@ -136,6 +136,15 @@ typedef struct {
     uint32_t rx_r, rx_w, rx_cnt;
     uint32_t udp_last_ip;
     uint16_t udp_last_port;
+    bool     reuseaddr;
+    bool     tcp_nodelay;
+    bool     keepalive;
+    bool     broadcast;
+    bool     shut_rd;
+    bool     shut_wr;
+    int      so_error;
+    uint32_t rcvtimeo_ms;
+    uint32_t sndtimeo_ms;
 } k68_sock_t;
 
 static k68_net_info_t g_net;
@@ -409,6 +418,69 @@ static uint32_t sock_rx_pop(k68_sock_t *s, uint8_t *out, uint32_t len) {
         s->rx_cnt--;
     }
     return n;
+}
+
+static uint32_t sock_rx_peek(const k68_sock_t *s, uint8_t *out, uint32_t len) {
+    uint32_t n = 0, r = s->rx_r, cnt = s->rx_cnt;
+    while (n < len && cnt > 0) {
+        out[n++] = s->rx_buf[r];
+        r = (r + 1U) % SOCK_RX_CAP;
+        cnt--;
+    }
+    return n;
+}
+
+static bool sock_udp_push(k68_sock_t *s, uint32_t src_ip, uint16_t src_port,
+                          const uint8_t *data, uint32_t len) {
+    if (!s->rx_buf || len > 1500U || (8U + len) > (SOCK_RX_CAP - s->rx_cnt)) return false;
+    uint8_t hdr[8];
+    n_wr32(hdr + 0, src_ip);
+    n_wr16(hdr + 4, src_port);
+    n_wr16(hdr + 6, (uint16_t)len);
+    sock_rx_push(s, hdr, 8U);
+    sock_rx_push(s, data, len);
+    s->udp_last_ip = src_ip;
+    s->udp_last_port = src_port;
+    return true;
+}
+
+static uint32_t sock_udp_peek_len(const k68_sock_t *s) {
+    if (!s->rx_buf || s->rx_cnt < 8U) return 0;
+    uint8_t hdr[8];
+    sock_rx_peek(s, hdr, 8U);
+    return (uint32_t)n_rd16(hdr + 6);
+}
+
+static uint32_t sock_udp_pop(k68_sock_t *s, uint32_t *out_ip, uint16_t *out_port,
+                             uint8_t *out, uint32_t max_len, bool peek) {
+    if (!s->rx_buf || s->rx_cnt < 8U) return 0;
+    uint8_t hdr[8];
+    if (peek) {
+        sock_rx_peek(s, hdr, 8U);
+        uint32_t pkt_len = (uint32_t)n_rd16(hdr + 6);
+        uint32_t r = (s->rx_r + 8U) % SOCK_RX_CAP;
+        uint32_t copy_n = pkt_len < max_len ? pkt_len : max_len;
+        for (uint32_t i = 0; i < copy_n; i++) {
+            out[i] = s->rx_buf[r];
+            r = (r + 1U) % SOCK_RX_CAP;
+        }
+        if (out_ip) *out_ip = n_rd32(hdr + 0);
+        if (out_port) *out_port = n_rd16(hdr + 4);
+        return copy_n;
+    }
+    sock_rx_pop(s, hdr, 8U);
+    uint32_t pkt_len = (uint32_t)n_rd16(hdr + 6);
+    uint32_t copy_n = pkt_len < max_len ? pkt_len : max_len;
+    sock_rx_pop(s, out, copy_n);
+    uint32_t skip = pkt_len - copy_n;
+    while (skip > 0 && s->rx_cnt > 0) {
+        s->rx_r = (s->rx_r + 1U) % SOCK_RX_CAP;
+        s->rx_cnt--;
+        skip--;
+    }
+    if (out_ip) *out_ip = n_rd32(hdr + 0);
+    if (out_port) *out_port = n_rd16(hdr + 4);
+    return copy_n;
 }
 
 static void sock_accept_push(k68_sock_t *ls, int child_id) {
@@ -706,9 +778,7 @@ void net_poll(void) {
                     for (int i = 0; i < MAX_SOCKS; i++) {
                         k68_sock_t *s = &g_socks[i];
                         if (s->used && s->type == K68_SOCK_DGRAM && s->local_port == dport) {
-                            s->udp_last_ip = src_ip;
-                            s->udp_last_port = sport;
-                            sock_rx_push(s, ud, udlen);
+                            sock_udp_push(s, src_ip, sport, ud, udlen);
                             break;
                         }
                     }
@@ -952,9 +1022,28 @@ int bsd_bind(int sid, const void *addr, uint32_t addrlen) {
     k68_sock_t *s = sock_get(sid);
     if (!s || !addr || addrlen < 8U) { g_bsd_errno = 22; return -1; }
     const uint8_t *a = (const uint8_t *)addr;
-    s->local_port = n_rd16(a + 2);
-    s->local_ip   = n_rd32(a + 4);
-    if (s->local_port == 0) s->local_port = alloc_ephem_port();
+    uint16_t port = n_rd16(a + 2);
+    uint32_t ip   = n_rd32(a + 4);
+    if (port == 0) port = alloc_ephem_port();
+    for (int i = 0; i < MAX_SOCKS; i++) {
+        k68_sock_t *o = &g_socks[i];
+        if (i == sid || !o->used || o->type != s->type || o->local_port != port) continue;
+        if (o->local_ip != 0 && ip != 0 && o->local_ip != ip) continue;
+        if (s->type == K68_SOCK_STREAM) {
+            bool active = (o->state != TCP_FIN_WAIT1 && o->state != TCP_LAST_ACK);
+            if ((o->local_ip == ip && active) || !(s->reuseaddr && o->reuseaddr)) {
+                g_bsd_errno = 98; /* EADDRINUSE */
+                return -1;
+            }
+        } else {
+            if (!(s->reuseaddr && o->reuseaddr)) {
+                g_bsd_errno = 98; /* EADDRINUSE */
+                return -1;
+            }
+        }
+    }
+    s->local_port = port;
+    s->local_ip   = ip;
     g_bsd_errno = 0;
     return 0;
 }
@@ -968,19 +1057,11 @@ int bsd_listen(int sid, int backlog) {
     return 0;
 }
 
-int bsd_accept(int sid, void *addr, uint32_t *addrlen) {
+int bsd_accept_nb(int sid, void *addr, uint32_t *addrlen) {
     k68_sock_t *ls = sock_get(sid);
     if (!ls || ls->state != TCP_LISTEN) { g_bsd_errno = 22; return -1; }
-    uint64_t t0 = net_now_ms();
-    while (ls->accept_cnt == 0) {
-        net_poll();
-        if (ls->nonblock) { g_bsd_errno = 11; return -1; }
-#ifdef K68_NET_HOST_TEST
-        g_bsd_errno = 11; return -1;
-#else
-        if ((net_now_ms() - t0) >= 5000) { g_bsd_errno = 110; return -1; }
-#endif
-    }
+    net_poll();
+    if (ls->accept_cnt == 0) { g_bsd_errno = 11; return -1; }
     int cid = ls->accept_q[ls->accept_head];
     ls->accept_head = (ls->accept_head + 1) % ACCEPT_Q_CAP;
     ls->accept_cnt--;
@@ -995,6 +1076,23 @@ int bsd_accept(int sid, void *addr, uint32_t *addrlen) {
     }
     g_bsd_errno = 0;
     return cid;
+}
+
+int bsd_accept(int sid, void *addr, uint32_t *addrlen) {
+    k68_sock_t *ls = sock_get(sid);
+    if (!ls || ls->state != TCP_LISTEN) { g_bsd_errno = 22; return -1; }
+    uint64_t t0 = net_now_ms();
+    uint32_t lim = ls->rcvtimeo_ms ? ls->rcvtimeo_ms : 5000U;
+    while (ls->accept_cnt == 0) {
+        net_poll();
+        if (ls->nonblock) { g_bsd_errno = 11; return -1; }
+#ifdef K68_NET_HOST_TEST
+        g_bsd_errno = 11; return -1;
+#else
+        if ((net_now_ms() - t0) >= lim) { g_bsd_errno = 110; return -1; }
+#endif
+    }
+    return bsd_accept_nb(sid, addr, addrlen);
 }
 
 int bsd_connect(int sid, const void *addr, uint32_t addrlen) {
@@ -1079,7 +1177,9 @@ int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
     (void)flags;
     k68_sock_t *s = sock_get(sid);
     if (!s || !buf) { g_bsd_errno = 9; return -1; }
+    if (s->shut_wr) { g_bsd_errno = 32; return -1; }
     if (s->type == K68_SOCK_DGRAM) {
+        if (len > 1472U) { g_bsd_errno = 90; return -1; } /* EMSGSIZE */
         uint32_t dip = s->remote_ip;
         uint16_t dport = s->remote_port;
         if (to && tolen >= 8U) {
@@ -1092,15 +1192,15 @@ int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
             for (int i = 0; i < MAX_SOCKS; i++) {
                 k68_sock_t *d = &g_socks[i];
                 if (d->used && d->type == K68_SOCK_DGRAM && d->local_port == dport) {
-                    d->udp_last_ip = LOOPBACK_IP;
-                    d->udp_last_port = s->local_port;
-                    sock_rx_push(d, (const uint8_t *)buf, len);
+                    sock_udp_push(d, LOOPBACK_IP, s->local_port, (const uint8_t *)buf, len);
                     break;
                 }
             }
+            g_bsd_errno = 0;
             return (int)len;
         }
         if (!g_net.present || !g_net.ip_be) { g_bsd_errno = 101; return -1; }
+        g_bsd_errno = 0;
         return (send_udp(g_net.ip_be, s->local_port, dip, dport, (const uint8_t *)buf, len) == 0) ? (int)len : -1;
     }
 
@@ -1108,9 +1208,15 @@ int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
     if (s->state != TCP_ESTABLISHED && s->state != TCP_CLOSE_WAIT) { g_bsd_errno = 107; return -1; }
     if (s->is_loopback) {
         k68_sock_t *peer = sock_get(s->loop_peer);
-        if (!peer) { g_bsd_errno = 32; return -1; }
-        sock_rx_push(peer, (const uint8_t *)buf, len);
-        return (int)len;
+        if (!peer || peer->shut_rd) { g_bsd_errno = 32; return -1; }
+        if (len > (SOCK_RX_CAP - peer->rx_cnt)) {
+            if (s->nonblock || (flags & K68_MSG_DONTWAIT)) { g_bsd_errno = 11; return -1; }
+        }
+        uint32_t space = SOCK_RX_CAP - peer->rx_cnt;
+        uint32_t take = len < space ? len : space;
+        sock_rx_push(peer, (const uint8_t *)buf, take);
+        g_bsd_errno = 0;
+        return (int)take;
     }
     const uint8_t *p = (const uint8_t *)buf;
     uint32_t sent = 0;
@@ -1124,11 +1230,48 @@ int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
         sent += ch;
         net_poll();
     }
+    g_bsd_errno = sent > 0 ? 0 : 5;
     return sent > 0 ? (int)sent : -1;
 }
 
 int bsd_send(int sid, const void *buf, uint32_t len, uint32_t flags) {
     return bsd_sendto(sid, buf, len, flags, NULL, 0);
+}
+
+int bsd_recvfrom_nb(int sid, void *buf, uint32_t len, uint32_t flags,
+                    void *from, uint32_t *fromlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !buf) { g_bsd_errno = 9; return -1; }
+    if (s->shut_rd) { g_bsd_errno = 0; return 0; }
+    net_poll();
+    if (s->rx_cnt == 0) {
+        if (s->type == K68_SOCK_STREAM &&
+            (s->peer_fin || s->peer_rst || s->state == TCP_CLOSED || s->state == TCP_CLOSE_WAIT)) {
+            g_bsd_errno = 0;
+            return 0; /* EOF */
+        }
+        g_bsd_errno = 11; /* EAGAIN */
+        return -1;
+    }
+    bool peek = ((flags & K68_MSG_PEEK) != 0);
+    uint32_t got = 0;
+    uint32_t src_ip = s->remote_ip;
+    uint16_t src_port = s->remote_port;
+    if (s->type == K68_SOCK_DGRAM) {
+        got = sock_udp_pop(s, &src_ip, &src_port, (uint8_t *)buf, len, peek);
+    } else {
+        got = peek ? sock_rx_peek(s, (uint8_t *)buf, len) : sock_rx_pop(s, (uint8_t *)buf, len);
+    }
+    if (from && fromlen && *fromlen >= 16U) {
+        uint8_t *a = (uint8_t *)from;
+        k68_memset(a, 0, 16);
+        n_wr16(a + 0, K68_AF_INET);
+        n_wr16(a + 2, src_port);
+        n_wr32(a + 4, src_ip);
+        *fromlen = 16U;
+    }
+    g_bsd_errno = 0;
+    return (int)got;
 }
 
 int bsd_recvfrom(int sid, void *buf, uint32_t len, uint32_t flags,
@@ -1137,31 +1280,17 @@ int bsd_recvfrom(int sid, void *buf, uint32_t len, uint32_t flags,
     if (!s || !buf) { g_bsd_errno = 9; return -1; }
     bool nb = s->nonblock || ((flags & K68_MSG_DONTWAIT) != 0);
     uint64_t t0 = net_now_ms();
-    while (s->rx_cnt == 0) {
-        net_poll();
-        if (s->rx_cnt > 0) break;
-        if (s->type == K68_SOCK_STREAM &&
-            (s->peer_fin || s->peer_rst || s->state == TCP_CLOSED || s->state == TCP_CLOSE_WAIT)) {
-            return 0; /* EOF */
-        }
-        if (nb) { g_bsd_errno = 11; return -1; }
+    uint32_t lim = s->rcvtimeo_ms ? s->rcvtimeo_ms : 5000U;
+    for (;;) {
+        int rc = bsd_recvfrom_nb(sid, buf, len, flags, from, fromlen);
+        if (rc >= 0 || g_bsd_errno != 11) return rc;
+        if (nb) return -1;
 #ifdef K68_NET_HOST_TEST
         return 0;
 #else
-        if ((net_now_ms() - t0) >= 5000) { g_bsd_errno = 11; return -1; }
+        if ((net_now_ms() - t0) >= lim) { g_bsd_errno = 11; return -1; }
 #endif
     }
-    uint32_t got = sock_rx_pop(s, (uint8_t *)buf, len);
-    if (from && fromlen && *fromlen >= 16U) {
-        uint8_t *a = (uint8_t *)from;
-        k68_memset(a, 0, 16);
-        n_wr16(a + 0, K68_AF_INET);
-        n_wr16(a + 2, s->type == K68_SOCK_DGRAM ? s->udp_last_port : s->remote_port);
-        n_wr32(a + 4, s->type == K68_SOCK_DGRAM ? s->udp_last_ip : s->remote_ip);
-        *fromlen = 16U;
-    }
-    g_bsd_errno = 0;
-    return (int)got;
 }
 
 int bsd_recv(int sid, void *buf, uint32_t len, uint32_t flags) {
@@ -1169,20 +1298,25 @@ int bsd_recv(int sid, void *buf, uint32_t len, uint32_t flags) {
 }
 
 int bsd_shutdown(int sid, int how) {
-    (void)how;
     k68_sock_t *s = sock_get(sid);
-    if (!s) return -1;
-    if (s->type == K68_SOCK_STREAM) {
-        if (s->is_loopback) {
-            k68_sock_t *peer = sock_get(s->loop_peer);
-            if (peer) peer->peer_fin = true;
-        } else if (s->state == TCP_ESTABLISHED) {
-            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
-                         s->snd_nxt, s->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
-            s->snd_nxt++;
-            s->state = TCP_FIN_WAIT1;
+    if (!s) { g_bsd_errno = 9; return -1; }
+    if (how < 0 || how > 2) { g_bsd_errno = 22; return -1; }
+    if (how == 0 || how == 2) s->shut_rd = true;
+    if (how == 1 || how == 2) {
+        s->shut_wr = true;
+        if (s->type == K68_SOCK_STREAM) {
+            if (s->is_loopback) {
+                k68_sock_t *peer = sock_get(s->loop_peer);
+                if (peer) peer->peer_fin = true;
+            } else if (s->state == TCP_ESTABLISHED) {
+                send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                             s->snd_nxt, s->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
+                s->snd_nxt++;
+                s->state = TCP_FIN_WAIT1;
+            }
         }
     }
+    g_bsd_errno = 0;
     return 0;
 }
 
@@ -1206,52 +1340,108 @@ int bsd_close_socket(int sid) {
     return 0;
 }
 
-int bsd_setsockopt(int s, int level, int optname, const void *optval, uint32_t optlen) {
-    (void)level; (void)optname; (void)optval; (void)optlen;
-    return sock_get(s) ? 0 : -1;
-}
-int bsd_getsockopt(int s, int level, int optname, void *optval, uint32_t *optlen) {
-    (void)level; (void)optname;
-    if (!sock_get(s)) return -1;
-    if (optval && optlen && *optlen >= 4) { *(uint32_t *)optval = 0; *optlen = 4; }
+int bsd_setsockopt(int sid, int level, int optname, const void *optval, uint32_t optlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) { g_bsd_errno = 9; return -1; }
+    uint32_t v = 0;
+    if (optval && optlen >= 4U) v = n_rd32((const uint8_t *)optval);
+    if (level == 1 /* SOL_SOCKET */) {
+        if (optname == 2 /* SO_REUSEADDR */) s->reuseaddr = (v != 0);
+        else if (optname == 6 /* SO_BROADCAST */) s->broadcast = (v != 0);
+        else if (optname == 9 /* SO_KEEPALIVE */) s->keepalive = (v != 0);
+        else if ((optname == 20 /* SO_RCVTIMEO */ || optname == 21 /* SO_SNDTIMEO */) && optval && optlen >= 8U) {
+            uint32_t sec = n_rd32((const uint8_t *)optval);
+            uint32_t usec = n_rd32((const uint8_t *)optval + 4);
+            uint32_t ms = sec * 1000U + usec / 1000U;
+            if (optname == 20) s->rcvtimeo_ms = ms; else s->sndtimeo_ms = ms;
+        }
+    } else if (level == K68_IPPROTO_TCP && optname == 1 /* TCP_NODELAY */) {
+        s->tcp_nodelay = (v != 0);
+    }
+    g_bsd_errno = 0;
     return 0;
 }
+
+int bsd_getsockopt(int sid, int level, int optname, void *optval, uint32_t *optlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) { g_bsd_errno = 9; return -1; }
+    if (!optval || !optlen) { g_bsd_errno = 14; return -1; }
+    uint32_t out = 0;
+    if (level == 1 /* SOL_SOCKET */) {
+        if (optname == 2 /* SO_REUSEADDR */) out = s->reuseaddr ? 1U : 0U;
+        else if (optname == 3 /* SO_TYPE */) out = (uint32_t)s->type;
+        else if (optname == 4 /* SO_ERROR */) { out = (uint32_t)s->so_error; s->so_error = 0; }
+        else if (optname == 6 /* SO_BROADCAST */) out = s->broadcast ? 1U : 0U;
+        else if (optname == 7 /* SO_SNDBUF */ || optname == 8 /* SO_RCVBUF */) out = SOCK_RX_CAP;
+        else if (optname == 9 /* SO_KEEPALIVE */) out = s->keepalive ? 1U : 0U;
+        else if (optname == 30 /* SO_ACCEPTCONN */) out = (s->state == TCP_LISTEN) ? 1U : 0U;
+        else if ((optname == 20 || optname == 21) && *optlen >= 8U) {
+            uint32_t ms = (optname == 20) ? s->rcvtimeo_ms : s->sndtimeo_ms;
+            n_wr32((uint8_t *)optval, ms / 1000U);
+            n_wr32((uint8_t *)optval + 4, (ms % 1000U) * 1000U);
+            *optlen = 8U;
+            g_bsd_errno = 0;
+            return 0;
+        }
+    } else if (level == K68_IPPROTO_TCP && optname == 1) {
+        out = s->tcp_nodelay ? 1U : 0U;
+    }
+    if (*optlen >= 4U) {
+        n_wr32((uint8_t *)optval, out);
+        *optlen = 4U;
+    }
+    g_bsd_errno = 0;
+    return 0;
+}
+
 int bsd_getsockname(int sid, void *addr, uint32_t *addrlen) {
     k68_sock_t *s = sock_get(sid);
-    if (!s || !addr || !addrlen || *addrlen < 16U) return -1;
+    if (!s || !addr || !addrlen || *addrlen < 16U) { g_bsd_errno = 22; return -1; }
     uint8_t *a = (uint8_t *)addr; k68_memset(a, 0, 16);
     n_wr16(a + 0, K68_AF_INET); n_wr16(a + 2, s->local_port); n_wr32(a + 4, s->local_ip);
     *addrlen = 16U;
+    g_bsd_errno = 0;
     return 0;
 }
 int bsd_getpeername(int sid, void *addr, uint32_t *addrlen) {
     k68_sock_t *s = sock_get(sid);
-    if (!s || !addr || !addrlen || *addrlen < 16U) return -1;
+    if (!s || !addr || !addrlen || *addrlen < 16U) { g_bsd_errno = 22; return -1; }
     uint8_t *a = (uint8_t *)addr; k68_memset(a, 0, 16);
     n_wr16(a + 0, K68_AF_INET); n_wr16(a + 2, s->remote_port); n_wr32(a + 4, s->remote_ip);
     *addrlen = 16U;
+    g_bsd_errno = 0;
     return 0;
 }
 int bsd_ioctl_socket(int sid, uint32_t req, void *argp) {
     k68_sock_t *s = sock_get(sid);
-    if (!s) return -1;
+    if (!s) { g_bsd_errno = 9; return -1; }
     if (req == 0x5421U || req == 0x8004667EU) { /* FIONBIO */
         s->nonblock = argp ? (*(const uint32_t *)argp != 0) : false;
         return 0;
     }
     if (req == 0x541BU || req == 0x4004667FU) { /* FIONREAD */
         net_poll();
-        if (argp) *(uint32_t *)argp = s->rx_cnt;
+        if (argp) *(uint32_t *)argp = (s->type == K68_SOCK_DGRAM) ? sock_udp_peek_len(s) : s->rx_cnt;
         return 0;
     }
     return 0;
 }
 int bsd_errno(void) { return g_bsd_errno; }
-int bsd_poll_readable(int sid) {
+int bsd_poll_events(int sid) {
     k68_sock_t *s = sock_get(sid);
-    if (!s) return 0;
+    if (!s) return 0x20; /* POLLNVAL */
     net_poll();
-    return (s->rx_cnt > 0 || s->accept_cnt > 0 || s->peer_fin || s->peer_rst) ? 1 : 0;
+    int ev = 0;
+    if (s->rx_cnt > 0 || s->accept_cnt > 0 || s->peer_fin || s->shut_rd) ev |= 0x01; /* POLLIN */
+    if (!s->shut_wr && s->state != TCP_CLOSED) {
+        if (!s->is_loopback || (sock_get(s->loop_peer) && sock_get(s->loop_peer)->rx_cnt < SOCK_RX_CAP)) ev |= 0x04; /* POLLOUT */
+    }
+    if (s->peer_rst) ev |= 0x18; /* POLLERR | POLLHUP */
+    else if (s->peer_fin) ev |= 0x10; /* POLLHUP */
+    return ev;
+}
+int bsd_poll_readable(int sid) {
+    return (bsd_poll_events(sid) & 0x19) ? 1 : 0;
 }
 int bsd_set_nonblock(int sid, bool nb) {
     k68_sock_t *s = sock_get(sid);
@@ -1263,7 +1453,7 @@ int bsd_bytes_avail(int sid) {
     k68_sock_t *s = sock_get(sid);
     if (!s) return 0;
     net_poll();
-    return (int)s->rx_cnt;
+    return (s->type == K68_SOCK_DGRAM) ? (int)sock_udp_peek_len(s) : (int)s->rx_cnt;
 }
 
 uint32_t bsd_inet_addr(const char *cp) {

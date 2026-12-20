@@ -14,6 +14,7 @@
 .extern g_last_user_rc
 .extern k68_timer_tick
 .extern posix_timer_preempt_trap
+.extern posix_cpu_exception_trap
 
 _k68_cold_boot:
     /* Supervisor, interrupts masked */
@@ -31,9 +32,15 @@ _k68_cold_boot:
     move.l  %a0, (%a1)+
     dbra    %d0, .fill_vecs
 
-    /* Install Access Fault (Vec 2), Level 6 Timer IRQ (Vec 30), and TRAP #0 POSIX (Vec 32) */
+    /* Install Access Fault (Vec 2), CPU exceptions (3,4,5,8,9), Timer IRQ (Vec 30), and TRAP #0 (Vec 32) */
     lea     _vec_access_fault(%pc), %a0
     move.l  %a0, 0x00000008
+    lea     _vec_cpu_exception(%pc), %a0
+    move.l  %a0, 0x0000000C
+    move.l  %a0, 0x00000010
+    move.l  %a0, 0x00000014
+    move.l  %a0, 0x00000020
+    move.l  %a0, 0x00000024
     lea     _vec_timer_irq(%pc), %a0
     move.l  %a0, 0x00000078
     lea     _vec_trap0_posix(%pc), %a0
@@ -188,6 +195,27 @@ _return_to_shell_asm:
     rts
 
 _vec_default:
+    rte
+
+/* User CPU exception trampoline (Vec 3=SIGBUS, 4=SIGILL, 5=SIGFPE, 8=SIGILL, 9=SIGTRAP) */
+_vec_cpu_exception:
+    btst    #5, (%sp)
+    bne.s   .sup_cpu_exc
+    sub.l   #80, %sp
+    movem.l %d0-%d7/%a0-%a6, (%sp)
+    move.l  %usp, %a0
+    move.l  %a0, 60(%sp)               /* usp */
+    move.w  80(%sp), 64(%sp)           /* sr */
+    move.w  86(%sp), 66(%sp)           /* fvo */
+    move.l  82(%sp), 68(%sp)           /* pc */
+    clr.l   72(%sp)                    /* fa */
+    clr.l   76(%sp)                    /* fslw */
+    move.l  %sp, -(%sp)
+    jsr     posix_cpu_exception_trap
+    addq.l  #4, %sp
+    movea.l %d0, %a0
+    bra     _restore_tf_and_rte
+.sup_cpu_exc:
     rte
 
 /* Authentic Kickstart 3.1 Negative-Offset LVO Trampolines (preserved D2-D7/A2-A6)

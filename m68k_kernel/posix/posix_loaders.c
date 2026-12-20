@@ -13,37 +13,52 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define PAGE_ALIGN_DOWN(x)  ((x) & PAGE_MASK)
 
 /* Linux/m68k errnos (negated) */
-#define EPERM        1
-#define ENOENT       2
-#define ESRCH        3
-#define EINTR        4
-#define EIO          5
-#define ENXIO        6
-#define E2BIG        7
-#define ENOEXEC      8
-#define EBADF        9
-#define ECHILD      10
-#define EAGAIN      11
-#define ENOMEM      12
-#define EACCES      13
-#define EFAULT      14
-#define EEXIST      17
-#define EXDEV       18
-#define ENODEV      19
-#define ENOTDIR     20
-#define EISDIR      21
-#define EINVAL      22
-#define ENFILE      23
-#define EMFILE      24
-#define ENOTTY      25
-#define ESPIPE      29
-#define EROFS       30
-#define EPIPE       32
-#define ERANGE      34
-#define ENOSYS      38
-#define ENOTEMPTY   39
-#define ENODATA     61
-#define ETIMEDOUT  110
+#define EPERM         1
+#define ENOENT        2
+#define ESRCH         3
+#define EINTR         4
+#define EIO           5
+#define ENXIO         6
+#define E2BIG         7
+#define ENOEXEC       8
+#define EBADF         9
+#define ECHILD       10
+#define EAGAIN       11
+#define ENOMEM       12
+#define EACCES       13
+#define EFAULT       14
+#define EBUSY        16
+#define EEXIST       17
+#define EXDEV        18
+#define ENODEV       19
+#define ENOTDIR      20
+#define EISDIR       21
+#define EINVAL       22
+#define ENFILE       23
+#define EMFILE       24
+#define ENOTTY       25
+#define ENOSPC       28
+#define ESPIPE       29
+#define EROFS        30
+#define EPIPE        32
+#define ERANGE       34
+#define ENAMETOOLONG 36
+#define ENOSYS       38
+#define ENOTEMPTY    39
+#define ELOOP        40
+#define ENODATA      61
+#define EOVERFLOW    75
+#define EMSGSIZE     90
+#define EOPNOTSUPP   95
+#define EAFNOSUPPORT 97
+#define EADDRINUSE   98
+#define EISCONN     106
+#define ENOTCONN    107
+#define ESHUTDOWN   108
+#define ETIMEDOUT   110
+#define ECONNREFUSED 111
+#define EALREADY    114
+#define EINPROGRESS 115
 
 /* Linux/m68k open flags */
 #define L_O_ACCMODE   0x00003U
@@ -62,12 +77,17 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define L_AT_SYMLINK_NOFOLLOW 0x100U
 #define L_AT_REMOVEDIR        0x200U
 
-/* mmap flags & prot */
+/* mmap / mremap flags & prot */
+#define L_PROT_NONE   0U
 #define L_PROT_READ   1U
 #define L_PROT_WRITE  2U
 #define L_PROT_EXEC   4U
+#define L_MAP_SHARED  0x01U
+#define L_MAP_PRIVATE 0x02U
 #define L_MAP_FIXED   0x10U
 #define L_MAP_ANON    0x20U
+#define L_MREMAP_MAYMOVE 1U
+#define L_MREMAP_FIXED   2U
 
 /* clone flags */
 #define L_CLONE_VM      0x00000100U
@@ -80,13 +100,65 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define L_CLONE_CHILD_CLEARTID 0x00200000U
 #define L_CLONE_CHILD_SETTID   0x01000000U
 
-/* fcntl cmds */
+/* fcntl / flock cmds */
 #define L_F_DUPFD         0
 #define L_F_GETFD         1
 #define L_F_SETFD         2
 #define L_F_GETFL         3
 #define L_F_SETFL         4
+#define L_F_GETLK         5
+#define L_F_SETLK         6
+#define L_F_SETLKW        7
+#define L_F_GETLK64      12
+#define L_F_SETLK64      13
+#define L_F_SETLKW64     14
 #define L_F_DUPFD_CLOEXEC 1030
+#define L_F_RDLCK         0
+#define L_F_WRLCK         1
+#define L_F_UNLCK         2
+#define L_LOCK_SH         1
+#define L_LOCK_EX         2
+#define L_LOCK_NB         4
+#define L_LOCK_UN         8
+
+/* signal flags */
+#define L_SA_SIGINFO      0x00000004U
+#define L_SA_ONSTACK      0x08000000U
+#define L_SA_RESTART      0x10000000U
+#define L_SA_NODEFER      0x40000000U
+#define L_SA_RESETHAND    0x80000000U
+#define L_SS_ONSTACK      1U
+#define L_SS_DISABLE      2U
+
+/* epoll / eventfd / timerfd */
+#define L_EPOLLIN         0x001U
+#define L_EPOLLOUT        0x004U
+#define L_EPOLLERR        0x008U
+#define L_EPOLLHUP        0x010U
+#define L_EPOLLRDHUP      0x2000U
+#define L_EPOLLET         0x80000000U
+#define L_EPOLLONESHOT    0x40000000U
+#define L_EPOLL_CTL_ADD   1
+#define L_EPOLL_CTL_DEL   2
+#define L_EPOLL_CTL_MOD   3
+#define L_EFD_SEMAPHORE   0x00001U
+#define L_EFD_NONBLOCK    0x00800U
+#define L_EFD_CLOEXEC     0x80000U
+#define L_TFD_NONBLOCK    0x00800U
+#define L_TFD_CLOEXEC     0x80000U
+#define L_TFD_TIMER_ABSTIME 1U
+
+/* socket constants */
+#define L_AF_UNIX         1
+#define L_AF_INET         2
+#define L_SOCK_STREAM     1
+#define L_SOCK_DGRAM      2
+#define L_SOL_SOCKET      1
+#define L_SCM_RIGHTS      1
+#define L_MSG_PEEK        0x02U
+#define L_MSG_DONTWAIT    0x40U
+#define L_MSG_NOSIGNAL    0x4000U
+#define L_MSG_CMSG_CLOEXEC 0x40000000U
 
 /* ioctl cmds (m68k verified) */
 #define L_TCGETS     0x5401U
@@ -99,30 +171,48 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define L_FIONREAD   0x541BU
 #define L_FIONBIO    0x5421U
 
+/* termios bits (m68k verified) */
+#define L_ICRNL      0000400U
+#define L_OPOST      0000001U
+#define L_ONLCR      0000004U
+#define L_ISIG       0000001U
+#define L_ICANON     0000002U
+#define L_ECHO       0000010U
+#define L_VINTR      0
+#define L_VERASE     2
+#define L_VKILL      3
+#define L_VEOF       4
+#define L_VTIME      5
+#define L_VMIN       6
+
 /* ELF32 / auxv constants */
 #define PT_LOAD    1U
 #define PT_INTERP  3U
 #define PT_PHDR    6U
 #define ET_EXEC    2U
 #define ET_DYN     3U
+#define PF_X       1U
 #define PF_W       2U
+#define PF_R       4U
 
-#define AT_NULL    0U
-#define AT_PHDR    3U
-#define AT_PHENT   4U
-#define AT_PHNUM   5U
-#define AT_PAGESZ  6U
-#define AT_BASE    7U
-#define AT_FLAGS   8U
-#define AT_ENTRY   9U
-#define AT_UID    11U
-#define AT_EUID   12U
-#define AT_GID    13U
-#define AT_EGID   14U
-#define AT_HWCAP  16U
-#define AT_CLKTCK 17U
-#define AT_SECURE 23U
-#define AT_RANDOM 25U
+#define AT_NULL     0U
+#define AT_PHDR     3U
+#define AT_PHENT    4U
+#define AT_PHNUM    5U
+#define AT_PAGESZ   6U
+#define AT_BASE     7U
+#define AT_FLAGS    8U
+#define AT_ENTRY    9U
+#define AT_UID     11U
+#define AT_EUID    12U
+#define AT_GID     13U
+#define AT_EGID    14U
+#define AT_PLATFORM 15U
+#define AT_HWCAP   16U
+#define AT_CLKTCK  17U
+#define AT_SECURE  23U
+#define AT_RANDOM  25U
+#define AT_EXECFN  31U
 
 #define K68_INTERP_BASE      0x70000000U
 #define K68_PIE_BASE         0x20000000U
@@ -138,15 +228,21 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_OPEN              5
 #define SYS_CLOSE             6
 #define SYS_WAITPID           7
+#define SYS_CREAT             8
 #define SYS_LINK              9
 #define SYS_UNLINK           10
 #define SYS_EXECVE           11
 #define SYS_CHDIR            12
 #define SYS_TIME             13
+#define SYS_MKNOD            14
 #define SYS_CHMOD            15
 #define SYS_LSEEK            19
 #define SYS_GETPID           20
 #define SYS_GETUID           24
+#define SYS_PTRACE           26
+#define SYS_ALARM            27
+#define SYS_PAUSE            29
+#define SYS_UTIME            30
 #define SYS_ACCESS           33
 #define SYS_SYNC             36
 #define SYS_KILL             37
@@ -164,11 +260,14 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_FCNTL            55
 #define SYS_SETPGID          57
 #define SYS_UMASK            60
+#define SYS_CHROOT           61
 #define SYS_DUP2             63
 #define SYS_GETPPID          64
 #define SYS_GETPGRP          65
 #define SYS_SETSID           66
+#define SYS_SETHOSTNAME      74
 #define SYS_SETRLIMIT        75
+#define SYS_GETRLIMIT        76
 #define SYS_GETRUSAGE        77
 #define SYS_GETTIMEOFDAY     78
 #define SYS_SYMLINK          83
@@ -178,6 +277,13 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_TRUNCATE         92
 #define SYS_FTRUNCATE        93
 #define SYS_FCHMOD           94
+#define SYS_GETPRIORITY      96
+#define SYS_SETPRIORITY      97
+#define SYS_STATFS           99
+#define SYS_FSTATFS         100
+#define SYS_SOCKETCALL      102
+#define SYS_SETITIMER       104
+#define SYS_GETITIMER       105
 #define SYS_STAT            106
 #define SYS_LSTAT           107
 #define SYS_FSTAT           108
@@ -186,26 +292,47 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_FSYNC           118
 #define SYS_CLONE           120
 #define SYS_UNAME           122
+#define SYS_CACHEFLUSH      123
 #define SYS_MPROTECT        125
 #define SYS_GETPGID         132
 #define SYS_FCHDIR          133
 #define SYS_LLSEEK          140
 #define SYS_GETDENTS        141
 #define SYS_NEWSELECT       142
+#define SYS_FLOCK           143
+#define SYS_MSYNC           144
 #define SYS_READV           145
 #define SYS_WRITEV          146
+#define SYS_GETSID          147
 #define SYS_FDATASYNC       148
+#define SYS_MLOCK           150
+#define SYS_MUNLOCK         151
+#define SYS_MLOCKALL        152
+#define SYS_MUNLOCKALL      153
+#define SYS_SCHED_SETPARAM  154
+#define SYS_SCHED_GETPARAM  155
+#define SYS_SCHED_SETSCHED  156
+#define SYS_SCHED_GETSCHED  157
 #define SYS_SCHED_YIELD     158
+#define SYS_SCHED_PRIO_MAX  159
+#define SYS_SCHED_PRIO_MIN  160
+#define SYS_SCHED_RR_INT    161
 #define SYS_NANOSLEEP       162
 #define SYS_MREMAP          163
+#define SYS_GETPAGESIZE     166
 #define SYS_POLL            168
+#define SYS_PRCTL           172
 #define SYS_RT_SIGRETURN    173
 #define SYS_RT_SIGACTION    174
 #define SYS_RT_SIGPROCMASK  175
+#define SYS_RT_SIGPENDING   176
+#define SYS_RT_SIGTIMEDWAIT 177
+#define SYS_RT_SIGSUSPEND   179
 #define SYS_PREAD64         180
 #define SYS_PWRITE64        181
 #define SYS_GETCWD          183
 #define SYS_SIGALTSTACK     186
+#define SYS_SENDFILE        187
 #define SYS_VFORK           190
 #define SYS_UGETRLIMIT      191
 #define SYS_MMAP2           192
@@ -219,9 +346,20 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_GETGID32        200
 #define SYS_GETEUID32       201
 #define SYS_GETEGID32       202
+#define SYS_SETREUID32      203
+#define SYS_SETREGID32      204
 #define SYS_GETGROUPS32     205
+#define SYS_SETGROUPS32     206
 #define SYS_FCHOWN32        207
+#define SYS_SETRESUID32     208
+#define SYS_GETRESUID32     209
+#define SYS_SETRESGID32     210
+#define SYS_GETRESGID32     211
 #define SYS_LCHOWN32        212
+#define SYS_SETUID32        213
+#define SYS_SETGID32        214
+#define SYS_SETFSUID32      215
+#define SYS_SETFSGID32      216
 #define SYS_GETDENTS64      220
 #define SYS_GETTID          221
 #define SYS_TKILL           222
@@ -229,16 +367,27 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_SENDFILE64      236
 #define SYS_MADVISE         238
 #define SYS_FCNTL64         239
+#define SYS_FADVISE64       246
 #define SYS_EXIT_GROUP      247
+#define SYS_EPOLL_CREATE    249
+#define SYS_EPOLL_CTL       250
+#define SYS_EPOLL_WAIT      251
 #define SYS_SET_TID_ADDRESS 253
+#define SYS_CLOCK_SETTIME   259
 #define SYS_CLOCK_GETTIME   260
+#define SYS_CLOCK_GETRES    261
 #define SYS_CLOCK_NANOSLEEP 262
 #define SYS_STATFS64        263
 #define SYS_FSTATFS64       264
 #define SYS_TGKILL          265
+#define SYS_UTIMES          266
+#define SYS_FADVISE64_64    267
+#define SYS_WAITID          277
 #define SYS_OPENAT          288
 #define SYS_MKDIRAT         289
+#define SYS_MKNODAT         290
 #define SYS_FCHOWNAT        291
+#define SYS_FUTIMESAT       292
 #define SYS_FSTATAT64       293
 #define SYS_UNLINKAT        294
 #define SYS_RENAMEAT        295
@@ -250,18 +399,29 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_PSELECT6        301
 #define SYS_PPOLL           302
 #define SYS_SET_ROBUST_LIST 304
+#define SYS_SCHED_SETAFF    311
 #define SYS_SCHED_GETAFF    312
+#define SYS_EPOLL_PWAIT     315
 #define SYS_UTIMENSAT       316
+#define SYS_TIMERFD_CREATE  318
+#define SYS_EVENTFD         319
+#define SYS_FALLOCATE       320
+#define SYS_TIMERFD_SETTIME 321
+#define SYS_TIMERFD_GETTIME 322
+#define SYS_EVENTFD2        324
+#define SYS_EPOLL_CREATE1   325
 #define SYS_DUP3            326
 #define SYS_PIPE2           327
+#define SYS_PREADV          329
+#define SYS_PWRITEV         330
 #define SYS_GET_THREAD_AREA 333
 #define SYS_SET_THREAD_AREA 334
 #define SYS_ATOMIC_CMPXCHG  335
 #define SYS_ATOMIC_BARRIER  336
 #define SYS_PRLIMIT64       339
-#define SYS_SOCKETCALL      102
 #define SYS_RENAMEAT2       351
 #define SYS_GETRANDOM       352
+#define SYS_MEMFD_CREATE    353
 #define SYS_SOCKET          356
 #define SYS_SOCKETPAIR      357
 #define SYS_BIND            358
@@ -278,40 +438,76 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_RECVMSG         369
 #define SYS_SHUTDOWN        370
 #define SYS_COPY_FILE_RANGE 376
+#define SYS_PREADV2         377
+#define SYS_PWRITEV2        378
 #define SYS_STATX           379
 #define SYS_RSEQ            384
 #define SYS_CLOCK_GETTIME64 403
+#define SYS_CLOCK_SETTIME64 404
+#define SYS_CLOCK_GETRES64  406
 #define SYS_CLOCK_NSLEEP64  407
+#define SYS_TIMERFD_GETTIME64 410
+#define SYS_TIMERFD_SETTIME64 411
 #define SYS_UTIMENSAT64     412
+#define SYS_PSELECT6_64     413
 #define SYS_PPOLL64         414
+#define SYS_RT_SIGTIMEDWAIT64 421
 #define SYS_FUTEX64         422
+#define SYS_SCHED_RR_INT64  423
+#define SYS_CLOSE_RANGE     436
 #define SYS_FACCESSAT2      439
+#define SYS_EPOLL_PWAIT2    441
 
-/* ==================== Kernel Process, File, Pipe, and VMA Tables ==================== */
-#define MAX_PROCS     32
-#define MAX_PROC_FDS  64
-#define MAX_OFILES   128
-#define MAX_PIPES     32
-#define MAX_VMAS     128
-#define PIPE_BUF_SZ 32768U
+/* ==================== Kernel Process, File, Pipe, VMA, UNIX, Epoll & Lock Tables ==================== */
+#define MAX_PROCS       48
+#define MAX_PROC_FDS   128
+#define MAX_OFILES     256
+#define MAX_PIPES       48
+#define MAX_VMAS       256
+#define MAX_UNIX_SOCKS  32
+#define MAX_EPOLL_SETS  16
+#define MAX_EPOLL_FDS   64
+#define MAX_FLOCKS      64
+#define MAX_NAMED_FIFOS 16
+#define PIPE_BUF_SZ  32768U
+#define USOCK_RX_CAP 16384U
 
 #define PROC_FREE       0
 #define PROC_RUNNABLE   1
 #define PROC_WAITING    2
 #define PROC_ZOMBIE     3
 #define PROC_WAIT_FUTEX 4
+#define PROC_STOPPED    5
+#define PROC_SLEEPING   6
 
-#define OF_NONE   0
-#define OF_FILE   1
-#define OF_DIR    2
-#define OF_TTY    3
-#define OF_PIPE_R 4
-#define OF_PIPE_W 5
+#define WAIT_NONE       0
+#define WAIT_CHILD      1
+#define WAIT_PIPE       2
+#define WAIT_VFORK      3
+#define WAIT_FUTEX      4
+#define WAIT_IO         5
+#define WAIT_SLEEP      6
+#define WAIT_SIG        7
+
+#define OF_NONE        0
+#define OF_FILE        1
+#define OF_DIR         2
+#define OF_TTY         3
+#define OF_PIPE_R      4
+#define OF_PIPE_W      5
 #define OF_DEV_NULL    6
 #define OF_DEV_ZERO    7
 #define OF_DEV_URANDOM 8
 #define OF_PROC_MEM    9
 #define OF_SOCKET      10
+#define OF_DEV_FULL    11
+#define OF_UNIX_SOCK   12
+#define OF_EPOLL       13
+#define OF_EVENTFD     14
+#define OF_TIMERFD     15
+#define OF_FIFO_R      16
+#define OF_FIFO_W      17
+#define OF_MEMFD       18
 
 typedef struct {
     bool     used;
@@ -321,22 +517,87 @@ typedef struct {
 } pipe_t;
 
 typedef struct {
+    bool     used;
+    int      type;          /* SOCK_STREAM or SOCK_DGRAM */
+    bool     nonblock;
+    bool     listening;
+    bool     connected;
+    bool     shut_rd, shut_wr, peer_fin;
+    int      peer;          /* index in g_unix_socks or -1 */
+    char     path[108];
+    int      accept_q[8];
+    int      accept_head, accept_cnt;
+    uint8_t *rx_buf;
+    uint32_t rx_head, rx_tail, rx_cnt;
+    int      fd_q[16];      /* SCM_RIGHTS queued ofile indices (refcnt held!) */
+    int      fd_head, fd_cnt;
+    uint32_t peer_pid;
+    uint32_t peer_uid, peer_gid;
+} unix_sock_t;
+
+typedef struct {
+    bool     used;
+    int      fd;
+    uint32_t events;
+    uint64_t data;
+} epoll_item_t;
+
+typedef struct {
+    bool         used;
+    epoll_item_t items[MAX_EPOLL_FDS];
+} epoll_set_t;
+
+typedef struct {
+    bool     used;
+    char     path[256];
+    uint32_t pid;
+    int16_t  lock_type;     /* F_RDLCK / F_WRLCK */
+    bool     is_flock;      /* true = flock(2), false = fcntl(2) */
+    uint64_t start;
+    uint64_t len;           /* 0 = to EOF */
+} file_lock_t;
+
+typedef struct {
+    bool     used;
+    char     path[256];
+    int      pipe_idx;
+    uint32_t mode;
+    int      waiting_readers;
+    int      waiting_writers;
+    uint32_t r_opens;
+    uint32_t w_opens;
+} named_fifo_t;
+
+typedef struct {
     int      refcnt;
     uint8_t  kind;
+    uint8_t  detached;      /* 1 = unlinked while open, backed by vdata */
+    uint8_t  eventfd_sem;   /* EFD_SEMAPHORE */
+    uint8_t  pad0;
     uint32_t flags;
     uint64_t pos;
     int      pipe_idx;
-    int      sock_id;
+    int      sock_id;       /* bsdsocket id (OF_SOCKET) or unix_sock id (OF_UNIX_SOCK) */
+    int      aux_idx;       /* epoll_idx or fifo_idx */
+    uint64_t eventfd_val;
+    uint64_t timerfd_next_ms;
+    uint64_t timerfd_int_ms;
+    uint64_t timerfd_exp;
+    uint32_t timerfd_clock;
     char     path[256];
-    char    *vdata;      /* for /proc virtual files */
+    char    *vdata;         /* /proc virtual file, OF_MEMFD, or detached OF_FILE */
     uint32_t vlen;
+    uint32_t vcap;
 } ofile_t;
 
+/* Compact 16-byte VMA entry (keeps g_procs[48] well under KRAM limit) */
 typedef struct {
     uint32_t start;
     uint32_t end;
+    uint32_t file_off;
+    int16_t  ofile_idx;     /* >=0 if MAP_SHARED file mapping (refcnt held) */
     uint8_t  prot;
-    uint8_t  is_anon;
+    uint8_t  flags;         /* bit 0 = is_anon, bit 1 = MAP_SHARED */
 } vma_t;
 
 typedef struct {
@@ -347,19 +608,37 @@ typedef struct {
 
 typedef struct {
     int         state;
+    int         wait_kind;
     int         parent_idx;     /* -1 = AmigaDOS shell */
     uint32_t    pid, tgid, ppid, pgid, sid;
+    uint32_t    uid, euid, gid, egid;
+    int32_t     priority;
+    int32_t     sched_policy;
     bool        is_thread;
-    uint32_t    exit_status;    /* POSIX wait status ((code & 0xFF) << 8) */
+    bool        vfork_shared_vm;
+    uint32_t    exit_status;    /* POSIX wait status */
     int32_t     wait_pid;
     uint32_t    wait_status_uva;
+    uint32_t    wait_rusage_uva;
+    uint32_t    wait_options;
     int         wait_pipe_idx;  /* >=0 waiting on pipe */
     int         wait_vfork_child; /* >=0 blocked in vfork until child exec/exit */
+    uint8_t     wait_fifo_slot_plus1; /* 0 = none, else fidx + 1 */
+    uint8_t     wait_fifo_dir;        /* 1 = reader, 2 = writer */
+    uint32_t    wait_fifo_gen;
     uint32_t    futex_wait_urp;
     uint32_t    futex_wait_uva;
+    uint32_t    futex_wait_pa;  /* physical addr for shared futexes */
     uint32_t    futex_wait_mask;
+    uint64_t    futex_deadline_ms;
+    uint64_t    sleep_until_ms;
+    uint64_t    io_deadline_ms;
+    uint8_t     io_waiting;
+    uint8_t     stopped_sig;
+    uint8_t     continued;
+    uint8_t     ptraced;
     uint32_t    urp;
-    bool        shares_vm;      /* true for CLONE_VM threads */
+    bool        shares_vm;      /* true for CLONE_VM threads or active vfork child */
     bool        shares_fds;
     int         fd_tbl_idx;
     trapframe_t tf;
@@ -370,37 +649,70 @@ typedef struct {
     uint32_t    clear_child_tid;
     uint32_t    robust_list;
     uint32_t    umask_val;
+    uint64_t    ru_start_ms;
+    uint64_t    itimer_real_next_ms;
+    uint64_t    itimer_real_int_ms;
+    uint32_t    altstack_sp;
+    uint32_t    altstack_size;
+    uint32_t    altstack_flags;
+    char        comm[32];
     char        cwd[256];
     char        exe_path[256];
     vma_t       vmas[MAX_VMAS];
     int         vma_count;
-    uint8_t     sig_actions[64][20]; /* Linux/m68k kernel_sigaction blob */
+    uint8_t     sig_actions[65][20]; /* Linux/m68k kernel_sigaction blob (1..64) */
     uint32_t    sig_mask[2];         /* [0]=sigs 1..32, [1]=sigs 33..64 */
     uint32_t    sig_pending[2];
+    uint32_t    sig_fault_addr;      /* last fault addr for SIGSEGV/SIGBUS */
+    int32_t     sig_code;
 } proc_t;
 
 #define K68_SIGFRAME_MAGIC 0x53494752U
 typedef struct {
     uint32_t    ret_pc;         /* +0   -> frame_uva + 16 */
     uint32_t    arg_sig;        /* +4 */
-    uint32_t    arg_info;       /* +8   -> frame_uva + 116 */
-    uint32_t    arg_ucontext;   /* +12  -> frame_uva + 36 */
+    uint32_t    arg_info;       /* +8   -> frame_uva + offsetof(siginfo) */
+    uint32_t    arg_ucontext;   /* +12  -> frame_uva + offsetof(ucontext) */
     uint16_t    tramp[4];       /* +16: moveq #82,%d0; not.b %d0; trap #0; nop */
     uint32_t    magic;          /* +24: K68_SIGFRAME_MAGIC */
     uint32_t    saved_mask[2];  /* +28 */
     trapframe_t saved_tf;       /* +36 (80 bytes -> +116) */
-    uint8_t     siginfo[64];    /* +116 */
+    uint8_t     saved_fpu[108]; /* +116 */
+    uint8_t     siginfo[128];   /* +224 (exact m68k sizeof(siginfo_t) == 128) */
+    uint8_t     ucontext[544];  /* +352 (uc_stack@8, uc_mcontext@20, uc_sigmask@524) */
 } k68_sigframe_t;
 
-static proc_t     g_procs[MAX_PROCS];
-static fd_table_t g_fdtbls[MAX_PROCS];
-static ofile_t    g_ofiles[MAX_OFILES];
-static pipe_t     g_pipes[MAX_PIPES];
-static int        g_cur_proc = -1;
-static uint32_t   g_next_pid = 10;
-static uint32_t   g_prng_state = 0x68060314U;
+static proc_t       g_procs[MAX_PROCS];
+static fd_table_t   g_fdtbls[MAX_PROCS];
+static ofile_t      g_ofiles[MAX_OFILES];
+static pipe_t       g_pipes[MAX_PIPES];
+static unix_sock_t  g_unix_socks[MAX_UNIX_SOCKS];
+static epoll_set_t  g_epolls[MAX_EPOLL_SETS];
+static file_lock_t  g_flocks[MAX_FLOCKS];
+static named_fifo_t g_named_fifos[MAX_NAMED_FIFOS];
+static char         g_hostname[65] = "amiga060";
+static int          g_cur_proc = -1;
+static uint32_t     g_next_pid = 10;
+static uint32_t     g_prng_state = 0x68060314U;
 static volatile uint32_t g_timer_ticks = 0;
 int g_last_user_rc = 0;
+
+/* Termios state shared by OF_TTY console descriptors */
+static uint32_t g_tty_iflag = L_ICRNL | 0x0400U;
+static uint32_t g_tty_oflag = L_OPOST | L_ONLCR;
+static uint32_t g_tty_cflag = 0x00BFU;
+static uint32_t g_tty_lflag = L_ISIG | L_ICANON | L_ECHO | 0x8030U;
+static uint8_t  g_tty_cc[19] = { 3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22, 0, 0, 0 };
+static char     g_tty_line[512];
+static uint32_t g_tty_lpos = 0, g_tty_llen = 0;
+
+static uint64_t k68_now_ms(void) {
+    uint32_t lo = pv_r32(KPV_RTC_BASE + 0x08);
+    uint32_t hi = pv_r32(KPV_RTC_BASE + 0x0C);
+    uint32_t lo2 = pv_r32(KPV_RTC_BASE + 0x08);
+    if (lo2 < lo) hi = pv_r32(KPV_RTC_BASE + 0x0C);
+    return ((uint64_t)hi << 32) | (uint64_t)lo2;
+}
 
 static uint32_t next_rand32(void) {
     uint32_t x = g_prng_state ^ pv_r32(KPV_RTC_BASE + 0x08);
@@ -415,15 +727,156 @@ void sched68_init(void) {
     k68_memset(g_fdtbls, 0, sizeof(g_fdtbls));
     k68_memset(g_ofiles, 0, sizeof(g_ofiles));
     k68_memset(g_pipes, 0, sizeof(g_pipes));
+    k68_memset(g_unix_socks, 0, sizeof(g_unix_socks));
+    k68_memset(g_epolls, 0, sizeof(g_epolls));
+    k68_memset(g_flocks, 0, sizeof(g_flocks));
+    k68_memset(g_named_fifos, 0, sizeof(g_named_fifos));
     for (int i = 0; i < MAX_PROCS; i++) g_procs[i].fd_tbl_idx = -1;
+    for (int i = 0; i < MAX_UNIX_SOCKS; i++) g_unix_socks[i].peer = -1;
+    k68_strcpy(g_hostname, "amiga060");
+    g_tty_lpos = g_tty_llen = 0;
     g_cur_proc = -1;
     g_next_pid = 10;
     g_last_user_rc = 0;
 }
 
+static void proc_set_sig_pending(proc_t *t, int sig);
+static void check_timers_and_sleepers(void) {
+    uint64_t now = k68_now_ms();
+    for (int i = 0; i < MAX_OFILES; i++) {
+        ofile_t *of = &g_ofiles[i];
+        if (of->refcnt > 0 && of->kind == OF_TIMERFD && of->timerfd_next_ms && now >= of->timerfd_next_ms) {
+            if (of->timerfd_int_ms > 0) {
+                uint64_t cnt = 1ULL + (now - of->timerfd_next_ms) / of->timerfd_int_ms;
+                of->timerfd_exp += cnt;
+                of->timerfd_next_ms += cnt * of->timerfd_int_ms;
+            } else {
+                of->timerfd_exp++;
+                of->timerfd_next_ms = 0;
+            }
+        }
+    }
+    for (int i = 0; i < MAX_PROCS; i++) {
+        proc_t *q = &g_procs[i];
+        if (q->state == PROC_FREE || q->state == PROC_ZOMBIE) continue;
+        if (q->itimer_real_next_ms && now >= q->itimer_real_next_ms) {
+            proc_set_sig_pending(q, 14 /* SIGALRM */);
+            if (q->itimer_real_int_ms > 0) {
+                q->itimer_real_next_ms = now + q->itimer_real_int_ms;
+            } else {
+                q->itimer_real_next_ms = 0;
+            }
+        }
+        if (q->state == PROC_SLEEPING && q->wait_kind == WAIT_SLEEP && now >= q->sleep_until_ms) {
+            q->wait_kind = WAIT_NONE;
+            q->sleep_until_ms = 0;
+            q->tf.d[0] = 0;
+            q->state = PROC_RUNNABLE;
+        } else if (q->state == PROC_SLEEPING && q->wait_kind == WAIT_SIG &&
+                   q->sleep_until_ms && now >= q->sleep_until_ms) {
+            q->wait_kind = WAIT_NONE;
+            q->sleep_until_ms = 0;
+            q->tf.d[0] = (uint32_t)-EAGAIN;
+            q->state = PROC_RUNNABLE;
+        } else if (q->state == PROC_WAIT_FUTEX && q->futex_deadline_ms && now >= q->futex_deadline_ms) {
+            q->wait_kind = WAIT_NONE;
+            q->futex_wait_urp = q->futex_wait_uva = q->futex_wait_pa = 0;
+            q->futex_deadline_ms = 0;
+            q->tf.d[0] = (uint32_t)-ETIMEDOUT;
+            q->state = PROC_RUNNABLE;
+        } else if (q->state == PROC_WAITING && q->wait_kind == WAIT_IO) {
+            q->wait_kind = WAIT_NONE;
+            q->state = PROC_RUNNABLE;
+        }
+    }
+}
+
 void k68_timer_tick(void) {
     g_timer_ticks++;
     if (g_sysbase) g_sysbase->Elapsed = g_timer_ticks;
+    check_timers_and_sleepers();
+}
+
+#define VMA_FLAG_ANON   0x01U
+#define VMA_FLAG_SHARED 0x02U
+
+typedef struct {
+    bool     used;
+    char     path[256];
+    uint32_t file_size;
+} shared_map_t;
+
+static shared_map_t g_smaps[32];
+
+static int smap_alloc(const char *path, uint32_t file_size) {
+    for (int i = 0; i < 32; i++) {
+        if (!g_smaps[i].used) {
+            g_smaps[i].used = true;
+            k68_strncpy(g_smaps[i].path, path, sizeof(g_smaps[i].path) - 1);
+            g_smaps[i].file_size = file_size;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool smap_referenced(int sid) {
+    if (sid < 0 || sid >= 32) return false;
+    for (int i = 0; i < MAX_PROCS; i++) {
+        proc_t *p = &g_procs[i];
+        if (p->state == PROC_FREE || p->state == PROC_ZOMBIE) continue;
+        for (int j = 0; j < p->vma_count; j++) {
+            if (p->vmas[j].ofile_idx == sid) return true;
+        }
+    }
+    return false;
+}
+
+static void smap_sync_vma(proc_t *p, uint32_t start, uint32_t end) {
+    for (int j = 0; j < p->vma_count; j++) {
+        vma_t *v = &p->vmas[j];
+        if (!(v->flags & VMA_FLAG_SHARED) || (v->flags & VMA_FLAG_ANON) || v->ofile_idx < 0 || v->ofile_idx >= 32)
+            continue;
+        if (!(v->prot & L_PROT_WRITE)) continue;
+        uint32_t s = (v->start > start) ? v->start : start;
+        uint32_t e = (v->end < end) ? v->end : end;
+        if (e <= s) continue;
+        shared_map_t *sm = &g_smaps[v->ofile_idx];
+        if (!sm->used || !sm->path[0]) continue;
+        uint32_t foff_base = v->file_off + (s - v->start);
+        uint32_t max_len = e - s;
+        fs_stat_t st;
+        if (vfs_stat(sm->path, &st) == 0 && st.size > foff_base) {
+            uint64_t avail = st.size - foff_base;
+            if (max_len > avail) max_len = (uint32_t)avail;
+        } else if (sm->file_size > foff_base) {
+            uint32_t avail = sm->file_size - foff_base;
+            if (max_len > avail) max_len = avail;
+        } else {
+            continue;
+        }
+        uint32_t done = 0;
+        while (done < max_len) {
+            uint32_t va = s + done;
+            uint32_t pg_rem = PAGE_SZ - (va & (PAGE_SZ - 1U));
+            uint32_t ch = (max_len - done) < pg_rem ? (max_len - done) : pg_rem;
+            uint32_t pa = mmu68_translate_pa(p->urp, va);
+            if (pa) {
+                uint32_t wr = 0;
+                vfs_write_at(sm->path, foff_base + done, k68_phys_to_kva(pa), ch, &wr);
+            }
+            done += ch;
+        }
+    }
+}
+
+static void smap_gc(void) {
+    for (int i = 0; i < 32; i++) {
+        if (g_smaps[i].used && !smap_referenced(i)) {
+            g_smaps[i].used = false;
+            g_smaps[i].path[0] = '\0';
+        }
+    }
 }
 
 static int ofile_alloc(uint8_t kind) {
@@ -434,6 +887,7 @@ static int ofile_alloc(uint8_t kind) {
             g_ofiles[i].kind = kind;
             g_ofiles[i].pipe_idx = -1;
             g_ofiles[i].sock_id = -1;
+            g_ofiles[i].aux_idx = -1;
             return i;
         }
     }
@@ -443,9 +897,232 @@ static int ofile_alloc(uint8_t kind) {
 static void wake_pipe_waiters(int pidx) {
     if (pidx < 0 || pidx >= MAX_PIPES) return;
     for (int i = 0; i < MAX_PROCS; i++) {
-        if (g_procs[i].state == PROC_WAITING && g_procs[i].wait_pipe_idx == pidx) {
+        if (g_procs[i].state == PROC_WAITING &&
+            ((g_procs[i].wait_kind == WAIT_PIPE && g_procs[i].wait_pipe_idx == pidx) ||
+             g_procs[i].wait_kind == WAIT_IO)) {
             g_procs[i].wait_pipe_idx = -1;
+            g_procs[i].wait_kind = WAIT_NONE;
             g_procs[i].state = PROC_RUNNABLE;
+        }
+    }
+}
+
+static void wake_io_waiters(void) {
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (g_procs[i].state == PROC_WAITING && g_procs[i].wait_kind == WAIT_IO) {
+            g_procs[i].wait_kind = WAIT_NONE;
+            g_procs[i].state = PROC_RUNNABLE;
+        }
+    }
+}
+
+static int usock_alloc(int type) {
+    for (int i = 0; i < MAX_UNIX_SOCKS; i++) {
+        if (!g_unix_socks[i].used) {
+            k68_memset(&g_unix_socks[i], 0, sizeof(unix_sock_t));
+            g_unix_socks[i].used = true;
+            g_unix_socks[i].type = type;
+            g_unix_socks[i].peer = -1;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static unix_sock_t *usock_get(int id) {
+    if (id < 0 || id >= MAX_UNIX_SOCKS || !g_unix_socks[id].used) return NULL;
+    return &g_unix_socks[id];
+}
+
+static int usock_ensure_buf(unix_sock_t *u) {
+    if (!u->rx_buf) {
+        u->rx_buf = (uint8_t *)k68_malloc(USOCK_RX_CAP);
+        if (!u->rx_buf) return -ENOMEM;
+    }
+    return 0;
+}
+
+static int usock_rx_push(unix_sock_t *u, const uint8_t *data, uint32_t len) {
+    if (!len) return 0;
+    if (usock_ensure_buf(u) != 0) return -ENOMEM;
+    if (len > USOCK_RX_CAP - u->rx_cnt) return -EAGAIN;
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t ch = USOCK_RX_CAP - u->rx_tail;
+        if (ch > len - done) ch = len - done;
+        k68_memcpy(u->rx_buf + u->rx_tail, data + done, ch);
+        u->rx_tail = (u->rx_tail + ch) % USOCK_RX_CAP;
+        u->rx_cnt += ch;
+        done += ch;
+    }
+    wake_io_waiters();
+    return (int)done;
+}
+
+static uint32_t usock_rx_peek(const unix_sock_t *u, uint8_t *dst, uint32_t len) {
+    if (!u->rx_buf || u->rx_cnt == 0 || !len) return 0;
+    uint32_t n = len < u->rx_cnt ? len : u->rx_cnt;
+    uint32_t pos = u->rx_head, done = 0;
+    while (done < n) {
+        uint32_t ch = USOCK_RX_CAP - pos;
+        if (ch > n - done) ch = n - done;
+        k68_memcpy(dst + done, u->rx_buf + pos, ch);
+        pos = (pos + ch) % USOCK_RX_CAP;
+        done += ch;
+    }
+    return done;
+}
+
+static uint32_t usock_rx_pop(unix_sock_t *u, uint8_t *dst, uint32_t len, bool peek) {
+    if (peek) return usock_rx_peek(u, dst, len);
+    if (!u->rx_buf || u->rx_cnt == 0 || !len) return 0;
+    uint32_t n = len < u->rx_cnt ? len : u->rx_cnt;
+    uint32_t done = 0;
+    while (done < n) {
+        uint32_t ch = USOCK_RX_CAP - u->rx_head;
+        if (ch > n - done) ch = n - done;
+        if (dst) k68_memcpy(dst + done, u->rx_buf + u->rx_head, ch);
+        u->rx_head = (u->rx_head + ch) % USOCK_RX_CAP;
+        u->rx_cnt -= ch;
+        done += ch;
+    }
+    wake_io_waiters();
+    return done;
+}
+
+static int usock_dgram_push(unix_sock_t *u, int from_id, const uint8_t *data, uint32_t len) {
+    if (len > 4096U) return -EMSGSIZE;
+    if (usock_ensure_buf(u) != 0) return -ENOMEM;
+    uint32_t need = 4U + len;
+    if (need > USOCK_RX_CAP - u->rx_cnt) return -EAGAIN;
+    uint8_t hdr[4];
+    fs_wr16be(hdr + 0, (uint16_t)(from_id >= 0 ? from_id : 0xFFFF));
+    fs_wr16be(hdr + 2, (uint16_t)len);
+    usock_rx_push(u, hdr, 4);
+    if (len) usock_rx_push(u, data, len);
+    return (int)len;
+}
+
+static int usock_dgram_pop(unix_sock_t *u, int *from_id_out, uint8_t *dst, uint32_t max_len, bool peek) {
+    if (!u->rx_buf || u->rx_cnt < 4U) return -EAGAIN;
+    uint8_t hdr[4];
+    usock_rx_peek(u, hdr, 4);
+    uint16_t fid = fs_rd16be(hdr + 0);
+    uint16_t dlen = fs_rd16be(hdr + 2);
+    if (from_id_out) *from_id_out = (fid == 0xFFFFU) ? -1 : (int)fid;
+    if (u->rx_cnt < 4U + dlen) return -EAGAIN;
+    uint32_t copy_n = dlen < max_len ? dlen : max_len;
+    if (peek) {
+        uint32_t pos = (u->rx_head + 4U) % USOCK_RX_CAP, done = 0;
+        while (done < copy_n) {
+            uint32_t ch = USOCK_RX_CAP - pos;
+            if (ch > copy_n - done) ch = copy_n - done;
+            k68_memcpy(dst + done, u->rx_buf + pos, ch);
+            pos = (pos + ch) % USOCK_RX_CAP;
+            done += ch;
+        }
+        return (int)copy_n;
+    }
+    usock_rx_pop(u, NULL, 4, false);
+    if (copy_n) usock_rx_pop(u, dst, copy_n, false);
+    if (dlen > copy_n) usock_rx_pop(u, NULL, dlen - copy_n, false);
+    return (int)copy_n;
+}
+
+static uint32_t usock_dgram_peek_len(const unix_sock_t *u) {
+    if (!u->rx_buf || u->rx_cnt < 4U) return 0;
+    uint8_t hdr[4];
+    usock_rx_peek(u, hdr, 4);
+    return (uint32_t)fs_rd16be(hdr + 2);
+}
+
+static int usock_poll_events(int uid) {
+    unix_sock_t *u = usock_get(uid);
+    if (!u) return 0x20; /* POLLNVAL */
+    int ev = 0;
+    if (u->listening) {
+        if (u->accept_cnt > 0) ev |= 0x01;
+        return ev;
+    }
+    if (u->rx_cnt > 0 || u->fd_cnt > 0 || u->peer_fin || u->shut_rd) ev |= 0x01;
+    if (!u->shut_wr && u->type == L_SOCK_STREAM && u->connected) {
+        unix_sock_t *peer = usock_get(u->peer);
+        if (peer && !peer->shut_rd && peer->rx_cnt < USOCK_RX_CAP) ev |= 0x04;
+    } else if (u->type == L_SOCK_DGRAM && !u->shut_wr) {
+        ev |= 0x04;
+    }
+    if (u->peer_fin) ev |= 0x10; /* POLLHUP */
+    return ev;
+}
+
+static void ofile_put(int idx);
+static void usock_close(int uid) {
+    unix_sock_t *u = usock_get(uid);
+    if (!u) return;
+    if (u->peer >= 0) {
+        unix_sock_t *peer = usock_get(u->peer);
+        if (peer && peer->peer == uid) {
+            peer->peer_fin = true;
+            peer->peer = -1;
+        }
+    }
+    while (u->fd_cnt > 0) {
+        int ofi = u->fd_q[u->fd_head];
+        u->fd_head = (u->fd_head + 1) % 16;
+        u->fd_cnt--;
+        if (ofi >= 0) ofile_put(ofi);
+    }
+    if (u->rx_buf) { k68_free(u->rx_buf); u->rx_buf = NULL; }
+    k68_memset(u, 0, sizeof(*u));
+    u->peer = -1;
+    wake_io_waiters();
+}
+
+static int usock_find_by_path(const char *path) {
+    for (int i = 0; i < MAX_UNIX_SOCKS; i++) {
+        if (g_unix_socks[i].used && g_unix_socks[i].path[0] &&
+            k68_strcmp(g_unix_socks[i].path, path) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int fifo_find_by_path(const char *path) {
+    for (int i = 0; i < MAX_NAMED_FIFOS; i++) {
+        if (g_named_fifos[i].used && k68_strcmp(g_named_fifos[i].path, path) == 0) return i;
+    }
+    return -1;
+}
+
+static void flock_release_pid_path(uint32_t pid, const char *path, bool only_flock) {
+    for (int i = 0; i < MAX_FLOCKS; i++) {
+        if (!g_flocks[i].used || g_flocks[i].pid != pid) continue;
+        if (only_flock && !g_flocks[i].is_flock) continue;
+        if (path && k68_strcmp(g_flocks[i].path, path) != 0) continue;
+        g_flocks[i].used = false;
+    }
+}
+
+static void detach_open_files_for_path(const char *px) {
+    for (int i = 0; i < MAX_OFILES; i++) {
+        ofile_t *of = &g_ofiles[i];
+        if (of->refcnt <= 0 || of->kind != OF_FILE || of->detached) continue;
+        if (k68_strcmp(of->path, px) != 0) continue;
+        fs_stat_t st;
+        uint32_t sz = 0;
+        if (vfs_stat(px, &st) == 0 && !(st.mode & FS_MODE_IFDIR)) {
+            sz = (st.size <= (4U * 1024U * 1024U)) ? (uint32_t)st.size : (4U * 1024U * 1024U);
+        }
+        uint32_t cap = sz < 256U ? 256U : sz;
+        char *buf = (char *)k68_zalloc(cap);
+        if (buf) {
+            uint32_t rd = 0;
+            if (sz > 0) vfs_read_at(px, 0, buf, sz, &rd);
+            of->vdata = buf;
+            of->vlen = rd;
+            of->vcap = cap;
+            of->detached = 1;
         }
     }
 }
@@ -458,13 +1135,21 @@ static void ofile_put(int idx) {
     if (of->kind == OF_SOCKET && of->sock_id >= 0) {
         bsd_close_socket(of->sock_id);
         of->sock_id = -1;
+    } else if (of->kind == OF_UNIX_SOCK && of->sock_id >= 0) {
+        usock_close(of->sock_id);
+        of->sock_id = -1;
+    } else if (of->kind == OF_EPOLL && of->aux_idx >= 0 && of->aux_idx < MAX_EPOLL_SETS) {
+        k68_memset(&g_epolls[of->aux_idx], 0, sizeof(epoll_set_t));
+        of->aux_idx = -1;
     }
     if (of->pipe_idx >= 0 && of->pipe_idx < MAX_PIPES) {
         pipe_t *pp = &g_pipes[of->pipe_idx];
-        if (of->kind == OF_PIPE_R && pp->readers > 0) pp->readers--;
-        if (of->kind == OF_PIPE_W && pp->writers > 0) pp->writers--;
+        if ((of->kind == OF_PIPE_R || of->kind == OF_FIFO_R) && pp->readers > 0) pp->readers--;
+        if ((of->kind == OF_PIPE_W || of->kind == OF_FIFO_W) && pp->writers > 0) pp->writers--;
         wake_pipe_waiters(of->pipe_idx);
-        if (pp->readers == 0 && pp->writers == 0) {
+        bool keep_for_fifo = (of->kind == OF_FIFO_R || of->kind == OF_FIFO_W) &&
+                             (of->aux_idx >= 0 && of->aux_idx < MAX_NAMED_FIFOS && g_named_fifos[of->aux_idx].used);
+        if (!keep_for_fifo && pp->readers == 0 && pp->writers == 0) {
             if (pp->buf) k68_free(pp->buf);
             k68_memset(pp, 0, sizeof(*pp));
         }
@@ -543,9 +1228,62 @@ static void proc_close_fd(proc_t *p, int fd) {
     if (!ft || fd < 0 || fd >= MAX_PROC_FDS) return;
     int idx = ft->fds[fd];
     if (idx >= 0) {
+        if (idx < MAX_OFILES && g_ofiles[idx].refcnt == 1 && g_ofiles[idx].path[0]) {
+            flock_release_pid_path(p->tgid, g_ofiles[idx].path, true);
+        }
         ft->fds[fd] = -1;
         ft->fd_cloexec[fd] = 0;
         ofile_put(idx);
+    }
+}
+
+static uint32_t ofile_poll_events(ofile_t *of) {
+    if (!of) return 0x0020U; /* POLLNVAL */
+    switch (of->kind) {
+        case OF_PIPE_R:
+        case OF_FIFO_R: {
+            if (of->pipe_idx < 0 || of->pipe_idx >= MAX_PIPES) return 0x0010U;
+            pipe_t *pp = &g_pipes[of->pipe_idx];
+            bool pending_w = (of->aux_idx >= 0 && of->aux_idx < MAX_NAMED_FIFOS &&
+                              g_named_fifos[of->aux_idx].used &&
+                              g_named_fifos[of->aux_idx].waiting_writers > 0);
+            uint32_t ev = 0;
+            if (pp->count > 0) ev |= 0x0001U; /* POLLIN */
+            if (pp->writers == 0 && !pending_w) ev |= 0x0011U; /* POLLHUP | POLLIN (EOF readable) */
+            return ev;
+        }
+        case OF_PIPE_W:
+        case OF_FIFO_W: {
+            if (of->pipe_idx < 0 || of->pipe_idx >= MAX_PIPES) return 0x0008U;
+            pipe_t *pp = &g_pipes[of->pipe_idx];
+            bool pending_r = (of->kind == OF_FIFO_W && of->aux_idx >= 0 && of->aux_idx < MAX_NAMED_FIFOS &&
+                              g_named_fifos[of->aux_idx].used &&
+                              g_named_fifos[of->aux_idx].waiting_readers > 0);
+            uint32_t ev = 0;
+            if (pp->readers == 0 && !pending_r) ev |= 0x000CU; /* POLLERR | POLLOUT */
+            else if (pp->count < PIPE_BUF_SZ) ev |= 0x0004U; /* POLLOUT */
+            return ev;
+        }
+        case OF_SOCKET:
+            return (uint32_t)bsd_poll_events(of->sock_id);
+        case OF_UNIX_SOCK:
+            return (uint32_t)usock_poll_events(of->sock_id);
+        case OF_TTY: {
+            uint32_t ev = 0x0004U; /* POLLOUT */
+            if (g_tty_lpos < g_tty_llen || kcon_has_key()) ev |= 0x0001U;
+            return ev;
+        }
+        case OF_EVENTFD: {
+            uint32_t ev = 0;
+            if (of->eventfd_val > 0) ev |= 0x0001U;
+            if (of->eventfd_val < 0xFFFFFFFFFFFFFFFEULL) ev |= 0x0004U;
+            return ev;
+        }
+        case OF_TIMERFD:
+            check_timers_and_sleepers();
+            return (of->timerfd_exp > 0) ? 0x0001U : 0U;
+        default:
+            return 0x0005U; /* POLLIN | POLLOUT */
     }
 }
 
@@ -562,12 +1300,14 @@ static void sync_vm_siblings(proc_t *p) {
     }
 }
 
-static void vma_add(proc_t *p, uint32_t start, uint32_t end, uint8_t prot, uint8_t is_anon) {
+static void vma_add(proc_t *p, uint32_t start, uint32_t end, uint8_t prot, uint8_t flags, uint32_t file_off, int16_t smap_id) {
     if (end <= start) return;
     for (int i = 0; i < p->vma_count; i++) {
         if (p->vmas[i].start == start && p->vmas[i].end == end) {
             p->vmas[i].prot = prot;
-            p->vmas[i].is_anon = is_anon;
+            p->vmas[i].flags = flags;
+            p->vmas[i].file_off = file_off;
+            p->vmas[i].ofile_idx = smap_id;
             sync_vm_siblings(p);
             return;
         }
@@ -575,8 +1315,10 @@ static void vma_add(proc_t *p, uint32_t start, uint32_t end, uint8_t prot, uint8
     if (p->vma_count < MAX_VMAS) {
         p->vmas[p->vma_count].start = start;
         p->vmas[p->vma_count].end = end;
+        p->vmas[p->vma_count].file_off = file_off;
+        p->vmas[p->vma_count].ofile_idx = smap_id;
         p->vmas[p->vma_count].prot = prot;
-        p->vmas[p->vma_count].is_anon = is_anon;
+        p->vmas[p->vma_count].flags = flags;
         p->vma_count++;
         sync_vm_siblings(p);
     }
@@ -589,6 +1331,30 @@ static vma_t *vma_find(proc_t *p, uint32_t va) {
     return NULL;
 }
 
+static uint32_t vma_find_free_range(proc_t *p, uint32_t len) {
+    uint32_t start = p->mmap_hint;
+    if (start < K68_MMAP_BASE || start >= K68_MMAP_LIMIT) start = K68_MMAP_BASE;
+    for (int pass = 0; pass < 2; pass++) {
+        uint32_t cand = (pass == 0) ? start : K68_MMAP_BASE;
+        uint32_t limit = (pass == 0) ? K68_MMAP_LIMIT : start;
+        while (cand + len <= limit && cand + len > cand) {
+            uint32_t end = cand + len;
+            bool clash = false;
+            uint32_t skip_to = 0;
+            for (int i = 0; i < p->vma_count; i++) {
+                vma_t *v = &p->vmas[i];
+                if (v->end > cand && v->start < end) {
+                    clash = true;
+                    if (v->end > skip_to) skip_to = v->end;
+                }
+            }
+            if (!clash) return cand;
+            cand = PAGE_ALIGN_UP(skip_to);
+        }
+    }
+    return 0;
+}
+
 static void vma_remove_range(proc_t *p, uint32_t start, uint32_t end) {
     int out = 0;
     for (int i = 0; i < p->vma_count; i++) {
@@ -596,21 +1362,25 @@ static void vma_remove_range(proc_t *p, uint32_t start, uint32_t end) {
         if (v.end <= start || v.start >= end) {
             p->vmas[out++] = v;
         } else if (v.start < start && v.end > end) {
-            p->vmas[out++] = (vma_t){ v.start, start, v.prot, v.is_anon };
-            if (out < MAX_VMAS) p->vmas[out++] = (vma_t){ end, v.end, v.prot, v.is_anon };
+            uint32_t right_off = v.file_off + (end - v.start);
+            p->vmas[out++] = (vma_t){ v.start, start, v.file_off, v.ofile_idx, v.prot, v.flags };
+            if (out < MAX_VMAS) p->vmas[out++] = (vma_t){ end, v.end, right_off, v.ofile_idx, v.prot, v.flags };
         } else if (v.start < start) {
-            p->vmas[out++] = (vma_t){ v.start, start, v.prot, v.is_anon };
+            p->vmas[out++] = (vma_t){ v.start, start, v.file_off, v.ofile_idx, v.prot, v.flags };
         } else if (v.end > end) {
-            p->vmas[out++] = (vma_t){ end, v.end, v.prot, v.is_anon };
+            uint32_t right_off = v.file_off + (end - v.start);
+            p->vmas[out++] = (vma_t){ end, v.end, right_off, v.ofile_idx, v.prot, v.flags };
         }
     }
     p->vma_count = out;
     sync_vm_siblings(p);
+    smap_gc();
 }
 
 static void vma_set_prot(proc_t *p, uint32_t start, uint32_t end, uint8_t prot) {
     if (end <= start) return;
-    vma_t out_v[MAX_VMAS];
+    vma_t *out_v = (vma_t *)k68_malloc(MAX_VMAS * sizeof(vma_t));
+    if (!out_v) return;
     int out = 0;
     for (int i = 0; i < p->vma_count && out < MAX_VMAS; i++) {
         vma_t v = p->vmas[i];
@@ -618,20 +1388,21 @@ static void vma_set_prot(proc_t *p, uint32_t start, uint32_t end, uint8_t prot) 
             out_v[out++] = v;
         } else {
             if (v.start < start && out < MAX_VMAS) {
-                out_v[out++] = (vma_t){ v.start, start, v.prot, v.is_anon };
+                out_v[out++] = (vma_t){ v.start, start, v.file_off, v.ofile_idx, v.prot, v.flags };
             }
             uint32_t ov_s = (v.start > start) ? v.start : start;
             uint32_t ov_e = (v.end < end) ? v.end : end;
             if (ov_e > ov_s && out < MAX_VMAS) {
-                out_v[out++] = (vma_t){ ov_s, ov_e, prot, v.is_anon };
+                out_v[out++] = (vma_t){ ov_s, ov_e, v.file_off + (ov_s - v.start), v.ofile_idx, prot, v.flags };
             }
             if (v.end > end && out < MAX_VMAS) {
-                out_v[out++] = (vma_t){ end, v.end, v.prot, v.is_anon };
+                out_v[out++] = (vma_t){ end, v.end, v.file_off + (end - v.start), v.ofile_idx, v.prot, v.flags };
             }
         }
     }
     p->vma_count = out;
-    for (int i = 0; i < out; i++) p->vmas[i] = out_v[i];
+    k68_memcpy(p->vmas, out_v, (size_t)out * sizeof(vma_t));
+    k68_free(out_v);
     sync_vm_siblings(p);
 }
 
@@ -639,9 +1410,8 @@ static int proc_demand_page(proc_t *p, uint32_t va, bool write) {
     if (va < K68_POSIX_VA_BASE || va >= K68_POSIX_VA_END) return -1;
     uint32_t pg = PAGE_ALIGN_DOWN(va);
     if (mmu68_resolve_cow(p->urp, pg) == 0) return 0;
-    uint32_t pa = 0;
-    if (mmu68_translate_user(p->urp, pg, false, &pa) == 0) {
-        return -1; /* mapped, just not COW / protection violation */
+    if (mmu68_translate_pa(p->urp, pg) != 0) {
+        return -1; /* Already mapped: PROT_NONE (PTE_SUPER) or non-COW WP violation */
     }
     /* Stack auto-growth */
     if (pg >= K68_STACK_GROW_LIMIT && pg < K68_USER_STACK_TOP) {
@@ -649,11 +1419,14 @@ static int proc_demand_page(proc_t *p, uint32_t va, bool write) {
         if (!nframe) return -1;
         return mmu68_map_user_page(p->urp, pg, nframe, true);
     }
-    /* Demand-zero anonymous VMA */
+    /* Demand-zero anonymous VMA (deny PROT_NONE!) */
     vma_t *v = vma_find(p, va);
-    if (v && v->is_anon && (!write || (v->prot & L_PROT_WRITE))) {
+    if (v && (v->flags & VMA_FLAG_ANON) && v->prot != 0 && (!write || (v->prot & L_PROT_WRITE))) {
         uint32_t nframe = mmu68_alloc_frame();
         if (!nframe) return -1;
+        if (v->flags & VMA_FLAG_SHARED) {
+            return mmu68_map_user_page_shared(p->urp, pg, nframe, (v->prot & L_PROT_WRITE) != 0);
+        }
         return mmu68_map_user_page(p->urp, pg, nframe, (v->prot & L_PROT_WRITE) != 0);
     }
     return -1;
@@ -696,11 +1469,57 @@ static int u_copy_str(proc_t *p, char *dst, uint32_t uva, size_t max) {
     return rc;
 }
 
+static bool has_amiga_volume_prefix(const char *in) {
+    if (!in || !in[0] || in[0] == '/') return false;
+    const char *col = k68_strchr(in, ':');
+    if (!col || col == in) return false;
+    for (const char *s = in; s < col; s++) {
+        if (*s == '/') return false;
+    }
+    size_t pl = (size_t)(col - in);
+    if (pl >= 24) return false;
+    char pfx[24];
+    k68_memcpy(pfx, in, pl);
+    pfx[pl] = '\0';
+    static const char *const k_known[] = {
+        "SYS", "RAM", "C", "S", "LIBS", "DEVS", "L", "T", "FONTS", "ENV", "ENVARC",
+        "CLASSES", "PREFS", "REXX", "REXXC", "CLIPS", "KEYMAPS", "PRINTERS", "LOCALE",
+        "HELP", "NIL", "CON", "PIPE", "CD0", "DF0", "DF1", "DF2", "DF3", NULL
+    };
+    for (int i = 0; k_known[i]; i++) {
+        if (k68_stricmp(pfx, k_known[i]) == 0) return true;
+    }
+    if (pl == 3 && (pfx[0] == 'D' || pfx[0] == 'd') && (pfx[1] == 'H' || pfx[1] == 'h') &&
+        pfx[2] >= '0' && pfx[2] <= '9') return true;
+    int mc = vfs_mount_count();
+    for (int i = 0; i < mc; i++) {
+        char dev[24], mnt[48]; const char *fn = NULL;
+        if (vfs_get_mount_info(i, dev, mnt, &fn) == 0 && k68_stricmp(pfx, dev) == 0) return true;
+    }
+    k68_assign_t asg[32];
+    int ac = vfs_assign_list(asg, 32);
+    for (int i = 0; i < ac; i++) {
+        if (k68_stricmp(pfx, asg[i].name) == 0) return true;
+    }
+    return false;
+}
+
+static void map_virtual_shm(char *out, size_t out_sz) {
+    if (k68_strcmp(out, "/dev/shm") == 0) {
+        k68_strncpy(out, "/ram/.shm", out_sz);
+    } else if (k68_strncmp(out, "/dev/shm/", 9) == 0) {
+        char tmp[512];
+        k68_snprintf(tmp, sizeof(tmp), "/ram/.shm/%s", out + 9);
+        k68_strncpy(out, tmp, out_sz);
+    }
+}
+
 /* Resolve path relative to dirfd/cwd */
 static void resolve_proc_path(proc_t *p, int dirfd, const char *in, char *out, size_t out_sz) {
     if (!in || !in[0]) { k68_strncpy(out, p->cwd, out_sz); return; }
-    if (in[0] == '/' || k68_strchr(in, ':')) {
+    if (in[0] == '/' || has_amiga_volume_prefix(in)) {
         vfs_translate_path(in, p->cwd, out, out_sz);
+        map_virtual_shm(out, out_sz);
         return;
     }
     const char *base = p->cwd;
@@ -712,6 +1531,7 @@ static void resolve_proc_path(proc_t *p, int dirfd, const char *in, char *out, s
     if (k68_strcmp(base, "/") == 0) k68_snprintf(joined, sizeof(joined), "/%s", in);
     else k68_snprintf(joined, sizeof(joined), "%s/%s", base, in);
     vfs_translate_path(joined, "/", out, out_sz);
+    map_virtual_shm(out, out_sz);
 }
 
 /* Exact m68k struct stat64 (0x5C bytes), struct stat (0x40 bytes), struct statx (0x100 bytes) */
@@ -719,19 +1539,23 @@ static void wr_be16(uint8_t *p, uint16_t v) { fs_wr16be(p, v); }
 static void wr_be32(uint8_t *p, uint32_t v) { fs_wr32be(p, v); }
 static void wr_be64(uint8_t *p, uint64_t v) { fs_wr64be(p, v); }
 
-static void fill_stat64(uint8_t *b, const fs_stat_t *st) {
+static uint64_t makedev_m68k(uint32_t maj, uint32_t min) {
+    return ((uint64_t)(maj & 0xFFFU) << 8) | (uint64_t)(min & 0xFFU);
+}
+
+static void fill_stat64(uint8_t *b, const fs_stat_t *st, uint64_t rdev) {
     k68_memset(b, 0, 0x5C);
     uint64_t ino = st->ino ? (uint64_t)st->ino : 1ULL;
     uint32_t nlink = (st->mode & FS_MODE_IFDIR) ? 2U : 1U;
-    uint32_t mt = st->mtime ? (uint32_t)st->mtime : pv_r32(KPV_RTC_BASE + 0x00);
+    uint32_t mt = st->mtime ? (uint32_t)st->mtime : k68_rtc_now_sec();
     uint64_t blks = (st->size + 511ULL) / 512ULL;
-    wr_be64(b + 0x00, 1ULL);      /* st_dev */
+    wr_be64(b + 0x00, (ino >= 90000U && ino < 100000U) ? 2ULL : 1ULL); /* st_dev */
     wr_be32(b + 0x0A, (uint32_t)ino); /* __st_ino */
     wr_be32(b + 0x0E, st->mode);  /* st_mode */
     wr_be32(b + 0x12, nlink);     /* st_nlink */
     wr_be32(b + 0x16, st->uid);   /* st_uid */
     wr_be32(b + 0x1A, st->gid);   /* st_gid */
-    wr_be64(b + 0x1E, 0ULL);      /* st_rdev */
+    wr_be64(b + 0x1E, rdev);      /* st_rdev */
     wr_be64(b + 0x28, st->size);  /* st_size */
     wr_be32(b + 0x30, 4096U);     /* st_blksize */
     wr_be64(b + 0x34, blks);      /* st_blocks */
@@ -741,15 +1565,16 @@ static void fill_stat64(uint8_t *b, const fs_stat_t *st) {
     wr_be64(b + 0x54, ino);       /* st_ino */
 }
 
-static void fill_old_stat(uint8_t *b, const fs_stat_t *st) {
+static void fill_old_stat(uint8_t *b, const fs_stat_t *st, uint64_t rdev) {
     k68_memset(b, 0, 0x40);
-    uint32_t mt = st->mtime ? (uint32_t)st->mtime : pv_r32(KPV_RTC_BASE + 0x00);
+    uint32_t mt = st->mtime ? (uint32_t)st->mtime : k68_rtc_now_sec();
     wr_be16(b + 0x00, 1);
     wr_be32(b + 0x04, st->ino ? st->ino : 1U);
     wr_be16(b + 0x08, (uint16_t)st->mode);
     wr_be16(b + 0x0A, (st->mode & FS_MODE_IFDIR) ? 2 : 1);
     wr_be16(b + 0x0C, (uint16_t)st->uid);
     wr_be16(b + 0x0E, (uint16_t)st->gid);
+    wr_be16(b + 0x10, (uint16_t)rdev);
     wr_be32(b + 0x14, (uint32_t)st->size);
     wr_be32(b + 0x18, 4096U);
     wr_be32(b + 0x1C, (uint32_t)((st->size + 511ULL) / 512ULL));
@@ -758,10 +1583,10 @@ static void fill_old_stat(uint8_t *b, const fs_stat_t *st) {
     wr_be32(b + 0x30, mt);
 }
 
-static void fill_statx(uint8_t *b, const fs_stat_t *st) {
+static void fill_statx(uint8_t *b, const fs_stat_t *st, uint64_t rdev) {
     k68_memset(b, 0, 0x100);
     uint64_t ino = st->ino ? (uint64_t)st->ino : 1ULL;
-    uint64_t mt = st->mtime ? st->mtime : (uint64_t)pv_r32(KPV_RTC_BASE + 0x00);
+    uint64_t mt = st->mtime ? st->mtime : (uint64_t)k68_rtc_now_sec();
     wr_be32(b + 0x00, 0x07FFU); /* STATX_BASIC_STATS */
     wr_be32(b + 0x04, 4096U);
     wr_be32(b + 0x10, (st->mode & FS_MODE_IFDIR) ? 2U : 1U);
@@ -771,12 +1596,14 @@ static void fill_statx(uint8_t *b, const fs_stat_t *st) {
     wr_be64(b + 0x20, ino);
     wr_be64(b + 0x28, st->size);
     wr_be64(b + 0x30, (st->size + 511ULL) / 512ULL);
-    wr_be64(b + 0x40, mt); /* atime.tv_sec */
-    wr_be64(b + 0x50, mt); /* btime.tv_sec */
-    wr_be64(b + 0x60, mt); /* ctime.tv_sec */
-    wr_be64(b + 0x70, mt); /* mtime.tv_sec */
-    wr_be32(b + 0x88, 1);  /* dev_major */
-    wr_be32(b + 0x8C, 1);  /* dev_minor */
+    wr_be64(b + 0x40, mt);
+    wr_be64(b + 0x50, mt);
+    wr_be64(b + 0x60, mt);
+    wr_be64(b + 0x70, mt);
+    wr_be32(b + 0x80, (uint32_t)((rdev >> 8) & 0xFFFU));
+    wr_be32(b + 0x84, (uint32_t)(rdev & 0xFFU));
+    wr_be32(b + 0x88, 1);
+    wr_be32(b + 0x8C, 1);
 }
 
 static void fill_statfs64(uint8_t *b, const char *path) {
@@ -784,79 +1611,293 @@ static void fill_statfs64(uint8_t *b, const char *path) {
     uint64_t tot = 64ULL * 1024ULL * 1024ULL, fre = 32ULL * 1024ULL * 1024ULL;
     vfs_statfs(path, &tot, &fre);
     uint64_t blks = tot / 4096ULL, bfre = fre / 4096ULL;
-    wr_be32(b + 0x00, 0x50465303U); /* PFS3 */
+    uint32_t magic = 0x50465303U; /* PFS3 */
+    if (k68_strncmp(path, "/ram", 4) == 0 || k68_strncmp(path, "/dev/shm", 8) == 0) {
+        magic = 0x01021994U; /* TMPFS_MAGIC (glibc shm_open checks this!) */
+    }
+    wr_be32(b + 0x00, magic);
     wr_be32(b + 0x04, 4096U);
     wr_be64(b + 0x08, blks);
     wr_be64(b + 0x10, bfre);
     wr_be64(b + 0x18, bfre);
     wr_be64(b + 0x20, 16384ULL);
     wr_be64(b + 0x28, 12000ULL);
-    wr_be32(b + 0x38, 107U); /* namelen */
+    wr_be32(b + 0x38, 107U);
     wr_be32(b + 0x3C, 4096U);
 }
 
-static int stat_virtual_or_vfs(proc_t *p, const char *px, bool nofollow, fs_stat_t *st) {
-    if (k68_strcmp(px, "/dev/null") == 0 || k68_strcmp(px, "/dev/zero") == 0 ||
-        k68_strcmp(px, "/dev/urandom") == 0 || k68_strcmp(px, "/dev/random") == 0 ||
-        k68_strcmp(px, "/dev/tty") == 0 || k68_strcmp(px, "/dev/console") == 0) {
-        k68_memset(st, 0, sizeof(*st));
-        st->ino = 90001U;
-        st->mode = 0020666U; /* S_IFCHR | 0666 */
+static void fill_rusage(uint8_t *b, const proc_t *p) {
+    k68_memset(b, 0, 72);
+    uint64_t el = k68_now_ms();
+    if (el >= p->ru_start_ms) el -= p->ru_start_ms; else el = 0;
+    wr_be32(b + 0, (uint32_t)(el / 1000ULL));
+    wr_be32(b + 4, (uint32_t)((el % 1000ULL) * 1000ULL));
+    wr_be32(b + 8, 0);
+    wr_be32(b + 12, (uint32_t)((el % 1000ULL) * 100U));
+    wr_be32(b + 16, 4096U);
+}
+
+static bool match_proc_self_prefix(proc_t *p, const char *px, const char **sub_out) {
+    if (k68_strcmp(px, "/proc/self") == 0) { if (sub_out) *sub_out = ""; return true; }
+    if (k68_strncmp(px, "/proc/self/", 11) == 0) { if (sub_out) *sub_out = px + 11; return true; }
+    char pbuf[24];
+    k68_snprintf(pbuf, sizeof(pbuf), "/proc/%u", p->tgid);
+    size_t pl = k68_strlen(pbuf);
+    if (k68_strcmp(px, pbuf) == 0) { if (sub_out) *sub_out = ""; return true; }
+    if (k68_strncmp(px, pbuf, pl) == 0 && px[pl] == '/') { if (sub_out) *sub_out = px + pl + 1; return true; }
+    return false;
+}
+
+static int parse_fd_num(const char *s) {
+    if (!s || !*s) return -1;
+    int v = 0;
+    for (const char *q = s; *q; q++) {
+        if (*q < '0' || *q > '9') return -1;
+        v = v * 10 + (*q - '0');
+        if (v >= MAX_PROC_FDS) return -1;
+    }
+    return v;
+}
+
+static uint32_t build_proc_file(proc_t *p, const char *px, char *txt, uint32_t max_sz) {
+    k68_memset(txt, 0, max_sz);
+    if (k68_strcmp(px, "/proc/cpuinfo") == 0) {
+        k68_snprintf(txt, max_sz,
+                     "CPU:\t\t68060\nMMU:\t\t68060\nFPU:\t\t68060\nClocking:\t100.0MHz\n"
+                     "BogoMips:\t200.00\nCalibration:\t1000000 loops\n");
+        return (uint32_t)k68_strlen(txt);
+    }
+    if (k68_strcmp(px, "/proc/meminfo") == 0) {
+        uint32_t tot_kb = mmu68_total_frames() * 4U;
+        uint32_t fre_kb = mmu68_free_frames() * 4U;
+        k68_snprintf(txt, max_sz,
+                     "MemTotal:\t%u kB\nMemFree:\t%u kB\nMemAvailable:\t%u kB\n"
+                     "Buffers:\t0 kB\nCached:\t\t0 kB\nSwapTotal:\t0 kB\nSwapFree:\t0 kB\n",
+                     tot_kb, fre_kb, fre_kb);
+        return (uint32_t)k68_strlen(txt);
+    }
+    if (k68_strcmp(px, "/proc/version") == 0) {
+        k68_snprintf(txt, max_sz,
+                     "Linux version 6.6.0-amiga060 (amigaos68k@cleanroom) (gcc 13.3.0) #1 MC68060 POSIX+Exec\n");
+        return (uint32_t)k68_strlen(txt);
+    }
+    if (k68_strcmp(px, "/proc/uptime") == 0) {
+        uint64_t ms = k68_now_ms();
+        k68_snprintf(txt, max_sz, "%u.%02u %u.%02u\n",
+                     (uint32_t)(ms / 1000ULL), (uint32_t)((ms % 1000ULL) / 10ULL),
+                     (uint32_t)(ms / 2000ULL), (uint32_t)((ms % 2000ULL) / 20ULL));
+        return (uint32_t)k68_strlen(txt);
+    }
+    if (k68_strcmp(px, "/proc/stat") == 0) {
+        uint32_t t = g_timer_ticks;
+        k68_snprintf(txt, max_sz,
+                     "cpu  %u 0 %u %u 0 0 0 0 0 0\ncpu0 %u 0 %u %u 0 0 0 0 0 0\n"
+                     "intr 0\nctxt %u\nbtime %u\nprocesses %u\nprocs_running 1\nprocs_blocked 0\n",
+                     t, t / 4U, t * 2U, t, t / 4U, t * 2U, t * 2U, k68_rtc_now_sec(), g_next_pid);
+        return (uint32_t)k68_strlen(txt);
+    }
+    if (k68_strcmp(px, "/proc/mounts") == 0) {
+        uint32_t pos = 0;
+        int mc = vfs_mount_count();
+        for (int i = 0; i < mc && pos + 80 < max_sz; i++) {
+            char dev[24], mnt[48]; const char *fn = NULL;
+            if (vfs_get_mount_info(i, dev, mnt, &fn) == 0) {
+                pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos, "%s %s %s rw 0 0\n",
+                                              dev, mnt, fn ? fn : "pfs3");
+            }
+        }
+        pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos,
+                                      "tmpfs /ram tmpfs rw 0 0\ntmpfs /dev/shm tmpfs rw 0 0\nproc /proc proc ro 0 0\n");
+        return pos;
+    }
+    const char *sub = NULL;
+    if (match_proc_self_prefix(p, px, &sub)) {
+        if (k68_strcmp(sub, "comm") == 0) {
+            k68_snprintf(txt, max_sz, "%s\n", p->comm[0] ? p->comm : "proc");
+            return (uint32_t)k68_strlen(txt);
+        }
+        if (k68_strcmp(sub, "cmdline") == 0) {
+            size_t l = k68_strlen(p->exe_path);
+            if (l + 1 < max_sz) k68_memcpy(txt, p->exe_path, l + 1);
+            return (uint32_t)(l + 1);
+        }
+        if (k68_strcmp(sub, "environ") == 0) {
+            k68_snprintf(txt, max_sz, "PATH=/usr/bin:/bin:/sbin:/usr/sbin");
+            return (uint32_t)k68_strlen(txt) + 1U;
+        }
+        if (k68_strcmp(sub, "stat") == 0) {
+            k68_snprintf(txt, max_sz, "%u (%s) R %u %u %u 0 -1 0 0 0 0 0 %u 0 0 0 20 0 1 0 0 0 0 0\n",
+                         p->tgid, p->comm[0] ? p->comm : "proc", p->ppid, p->pgid, p->sid, g_timer_ticks);
+            return (uint32_t)k68_strlen(txt);
+        }
+        if (k68_strcmp(sub, "status") == 0) {
+            k68_snprintf(txt, max_sz,
+                         "Name:\t%s\nState:\tR (running)\nTgid:\t%u\nPid:\t%u\nPPid:\t%u\n"
+                         "Uid:\t%u %u %u %u\nGid:\t%u %u %u %u\nThreads:\t1\n",
+                         p->comm[0] ? p->comm : "proc", p->tgid, p->pid, p->ppid,
+                         p->uid, p->euid, p->uid, p->euid, p->gid, p->egid, p->gid, p->egid);
+            return (uint32_t)k68_strlen(txt);
+        }
+        if (k68_strcmp(sub, "maps") == 0) {
+            uint32_t pos = 0;
+            for (int i = 0; i < p->vma_count && pos + 80 < max_sz; i++) {
+                vma_t *v = &p->vmas[i];
+                const char *tag = (v->flags & VMA_FLAG_ANON) ? "[anon]" :
+                                  (v->start >= K68_INTERP_BASE ? "/lib/ld.so.1" : p->exe_path);
+                pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos,
+                                              "%08x-%08x %c%c%c%c %08x 00:01 0 %s\n",
+                                              v->start, v->end,
+                                              (v->prot & L_PROT_READ) ? 'r' : '-',
+                                              (v->prot & L_PROT_WRITE) ? 'w' : '-',
+                                              (v->prot & L_PROT_EXEC) ? 'x' : '-',
+                                              (v->flags & VMA_FLAG_SHARED) ? 's' : 'p',
+                                              v->file_off, tag);
+            }
+            return pos;
+        }
+    }
+    return 0;
+}
+
+static int stat_virtual_or_vfs_ex(proc_t *p, const char *px, bool nofollow, fs_stat_t *st, uint64_t *rdev_out) {
+    if (rdev_out) *rdev_out = 0;
+    k68_memset(st, 0, sizeof(*st));
+    if (k68_strcmp(px, "/dev/null") == 0)    { st->ino = 90001U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 3); return 0; }
+    if (k68_strcmp(px, "/dev/zero") == 0)    { st->ino = 90002U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 5); return 0; }
+    if (k68_strcmp(px, "/dev/full") == 0)    { st->ino = 90003U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 7); return 0; }
+    if (k68_strcmp(px, "/dev/random") == 0)  { st->ino = 90004U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 8); return 0; }
+    if (k68_strcmp(px, "/dev/urandom") == 0) { st->ino = 90005U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 9); return 0; }
+    if (k68_strcmp(px, "/dev/tty") == 0)     { st->ino = 90006U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(5, 0); return 0; }
+    if (k68_strcmp(px, "/dev/console") == 0) { st->ino = 90007U; st->mode = 0020600U; if (rdev_out) *rdev_out = makedev_m68k(5, 1); return 0; }
+    if (k68_strcmp(px, "/dev/stdin") == 0 || k68_strcmp(px, "/dev/stdout") == 0 ||
+        k68_strcmp(px, "/dev/stderr") == 0 || k68_strcmp(px, "/dev/fd") == 0) {
+        if (nofollow) {
+            st->ino = 90008U + (uint32_t)px[5];
+            st->mode = FS_MODE_IFLNK | 0777U;
+            return 0;
+        }
+        if (k68_strcmp(px, "/dev/fd") == 0) { st->ino = 90015U; st->mode = FS_MODE_IFDIR | 0555U; return 0; }
+        int tfd = (k68_strcmp(px, "/dev/stdin") == 0) ? 0 : (k68_strcmp(px, "/dev/stdout") == 0 ? 1 : 2);
+        ofile_t *of = proc_get_of(p, tfd);
+        if (!of) return -EBADF;
+        st->ino = 90010U + (uint32_t)tfd;
+        st->mode = (of->kind == OF_TTY) ? 0020666U : (FS_MODE_IFREG | 0666U);
         return 0;
     }
-    if (k68_strcmp(px, "/dev") == 0 || k68_strcmp(px, "/proc") == 0 || k68_strcmp(px, "/proc/self") == 0) {
-        k68_memset(st, 0, sizeof(*st));
-        st->ino = 90002U;
+    if (k68_strcmp(px, "/dev") == 0 || k68_strcmp(px, "/proc") == 0) {
+        st->ino = (px[1] == 'd') ? 90020U : 90021U;
         st->mode = FS_MODE_IFDIR | 0555U;
         return 0;
     }
-    if (k68_strcmp(px, "/proc/self/exe") == 0) {
-        if (nofollow) {
-            k68_memset(st, 0, sizeof(*st));
-            st->ino = 90003U;
-            st->mode = FS_MODE_IFLNK | 0777U;
-            st->size = k68_strlen(p->exe_path);
+    const char *sub = NULL;
+    if (match_proc_self_prefix(p, px, &sub)) {
+        if (!sub[0] || k68_strcmp(sub, "fd") == 0) {
+            st->ino = !sub[0] ? 90022U : 90023U;
+            st->mode = FS_MODE_IFDIR | 0555U;
             return 0;
         }
-        return vfs_stat(p->exe_path, st);
+        if (k68_strcmp(sub, "exe") == 0) {
+            if (nofollow) { st->ino = 90024U; st->mode = FS_MODE_IFLNK | 0777U; st->size = k68_strlen(p->exe_path); return 0; }
+            return vfs_stat_posix(p->exe_path, st, true);
+        }
+        if (k68_strcmp(sub, "cwd") == 0) {
+            if (nofollow) { st->ino = 90025U; st->mode = FS_MODE_IFLNK | 0777U; st->size = k68_strlen(p->cwd); return 0; }
+            return vfs_stat_posix(p->cwd, st, true);
+        }
+        if (k68_strncmp(sub, "fd/", 3) == 0) {
+            int fd = parse_fd_num(sub + 3);
+            if (fd < 0 || !proc_get_of(p, fd)) return -ENOENT;
+            st->ino = 90100U + (uint32_t)fd;
+            st->mode = nofollow ? (FS_MODE_IFLNK | 0700U) : (FS_MODE_IFREG | 0600U);
+            return 0;
+        }
+        if (k68_strcmp(sub, "cmdline") == 0 || k68_strcmp(sub, "environ") == 0 ||
+            k68_strcmp(sub, "maps") == 0 || k68_strcmp(sub, "stat") == 0 ||
+            k68_strcmp(sub, "status") == 0 || k68_strcmp(sub, "comm") == 0) {
+            st->ino = 90030U + (uint32_t)sub[0];
+            st->mode = FS_MODE_IFREG | 0444U;
+            return 0;
+        }
+        return -ENOENT;
     }
-    if (k68_strcmp(px, "/proc/cpuinfo") == 0 || k68_strcmp(px, "/proc/meminfo") == 0) {
-        k68_memset(st, 0, sizeof(*st));
-        st->ino = 90004U;
+    if (k68_strcmp(px, "/proc/cpuinfo") == 0 || k68_strcmp(px, "/proc/meminfo") == 0 ||
+        k68_strcmp(px, "/proc/mounts") == 0 || k68_strcmp(px, "/proc/uptime") == 0 ||
+        k68_strcmp(px, "/proc/version") == 0 || k68_strcmp(px, "/proc/stat") == 0) {
+        st->ino = 90040U + (uint32_t)px[6];
         st->mode = FS_MODE_IFREG | 0444U;
-        st->size = 0;
         return 0;
     }
-    return nofollow ? vfs_lstat(px, st) : vfs_stat(px, st);
+    int fidx = fifo_find_by_path(px);
+    if (fidx >= 0) {
+        st->ino = 91000U + (uint32_t)fidx;
+        st->mode = 0010000U | (g_named_fifos[fidx].mode & 07777U);
+        return 0;
+    }
+    int uid = usock_find_by_path(px);
+    if (uid >= 0) {
+        st->ino = 92000U + (uint32_t)uid;
+        st->mode = 0140755U;
+        return 0;
+    }
+    return vfs_stat_posix(px, st, !nofollow);
 }
 
-static int fstat_ofile(proc_t *p, ofile_t *of, fs_stat_t *st) {
+static int fstat_ofile(proc_t *p, ofile_t *of, fs_stat_t *st, uint64_t *rdev_out) {
+    (void)p;
+    if (rdev_out) *rdev_out = 0;
     k68_memset(st, 0, sizeof(*st));
     switch (of->kind) {
-        case OF_TTY:
-        case OF_DEV_NULL:
-        case OF_DEV_ZERO:
-        case OF_DEV_URANDOM:
-            st->ino = 90010U + of->kind;
-            st->mode = 0020666U;
-            return 0;
+        case OF_DEV_NULL:    st->ino = 90001U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 3); return 0;
+        case OF_DEV_ZERO:    st->ino = 90002U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 5); return 0;
+        case OF_DEV_FULL:    st->ino = 90003U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 7); return 0;
+        case OF_DEV_URANDOM: st->ino = 90005U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 9); return 0;
+        case OF_TTY:         st->ino = 90006U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(5, 0); return 0;
         case OF_PIPE_R:
         case OF_PIPE_W:
+        case OF_FIFO_R:
+        case OF_FIFO_W:
             st->ino = 90020U + (uint32_t)(of->pipe_idx >= 0 ? of->pipe_idx : 0);
-            st->mode = 0010600U; /* S_IFIFO */
+            st->mode = 0010600U;
             return 0;
         case OF_PROC_MEM:
             st->ino = 90030U;
             st->mode = FS_MODE_IFREG | 0444U;
             st->size = of->vlen;
             return 0;
+        case OF_MEMFD:
+            st->ino = 93000U + (uint32_t)(of - g_ofiles);
+            st->mode = FS_MODE_IFREG | 0600U;
+            st->size = of->vlen;
+            return 0;
         case OF_SOCKET:
             st->ino = 90040U + (uint32_t)(of->sock_id >= 0 ? of->sock_id : 0);
-            st->mode = 0140666U; /* S_IFSOCK */
+            st->mode = 0140666U;
             return 0;
+        case OF_UNIX_SOCK:
+            st->ino = 92000U + (uint32_t)(of->sock_id >= 0 ? of->sock_id : 0);
+            st->mode = 0140666U;
+            return 0;
+        case OF_EPOLL:
+        case OF_EVENTFD:
+        case OF_TIMERFD:
+            st->ino = 94000U + (uint32_t)(of - g_ofiles);
+            st->mode = 0000600U;
+            return 0;
+        case OF_FILE:
+            if (of->detached) {
+                st->ino = 95000U + (uint32_t)(of - g_ofiles);
+                st->mode = FS_MODE_IFREG | 0600U;
+                st->size = of->vlen;
+                st->mtime = k68_rtc_now_sec();
+                return 0;
+            }
+            return vfs_stat_posix(of->path, st, true);
         default:
-            (void)p;
-            return vfs_stat(of->path, st);
+            if (k68_strcmp(of->path, "/dev") == 0 || k68_strcmp(of->path, "/proc") == 0 ||
+                k68_strncmp(of->path, "/proc/", 6) == 0) {
+                return stat_virtual_or_vfs_ex(p, of->path, false, st, rdev_out);
+            }
+            return vfs_stat_posix(of->path, st, true);
     }
 }
 
@@ -889,25 +1930,29 @@ static void wake_vfork_parent(proc_t *child) {
         proc_t *par = &g_procs[pi];
         if (par->state == PROC_WAITING && par->wait_vfork_child == (int)(child - g_procs)) {
             par->wait_vfork_child = -1;
+            par->wait_kind = WAIT_NONE;
             par->state = PROC_RUNNABLE;
         }
     }
 }
 
-static uint32_t futex_wake_addr(uint32_t urp, uint32_t uva, uint32_t max_wake, uint32_t bitset) {
+static uint32_t futex_wake_addr(uint32_t urp, uint32_t uva, uint32_t pa, uint32_t max_wake, uint32_t bitset) {
     if (!urp || !uva || max_wake == 0) return 0;
     uint32_t woken = 0;
     int start = (g_cur_proc >= 0 && g_cur_proc < MAX_PROCS) ? (g_cur_proc + 1) : 0;
     for (int step = 0; step < MAX_PROCS && woken < max_wake; step++) {
         int i = (start + step) % MAX_PROCS;
         proc_t *q = &g_procs[i];
-        if (q->state == PROC_WAIT_FUTEX &&
-            q->futex_wait_urp == urp &&
-            q->futex_wait_uva == uva &&
-            (q->futex_wait_mask & bitset) != 0) {
+        bool match = (q->state == PROC_WAIT_FUTEX) &&
+                     ((q->futex_wait_urp == urp && q->futex_wait_uva == uva) ||
+                      (pa != 0 && q->futex_wait_pa == pa));
+        if (match && (q->futex_wait_mask & bitset) != 0) {
             q->futex_wait_urp = 0;
             q->futex_wait_uva = 0;
+            q->futex_wait_pa = 0;
             q->futex_wait_mask = 0;
+            q->futex_deadline_ms = 0;
+            q->wait_kind = WAIT_NONE;
             q->state = PROC_RUNNABLE;
             q->tf.d[0] = 0;
             woken++;
@@ -930,26 +1975,78 @@ static bool urp_shared_by_other(int self_idx, uint32_t urp) {
 
 static void proc_release_resources(proc_t *p) {
     int idx = (int)(p - g_procs);
+    if (p->urp && !p->vfork_shared_vm) {
+        smap_sync_vma(p, K68_POSIX_VA_BASE, K68_POSIX_VA_END);
+    }
+    if (p->wait_fifo_slot_plus1 > 0) {
+        int fi = (int)p->wait_fifo_slot_plus1 - 1;
+        if (fi >= 0 && fi < MAX_NAMED_FIFOS) {
+            if (p->wait_fifo_dir == 1 && g_named_fifos[fi].waiting_readers > 0) g_named_fifos[fi].waiting_readers--;
+            if (p->wait_fifo_dir == 2 && g_named_fifos[fi].waiting_writers > 0) g_named_fifos[fi].waiting_writers--;
+        }
+        p->wait_fifo_slot_plus1 = 0;
+        p->wait_fifo_dir = 0;
+    }
     if (p->fd_tbl_idx >= 0) {
         fdtbl_put(p->fd_tbl_idx);
         p->fd_tbl_idx = -1;
     }
-    if (p->urp && !urp_shared_by_other(idx, p->urp)) {
+    if (!p->is_thread) flock_release_pid_path(p->tgid, NULL, false);
+    if (p->urp && !p->vfork_shared_vm && !urp_shared_by_other(idx, p->urp)) {
         mmu68_free_user_space(p->urp);
     }
     p->urp = 0;
+    p->vfork_shared_vm = false;
+    p->vma_count = 0;
+    smap_gc();
+}
+
+static void proc_walk_robust_list(proc_t *p) {
+    if (!p->robust_list || !p->urp) return;
+    uint32_t head[3];
+    if (u_copy_from(p, head, p->robust_list, sizeof(head)) != 0) return;
+    uint32_t next = head[0];
+    int32_t futex_off = (int32_t)head[1];
+    for (int step = 0; step < 64 && next && next != p->robust_list; step++) {
+        uint32_t faddr = (uint32_t)((int32_t)next + futex_off);
+        uint32_t fval = 0;
+        if (u_copy_from(p, &fval, faddr, 4) == 0 && (fval & 0x3FFFFFFFU) == p->pid) {
+            uint32_t nval = (fval & 0x80000000U) | 0x40000000U; /* FUTEX_OWNER_DIED */
+            if (u_copy_to(p, faddr, &nval, 4) == 0) {
+                uint32_t pa = mmu68_translate_pa(p->urp, faddr);
+                futex_wake_addr(p->urp, faddr, pa, 1, 0xFFFFFFFFU);
+            }
+        }
+        uint32_t nx = 0;
+        if (u_copy_from(p, &nx, next, 4) != 0) break;
+        next = nx;
+    }
+    p->robust_list = 0;
 }
 
 static void proc_clear_tid_and_wake(proc_t *p) {
+    proc_walk_robust_list(p);
     if (p->clear_child_tid && p->urp) {
         uint32_t zero = 0;
         uint32_t tid_uva = p->clear_child_tid;
         uint32_t urp = p->urp;
+        uint32_t pa = mmu68_translate_pa(urp, tid_uva);
         p->clear_child_tid = 0;
         if (u_copy_to(p, tid_uva, &zero, 4) == 0) {
-            futex_wake_addr(urp, tid_uva, 1, 0xFFFFFFFFU);
+            futex_wake_addr(urp, tid_uva, pa, 1, 0xFFFFFFFFU);
         }
     }
+}
+
+static bool has_live_tgid_sibling(int self_idx, uint32_t tgid) {
+    for (int j = 0; j < MAX_PROCS; j++) {
+        if (j == self_idx) continue;
+        if (g_procs[j].state != PROC_FREE && g_procs[j].state != PROC_ZOMBIE &&
+            g_procs[j].tgid == tgid) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void teardown_tgid_siblings(int leader_idx, uint32_t tgid) {
@@ -971,9 +2068,60 @@ static bool sig_is_default_ignore(int sig) {
             sig == 23 /* SIGURG */  || sig == 28 /* SIGWINCH */);
 }
 
+static bool sig_is_stop(int sig) {
+    return (sig == 19 /* SIGSTOP */ || sig == 20 /* SIGTSTP */ ||
+            sig == 21 /* SIGTTIN */ || sig == 22 /* SIGTTOU */);
+}
+
+static bool sig_is_masked(const proc_t *t, int sig) {
+    if (sig == 9 || sig == 19) return false;
+    if (sig < 1 || sig > 64) return true;
+    int w = (sig - 1) >> 5;
+    uint32_t bit = 1U << ((sig - 1) & 31);
+    return (t->sig_mask[w] & bit) != 0;
+}
+
 static void proc_set_sig_pending(proc_t *t, int sig) {
     if (sig >= 1 && sig <= 64) {
         t->sig_pending[(sig - 1) >> 5] |= (1U << ((sig - 1) & 31));
+    }
+}
+
+static void wake_parent_for_child(proc_t *child, int pi, bool is_stop, bool is_cont) {
+    if (pi < 0 || pi >= MAX_PROCS) return;
+    proc_t *par = &g_procs[pi];
+    if (!is_stop && !is_cont) proc_set_sig_pending(par, 17 /* SIGCHLD */);
+    if (par->state == PROC_WAITING && par->wait_kind == WAIT_CHILD) {
+        bool match = (par->wait_pid == -1) ||
+                     (par->wait_pid == 0 && child->pgid == par->pgid) ||
+                     (par->wait_pid < -1 && child->pgid == (uint32_t)(-par->wait_pid)) ||
+                     (par->wait_pid > 0 && (uint32_t)par->wait_pid == child->tgid);
+        if (!match) return;
+        if (is_stop && !(par->wait_options & 2U /* WUNTRACED */)) return;
+        if (is_cont && !(par->wait_options & 8U /* WCONTINUED */)) return;
+        par->wait_kind = WAIT_NONE;
+        par->state = PROC_RUNNABLE;
+        par->tf.pc -= 2; /* retry wait syscall cleanly so status/rusage/reap are exact */
+    } else if (par->state == PROC_SLEEPING && (par->wait_kind == WAIT_SIG || par->wait_kind == WAIT_SLEEP) &&
+               !is_stop && !is_cont && !sig_is_masked(par, 17)) {
+        par->wait_kind = WAIT_NONE;
+        par->sleep_until_ms = 0;
+        par->tf.d[0] = (uint32_t)-EINTR;
+        par->state = PROC_RUNNABLE;
+    }
+}
+
+static void proc_reparent_children(int dead_idx) {
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (g_procs[i].state != PROC_FREE && g_procs[i].parent_idx == dead_idx) {
+            if (g_procs[i].state == PROC_ZOMBIE) {
+                k68_memset(&g_procs[i], 0, sizeof(proc_t));
+                g_procs[i].fd_tbl_idx = -1;
+            } else {
+                g_procs[i].parent_idx = -1;
+                g_procs[i].ppid = 1;
+            }
+        }
     }
 }
 
@@ -986,28 +2134,13 @@ static void proc_kill_other(int idx, int sig) {
     teardown_tgid_siblings(idx, tgid);
     proc_clear_tid_and_wake(t);
     wake_vfork_parent(t);
+    proc_reparent_children(idx);
     proc_release_resources(t);
     t->pid = tgid;
     t->is_thread = false;
     t->exit_status = (uint32_t)(sig & 0x7F);
     t->state = PROC_ZOMBIE;
-    if (pi >= 0 && pi < MAX_PROCS) {
-        proc_t *par = &g_procs[pi];
-        if (par->state == PROC_WAITING && par->wait_pipe_idx < 0 && par->wait_vfork_child < 0) {
-            bool match = (par->wait_pid == -1) || (par->wait_pid == 0) ||
-                         (par->wait_pid > 0 && (uint32_t)par->wait_pid == tgid);
-            if (match) {
-                uint32_t st = t->exit_status;
-                uint32_t wuva = par->wait_status_uva;
-                k68_memset(t, 0, sizeof(*t));
-                t->fd_tbl_idx = -1;
-                par->wait_pid = 0;
-                par->state = PROC_RUNNABLE;
-                par->tf.d[0] = tgid;
-                if (wuva) u_copy_to(par, wuva, &st, 4);
-            }
-        }
-    }
+    wake_parent_for_child(t, pi, false, false);
 }
 
 /* Terminate current process/thread and choose next trapframe_t* (or NULL to return to shell) */
@@ -1015,13 +2148,12 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
     proc_t *p = &g_procs[idx];
     uint32_t tgid = p->tgid;
     int pi = p->parent_idx;
-    bool was_thread = p->is_thread;
 
     proc_clear_tid_and_wake(p);
     wake_vfork_parent(p);
 
-    /* Non-group thread exit via SYS_EXIT: do NOT zombie or return to AmigaDOS shell */
-    if (!exit_group && sig == 0 && was_thread) {
+    /* Non-group thread exit via SYS_EXIT: survive if ANY sibling thread in tgid is still alive! */
+    if (!exit_group && sig == 0 && has_live_tgid_sibling(idx, tgid)) {
         proc_release_resources(p);
         k68_memset(p, 0, sizeof(*p));
         p->fd_tbl_idx = -1;
@@ -1036,6 +2168,7 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
     }
 
     teardown_tgid_siblings(idx, tgid);
+    proc_reparent_children(idx);
     proc_release_resources(p);
     p->pid = tgid;
     p->is_thread = false;
@@ -1043,7 +2176,6 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
     p->state = PROC_ZOMBIE;
 
     if (pi < 0) {
-        /* Returned to AmigaDOS shell */
         g_last_user_rc = sig ? (128 + sig) : (exit_code & 0xFF);
         k68_memset(p, 0, sizeof(*p));
         p->fd_tbl_idx = -1;
@@ -1052,36 +2184,20 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
         return NULL;
     }
 
-    proc_t *par = &g_procs[pi];
-    if (par->state == PROC_WAITING && par->wait_pipe_idx < 0 && par->wait_vfork_child < 0) {
-        bool match = (par->wait_pid == -1) || (par->wait_pid == 0) ||
-                     (par->wait_pid > 0 && (uint32_t)par->wait_pid == p->pid);
-        if (match) {
-            uint32_t cpid = p->pid;
-            uint32_t st = p->exit_status;
-            uint32_t wuva = par->wait_status_uva;
-            k68_memset(p, 0, sizeof(*p));
-            p->fd_tbl_idx = -1;
-            par->wait_pid = 0;
-            par->state = PROC_RUNNABLE;
-            par->tf.d[0] = cpid;
-            switch_to_proc(pi);
-            if (wuva) u_copy_to(par, wuva, &st, 4);
-            return &par->tf;
-        }
-    }
+    wake_parent_for_child(p, pi, false, false);
     int nxt = pick_runnable_other(idx);
     if (nxt >= 0) {
         switch_to_proc(nxt);
         return &g_procs[nxt].tf;
     }
-    /* Fallback: resume parent if waiting */
+    proc_t *par = &g_procs[pi];
     if (par->state == PROC_WAITING) {
+        par->wait_kind = WAIT_NONE;
         par->state = PROC_RUNNABLE;
         switch_to_proc(pi);
         return &par->tf;
     }
-    g_last_user_rc = exit_code & 0xFF;
+    g_last_user_rc = sig ? (128 + sig) : (exit_code & 0xFF);
     g_cur_proc = -1;
     mmu68_switch_urp(0);
     return NULL;
@@ -1091,9 +2207,8 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
 static trapframe_t *deliver_pending_signals(int ci) {
     if (ci < 0 || ci >= MAX_PROCS) return NULL;
     proc_t *p = &g_procs[ci];
-    if (p->state == PROC_FREE || p->state == PROC_ZOMBIE) return &p->tf;
+    if (p->state == PROC_FREE || p->state == PROC_ZOMBIE || p->state == PROC_STOPPED) return &p->tf;
 
-    /* SIGKILL (9) and SIGSTOP (19) can never be masked */
     uint32_t eff_mask0 = p->sig_mask[0] & ~((1U << (9 - 1)) | (1U << (19 - 1)));
     uint32_t eff_mask1 = p->sig_mask[1];
 
@@ -1115,49 +2230,104 @@ static trapframe_t *deliver_pending_signals(int ci) {
         if (handler == 1U /* SIG_IGN */) continue;
         if (handler == 0U /* SIG_DFL */) {
             if (sig_is_default_ignore(sig)) continue;
+            if (sig_is_stop(sig)) {
+                p->state = PROC_STOPPED;
+                p->stopped_sig = (uint8_t)sig;
+                wake_parent_for_child(p, p->parent_idx, true, false);
+                int nxt = pick_runnable_other(ci);
+                if (nxt >= 0) { switch_to_proc(nxt); return &g_procs[nxt].tf; }
+                return &p->tf;
+            }
             return proc_do_exit(ci, 0, sig, true);
         }
 
-        /* User-space handler: push k68_sigframe_t with moveq #82,d0; not.b d0; trap #0 trampoline */
-        uint32_t frame_uva = (p->tf.usp - (uint32_t)sizeof(k68_sigframe_t)) & ~3U;
+        /* Choose signal stack (honor SA_ONSTACK) */
+        uint32_t base_sp = p->tf.usp;
+        bool on_alt = (p->altstack_sp && p->altstack_size &&
+                       base_sp >= p->altstack_sp && base_sp < p->altstack_sp + p->altstack_size);
+        if ((sa_flags & L_SA_ONSTACK) && p->altstack_sp && p->altstack_size &&
+            !(p->altstack_flags & L_SS_DISABLE) && !on_alt) {
+            base_sp = p->altstack_sp + p->altstack_size;
+        }
+        uint32_t frame_uva = (base_sp - (uint32_t)sizeof(k68_sigframe_t)) & ~3U;
         if (frame_uva < K68_POSIX_VA_BASE || frame_uva >= K68_USER_STACK_TOP) {
             return proc_do_exit(ci, 0, 11, true);
         }
-        k68_sigframe_t sf;
-        k68_memset(&sf, 0, sizeof(sf));
-        sf.ret_pc       = frame_uva + 16U;
-        sf.arg_sig      = (uint32_t)sig;
-        sf.arg_info     = frame_uva + 116U;
-        sf.arg_ucontext = frame_uva + 36U;
-        sf.tramp[0]     = 0x7052U; /* moveq #82, %d0 */
-        sf.tramp[1]     = 0x4600U; /* not.b %d0 -> 173 (SYS_RT_SIGRETURN) */
-        sf.tramp[2]     = 0x4E40U; /* trap #0 */
-        sf.tramp[3]     = 0x4E71U; /* nop */
-        sf.magic        = K68_SIGFRAME_MAGIC;
-        sf.saved_mask[0] = p->sig_mask[0];
-        sf.saved_mask[1] = p->sig_mask[1];
-        sf.saved_tf     = p->tf;
-        fs_wr32be(sf.siginfo + 0, (uint32_t)sig);
-        fs_wr32be(sf.siginfo + 12, p->tgid);
 
-        if (u_copy_to(p, frame_uva, &sf, sizeof(sf)) != 0) {
+        k68_sigframe_t *sf = (k68_sigframe_t *)k68_zalloc(sizeof(k68_sigframe_t));
+        if (!sf) return proc_do_exit(ci, 0, 11, true);
+        k68_save_fpu(p->fpu_state);
+        sf->ret_pc       = frame_uva + 16U;
+        sf->arg_sig      = (uint32_t)sig;
+        sf->arg_info     = frame_uva + (uint32_t)offsetof(k68_sigframe_t, siginfo);
+        sf->arg_ucontext = frame_uva + (uint32_t)offsetof(k68_sigframe_t, ucontext);
+        sf->tramp[0]     = 0x7052U; /* moveq #82, %d0 */
+        sf->tramp[1]     = 0x4600U; /* not.b %d0 -> 173 (SYS_RT_SIGRETURN) */
+        sf->tramp[2]     = 0x4E40U; /* trap #0 */
+        sf->tramp[3]     = 0x4E71U; /* nop */
+        sf->magic        = K68_SIGFRAME_MAGIC;
+        sf->saved_mask[0] = p->sig_mask[0];
+        sf->saved_mask[1] = p->sig_mask[1];
+        sf->saved_tf     = p->tf;
+        k68_memcpy(sf->saved_fpu, p->fpu_state, sizeof(sf->saved_fpu));
+
+        /* Exact 128-byte Linux/m68k siginfo_t */
+        fs_wr32be(sf->siginfo + 0, (uint32_t)sig);
+        fs_wr32be(sf->siginfo + 4, 0);
+        fs_wr32be(sf->siginfo + 8, (uint32_t)p->sig_code);
+        if (sig == 11 || sig == 7 || sig == 4 || sig == 8) {
+            fs_wr32be(sf->siginfo + 12, p->sig_fault_addr);
+        } else {
+            fs_wr32be(sf->siginfo + 12, p->tgid);
+            fs_wr32be(sf->siginfo + 16, p->uid);
+        }
+        p->sig_fault_addr = 0;
+        p->sig_code = 0;
+
+        /* Minimal Linux/m68k ucontext_t (uc_stack@8, uc_mcontext@20, uc_sigmask@524) */
+        fs_wr32be(sf->ucontext + 8, p->altstack_sp);
+        fs_wr32be(sf->ucontext + 12, on_alt ? L_SS_ONSTACK : p->altstack_flags);
+        fs_wr32be(sf->ucontext + 16, p->altstack_size);
+        fs_wr32be(sf->ucontext + 20, 2U); /* MCONTEXT_VERSION */
+        for (int r = 0; r < 8; r++) fs_wr32be(sf->ucontext + 24 + r * 4, p->tf.d[r]);
+        for (int r = 0; r < 7; r++) fs_wr32be(sf->ucontext + 56 + r * 4, p->tf.a[r]);
+        fs_wr32be(sf->ucontext + 84, p->tf.usp);
+        fs_wr32be(sf->ucontext + 88, p->tf.pc);
+        fs_wr32be(sf->ucontext + 92, (uint32_t)p->tf.sr);
+        fs_wr32be(sf->ucontext + 524, p->sig_mask[0]);
+        fs_wr32be(sf->ucontext + 528, p->sig_mask[1]);
+
+        int cp_rc = u_copy_to(p, frame_uva, sf, sizeof(*sf));
+        k68_free(sf);
+        if (cp_rc != 0) {
             return proc_do_exit(ci, 0, 11, true);
         }
 
         p->sig_mask[0] |= mask0;
         p->sig_mask[1] |= mask1;
-        if (!(sa_flags & 0x40000000U /* SA_NODEFER */)) {
+        if (!(sa_flags & L_SA_NODEFER)) {
             p->sig_mask[w] |= bit;
         }
         p->sig_mask[0] &= ~((1U << (9 - 1)) | (1U << (19 - 1)));
-        if (sa_flags & 0x80000000U /* SA_RESETHAND */) {
-            k68_memset(p->sig_actions[sig], 0, 20);
+        if (sa_flags & L_SA_RESETHAND) {
+            for (int i = 0; i < MAX_PROCS; i++) {
+                if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE &&
+                    g_procs[i].tgid == p->tgid) {
+                    k68_memset(g_procs[i].sig_actions[sig], 0, 20);
+                }
+            }
         }
         p->tf.usp = frame_uva;
         p->tf.pc  = handler;
         return &p->tf;
     }
     return &p->tf;
+}
+
+static bool proc_has_unmasked_pending(const proc_t *p) {
+    uint32_t em0 = p->sig_mask[0] & ~((1U << (9 - 1)) | (1U << (19 - 1)));
+    uint32_t em1 = p->sig_mask[1];
+    return ((p->sig_pending[0] & ~em0) != 0) || ((p->sig_pending[1] & ~em1) != 0);
 }
 
 /* Preemptive Level 6 Timer IRQ handler for User Mode */
@@ -1177,6 +2347,39 @@ trapframe_t *posix_timer_preempt_trap(trapframe_t *tf) {
     return deliver_pending_signals(ci);
 }
 
+/* User CPU exception handler (vectors 3=SIGBUS, 4/8=SIGILL, 5=SIGFPE, 9=SIGTRAP) */
+trapframe_t *posix_cpu_exception_trap(trapframe_t *tf) {
+    int ci = g_cur_proc;
+    if (ci < 0 || ci >= MAX_PROCS || g_procs[ci].state == PROC_FREE) {
+        g_last_user_rc = 132;
+        return NULL;
+    }
+    proc_t *p = &g_procs[ci];
+    p->tf = *tf;
+    uint32_t vec = (tf->fvo & 0x0FFFU) >> 2;
+    int sig = 4; /* SIGILL */
+    if (vec == 3) sig = 7;       /* Address Error -> SIGBUS */
+    else if (vec == 5) sig = 8;  /* Zero Divide -> SIGFPE */
+    else if (vec == 9) sig = 5;  /* Trace -> SIGTRAP */
+    if (sig == 5 && p->ptraced) {
+        p->state = PROC_STOPPED;
+        p->stopped_sig = 5;
+        wake_parent_for_child(p, p->parent_idx, true, false);
+        int nxt = pick_runnable_other(ci);
+        if (nxt >= 0) { switch_to_proc(nxt); return &g_procs[nxt].tf; }
+        return &p->tf;
+    }
+    uint32_t handler = fs_rd32be(p->sig_actions[sig] + 0);
+    if (handler > 1U && !sig_is_masked(p, sig)) {
+        p->sig_fault_addr = tf->pc;
+        p->sig_code = 1;
+        proc_set_sig_pending(p, sig);
+        return deliver_pending_signals(ci);
+    }
+    kcon_printf("\n[CPU-EXC] pid=%u vec=%u sig=%d pc=0x%08x\n", p->pid, vec, sig, tf->pc);
+    return proc_do_exit(ci, 0, sig, true);
+}
+
 /* ==================== Streaming ELF32 + PT_INTERP + #! Loader ==================== */
 typedef struct __attribute__((packed)) {
     uint8_t  e_ident[16];
@@ -1188,6 +2391,14 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint32_t p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align;
 } Elf32_Phdr;
+
+static uint8_t elf_flags_to_prot(uint32_t pf) {
+    uint8_t prot = 0;
+    if (pf & PF_R) prot |= L_PROT_READ;
+    if (pf & PF_W) prot |= L_PROT_WRITE;
+    if (pf & PF_X) prot |= L_PROT_EXEC;
+    return prot;
+}
 
 static int map_elf_segments(proc_t *p, const char *path, uint32_t urp, const Elf32_Ehdr *eh,
                             uint32_t load_bias, uint32_t *out_max_va, uint32_t *out_phdr_va,
@@ -1242,7 +2453,6 @@ static int map_elf_segments(proc_t *p, const char *path, uint32_t urp, const Elf
             phdr_va = seg_vaddr + (eh->e_phoff - ph->p_offset);
         }
 
-        /* Allocate missing pages (safe across shared boundary pages between adjacent PT_LOADs) */
         for (uint32_t va = pg_start; va < pg_end; va += PAGE_SZ) {
             uint32_t pa = 0;
             if (mmu68_translate_user(urp, va, false, &pa) != 0) {
@@ -1254,7 +2464,6 @@ static int map_elf_segments(proc_t *p, const char *path, uint32_t urp, const Elf
             }
         }
 
-        /* Stream-read p_filesz bytes directly into mapped physical frames */
         uint32_t rem = ph->p_filesz;
         uint32_t foff = ph->p_offset;
         uint32_t dst_va = seg_vaddr;
@@ -1272,15 +2481,14 @@ static int map_elf_segments(proc_t *p, const char *path, uint32_t urp, const Elf
             rem -= rd; foff += rd; dst_va += rd;
         }
 
-        /* Protect segment pages according to PF_W */
-        bool writable = (ph->p_flags & PF_W) != 0;
+        uint8_t seg_prot = elf_flags_to_prot(ph->p_flags);
+        bool writable = (seg_prot & L_PROT_WRITE) != 0;
         for (uint32_t va = pg_start; va < pg_end; va += PAGE_SZ) {
-            /* Keep page writable if another overlapping VMA already marked it writable */
             vma_t *old = vma_find(p, va);
             bool keep_w = writable || (old && (old->prot & L_PROT_WRITE));
             mmu68_protect_user_page(urp, va, keep_w);
         }
-        vma_add(p, pg_start, pg_end, (uint8_t)(ph->p_flags & 7U), 0);
+        vma_add(p, pg_start, pg_end, seg_prot, 0, ph->p_offset, -1);
         if (pg_end > max_va) max_va = pg_end;
     }
 
@@ -1290,62 +2498,79 @@ static int map_elf_segments(proc_t *p, const char *path, uint32_t urp, const Elf
     return 0;
 }
 
-static int build_user_stack(proc_t *p, uint32_t urp, int argc, char **argv, int envc, char **envp,
+static int build_user_stack(proc_t *p, uint32_t urp, const char *execfn,
+                            int argc, char **argv, int envc, char **envp,
                             uint32_t phdr_va, uint16_t phent, uint16_t phnum,
                             uint32_t interp_base, uint32_t main_entry, uint32_t *out_sp) {
-    /* Pre-map initial 256 KiB stack at K68_USER_STACK_TOP */
     uint32_t st_lo = K68_USER_STACK_TOP - K68_USER_STACK_INIT;
     for (uint32_t va = st_lo; va < K68_USER_STACK_TOP; va += PAGE_SZ) {
         uint32_t pa = mmu68_alloc_frame();
         if (!pa) return -ENOMEM;
         mmu68_map_user_page(urp, va, pa, true);
     }
-    vma_add(p, K68_STACK_GROW_LIMIT, K68_USER_STACK_TOP, L_PROT_READ | L_PROT_WRITE, 1);
+    vma_add(p, K68_STACK_GROW_LIMIT, K68_USER_STACK_TOP, L_PROT_READ | L_PROT_WRITE, VMA_FLAG_ANON, 0, -1);
+
+    if (envc > 128) envc = 128;
+    if (argc > 256) argc = 256;
+    uint32_t *env_uvas = (uint32_t *)k68_zalloc(128U * sizeof(uint32_t));
+    uint32_t *arg_uvas = (uint32_t *)k68_zalloc(256U * sizeof(uint32_t));
+    if (!env_uvas || !arg_uvas) {
+        if (env_uvas) k68_free(env_uvas);
+        if (arg_uvas) k68_free(arg_uvas);
+        return -ENOMEM;
+    }
 
     uint32_t sp = K68_USER_STACK_TOP;
-    /* 16 random bytes for AT_RANDOM */
     uint8_t rnd[16];
     for (int i = 0; i < 4; i++) fs_wr32be(rnd + i * 4, next_rand32());
     sp -= 16;
     uint32_t at_random = sp;
     copy_to_user(urp, sp, rnd, 16);
 
-    uint32_t env_uvas[32]; if (envc > 32) envc = 32;
+    const char *plat = "m68k";
+    sp -= 5;
+    uint32_t at_platform = sp;
+    copy_to_user(urp, sp, plat, 5);
+
+    uint32_t efn_len = (uint32_t)k68_strlen(execfn) + 1U;
+    sp -= efn_len;
+    uint32_t at_execfn = sp;
+    copy_to_user(urp, sp, execfn, efn_len);
+
     for (int i = envc - 1; i >= 0; i--) {
         uint32_t l = (uint32_t)k68_strlen(envp[i]) + 1U;
         sp -= l;
         copy_to_user(urp, sp, envp[i], l);
         env_uvas[i] = sp;
     }
-
-    uint32_t arg_uvas[64]; if (argc > 64) argc = 64;
     for (int i = argc - 1; i >= 0; i--) {
         uint32_t l = (uint32_t)k68_strlen(argv[i]) + 1U;
         sp -= l;
         copy_to_user(urp, sp, argv[i], l);
         arg_uvas[i] = sp;
     }
-
     sp &= ~15U;
 
-    uint32_t aux[32];
+    uint32_t aux[40];
     int na = 0;
-    aux[na++] = AT_PHDR;    aux[na++] = phdr_va;
-    aux[na++] = AT_PHENT;   aux[na++] = phent;
-    aux[na++] = AT_PHNUM;   aux[na++] = phnum;
-    aux[na++] = AT_PAGESZ;  aux[na++] = PAGE_SZ;
-    aux[na++] = AT_BASE;    aux[na++] = interp_base;
-    aux[na++] = AT_FLAGS;   aux[na++] = 0;
-    aux[na++] = AT_ENTRY;   aux[na++] = main_entry;
-    aux[na++] = AT_UID;     aux[na++] = 0;
-    aux[na++] = AT_EUID;    aux[na++] = 0;
-    aux[na++] = AT_GID;     aux[na++] = 0;
-    aux[na++] = AT_EGID;    aux[na++] = 0;
-    aux[na++] = AT_HWCAP;   aux[na++] = 0;
-    aux[na++] = AT_CLKTCK;  aux[na++] = 100;
-    aux[na++] = AT_SECURE;  aux[na++] = 0;
-    aux[na++] = AT_RANDOM;  aux[na++] = at_random;
-    aux[na++] = AT_NULL;    aux[na++] = 0;
+    aux[na++] = AT_PHDR;     aux[na++] = phdr_va;
+    aux[na++] = AT_PHENT;    aux[na++] = phent;
+    aux[na++] = AT_PHNUM;    aux[na++] = phnum;
+    aux[na++] = AT_PAGESZ;   aux[na++] = PAGE_SZ;
+    aux[na++] = AT_BASE;     aux[na++] = interp_base;
+    aux[na++] = AT_FLAGS;    aux[na++] = 0;
+    aux[na++] = AT_ENTRY;    aux[na++] = main_entry;
+    aux[na++] = AT_UID;      aux[na++] = p->uid;
+    aux[na++] = AT_EUID;     aux[na++] = p->euid;
+    aux[na++] = AT_GID;      aux[na++] = p->gid;
+    aux[na++] = AT_EGID;     aux[na++] = p->egid;
+    aux[na++] = AT_PLATFORM; aux[na++] = at_platform;
+    aux[na++] = AT_HWCAP;    aux[na++] = 0;
+    aux[na++] = AT_CLKTCK;   aux[na++] = 100;
+    aux[na++] = AT_SECURE;   aux[na++] = 0;
+    aux[na++] = AT_RANDOM;   aux[na++] = at_random;
+    aux[na++] = AT_EXECFN;   aux[na++] = at_execfn;
+    aux[na++] = AT_NULL;     aux[na++] = 0;
 
     uint32_t total_words = 1U + (uint32_t)argc + 1U + (uint32_t)envc + 1U + (uint32_t)na;
     sp -= total_words * 4U;
@@ -1353,23 +2578,34 @@ static int build_user_stack(proc_t *p, uint32_t urp, int argc, char **argv, int 
     uint32_t base_sp = sp;
 
     uint32_t w = base_sp;
-    uint32_t be;
-    be = (uint32_t)argc; copy_to_user(urp, w, &be, 4); w += 4;
+    uint32_t be = (uint32_t)argc;
+    copy_to_user(urp, w, &be, 4); w += 4;
     for (int i = 0; i < argc; i++) { copy_to_user(urp, w, &arg_uvas[i], 4); w += 4; }
     be = 0; copy_to_user(urp, w, &be, 4); w += 4;
     for (int i = 0; i < envc; i++) { copy_to_user(urp, w, &env_uvas[i], 4); w += 4; }
     be = 0; copy_to_user(urp, w, &be, 4); w += 4;
     for (int i = 0; i < na; i++) { copy_to_user(urp, w, &aux[i], 4); w += 4; }
 
+    k68_free(env_uvas);
+    k68_free(arg_uvas);
     *out_sp = base_sp;
     return 0;
+}
+
+static void proc_set_comm_from_path(proc_t *p, const char *path) {
+    const char *base = path;
+    for (const char *s = path; *s; s++) if (*s == '/') base = s + 1;
+    k68_strncpy(p->comm, base[0] ? base : path, sizeof(p->comm) - 1);
+    p->comm[sizeof(p->comm) - 1] = '\0';
 }
 
 static int load_elf_into_proc(proc_t *p, const char *posix_path, int argc, char **argv, int envc, char **envp, int depth) {
     if (depth > 4) return -ENOEXEC;
     uint8_t hdr[256];
     uint32_t rd = 0;
-    if (vfs_read_at(posix_path, 0, hdr, sizeof(hdr), &rd) != 0 || rd < 4) return -ENOENT;
+    int rrc = vfs_read_at(posix_path, 0, hdr, sizeof(hdr), &rd);
+    if (rrc == -21) return -EACCES;
+    if (rrc != 0 || rd < 4) return (rrc < 0) ? rrc : -ENOENT;
 
     /* Handle #! shebang scripts */
     if (hdr[0] == '#' && hdr[1] == '!') {
@@ -1390,22 +2626,24 @@ static int load_elf_into_proc(proc_t *p, const char *posix_path, int argc, char 
         }
         *s = '\0';
         if (!interp[0]) return -ENOEXEC;
-        char *nargv[64];
+        char **nargv = (char **)k68_zalloc(256U * sizeof(char *));
+        if (!nargv) return -ENOMEM;
         int na = 0;
         nargv[na++] = interp;
-        if (opt && opt[0] && na < 62) nargv[na++] = opt;
+        if (opt && opt[0] && na < 253) nargv[na++] = opt;
         nargv[na++] = (char *)posix_path;
-        for (int i = 1; i < argc && na < 63; i++) nargv[na++] = argv[i];
+        for (int i = 1; i < argc && na < 255; i++) nargv[na++] = argv[i];
         char ipx[256];
         vfs_translate_path(interp, "/", ipx, sizeof(ipx));
-        return load_elf_into_proc(p, ipx, na, nargv, envc, envp, depth + 1);
+        int lrc = load_elf_into_proc(p, ipx, na, nargv, envc, envp, depth + 1);
+        k68_free(nargv);
+        return lrc;
     }
 
     if (rd < sizeof(Elf32_Ehdr)) return -ENOEXEC;
     const Elf32_Ehdr *eh = (const Elf32_Ehdr *)hdr;
     if (eh->e_ident[0] != 0x7F || eh->e_ident[1] != 'E' || eh->e_ident[2] != 'L' || eh->e_ident[3] != 'F' ||
-        eh->e_ident[4] != 1 /* ELFCLASS32 */ || eh->e_ident[5] != 2 /* ELFDATA2MSB */ ||
-        eh->e_machine != 4 /* EM_68K */) {
+        eh->e_ident[4] != 1 || eh->e_ident[5] != 2 || eh->e_machine != 4) {
         return -ENOEXEC;
     }
 
@@ -1413,10 +2651,12 @@ static int load_elf_into_proc(proc_t *p, const char *posix_path, int argc, char 
     if (!new_urp) return -ENOMEM;
 
     uint32_t old_urp = p->urp;
-    bool old_shared = p->shares_vm;
-    vma_t saved_vmas[MAX_VMAS];
+    bool old_shared = p->shares_vm || p->vfork_shared_vm;
+    vma_t *saved_vmas = (vma_t *)k68_malloc(MAX_VMAS * sizeof(vma_t));
+    if (!saved_vmas) { mmu68_free_user_space(new_urp); return -ENOMEM; }
     int saved_vcnt = p->vma_count;
-    k68_memcpy(saved_vmas, p->vmas, sizeof(saved_vmas));
+    k68_memcpy(saved_vmas, p->vmas, (size_t)saved_vcnt * sizeof(vma_t));
+    p->urp = new_urp;
     p->vma_count = 0;
 
     uint32_t load_bias = (eh->e_type == ET_DYN) ? K68_PIE_BASE : 0U;
@@ -1425,9 +2665,11 @@ static int load_elf_into_proc(proc_t *p, const char *posix_path, int argc, char 
 
     int rc = map_elf_segments(p, posix_path, new_urp, eh, load_bias, &max_va, &phdr_va, interp_path, sizeof(interp_path));
     if (rc != 0) {
+        p->urp = old_urp;
         mmu68_free_user_space(new_urp);
-        k68_memcpy(p->vmas, saved_vmas, sizeof(saved_vmas));
+        k68_memcpy(p->vmas, saved_vmas, (size_t)saved_vcnt * sizeof(vma_t));
         p->vma_count = saved_vcnt;
+        k68_free(saved_vmas);
         return rc;
     }
 
@@ -1443,54 +2685,80 @@ static int load_elf_into_proc(proc_t *p, const char *posix_path, int argc, char 
         if (vfs_read_at(ipx, 0, &ieh, sizeof(ieh), &ird) != 0 || ird < sizeof(ieh) ||
             ieh.e_ident[0] != 0x7F || ieh.e_ident[1] != 'E' || ieh.e_machine != 4) {
             kcon_printf("[ELF] Failed to load PT_INTERP: %s\n", ipx);
+            p->urp = old_urp;
             mmu68_free_user_space(new_urp);
-            k68_memcpy(p->vmas, saved_vmas, sizeof(saved_vmas));
+            k68_memcpy(p->vmas, saved_vmas, (size_t)saved_vcnt * sizeof(vma_t));
             p->vma_count = saved_vcnt;
+            k68_free(saved_vmas);
             return -ENOENT;
         }
         interp_base = K68_INTERP_BASE;
         rc = map_elf_segments(p, ipx, new_urp, &ieh, interp_base, NULL, NULL, NULL, 0);
         if (rc != 0) {
+            p->urp = old_urp;
             mmu68_free_user_space(new_urp);
-            k68_memcpy(p->vmas, saved_vmas, sizeof(saved_vmas));
+            k68_memcpy(p->vmas, saved_vmas, (size_t)saved_vcnt * sizeof(vma_t));
             p->vma_count = saved_vcnt;
+            k68_free(saved_vmas);
             return rc;
         }
         start_pc = interp_base + ieh.e_entry;
     }
 
     uint32_t user_sp = 0;
-    rc = build_user_stack(p, new_urp, argc, argv, envc, envp, phdr_va, eh->e_phentsize, eh->e_phnum,
-                          interp_base, main_entry, &user_sp);
+    rc = build_user_stack(p, new_urp, posix_path, argc, argv, envc, envp,
+                          phdr_va, eh->e_phentsize, eh->e_phnum, interp_base, main_entry, &user_sp);
     if (rc != 0) {
+        p->urp = old_urp;
         mmu68_free_user_space(new_urp);
-        k68_memcpy(p->vmas, saved_vmas, sizeof(saved_vmas));
+        k68_memcpy(p->vmas, saved_vmas, (size_t)saved_vcnt * sizeof(vma_t));
         p->vma_count = saved_vcnt;
+        k68_free(saved_vmas);
         return rc;
     }
+    k68_free(saved_vmas);
 
-    /* Commit new address space */
+    /* Commit new address space (never free parent's URP if vfork/CLONE_VM!) */
     p->urp = new_urp;
     p->shares_vm = false;
+    p->vfork_shared_vm = false;
     if (max_va < K68_POSIX_VA_BASE) max_va = K68_POSIX_VA_BASE;
     p->brk_base = p->brk_cur = PAGE_ALIGN_UP(max_va);
     p->mmap_hint = K68_MMAP_BASE;
     p->tls_tp = 0;
     p->clear_child_tid = 0;
-    k68_strncpy(p->exe_path, posix_path, sizeof(p->exe_path));
+    p->robust_list = 0;
+    p->altstack_sp = 0;
+    p->altstack_size = 0;
+    p->altstack_flags = L_SS_DISABLE;
+    p->itimer_real_next_ms = 0;
+    p->itimer_real_int_ms = 0;
+    p->ru_start_ms = k68_now_ms();
+    k68_strncpy(p->exe_path, posix_path, sizeof(p->exe_path) - 1);
+    proc_set_comm_from_path(p, posix_path);
     k68_memset(&p->tf, 0, sizeof(p->tf));
     p->tf.usp = user_sp;
-    p->tf.sr = 0x0000U; /* MC68060 User Mode! */
+    p->tf.sr = 0x0000U;
     p->tf.pc = start_pc;
     k68_memset(p->fpu_state, 0, sizeof(p->fpu_state));
 
     if (!old_shared && old_urp) mmu68_free_user_space(old_urp);
+    smap_gc();
     return 0;
 }
 
 /* ==================== Core Syscall Helpers ==================== */
-static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, uint32_t mode) {
-    (void)mode;
+static int finish_open_fd(fd_table_t *ft, int fd, int o, uint32_t flags) {
+    g_ofiles[o].flags = flags;
+    ft->fds[fd] = (int16_t)o;
+    ft->fd_cloexec[fd] = (flags & L_O_CLOEXEC) ? 1 : 0;
+    return fd;
+}
+
+static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, uint32_t mode,
+                        bool *would_block, int *block_pipe_idx) {
+    if (would_block) *would_block = false;
+    if (block_pipe_idx) *block_pipe_idx = -1;
     fd_table_t *ft = proc_fdtbl(p);
     if (!ft) return -EMFILE;
     char px[512];
@@ -1499,95 +2767,252 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
     int fd = proc_alloc_fd(p, 0);
     if (fd < 0) return fd;
 
-    if (k68_strcmp(px, "/dev/null") == 0)    { int o = ofile_alloc(OF_DEV_NULL); if (o < 0) return -ENFILE; g_ofiles[o].flags = flags; ft->fds[fd] = (int16_t)o; return fd; }
-    if (k68_strcmp(px, "/dev/zero") == 0)    { int o = ofile_alloc(OF_DEV_ZERO); if (o < 0) return -ENFILE; g_ofiles[o].flags = flags; ft->fds[fd] = (int16_t)o; return fd; }
+    if (k68_strcmp(px, "/dev/null") == 0)    { int o = ofile_alloc(OF_DEV_NULL);    return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags); }
+    if (k68_strcmp(px, "/dev/zero") == 0)    { int o = ofile_alloc(OF_DEV_ZERO);    return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags); }
+    if (k68_strcmp(px, "/dev/full") == 0)    { int o = ofile_alloc(OF_DEV_FULL);    return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags); }
     if (k68_strcmp(px, "/dev/urandom") == 0 || k68_strcmp(px, "/dev/random") == 0) {
-        int o = ofile_alloc(OF_DEV_URANDOM); if (o < 0) return -ENFILE; g_ofiles[o].flags = flags; ft->fds[fd] = (int16_t)o; return fd;
+        int o = ofile_alloc(OF_DEV_URANDOM); return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags);
     }
     if (k68_strcmp(px, "/dev/tty") == 0 || k68_strcmp(px, "/dev/console") == 0) {
-        int o = ofile_alloc(OF_TTY); if (o < 0) return -ENFILE; g_ofiles[o].flags = flags; ft->fds[fd] = (int16_t)o; return fd;
+        int o = ofile_alloc(OF_TTY);         return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags);
     }
-    if (k68_strcmp(px, "/proc/cpuinfo") == 0 || k68_strcmp(px, "/proc/meminfo") == 0) {
-        int o = ofile_alloc(OF_PROC_MEM); if (o < 0) return -ENFILE;
-        char *txt = (char *)k68_zalloc(512);
-        if (!txt) { ofile_put(o); return -ENOMEM; }
-        if (k68_strcmp(px, "/proc/cpuinfo") == 0) {
-            k68_snprintf(txt, 512, "CPU:\t\t68060\nMMU:\t\t68060\nFPU:\t\t68060\nClocking:\t100.0MHz\nBogoMips:\t200.00\nCalibration:\t1000000 loops\n");
-        } else {
-            uint32_t tot_kb = mmu68_total_frames() * 4U;
-            uint32_t fre_kb = mmu68_free_frames() * 4U;
-            k68_snprintf(txt, 512, "MemTotal:\t%u kB\nMemFree:\t%u kB\nMemAvailable:\t%u kB\n", tot_kb, fre_kb, fre_kb);
-        }
-        g_ofiles[o].vdata = txt;
-        g_ofiles[o].vlen = (uint32_t)k68_strlen(txt);
-        g_ofiles[o].flags = flags;
-        ft->fds[fd] = (int16_t)o;
+    if (k68_strcmp(px, "/dev/stdin") == 0 || k68_strcmp(px, "/dev/stdout") == 0 || k68_strcmp(px, "/dev/stderr") == 0) {
+        int tfd = (k68_strcmp(px, "/dev/stdin") == 0) ? 0 : (k68_strcmp(px, "/dev/stdout") == 0 ? 1 : 2);
+        ofile_t *tof = proc_get_of(p, tfd);
+        if (!tof) return -EBADF;
+        ft->fds[fd] = ft->fds[tfd];
+        ft->fd_cloexec[fd] = (flags & L_O_CLOEXEC) ? 1 : 0;
+        tof->refcnt++;
         return fd;
+    }
+    if (k68_strcmp(px, "/dev") == 0 || k68_strcmp(px, "/proc") == 0 ||
+        k68_strcmp(px, "/dev/fd") == 0 || k68_strcmp(px, "/proc/self") == 0 ||
+        k68_strcmp(px, "/proc/self/fd") == 0) {
+        if ((flags & L_O_ACCMODE) != L_O_RDONLY) return -EISDIR;
+        int o = ofile_alloc(OF_DIR);
+        if (o < 0) return -ENFILE;
+        k68_strncpy(g_ofiles[o].path, px, sizeof(g_ofiles[o].path) - 1);
+        return finish_open_fd(ft, fd, o, flags);
+    }
+    const char *sub = NULL;
+    if (match_proc_self_prefix(p, px, &sub)) {
+        if (!sub[0] || k68_strcmp(sub, "fd") == 0) {
+            int o = ofile_alloc(OF_DIR);
+            if (o < 0) return -ENFILE;
+            k68_strncpy(g_ofiles[o].path, !sub[0] ? "/proc/self" : "/proc/self/fd", sizeof(g_ofiles[o].path) - 1);
+            return finish_open_fd(ft, fd, o, flags);
+        }
+        if (k68_strncmp(sub, "fd/", 3) == 0) {
+            int tfd = parse_fd_num(sub + 3);
+            ofile_t *tof = (tfd >= 0) ? proc_get_of(p, tfd) : NULL;
+            if (!tof) return -ENOENT;
+            ft->fds[fd] = ft->fds[tfd];
+            ft->fd_cloexec[fd] = (flags & L_O_CLOEXEC) ? 1 : 0;
+            tof->refcnt++;
+            return fd;
+        }
+        if (k68_strcmp(sub, "exe") == 0) {
+            k68_strncpy(px, p->exe_path, sizeof(px) - 1);
+        } else if (k68_strcmp(sub, "cwd") == 0) {
+            k68_strncpy(px, p->cwd, sizeof(px) - 1);
+        } else {
+            int o = ofile_alloc(OF_PROC_MEM);
+            if (o < 0) return -ENFILE;
+            char *txt = (char *)k68_zalloc(4096);
+            if (!txt) { ofile_put(o); return -ENOMEM; }
+            uint32_t vl = build_proc_file(p, px, txt, 4096);
+            if (vl == 0 && k68_strcmp(sub, "cmdline") != 0 && k68_strcmp(sub, "environ") != 0 &&
+                k68_strcmp(sub, "maps") != 0 && k68_strcmp(sub, "stat") != 0 &&
+                k68_strcmp(sub, "status") != 0 && k68_strcmp(sub, "comm") != 0) {
+                k68_free(txt); ofile_put(o); return -ENOENT;
+            }
+            g_ofiles[o].vdata = txt;
+            g_ofiles[o].vlen = vl;
+            g_ofiles[o].vcap = 4096;
+            return finish_open_fd(ft, fd, o, flags);
+        }
+    }
+    if (k68_strcmp(px, "/proc/cpuinfo") == 0 || k68_strcmp(px, "/proc/meminfo") == 0 ||
+        k68_strcmp(px, "/proc/mounts") == 0 || k68_strcmp(px, "/proc/uptime") == 0 ||
+        k68_strcmp(px, "/proc/version") == 0 || k68_strcmp(px, "/proc/stat") == 0) {
+        int o = ofile_alloc(OF_PROC_MEM);
+        if (o < 0) return -ENFILE;
+        char *txt = (char *)k68_zalloc(2048);
+        if (!txt) { ofile_put(o); return -ENOMEM; }
+        g_ofiles[o].vdata = txt;
+        g_ofiles[o].vlen = build_proc_file(p, px, txt, 2048);
+        g_ofiles[o].vcap = 2048;
+        return finish_open_fd(ft, fd, o, flags);
+    }
+
+    int fidx = fifo_find_by_path(px);
+    if (fidx >= 0) {
+        named_fifo_t *nf = &g_named_fifos[fidx];
+        uint32_t acc = flags & L_O_ACCMODE;
+        bool nb = (flags & L_O_NONBLOCK) != 0;
+        if (nf->pipe_idx < 0 || nf->pipe_idx >= MAX_PIPES) return -ENXIO;
+        pipe_t *pp = &g_pipes[nf->pipe_idx];
+        if (acc == L_O_WRONLY) {
+            if (nb && pp->readers == 0 && nf->waiting_readers == 0) return -ENXIO;
+            if (!nb) {
+                if (p->wait_fifo_slot_plus1 == (uint8_t)(fidx + 1) && p->wait_fifo_dir == 2) {
+                    bool ready = (pp->readers > 0 || nf->waiting_readers > 0 || nf->r_opens != p->wait_fifo_gen);
+                    if (ready) {
+                        if (nf->waiting_writers > 0) nf->waiting_writers--;
+                        p->wait_fifo_slot_plus1 = 0; p->wait_fifo_dir = 0;
+                    } else if (proc_has_unmasked_pending(p)) {
+                        if (nf->waiting_writers > 0) nf->waiting_writers--;
+                        p->wait_fifo_slot_plus1 = 0; p->wait_fifo_dir = 0;
+                        return -EINTR;
+                    } else {
+                        if (would_block) *would_block = true;
+                        if (block_pipe_idx) *block_pipe_idx = nf->pipe_idx;
+                        return -EAGAIN;
+                    }
+                } else if (pp->readers == 0 && nf->waiting_readers == 0) {
+                    p->wait_fifo_slot_plus1 = (uint8_t)(fidx + 1);
+                    p->wait_fifo_dir = 2;
+                    p->wait_fifo_gen = nf->r_opens;
+                    nf->waiting_writers++;
+                    if (would_block) *would_block = true;
+                    if (block_pipe_idx) *block_pipe_idx = nf->pipe_idx;
+                    return -EAGAIN;
+                }
+            }
+        } else if (acc == L_O_RDONLY) {
+            if (!nb) {
+                if (p->wait_fifo_slot_plus1 == (uint8_t)(fidx + 1) && p->wait_fifo_dir == 1) {
+                    bool ready = (pp->writers > 0 || nf->waiting_writers > 0 || nf->w_opens != p->wait_fifo_gen);
+                    if (ready) {
+                        if (nf->waiting_readers > 0) nf->waiting_readers--;
+                        p->wait_fifo_slot_plus1 = 0; p->wait_fifo_dir = 0;
+                    } else if (proc_has_unmasked_pending(p)) {
+                        if (nf->waiting_readers > 0) nf->waiting_readers--;
+                        p->wait_fifo_slot_plus1 = 0; p->wait_fifo_dir = 0;
+                        return -EINTR;
+                    } else {
+                        if (would_block) *would_block = true;
+                        if (block_pipe_idx) *block_pipe_idx = nf->pipe_idx;
+                        return -EAGAIN;
+                    }
+                } else if (pp->writers == 0 && nf->waiting_writers == 0) {
+                    p->wait_fifo_slot_plus1 = (uint8_t)(fidx + 1);
+                    p->wait_fifo_dir = 1;
+                    p->wait_fifo_gen = nf->w_opens;
+                    nf->waiting_readers++;
+                    if (would_block) *would_block = true;
+                    if (block_pipe_idx) *block_pipe_idx = nf->pipe_idx;
+                    return -EAGAIN;
+                }
+            }
+        }
+        uint8_t kind = (acc == L_O_WRONLY) ? OF_FIFO_W : OF_FIFO_R;
+        int o = ofile_alloc(kind);
+        if (o < 0) return -ENFILE;
+        g_ofiles[o].pipe_idx = nf->pipe_idx;
+        g_ofiles[o].aux_idx = fidx;
+        k68_strncpy(g_ofiles[o].path, px, sizeof(g_ofiles[o].path) - 1);
+        if (kind == OF_FIFO_R) { pp->readers++; nf->r_opens++; }
+        else { pp->writers++; nf->w_opens++; }
+        wake_pipe_waiters(nf->pipe_idx);
+        return finish_open_fd(ft, fd, o, flags);
+    }
+
+    fs_stat_t lst;
+    int lrc = vfs_stat_posix(px, &lst, false);
+    if (lrc == 0 && (lst.mode & FS_MODE_IFMT) == FS_MODE_IFLNK) {
+        if (flags & L_O_NOFOLLOW) return -ELOOP;
+        if ((flags & L_O_CREAT) && (flags & L_O_EXCL)) return -EEXIST;
     }
 
     fs_stat_t st;
-    int exists = (vfs_stat(px, &st) == 0);
+    int src = vfs_stat_posix(px, &st, true);
+    bool exists = (src == 0);
+    if (!exists && src != -ENOENT) return src;
     if (exists && (flags & L_O_CREAT) && (flags & L_O_EXCL)) return -EEXIST;
     if (!exists) {
         if (!(flags & L_O_CREAT)) return -ENOENT;
-        if (vfs_write_all(px, "", 0) != 0) return -EIO;
-        if (vfs_stat(px, &st) != 0) return -EIO;
+        int wrc = vfs_write_all(px, "", 0);
+        if (wrc != 0) return (wrc < 0) ? wrc : -EIO;
+        if (vfs_stat_posix(px, &st, true) != 0) return -EIO;
         if (mode & 07777U) vfs_chmod(px, (mode & ~p->umask_val) & 07777U);
     }
     if ((flags & L_O_DIRECTORY) && !(st.mode & FS_MODE_IFDIR)) return -ENOTDIR;
+    if ((st.mode & FS_MODE_IFDIR) && (flags & L_O_ACCMODE) != L_O_RDONLY) return -EISDIR;
     if ((flags & L_O_TRUNC) && !(st.mode & FS_MODE_IFDIR)) {
         vfs_truncate(px, 0);
     }
 
     int o = ofile_alloc((st.mode & FS_MODE_IFDIR) ? OF_DIR : OF_FILE);
     if (o < 0) return -ENFILE;
-    g_ofiles[o].flags = flags;
-    k68_strncpy(g_ofiles[o].path, px, sizeof(g_ofiles[o].path));
-    ft->fds[fd] = (int16_t)o;
-    ft->fd_cloexec[fd] = (flags & L_O_CLOEXEC) ? 1 : 0;
-    return fd;
+    k68_strncpy(g_ofiles[o].path, px, sizeof(g_ofiles[o].path) - 1);
+    return finish_open_fd(ft, fd, o, flags);
 }
 
 static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot, uint32_t flags, int fd, uint64_t off) {
     if (len == 0) return -EINVAL;
     uint32_t plen = PAGE_ALIGN_UP(len);
-    uint32_t base;
+    if (plen == 0 || plen > 64U * 1024U * 1024U) return -ENOMEM;
+    uint32_t base = 0;
     if (flags & L_MAP_FIXED) {
         if (addr & 0xFFFU) return -EINVAL;
         base = addr;
+        if (base < K68_POSIX_VA_BASE || base + plen > K68_POSIX_VA_END) return -ENOMEM;
+        smap_sync_vma(p, base, base + plen);
+        for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
+            mmu68_unmap_user_page(p->urp, va);
+        }
+        vma_remove_range(p, base, base + plen);
     } else {
         if (addr >= K68_POSIX_VA_BASE && addr + plen < K68_STACK_GROW_LIMIT) {
-            base = PAGE_ALIGN_DOWN(addr);
-        } else {
-            if (p->mmap_hint + plen >= K68_MMAP_LIMIT) p->mmap_hint = K68_MMAP_BASE;
-            base = p->mmap_hint;
-            p->mmap_hint += plen;
+            uint32_t cand = PAGE_ALIGN_DOWN(addr);
+            bool clash = false;
+            for (int i = 0; i < p->vma_count; i++) {
+                if (p->vmas[i].end > cand && p->vmas[i].start < cand + plen) { clash = true; break; }
+            }
+            if (!clash) base = cand;
+        }
+        if (!base) {
+            base = vma_find_free_range(p, plen);
+            if (!base) return -ENOMEM;
+            if (base + plen > p->mmap_hint && base + plen < K68_MMAP_LIMIT) {
+                p->mmap_hint = base + plen;
+            }
         }
     }
     if (base < K68_POSIX_VA_BASE || base + plen > K68_POSIX_VA_END) return -ENOMEM;
 
     bool is_anon = (flags & L_MAP_ANON) != 0 || fd < 0;
+    bool is_shared = (flags & L_MAP_SHARED) != 0;
+    bool readable = (prot & L_PROT_READ) != 0 || (prot & L_PROT_EXEC) != 0;
     bool writable = (prot & L_PROT_WRITE) != 0;
-    bool eager = (!is_anon) || (plen <= 1024U * 1024U);
-
-    if (eager) {
-        for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
-            uint32_t pa = 0;
-            if (mmu68_translate_user(p->urp, va, false, &pa) != 0) {
-                pa = mmu68_alloc_frame();
-                if (!pa) return -ENOMEM;
-                mmu68_map_user_page(p->urp, va, pa, true);
-            } else {
-                mmu68_protect_user_page(p->urp, va, true);
-                k68_memset(k68_phys_to_kva(pa), 0, PAGE_SZ);
-            }
-        }
-    }
+    bool prot_none = (prot & 7U) == 0;
+    int16_t smap_id = -1;
 
     if (!is_anon && fd >= 0) {
         ofile_t *of = proc_get_of(p, fd);
         if (!of) return -EBADF;
-        if (of->kind == OF_FILE) {
+        if (is_shared && of->kind == OF_FILE && !of->detached && of->path[0]) {
+            fs_stat_t st; uint32_t fsz = 0;
+            if (vfs_stat(of->path, &st) == 0) fsz = (uint32_t)st.size;
+            smap_id = (int16_t)smap_alloc(of->path, fsz);
+        }
+    }
+
+    bool eager = !prot_none && ((!is_anon) || is_shared || (plen <= 1024U * 1024U));
+    if (eager) {
+        if (is_shared && plen > 4U * 1024U * 1024U) return -ENOMEM;
+        for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
+            uint32_t pa = mmu68_alloc_frame();
+            if (!pa) return -ENOMEM;
+            if (is_shared) mmu68_map_user_page_shared(p->urp, va, pa, true);
+            else mmu68_map_user_page(p->urp, va, pa, true);
+        }
+    }
+
+    if (!is_anon && fd >= 0 && !prot_none) {
+        ofile_t *of = proc_get_of(p, fd);
+        if (of->kind == OF_FILE && !of->detached) {
             uint8_t *io = (uint8_t *)k68_malloc(32768);
             if (!io) return -ENOMEM;
             uint32_t done = 0;
@@ -1599,28 +3024,141 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
                 done += rd;
             }
             k68_free(io);
+        } else if ((of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) && of->vdata && off < of->vlen) {
+            uint32_t cp = of->vlen - (uint32_t)off;
+            if (cp > len) cp = len;
+            copy_to_user(p->urp, base, of->vdata + off, cp);
         }
     }
 
     if (eager && !writable) {
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
-            mmu68_protect_user_page(p->urp, va, false);
+            mmu68_protect_user_page_prot(p->urp, va, readable, false);
         }
     }
-    vma_add(p, base, base + plen, (uint8_t)(prot & 7U), is_anon ? 1 : 0);
+    uint8_t vfl = (is_anon ? VMA_FLAG_ANON : 0U) | (is_shared ? VMA_FLAG_SHARED : 0U);
+    vma_add(p, base, base + plen, (uint8_t)(prot & 7U), vfl, (uint32_t)off, smap_id);
     return (int)base;
+}
+
+static int emit_dirent(proc_t *p, uint32_t buf_uva, uint32_t count, uint32_t *written,
+                       uint64_t ino, uint64_t off, uint8_t dtype, const char *name, bool is64) {
+    uint32_t nl = (uint32_t)k68_strlen(name);
+    uint8_t tmp[256];
+    if (is64) {
+        uint16_t rec = (uint16_t)((19U + nl + 1U + 3U) & ~3U);
+        if (*written + rec > count || rec > sizeof(tmp)) return 0;
+        k68_memset(tmp, 0, rec);
+        wr_be64(tmp + 0, ino);
+        wr_be64(tmp + 8, off);
+        wr_be16(tmp + 16, rec);
+        tmp[18] = dtype;
+        k68_memcpy(tmp + 19, name, nl);
+        if (u_copy_to(p, buf_uva + *written, tmp, rec) != 0) return -EFAULT;
+        *written += rec;
+        return 1;
+    } else {
+        uint16_t rec = (uint16_t)((10U + nl + 2U + 3U) & ~3U);
+        if (*written + rec > count || rec > sizeof(tmp)) return 0;
+        k68_memset(tmp, 0, rec);
+        wr_be32(tmp + 0, (uint32_t)ino);
+        wr_be32(tmp + 4, (uint32_t)off);
+        wr_be16(tmp + 8, rec);
+        k68_memcpy(tmp + 10, name, nl);
+        tmp[rec - 1] = dtype;
+        if (u_copy_to(p, buf_uva + *written, tmp, rec) != 0) return -EFAULT;
+        *written += rec;
+        return 1;
+    }
 }
 
 static int do_getdents(proc_t *p, int fd, uint32_t buf_uva, uint32_t count, bool is64) {
     ofile_t *of = proc_get_of(p, fd);
     if (!of || of->kind != OF_DIR) return -ENOTDIR;
-    const int MAX_DE = 512;
+    uint32_t written = 0;
+
+    if (k68_strcmp(of->path, "/dev") == 0) {
+        static const char *const devs[] = {
+            ".", "..", "null", "zero", "full", "random", "urandom",
+            "tty", "console", "stdin", "stdout", "stderr", "fd", "shm", NULL
+        };
+        static const uint8_t dtypes[] = { 4, 4, 2, 2, 2, 2, 2, 2, 2, 10, 10, 10, 4, 4 };
+        while (devs[of->pos]) {
+            int er = emit_dirent(p, buf_uva, count, &written, 90000ULL + of->pos, of->pos + 1ULL,
+                                 dtypes[of->pos], devs[of->pos], is64);
+            if (er < 0) return er;
+            if (er == 0) break;
+            of->pos++;
+        }
+        return (int)written;
+    }
+    if (k68_strcmp(of->path, "/proc") == 0) {
+        static const char *const procs[] = {
+            ".", "..", "self", "cpuinfo", "meminfo", "mounts", "uptime", "version", "stat", NULL
+        };
+        static const uint8_t ptypes[] = { 4, 4, 10, 8, 8, 8, 8, 8, 8 };
+        int base_n = 9;
+        while ((int)of->pos < base_n) {
+            int er = emit_dirent(p, buf_uva, count, &written, 90100ULL + of->pos, of->pos + 1ULL,
+                                 ptypes[of->pos], procs[of->pos], is64);
+            if (er < 0) return er;
+            if (er == 0) return (int)written;
+            of->pos++;
+        }
+        while ((int)of->pos < base_n + MAX_PROCS) {
+            int pi = (int)of->pos - base_n;
+            proc_t *q = &g_procs[pi];
+            if (q->state != PROC_FREE && !q->is_thread) {
+                char nm[16];
+                k68_snprintf(nm, sizeof(nm), "%u", q->tgid);
+                int er = emit_dirent(p, buf_uva, count, &written, 90200ULL + q->tgid, of->pos + 1ULL, 4, nm, is64);
+                if (er < 0) return er;
+                if (er == 0) break;
+            }
+            of->pos++;
+        }
+        return (int)written;
+    }
+    if (k68_strcmp(of->path, "/proc/self") == 0) {
+        static const char *const selfs[] = {
+            ".", "..", "exe", "cwd", "cmdline", "environ", "maps", "stat", "status", "comm", "fd", NULL
+        };
+        static const uint8_t stypes[] = { 4, 4, 10, 10, 8, 8, 8, 8, 8, 8, 4 };
+        while (selfs[of->pos]) {
+            int er = emit_dirent(p, buf_uva, count, &written, 90300ULL + of->pos, of->pos + 1ULL,
+                                 stypes[of->pos], selfs[of->pos], is64);
+            if (er < 0) return er;
+            if (er == 0) break;
+            of->pos++;
+        }
+        return (int)written;
+    }
+    if (k68_strcmp(of->path, "/proc/self/fd") == 0 || k68_strcmp(of->path, "/dev/fd") == 0) {
+        fd_table_t *ft = proc_fdtbl(p);
+        while ((int)of->pos < 2 + MAX_PROC_FDS) {
+            int idx = (int)of->pos;
+            if (idx == 0 || idx == 1) {
+                int er = emit_dirent(p, buf_uva, count, &written, 90400ULL + idx, idx + 1ULL, 4, idx == 0 ? "." : "..", is64);
+                if (er < 0) return er;
+                if (er == 0) break;
+            } else if (ft && ft->fds[idx - 2] >= 0) {
+                char nm[16];
+                k68_snprintf(nm, sizeof(nm), "%d", idx - 2);
+                int er = emit_dirent(p, buf_uva, count, &written, 90410ULL + idx, idx + 1ULL, 10, nm, is64);
+                if (er < 0) return er;
+                if (er == 0) break;
+            }
+            of->pos++;
+        }
+        return (int)written;
+    }
+
+    const int MAX_DE = 1024;
     fs_dirent_t *ents = (fs_dirent_t *)k68_zalloc((size_t)MAX_DE * sizeof(fs_dirent_t));
     if (!ents) return -ENOMEM;
     int real_n = vfs_readdir(of->path, ents, MAX_DE);
-    if (real_n < 0) { k68_free(ents); return -ENOENT; }
-    int total_n = real_n + 2; /* . and .. */
-    uint32_t written = 0;
+    if (real_n < 0) { k68_free(ents); return real_n; }
+    int total_n = real_n + 2;
     while ((int)of->pos < total_n) {
         int idx = (int)of->pos;
         const char *name; uint64_t ino; uint8_t dtype;
@@ -1632,32 +3170,9 @@ static int do_getdents(proc_t *p, int fd, uint32_t buf_uva, uint32_t count, bool
             ino = e->ino ? (uint64_t)e->ino : (uint64_t)(idx + 10);
             dtype = e->is_symlink ? 10 : (e->is_dir ? 4 : 8);
         }
-        uint32_t nl = (uint32_t)k68_strlen(name);
-        if (is64) {
-            uint16_t rec = (uint16_t)((19U + nl + 1U + 3U) & ~3U);
-            if (written + rec > count) break;
-            uint8_t tmp[256]; if (rec > sizeof(tmp)) break;
-            k68_memset(tmp, 0, rec);
-            wr_be64(tmp + 0, ino);
-            wr_be64(tmp + 8, (uint64_t)(idx + 1));
-            wr_be16(tmp + 16, rec);
-            tmp[18] = dtype;
-            k68_memcpy(tmp + 19, name, nl);
-            if (u_copy_to(p, buf_uva + written, tmp, rec) != 0) { k68_free(ents); return -EFAULT; }
-            written += rec;
-        } else {
-            uint16_t rec = (uint16_t)((10U + nl + 2U + 3U) & ~3U);
-            if (written + rec > count) break;
-            uint8_t tmp[256]; if (rec > sizeof(tmp)) break;
-            k68_memset(tmp, 0, rec);
-            wr_be32(tmp + 0, (uint32_t)ino);
-            wr_be32(tmp + 4, (uint32_t)(idx + 1));
-            wr_be16(tmp + 8, rec);
-            k68_memcpy(tmp + 10, name, nl);
-            tmp[rec - 1] = dtype;
-            if (u_copy_to(p, buf_uva + written, tmp, rec) != 0) { k68_free(ents); return -EFAULT; }
-            written += rec;
-        }
+        int er = emit_dirent(p, buf_uva, count, &written, ino, (uint64_t)(idx + 1), dtype, name, is64);
+        if (er < 0) { k68_free(ents); return er; }
+        if (er == 0) break;
         of->pos++;
     }
     k68_free(ents);
@@ -1675,7 +3190,9 @@ static int do_fork_or_clone(int cur_idx, uint32_t flags, uint32_t new_usp, uint3
     ch->fd_tbl_idx = -1;
 
     bool is_thread = (flags & L_CLONE_THREAD) != 0;
-    bool share_vm  = (flags & L_CLONE_VM) != 0 && !(flags & L_CLONE_VFORK);
+    bool is_vfork  = (flags & L_CLONE_VFORK) != 0;
+    /* Honor CLONE_VM EVEN when paired with CLONE_VFORK (glibc 2.39 posix_spawn!) */
+    bool share_vm  = ((flags & L_CLONE_VM) != 0) || is_vfork;
     bool share_fds = (flags & L_CLONE_FILES) != 0 || is_thread;
     ch->urp = share_vm ? par->urp : mmu68_clone_cow(par->urp);
     if (!ch->urp) return -ENOMEM;
@@ -1687,23 +3204,34 @@ static int do_fork_or_clone(int cur_idx, uint32_t flags, uint32_t new_usp, uint3
     }
     if (share_fds) g_fdtbls[nft].refcnt++;
 
-    ch->shares_vm  = share_vm;
-    ch->shares_fds = share_fds;
-    ch->fd_tbl_idx = nft;
-    ch->state      = PROC_RUNNABLE;
-    ch->is_thread  = is_thread;
-    ch->pid        = g_next_pid++;
-    ch->tgid       = is_thread ? par->tgid : ch->pid;
-    ch->ppid       = is_thread ? par->ppid : par->pid;
-    ch->parent_idx = is_thread ? par->parent_idx : cur_idx;
-    ch->pgid       = par->pgid;
-    ch->sid        = par->sid;
-    ch->wait_pipe_idx    = -1;
+    ch->shares_vm       = share_vm;
+    ch->vfork_shared_vm = is_vfork && !is_thread;
+    ch->shares_fds      = share_fds;
+    ch->fd_tbl_idx      = nft;
+    ch->state           = PROC_RUNNABLE;
+    ch->wait_kind       = WAIT_NONE;
+    ch->io_waiting      = 0;
+    ch->wait_fifo_slot_plus1 = 0;
+    ch->wait_fifo_dir   = 0;
+    ch->wait_fifo_gen   = 0;
+    ch->is_thread       = is_thread;
+    ch->pid             = g_next_pid++;
+    ch->tgid            = is_thread ? par->tgid : ch->pid;
+    ch->ppid            = is_thread ? par->ppid : par->pid;
+    ch->parent_idx      = is_thread ? par->parent_idx : cur_idx;
+    ch->pgid            = par->pgid;
+    ch->sid             = par->sid;
+    ch->uid = par->uid; ch->euid = par->euid;
+    ch->gid = par->gid; ch->egid = par->egid;
+    ch->priority        = par->priority;
+    ch->sched_policy    = par->sched_policy;
+    ch->wait_pipe_idx   = -1;
     ch->wait_vfork_child = -1;
+    ch->ru_start_ms     = k68_now_ms();
     ch->tf = par->tf;
     k68_save_fpu(par->fpu_state);
     k68_memcpy(ch->fpu_state, par->fpu_state, sizeof(ch->fpu_state));
-    ch->tf.d[0] = 0; /* child returns 0 */
+    ch->tf.d[0] = 0;
     if (new_usp) ch->tf.usp = new_usp;
     ch->brk_base = par->brk_base;
     ch->brk_cur = par->brk_cur;
@@ -1711,23 +3239,28 @@ static int do_fork_or_clone(int cur_idx, uint32_t flags, uint32_t new_usp, uint3
     ch->tls_tp = (flags & L_CLONE_SETTLS) ? tls_val : par->tls_tp;
     ch->clear_child_tid = (flags & L_CLONE_CHILD_CLEARTID) ? ctid_uva : 0;
     ch->umask_val = par->umask_val;
-    k68_strncpy(ch->cwd, par->cwd, sizeof(ch->cwd));
-    k68_strncpy(ch->exe_path, par->exe_path, sizeof(ch->exe_path));
+    ch->altstack_sp = par->altstack_sp;
+    ch->altstack_size = par->altstack_size;
+    ch->altstack_flags = par->altstack_flags;
+    k68_strncpy(ch->comm, par->comm, sizeof(ch->comm) - 1);
+    k68_strncpy(ch->cwd, par->cwd, sizeof(ch->cwd) - 1);
+    k68_strncpy(ch->exe_path, par->exe_path, sizeof(ch->exe_path) - 1);
     ch->vma_count = par->vma_count;
     k68_memcpy(ch->vmas, par->vmas, sizeof(ch->vmas));
     k68_memcpy(ch->sig_actions, par->sig_actions, sizeof(ch->sig_actions));
     ch->sig_mask[0] = par->sig_mask[0];
     ch->sig_mask[1] = par->sig_mask[1];
-    if (flags & L_CLONE_PARENT_SETTID && ptid_uva) u_copy_to(par, ptid_uva, &ch->pid, 4);
-    if (flags & L_CLONE_CHILD_SETTID && ctid_uva) u_copy_to(ch, ctid_uva, &ch->pid, 4);
+    if ((flags & L_CLONE_PARENT_SETTID) && ptid_uva) u_copy_to(par, ptid_uva, &ch->pid, 4);
+    if ((flags & L_CLONE_CHILD_SETTID) && ctid_uva) u_copy_to(ch, ctid_uva, &ch->pid, 4);
     return ci;
 }
 
 static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t len, bool use_pos, uint64_t off, bool *would_block) {
     if (would_block) *would_block = false;
     if (!len) return 0;
+    if ((of->kind == OF_FILE || of->kind == OF_MEMFD) && (of->flags & L_O_ACCMODE) == L_O_WRONLY) return -EBADF;
     if (of->kind == OF_DEV_NULL) return 0;
-    if (of->kind == OF_DEV_ZERO) {
+    if (of->kind == OF_DEV_ZERO || of->kind == OF_DEV_FULL) {
         uint8_t z[256]; k68_memset(z, 0, sizeof(z));
         uint32_t done = 0;
         while (done < len) {
@@ -1753,18 +3286,71 @@ static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t 
         return (int32_t)done;
     }
     if (of->kind == OF_TTY) {
-        char line[512];
-        uint32_t lim = len < 511U ? len : 511U;
-        int n = kcon_readline(line, (int)lim);
-        if (n < 0) return 0;
-        if (n < (int)len) line[n++] = '\n';
-        if (u_copy_to(p, buf_uva, line, (size_t)n) != 0) return -EFAULT;
-        return n;
+        if (!(g_tty_lflag & L_ICANON)) {
+            uint32_t done = 0;
+            while (done < len) {
+                int c = kcon_try_getc();
+                if (c < 0) {
+                    if (done > 0) break;
+                    if (of->flags & L_O_NONBLOCK) return -EAGAIN;
+                    if (g_tty_cc[L_VMIN] == 0 && g_tty_cc[L_VTIME] == 0) return 0;
+                    c = kcon_getc();
+                    if (c < 0) return 0;
+                }
+                if ((g_tty_lflag & L_ISIG) && (uint8_t)c == g_tty_cc[L_VINTR]) {
+                    proc_set_sig_pending(p, 2 /* SIGINT */);
+                    return done ? (int32_t)done : -EINTR;
+                }
+                if ((g_tty_iflag & L_ICRNL) && c == '\r') c = '\n';
+                uint8_t ch = (uint8_t)c;
+                if (g_tty_lflag & L_ECHO) kcon_putc((char)ch);
+                if (u_copy_to(p, buf_uva + done, &ch, 1) != 0) return -EFAULT;
+                done++;
+                if (done >= g_tty_cc[L_VMIN] && !kcon_has_key()) break;
+            }
+            return (int32_t)done;
+        }
+        if (g_tty_lpos >= g_tty_llen) {
+            if ((of->flags & L_O_NONBLOCK) && !kcon_has_key()) return -EAGAIN;
+            g_tty_lpos = 0; g_tty_llen = 0;
+            while (g_tty_llen < sizeof(g_tty_line) - 1U) {
+                int c = kcon_getc();
+                if (c < 0) break;
+                if ((g_tty_lflag & L_ISIG) && (uint8_t)c == g_tty_cc[L_VINTR]) {
+                    proc_set_sig_pending(p, 2);
+                    return -EINTR;
+                }
+                if ((uint8_t)c == g_tty_cc[L_VEOF]) {
+                    if (g_tty_llen == 0) return 0;
+                    break;
+                }
+                if ((uint8_t)c == g_tty_cc[L_VERASE] || c == '\b') {
+                    if (g_tty_llen > 0) {
+                        g_tty_llen--;
+                        if (g_tty_lflag & L_ECHO) { kcon_putc('\b'); kcon_putc(' '); kcon_putc('\b'); }
+                    }
+                    continue;
+                }
+                if ((g_tty_iflag & L_ICRNL) && c == '\r') c = '\n';
+                g_tty_line[g_tty_llen++] = (char)c;
+                if (g_tty_lflag & L_ECHO) kcon_putc((char)c);
+                if (c == '\n') break;
+            }
+        }
+        uint32_t avail = g_tty_llen - g_tty_lpos;
+        uint32_t take = len < avail ? len : avail;
+        if (take && u_copy_to(p, buf_uva, g_tty_line + g_tty_lpos, take) != 0) return -EFAULT;
+        g_tty_lpos += take;
+        return (int32_t)take;
     }
-    if (of->kind == OF_PIPE_R) {
+    if (of->kind == OF_PIPE_R || of->kind == OF_FIFO_R) {
         pipe_t *pp = &g_pipes[of->pipe_idx];
+        bool has_pending_writer = (of->kind == OF_FIFO_R && of->aux_idx >= 0 &&
+                                   of->aux_idx < MAX_NAMED_FIFOS &&
+                                   g_named_fifos[of->aux_idx].used &&
+                                   g_named_fifos[of->aux_idx].waiting_writers > 0);
         if (pp->count == 0) {
-            if (pp->writers == 0) return 0;
+            if (pp->writers == 0 && !has_pending_writer) return 0;
             if (of->flags & L_O_NONBLOCK) return -EAGAIN;
             if (would_block) *would_block = true;
             return -EAGAIN;
@@ -1782,20 +3368,83 @@ static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t 
         wake_pipe_waiters(of->pipe_idx);
         return (int32_t)done;
     }
-    if (of->kind == OF_PROC_MEM) {
+    if (of->kind == OF_EVENTFD) {
+        if (len < 8U) return -EINVAL;
+        if (of->eventfd_val == 0) {
+            if (of->flags & L_O_NONBLOCK) return -EAGAIN;
+            if (would_block) *would_block = true;
+            return -EAGAIN;
+        }
+        uint64_t val = of->eventfd_sem ? 1ULL : of->eventfd_val;
+        of->eventfd_val -= val;
+        wake_io_waiters();
+        if (u_copy_to(p, buf_uva, &val, 8) != 0) return -EFAULT;
+        return 8;
+    }
+    if (of->kind == OF_TIMERFD) {
+        if (len < 8U) return -EINVAL;
+        check_timers_and_sleepers();
+        if (of->timerfd_exp == 0) {
+            if (of->flags & L_O_NONBLOCK) return -EAGAIN;
+            if (would_block) *would_block = true;
+            return -EAGAIN;
+        }
+        uint64_t val = of->timerfd_exp;
+        of->timerfd_exp = 0;
+        if (u_copy_to(p, buf_uva, &val, 8) != 0) return -EFAULT;
+        return 8;
+    }
+    if (of->kind == OF_PROC_MEM || of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) {
         uint64_t pos = use_pos ? off : of->pos;
-        if (pos >= of->vlen) return 0;
+        if (pos >= of->vlen || !of->vdata) return 0;
         uint32_t n = of->vlen - (uint32_t)pos;
         if (n > len) n = len;
         if (u_copy_to(p, buf_uva, of->vdata + pos, n) != 0) return -EFAULT;
         if (!use_pos) of->pos += n;
         return (int32_t)n;
     }
+    if (of->kind == OF_UNIX_SOCK) {
+        unix_sock_t *u = usock_get(of->sock_id);
+        if (!u) return -EBADF;
+        if (u->shut_rd) return 0;
+        if (u->type == L_SOCK_DGRAM) {
+            if (u->rx_cnt < 4U) {
+                if (u->nonblock || (of->flags & L_O_NONBLOCK)) return -EAGAIN;
+                if (would_block) *would_block = true;
+                return -EAGAIN;
+            }
+            uint32_t lim = len < 4096U ? len : 4096U;
+            uint8_t *io = (uint8_t *)k68_malloc(lim);
+            if (!io) return -ENOMEM;
+            int r = usock_dgram_pop(u, NULL, io, lim, false);
+            if (r > 0 && u_copy_to(p, buf_uva, io, (size_t)r) != 0) { k68_free(io); return -EFAULT; }
+            k68_free(io);
+            return r;
+        }
+        if (u->rx_cnt == 0) {
+            if (u->peer_fin) return 0;
+            if (u->nonblock || (of->flags & L_O_NONBLOCK)) return -EAGAIN;
+            if (would_block) *would_block = true;
+            return -EAGAIN;
+        }
+        uint32_t lim = len < u->rx_cnt ? len : u->rx_cnt;
+        uint8_t *io = (uint8_t *)k68_malloc(lim);
+        if (!io) return -ENOMEM;
+        uint32_t r = usock_rx_pop(u, io, lim, false);
+        if (r > 0 && u_copy_to(p, buf_uva, io, r) != 0) { k68_free(io); return -EFAULT; }
+        k68_free(io);
+        return (int32_t)r;
+    }
     if (of->kind == OF_SOCKET) {
         uint32_t lim = len < 4096U ? len : 4096U;
         uint8_t *io = (uint8_t *)k68_malloc(lim);
         if (!io) return -ENOMEM;
-        int r = bsd_recv(of->sock_id, io, lim, (of->flags & L_O_NONBLOCK) ? K68_MSG_DONTWAIT : 0);
+        int r = bsd_recvfrom_nb(of->sock_id, io, lim, 0, NULL, NULL);
+        if (r < 0 && bsd_errno() == EAGAIN) {
+            k68_free(io);
+            if (!(of->flags & L_O_NONBLOCK) && would_block) *would_block = true;
+            return -EAGAIN;
+        }
         if (r > 0 && u_copy_to(p, buf_uva, io, (size_t)r) != 0) { k68_free(io); return -EFAULT; }
         k68_free(io);
         return (r < 0) ? -bsd_errno() : r;
@@ -1822,9 +3471,31 @@ static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t 
     return (int32_t)done;
 }
 
+static int32_t ofile_write_vdata(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t len, bool use_pos, uint64_t off) {
+    uint64_t pos = use_pos ? off : ((of->flags & L_O_APPEND) ? of->vlen : of->pos);
+    if (pos + len > 16U * 1024U * 1024U) return -ENOSPC;
+    uint32_t end = (uint32_t)pos + len;
+    if (end > of->vcap) {
+        uint32_t nc = of->vcap ? of->vcap : 256U;
+        while (nc < end) nc *= 2U;
+        char *nb = (char *)k68_zalloc(nc);
+        if (!nb) return -ENOMEM;
+        if (of->vdata && of->vlen) k68_memcpy(nb, of->vdata, of->vlen);
+        if (of->vdata) k68_free(of->vdata);
+        of->vdata = nb;
+        of->vcap = nc;
+    }
+    if (u_copy_from(p, of->vdata + pos, buf_uva, len) != 0) return -EFAULT;
+    if (end > of->vlen) of->vlen = end;
+    if (!use_pos) of->pos = pos + len;
+    return (int32_t)len;
+}
+
 static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t len, bool use_pos, uint64_t off, bool *would_block) {
     if (would_block) *would_block = false;
     if (!len) return 0;
+    if ((of->kind == OF_FILE || of->kind == OF_MEMFD) && (of->flags & L_O_ACCMODE) == L_O_RDONLY) return -EBADF;
+    if (of->kind == OF_DEV_FULL) return -ENOSPC;
     if (of->kind == OF_DEV_NULL || of->kind == OF_DEV_ZERO || of->kind == OF_DEV_URANDOM) return (int32_t)len;
     if (of->kind == OF_TTY) {
         char io[256];
@@ -1832,14 +3503,24 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
         while (done < len) {
             uint32_t ch = (len - done) < 256U ? (len - done) : 256U;
             if (u_copy_from(p, io, buf_uva + done, ch) != 0) return -EFAULT;
-            for (uint32_t i = 0; i < ch; i++) kcon_putc(io[i]);
+            for (uint32_t i = 0; i < ch; i++) {
+                if ((g_tty_oflag & L_OPOST) && (g_tty_oflag & L_ONLCR) && io[i] == '\n') {
+                    kcon_putc('\n');
+                } else {
+                    kcon_putc(io[i]);
+                }
+            }
             done += ch;
         }
         return (int32_t)done;
     }
-    if (of->kind == OF_PIPE_W) {
+    if (of->kind == OF_PIPE_W || of->kind == OF_FIFO_W) {
         pipe_t *pp = &g_pipes[of->pipe_idx];
-        if (pp->readers == 0) return -EPIPE;
+        bool has_pending_reader = (of->kind == OF_FIFO_W && of->aux_idx >= 0 &&
+                                   of->aux_idx < MAX_NAMED_FIFOS &&
+                                   g_named_fifos[of->aux_idx].used &&
+                                   g_named_fifos[of->aux_idx].waiting_readers > 0);
+        if (pp->readers == 0 && !has_pending_reader) { proc_set_sig_pending(p, 13 /* SIGPIPE */); return -EPIPE; }
         uint32_t sp = PIPE_BUF_SZ - pp->count;
         if (sp == 0) {
             if (of->flags & L_O_NONBLOCK) return -EAGAIN;
@@ -1859,6 +3540,37 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
         wake_pipe_waiters(of->pipe_idx);
         return (int32_t)done;
     }
+    if (of->kind == OF_EVENTFD) {
+        if (len < 8U) return -EINVAL;
+        uint64_t val = 0;
+        if (u_copy_from(p, &val, buf_uva, 8) != 0) return -EFAULT;
+        if (val == 0xFFFFFFFFFFFFFFFFULL) return -EINVAL;
+        if (val > 0xFFFFFFFFFFFFFFFEULL - of->eventfd_val) {
+            if (of->flags & L_O_NONBLOCK) return -EAGAIN;
+            if (would_block) *would_block = true;
+            return -EAGAIN;
+        }
+        of->eventfd_val += val;
+        wake_io_waiters();
+        return 8;
+    }
+    if (of->kind == OF_UNIX_SOCK) {
+        unix_sock_t *u = usock_get(of->sock_id);
+        if (!u) return -EBADF;
+        if (u->shut_wr || u->peer_fin) { proc_set_sig_pending(p, 13); return -EPIPE; }
+        unix_sock_t *peer = usock_get(u->peer);
+        if (!peer) { proc_set_sig_pending(p, 13); return -EPIPE; }
+        if (peer->shut_rd) { proc_set_sig_pending(p, 13); return -EPIPE; }
+        uint32_t lim = len < 4096U ? len : 4096U;
+        uint8_t *io = (uint8_t *)k68_malloc(lim);
+        if (!io) return -ENOMEM;
+        if (u_copy_from(p, io, buf_uva, lim) != 0) { k68_free(io); return -EFAULT; }
+        int s = (u->type == L_SOCK_DGRAM) ? usock_dgram_push(peer, of->sock_id, io, lim)
+                                          : usock_rx_push(peer, io, lim);
+        k68_free(io);
+        if (s == -EAGAIN && !(u->nonblock || (of->flags & L_O_NONBLOCK)) && would_block) *would_block = true;
+        return s;
+    }
     if (of->kind == OF_SOCKET) {
         uint32_t lim = len < 4096U ? len : 4096U;
         uint8_t *io = (uint8_t *)k68_malloc(lim);
@@ -1866,7 +3578,16 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
         if (u_copy_from(p, io, buf_uva, lim) != 0) { k68_free(io); return -EFAULT; }
         int s = bsd_send(of->sock_id, io, lim, 0);
         k68_free(io);
-        return (s < 0) ? -bsd_errno() : s;
+        if (s < 0) {
+            int e = bsd_errno();
+            if (e == EPIPE) proc_set_sig_pending(p, 13);
+            if (e == EAGAIN && !(of->flags & L_O_NONBLOCK) && would_block) *would_block = true;
+            return -e;
+        }
+        return s;
+    }
+    if (of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) {
+        return ofile_write_vdata(p, of, buf_uva, len, use_pos, off);
     }
     if (of->kind != OF_FILE) return -EBADF;
     uint64_t pos = use_pos ? off : of->pos;
@@ -1881,9 +3602,10 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
         uint32_t ch = (len - done) < 32768U ? (len - done) : 32768U;
         if (u_copy_from(p, io, buf_uva + done, ch) != 0) { k68_free(io); return -EFAULT; }
         uint32_t wr = 0;
-        if (vfs_write_at(of->path, pos + done, io, ch, &wr) != 0) {
+        int wrc = vfs_write_at(of->path, pos + done, io, ch, &wr);
+        if (wrc != 0) {
             k68_free(io);
-            return done ? (int32_t)done : -EIO;
+            return done ? (int32_t)done : (wrc < 0 ? wrc : -EIO);
         }
         done += wr;
         if (wr < ch) break;
@@ -1891,6 +3613,412 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
     k68_free(io);
     if (!use_pos) of->pos = pos + done;
     return (int32_t)done;
+}
+
+static int64_t rd_be64s(const uint8_t *p) { return (int64_t)fs_rd64be(p); }
+static int32_t rd_be32s(const uint8_t *p) { return (int32_t)fs_rd32be(p); }
+
+static int parse_timespec_uva(proc_t *p, uint32_t uva, bool is64, uint64_t *sec_out, uint64_t *nsec_out) {
+    if (!uva) return -EINVAL;
+    if (is64) {
+        uint8_t b[16];
+        if (u_copy_from(p, b, uva, 16) != 0) return -EFAULT;
+        int64_t s = rd_be64s(b), ns = rd_be64s(b + 8);
+        if (s < 0 || ns < 0 || ns >= 1000000000LL) return -EINVAL;
+        *sec_out = (uint64_t)s; *nsec_out = (uint64_t)ns;
+    } else {
+        uint8_t b[8];
+        if (u_copy_from(p, b, uva, 8) != 0) return -EFAULT;
+        int32_t s = rd_be32s(b), ns = rd_be32s(b + 4);
+        if (s < 0 || ns < 0 || ns >= 1000000000) return -EINVAL;
+        *sec_out = (uint64_t)s; *nsec_out = (uint64_t)ns;
+    }
+    return 0;
+}
+
+static uint64_t ts_to_ms_ceil(uint64_t sec, uint64_t nsec) {
+    uint64_t ms = sec * 1000ULL + (nsec + 999999ULL) / 1000000ULL;
+    return ms;
+}
+
+static void write_timespec_uva(proc_t *p, uint32_t uva, bool is64, uint64_t sec, uint64_t nsec) {
+    if (!uva) return;
+    if (is64) {
+        uint8_t b[16];
+        wr_be64(b, sec); wr_be64(b + 8, nsec);
+        u_copy_to(p, uva, b, 16);
+    } else {
+        uint8_t b[8];
+        wr_be32(b, (uint32_t)sec); wr_be32(b + 4, (uint32_t)nsec);
+        u_copy_to(p, uva, b, 8);
+    }
+}
+
+static trapframe_t *cooperative_io_block(int ci, int wait_kind, int pipe_idx) {
+    proc_t *p = &g_procs[ci];
+    int other = pick_runnable_other(ci);
+    if (other < 0) return NULL;
+    p->tf.pc -= 2; /* retry TRAP #0 */
+    p->wait_kind = wait_kind;
+    p->wait_pipe_idx = pipe_idx;
+    p->state = PROC_WAITING;
+    switch_to_proc(other);
+    return deliver_pending_signals(other);
+}
+
+static bool single_proc_sleep_until(proc_t *p, uint64_t deadline_ms) {
+    uint64_t now = k68_now_ms();
+    if (deadline_ms > now + 10000ULL) deadline_ms = now + 10000ULL; /* safety cap */
+    while (k68_now_ms() < deadline_ms) {
+        net_poll();
+        check_timers_and_sleepers();
+        if (proc_has_unmasked_pending(p)) return true;
+        if (pick_runnable_other((int)(p - g_procs)) >= 0) break;
+    }
+    return proc_has_unmasked_pending(p);
+}
+
+static bool flocks_overlap(const file_lock_t *a, const file_lock_t *b) {
+    if (k68_strcmp(a->path, b->path) != 0) return false;
+    if (a->pid == b->pid) return false;
+    if (a->lock_type == L_F_RDLCK && b->lock_type == L_F_RDLCK) return false;
+    uint64_t a_end = a->len ? (a->start + a->len) : 0xFFFFFFFFFFFFFFFFULL;
+    uint64_t b_end = b->len ? (b->start + b->len) : 0xFFFFFFFFFFFFFFFFULL;
+    return (a->start < b_end) && (b->start < a_end);
+}
+
+static int do_fcntl_lock(proc_t *p, ofile_t *of, uint32_t cmd, uint32_t uva) {
+    if (!of->path[0]) return -EINVAL;
+    bool is_legacy = (cmd == L_F_GETLK || cmd == L_F_SETLK || cmd == L_F_SETLKW);
+    uint8_t fb[24];
+    k68_memset(fb, 0, sizeof(fb));
+    if (u_copy_from(p, fb, uva, is_legacy ? 16 : 24) != 0) return -EFAULT;
+    int16_t ltype = (int16_t)fs_rd16be(fb + 0);
+    int16_t lwhen = (int16_t)fs_rd16be(fb + 2);
+    int64_t lstart = is_legacy ? (int64_t)rd_be32s(fb + 4) : rd_be64s(fb + 4);
+    int64_t llen   = is_legacy ? (int64_t)rd_be32s(fb + 8) : rd_be64s(fb + 12);
+    uint64_t base = 0;
+    if (lwhen == 1) base = of->pos;
+    else if (lwhen == 2) {
+        fs_stat_t st;
+        if (fstat_ofile(p, of, &st, NULL) == 0) base = st.size;
+    }
+    int64_t abs_start = (int64_t)base + lstart;
+    if (abs_start < 0) return -EINVAL;
+
+    file_lock_t req;
+    k68_memset(&req, 0, sizeof(req));
+    k68_strncpy(req.path, of->path, sizeof(req.path) - 1);
+    req.pid = p->tgid;
+    req.lock_type = ltype;
+    req.is_flock = false;
+    req.start = (uint64_t)abs_start;
+    req.len = (llen > 0) ? (uint64_t)llen : 0ULL;
+
+    if (cmd == L_F_GETLK || cmd == L_F_GETLK64) {
+        for (int i = 0; i < MAX_FLOCKS; i++) {
+            if (g_flocks[i].used && flocks_overlap(&g_flocks[i], &req)) {
+                wr_be16(fb + 0, (uint16_t)g_flocks[i].lock_type);
+                wr_be16(fb + 2, 0);
+                if (is_legacy) {
+                    wr_be32(fb + 4, (uint32_t)g_flocks[i].start);
+                    wr_be32(fb + 8, (uint32_t)g_flocks[i].len);
+                    wr_be32(fb + 12, g_flocks[i].pid);
+                    return u_copy_to(p, uva, fb, 16);
+                } else {
+                    wr_be64(fb + 4, g_flocks[i].start);
+                    wr_be64(fb + 12, g_flocks[i].len);
+                    wr_be32(fb + 20, g_flocks[i].pid);
+                    return u_copy_to(p, uva, fb, 24);
+                }
+            }
+        }
+        wr_be16(fb + 0, L_F_UNLCK);
+        return u_copy_to(p, uva, fb, is_legacy ? 16 : 24);
+    }
+
+    if (ltype == L_F_UNLCK) {
+        for (int i = 0; i < MAX_FLOCKS; i++) {
+            if (g_flocks[i].used && !g_flocks[i].is_flock && g_flocks[i].pid == p->tgid &&
+                k68_strcmp(g_flocks[i].path, of->path) == 0) {
+                if (req.len == 0 && req.start == 0) g_flocks[i].used = false;
+                else if (g_flocks[i].start >= req.start && (!req.len || g_flocks[i].start < req.start + req.len))
+                    g_flocks[i].used = false;
+            }
+        }
+        return 0;
+    }
+    if (ltype != L_F_RDLCK && ltype != L_F_WRLCK) return -EINVAL;
+    for (int i = 0; i < MAX_FLOCKS; i++) {
+        if (g_flocks[i].used && flocks_overlap(&g_flocks[i], &req)) return -EAGAIN;
+    }
+    for (int i = 0; i < MAX_FLOCKS; i++) {
+        if (g_flocks[i].used && !g_flocks[i].is_flock && g_flocks[i].pid == p->tgid &&
+            k68_strcmp(g_flocks[i].path, of->path) == 0 &&
+            g_flocks[i].start == req.start && g_flocks[i].len == req.len) {
+            g_flocks[i].lock_type = ltype;
+            return 0;
+        }
+    }
+    for (int i = 0; i < MAX_FLOCKS; i++) {
+        if (!g_flocks[i].used) { g_flocks[i] = req; g_flocks[i].used = true; return 0; }
+    }
+    return -ENFILE;
+}
+
+static int do_poll_once(proc_t *p, uint32_t ufds_uva, uint32_t nfds) {
+    int ready = 0;
+    for (uint32_t i = 0; i < nfds && i < MAX_PROC_FDS; i++) {
+        uint8_t pfd[8];
+        if (u_copy_from(p, pfd, ufds_uva + i * 8U, 8) != 0) return -EFAULT;
+        int32_t fd = (int32_t)fs_rd32be(pfd);
+        uint16_t ev = fs_rd16be(pfd + 4), rev = 0;
+        if (fd >= 0) {
+            ofile_t *of = proc_get_of(p, fd);
+            if (!of) rev = 0x0020U; /* POLLNVAL */
+            else {
+                uint32_t avail = ofile_poll_events(of);
+                rev = (uint16_t)(avail & (uint32_t)(ev | 0x0038U)); /* ERR|HUP|NVAL always reported */
+            }
+        }
+        fs_wr16be(pfd + 6, rev);
+        u_copy_to(p, ufds_uva + i * 8U, pfd, 8);
+        if (rev) ready++;
+    }
+    return ready;
+}
+
+static int do_select_once(proc_t *p, uint32_t nfds, uint32_t rfds_uva, uint32_t wfds_uva, uint32_t efds_uva,
+                          const uint32_t *rin, const uint32_t *win, const uint32_t *ein, uint32_t nbytes) {
+    uint32_t rout[4], wout[4], eout[4];
+    k68_memset(rout, 0, sizeof(rout));
+    k68_memset(wout, 0, sizeof(wout));
+    k68_memset(eout, 0, sizeof(eout));
+    int ready = 0;
+    if (nfds > MAX_PROC_FDS) nfds = MAX_PROC_FDS;
+    for (uint32_t fd = 0; fd < nfds; fd++) {
+        uint32_t wi = fd >> 5, bit = 1U << (fd & 31U);
+        bool wr = rfds_uva && (rin[wi] & bit);
+        bool ww = wfds_uva && (win[wi] & bit);
+        bool we = efds_uva && (ein[wi] & bit);
+        if (!wr && !ww && !we) continue;
+        ofile_t *of = proc_get_of(p, (int)fd);
+        if (!of) return -EBADF;
+        uint32_t ev = ofile_poll_events(of);
+        if (wr && (ev & 0x0011U)) { rout[wi] |= bit; ready++; }
+        if (ww && (ev & 0x0004U)) { wout[wi] |= bit; ready++; }
+        if (we && (ev & 0x0008U)) { eout[wi] |= bit; ready++; }
+    }
+    if (ready > 0) {
+        if (rfds_uva) u_copy_to(p, rfds_uva, rout, nbytes);
+        if (wfds_uva) u_copy_to(p, wfds_uva, wout, nbytes);
+        if (efds_uva) u_copy_to(p, efds_uva, eout, nbytes);
+    }
+    return ready;
+}
+
+static int do_epoll_scan(proc_t *p, epoll_set_t *ep, uint32_t ev_uva, int max_ev) {
+    int ready = 0;
+    for (int i = 0; i < MAX_EPOLL_FDS && ready < max_ev; i++) {
+        epoll_item_t *it = &ep->items[i];
+        if (!it->used) continue;
+        ofile_t *of = proc_get_of(p, it->fd);
+        if (!of) { it->used = false; continue; }
+        uint32_t avail = ofile_poll_events(of);
+        uint32_t hit = avail & ((it->events & 0x3FFFU) | L_EPOLLERR | L_EPOLLHUP);
+        if (hit) {
+            uint8_t out[12];
+            wr_be32(out + 0, hit);
+            wr_be64(out + 4, it->data);
+            if (u_copy_to(p, ev_uva + (uint32_t)ready * 12U, out, 12) != 0) return -EFAULT;
+            ready++;
+            if (it->events & L_EPOLLONESHOT) it->events = 0;
+        }
+    }
+    return ready;
+}
+
+static int do_unix_sendmsg(proc_t *p, ofile_t *of, uint32_t msg_uva, uint32_t flags, bool *wb) {
+    (void)flags;
+    unix_sock_t *u = usock_get(of->sock_id);
+    if (!u) return -EBADF;
+    uint8_t mh[28];
+    if (u_copy_from(p, mh, msg_uva, sizeof(mh)) != 0) return -EFAULT;
+    uint32_t name_uva = fs_rd32be(mh + 0), name_len = fs_rd32be(mh + 4);
+    uint32_t iov_uva  = fs_rd32be(mh + 8), iov_len  = fs_rd32be(mh + 12);
+    uint32_t ctl_uva  = fs_rd32be(mh + 16), ctl_len = fs_rd32be(mh + 20);
+
+    unix_sock_t *peer = NULL;
+    if (name_uva && name_len >= 3) {
+        uint8_t sa[112];
+        uint32_t al = name_len > sizeof(sa) ? sizeof(sa) : name_len;
+        if (u_copy_from(p, sa, name_uva, al) != 0) return -EFAULT;
+        sa[al < sizeof(sa) ? al : sizeof(sa) - 1] = '\0';
+        int pidx = usock_find_by_path((const char *)(sa + 2));
+        if (pidx < 0) return -ECONNREFUSED;
+        peer = usock_get(pidx);
+    } else {
+        peer = usock_get(u->peer);
+    }
+    if (!peer || peer->shut_rd || u->shut_wr || u->peer_fin) {
+        if (!(flags & L_MSG_NOSIGNAL)) proc_set_sig_pending(p, 13);
+        return -EPIPE;
+    }
+
+    /* Gather iovec payload */
+    uint8_t *buf = (uint8_t *)k68_malloc(4096);
+    if (!buf) return -ENOMEM;
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < iov_len && i < 32 && total < 4096U; i++) {
+        uint32_t iov[2];
+        if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) { k68_free(buf); return -EFAULT; }
+        uint32_t ch = iov[1];
+        if (ch > 4096U - total) ch = 4096U - total;
+        if (ch && u_copy_from(p, buf + total, iov[0], ch) != 0) { k68_free(buf); return -EFAULT; }
+        total += ch;
+    }
+
+    int sent = 0;
+    if (total > 0) {
+        sent = (u->type == L_SOCK_DGRAM) ? usock_dgram_push(peer, of->sock_id, buf, total)
+                                         : usock_rx_push(peer, buf, total);
+        if (sent < 0) {
+            k68_free(buf);
+            if (sent == -EAGAIN && !(u->nonblock || (of->flags & L_O_NONBLOCK) || (flags & L_MSG_DONTWAIT)) && wb)
+                *wb = true;
+            return sent;
+        }
+    }
+    k68_free(buf);
+
+    /* Process SCM_RIGHTS ancillary FDs */
+    if (ctl_uva && ctl_len >= 12) {
+        uint32_t off = 0;
+        fd_table_t *ft = proc_fdtbl(p);
+        while (off + 12 <= ctl_len) {
+            uint8_t chdr[12];
+            if (u_copy_from(p, chdr, ctl_uva + off, 12) != 0) break;
+            uint32_t clen = fs_rd32be(chdr + 0);
+            uint32_t clvl = fs_rd32be(chdr + 4);
+            uint32_t ctyp = fs_rd32be(chdr + 8);
+            if (clen < 12 || off + clen > ctl_len) break;
+            if (clvl == L_SOL_SOCKET && ctyp == L_SCM_RIGHTS && ft) {
+                uint32_t nfds = (clen - 12U) / 4U;
+                for (uint32_t k = 0; k < nfds && peer->fd_cnt < 16; k++) {
+                    int32_t ufd = -1;
+                    if (u_copy_from(p, &ufd, ctl_uva + off + 12U + k * 4U, 4) != 0) break;
+                    if (ufd < 0 || ufd >= MAX_PROC_FDS || ft->fds[ufd] < 0) return -EBADF;
+                    int ofi = ft->fds[ufd];
+                    g_ofiles[ofi].refcnt++;
+                    int tail = (peer->fd_head + peer->fd_cnt) % 16;
+                    peer->fd_q[tail] = ofi;
+                    peer->fd_cnt++;
+                }
+                wake_io_waiters();
+            }
+            off += (clen + 3U) & ~3U;
+        }
+    }
+    return sent;
+}
+
+static int do_unix_recvmsg(proc_t *p, ofile_t *of, uint32_t msg_uva, uint32_t flags, bool *wb) {
+    unix_sock_t *u = usock_get(of->sock_id);
+    if (!u) return -EBADF;
+    uint8_t mh[28];
+    if (u_copy_from(p, mh, msg_uva, sizeof(mh)) != 0) return -EFAULT;
+    uint32_t name_uva = fs_rd32be(mh + 0), name_len = fs_rd32be(mh + 4);
+    uint32_t iov_uva  = fs_rd32be(mh + 8), iov_len  = fs_rd32be(mh + 12);
+    uint32_t ctl_uva  = fs_rd32be(mh + 16), ctl_len = fs_rd32be(mh + 20);
+
+    bool nb = u->nonblock || (of->flags & L_O_NONBLOCK) || (flags & L_MSG_DONTWAIT);
+    bool peek = (flags & L_MSG_PEEK) != 0;
+    if (u->rx_cnt == 0 && u->fd_cnt == 0) {
+        if (u->peer_fin || u->shut_rd) return 0;
+        if (nb) return -EAGAIN;
+        if (wb) *wb = true;
+        return -EAGAIN;
+    }
+
+    uint32_t cap = 0;
+    for (uint32_t i = 0; i < iov_len && i < 32; i++) {
+        uint32_t iov[2];
+        if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) return -EFAULT;
+        cap += iov[1];
+    }
+    if (cap > 4096U) cap = 4096U;
+    uint8_t *buf = (uint8_t *)k68_malloc(cap ? cap : 1);
+    if (!buf) return -ENOMEM;
+
+    int from_id = u->peer;
+    int got = 0;
+    if (cap > 0 && u->rx_cnt > 0) {
+        if (u->type == L_SOCK_DGRAM) {
+            got = usock_dgram_pop(u, &from_id, buf, cap, peek);
+            if (got < 0) { k68_free(buf); return got; }
+        } else {
+            got = (int)usock_rx_pop(u, buf, cap, peek);
+        }
+    }
+    uint32_t rem = (uint32_t)got, boff = 0;
+    for (uint32_t i = 0; i < iov_len && i < 32 && rem > 0; i++) {
+        uint32_t iov[2];
+        if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) { k68_free(buf); return -EFAULT; }
+        uint32_t ch = iov[1] < rem ? iov[1] : rem;
+        if (ch && u_copy_to(p, iov[0], buf + boff, ch) != 0) { k68_free(buf); return -EFAULT; }
+        boff += ch; rem -= ch;
+    }
+    k68_free(buf);
+
+    if (name_uva && name_len >= 2) {
+        unix_sock_t *src = usock_get(from_id);
+        uint8_t sa[110]; k68_memset(sa, 0, sizeof(sa));
+        fs_wr16be(sa + 0, L_AF_UNIX);
+        uint32_t sl = 2;
+        if (src && src->path[0]) {
+            size_t pl = k68_strlen(src->path);
+            if (pl > 107) pl = 107;
+            k68_memcpy(sa + 2, src->path, pl);
+            sl = (uint32_t)(2 + pl + 1);
+        }
+        uint32_t wlen = sl < name_len ? sl : name_len;
+        u_copy_to(p, name_uva, sa, wlen);
+        fs_wr32be(mh + 4, sl);
+    }
+
+    uint32_t out_ctl = 0;
+    if (ctl_uva && ctl_len >= 16 && u->fd_cnt > 0 && !peek) {
+        fd_table_t *ft = proc_fdtbl(p);
+        uint32_t max_fds = (ctl_len - 12U) / 4U;
+        if (max_fds > 16) max_fds = 16;
+        uint32_t n_sent = 0;
+        int32_t rfds[16];
+        while (n_sent < max_fds && u->fd_cnt > 0 && ft) {
+            int nfd = proc_alloc_fd(p, 0);
+            if (nfd < 0) break;
+            int ofi = u->fd_q[u->fd_head];
+            u->fd_head = (u->fd_head + 1) % 16;
+            u->fd_cnt--;
+            ft->fds[nfd] = (int16_t)ofi;
+            ft->fd_cloexec[nfd] = (flags & L_MSG_CMSG_CLOEXEC) ? 1 : 0;
+            rfds[n_sent++] = nfd;
+        }
+        if (n_sent > 0) {
+            uint8_t chdr[12];
+            uint32_t clen = 12U + n_sent * 4U;
+            fs_wr32be(chdr + 0, clen);
+            fs_wr32be(chdr + 4, L_SOL_SOCKET);
+            fs_wr32be(chdr + 8, L_SCM_RIGHTS);
+            u_copy_to(p, ctl_uva, chdr, 12);
+            u_copy_to(p, ctl_uva + 12U, rfds, n_sent * 4U);
+            out_ctl = (clen + 3U) & ~3U;
+            if (out_ctl > ctl_len) out_ctl = clen;
+        }
+    }
+    fs_wr32be(mh + 20, out_ctl);
+    fs_wr32be(mh + 24, 0);
+    u_copy_to(p, msg_uva, mh, sizeof(mh));
+    return got;
 }
 
 /* ==================== Main TRAP #0 Syscall Dispatcher (User Mode) ==================== */
@@ -1917,19 +4045,130 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_GETPID:  res = (int32_t)p->tgid; break;
         case SYS_GETTID:  res = (int32_t)p->pid; break;
         case SYS_GETPPID: res = (int32_t)p->ppid; break;
-        case SYS_GETUID: case SYS_GETUID32:
-        case SYS_GETEUID: case SYS_GETEUID32:
-        case SYS_GETGID: case SYS_GETGID32:
-        case SYS_GETEGID: case SYS_GETEGID32:
+        case SYS_GETUID: case SYS_GETUID32: res = (int32_t)p->uid; break;
+        case SYS_GETEUID: case SYS_GETEUID32: res = (int32_t)p->euid; break;
+        case SYS_GETGID: case SYS_GETGID32: res = (int32_t)p->gid; break;
+        case SYS_GETEGID: case SYS_GETEGID32: res = (int32_t)p->egid; break;
+        case SYS_SETUID32:  p->uid = p->euid = d1; res = 0; break;
+        case SYS_SETGID32:  p->gid = p->egid = d1; res = 0; break;
+        case SYS_SETREUID32: if (d1 != 0xFFFFFFFFU) p->uid = d1; if (d2 != 0xFFFFFFFFU) p->euid = d2; res = 0; break;
+        case SYS_SETREGID32: if (d1 != 0xFFFFFFFFU) p->gid = d1; if (d2 != 0xFFFFFFFFU) p->egid = d2; res = 0; break;
+        case SYS_SETRESUID32: if (d1 != 0xFFFFFFFFU) p->uid = d1; if (d2 != 0xFFFFFFFFU) p->euid = d2; res = 0; break;
+        case SYS_SETRESGID32: if (d1 != 0xFFFFFFFFU) p->gid = d1; if (d2 != 0xFFFFFFFFU) p->egid = d2; res = 0; break;
+        case SYS_GETRESUID32:
+            if (d1) u_copy_to(p, d1, &p->uid, 4);
+            if (d2) u_copy_to(p, d2, &p->euid, 4);
+            if (d3) u_copy_to(p, d3, &p->euid, 4);
             res = 0; break;
+        case SYS_GETRESGID32:
+            if (d1) u_copy_to(p, d1, &p->gid, 4);
+            if (d2) u_copy_to(p, d2, &p->egid, 4);
+            if (d3) u_copy_to(p, d3, &p->egid, 4);
+            res = 0; break;
+        case SYS_SETFSUID32: res = (int32_t)p->euid; break;
+        case SYS_SETFSGID32: res = (int32_t)p->egid; break;
         case SYS_GETGROUPS32:
-            if (d1 > 0 && d2) { uint32_t g0 = 0; u_copy_to(p, d2, &g0, 4); }
+            if (d1 > 0 && d2) { uint32_t g0 = p->gid; u_copy_to(p, d2, &g0, 4); }
             res = 1; break;
+        case SYS_SETGROUPS32: res = 0; break;
         case SYS_GETPGRP: res = (int32_t)p->pgid; break;
-        case SYS_GETPGID: res = (int32_t)(d1 == 0 ? p->pgid : p->pgid); break;
-        case SYS_SETPGID: if (d1 == 0 || d1 == p->pid) p->pgid = d2 ? d2 : p->pid; res = 0; break;
-        case SYS_SETSID:  p->sid = p->pgid = p->pid; res = (int32_t)p->sid; break;
+        case SYS_GETPGID: {
+            if (d1 == 0 || d1 == p->tgid) { res = (int32_t)p->pgid; break; }
+            res = -ESRCH;
+            for (int i = 0; i < MAX_PROCS; i++)
+                if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == d1) { res = (int32_t)g_procs[i].pgid; break; }
+            break;
+        }
+        case SYS_GETSID: {
+            if (d1 == 0 || d1 == p->tgid) { res = (int32_t)p->sid; break; }
+            res = -ESRCH;
+            for (int i = 0; i < MAX_PROCS; i++)
+                if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == d1) { res = (int32_t)g_procs[i].sid; break; }
+            break;
+        }
+        case SYS_SETPGID: if (d1 == 0 || d1 == p->tgid) p->pgid = d2 ? d2 : p->tgid; res = 0; break;
+        case SYS_SETSID:  p->sid = p->pgid = p->tgid; res = (int32_t)p->sid; break;
         case SYS_UMASK:   res = (int32_t)p->umask_val; p->umask_val = d1 & 0777U; break;
+        case SYS_GETPRIORITY: res = 20 - p->priority; break;
+        case SYS_SETPRIORITY: p->priority = (int32_t)d3; res = 0; break;
+        case SYS_SCHED_SETPARAM: case SYS_SCHED_SETSCHED:
+            if (nr == SYS_SCHED_SETSCHED) p->sched_policy = (int32_t)d2;
+            res = 0; break;
+        case SYS_SCHED_GETPARAM:
+            if (d2) { uint32_t pr = 0; u_copy_to(p, d2, &pr, 4); }
+            res = 0; break;
+        case SYS_SCHED_GETSCHED: res = p->sched_policy; break;
+        case SYS_SCHED_PRIO_MAX: res = (d1 == 0) ? 0 : 99; break;
+        case SYS_SCHED_PRIO_MIN: res = (d1 == 0) ? 0 : 1; break;
+        case SYS_SCHED_RR_INT:
+        case SYS_SCHED_RR_INT64:
+            write_timespec_uva(p, d2, nr == SYS_SCHED_RR_INT64, 0, 20000000ULL);
+            res = 0; break;
+        case SYS_SCHED_SETAFF: res = 0; break;
+        case SYS_GETPAGESIZE:  res = (int32_t)PAGE_SZ; break;
+        case SYS_CACHEFLUSH:   res = 0; break;
+        case SYS_MLOCK: case SYS_MUNLOCK: case SYS_MLOCKALL: case SYS_MUNLOCKALL: res = 0; break;
+        case SYS_CHROOT:       res = 0; break;
+        case SYS_SETHOSTNAME: {
+            if (d2 > 64) { res = -EINVAL; break; }
+            char hn[65]; k68_memset(hn, 0, sizeof(hn));
+            if (u_copy_from(p, hn, d1, d2) != 0) { res = -EFAULT; break; }
+            k68_strncpy(g_hostname, hn, 64);
+            res = 0; break;
+        }
+        case SYS_PRCTL:
+            if (d1 == 15 /* PR_SET_NAME */) {
+                char nm[17]; nm[16] = '\0';
+                if (u_copy_from(p, nm, d2, 16) != 0) { res = -EFAULT; break; }
+                k68_strncpy(p->comm, nm, 15);
+                res = 0;
+            } else if (d1 == 16 /* PR_GET_NAME */) {
+                char nm[16]; k68_memset(nm, 0, sizeof(nm));
+                k68_strncpy(nm, p->comm, 15);
+                res = u_copy_to(p, d2, nm, 16);
+            } else {
+                res = 0;
+            }
+            break;
+        case SYS_PTRACE: {
+            /* Minimal ptrace support for gdb: TRACEME, PEEK*, POKE*, GETREGS, SETREGS, CONT, SINGLESTEP, DETACH */
+            uint32_t req = d1, pid = d2, addr = d3, data = d4;
+            if (req == 0 /* PTRACE_TRACEME */) { p->ptraced = 1; res = 0; break; }
+            proc_t *tr = NULL;
+            for (int i = 0; i < MAX_PROCS; i++)
+                if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == pid) { tr = &g_procs[i]; break; }
+            if (!tr) { res = -ESRCH; break; }
+            if (req == 1 || req == 2) {
+                uint32_t val = 0;
+                if (u_copy_from(tr, &val, addr, 4) != 0) { res = -EIO; break; }
+                res = (int32_t)val;
+            } else if (req == 4 || req == 5) {
+                res = (u_copy_to(tr, addr, &data, 4) == 0) ? 0 : -EIO;
+            } else if (req == 12 /* GETREGS */ && data) {
+                uint32_t regs[20];
+                for (int r = 0; r < 8; r++) regs[r] = tr->tf.d[r];
+                for (int r = 0; r < 7; r++) regs[8 + r] = tr->tf.a[r];
+                regs[15] = tr->tf.usp; regs[16] = tr->tf.sr; regs[17] = tr->tf.pc;
+                regs[18] = regs[19] = 0;
+                res = u_copy_to(p, data, regs, 80);
+            } else if (req == 13 /* SETREGS */ && data) {
+                uint32_t regs[18];
+                if (u_copy_from(p, regs, data, sizeof(regs)) != 0) { res = -EFAULT; break; }
+                for (int r = 0; r < 8; r++) tr->tf.d[r] = regs[r];
+                for (int r = 0; r < 7; r++) tr->tf.a[r] = regs[8 + r];
+                tr->tf.usp = regs[15]; tr->tf.sr = (uint16_t)(regs[16] & 0x00FFU); tr->tf.pc = regs[17];
+                res = 0;
+            } else if (req == 7 || req == 9 || req == 17) {
+                if (req == 17) tr->ptraced = 0;
+                if (req == 9) tr->tf.sr |= 0x8000U; else tr->tf.sr &= ~0x8000U;
+                if (data) proc_set_sig_pending(tr, (int)data);
+                if (tr->state == PROC_STOPPED) tr->state = PROC_RUNNABLE;
+                res = 0;
+            } else {
+                res = -EIO;
+            }
+            break;
+        }
         case SYS_SET_TID_ADDRESS:
             p->clear_child_tid = d1;
             res = (int32_t)p->pid; break;
@@ -1943,7 +4182,6 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_SET_THREAD_AREA:
             p->tls_tp = d1; res = 0; break;
         case SYS_ATOMIC_CMPXCHG: {
-            /* Linux/m68k ABI: d1=newval, d2=oldval, a0=mem */
             uint32_t cur = 0;
             if (u_copy_from(p, &cur, a0, 4) != 0) { res = -EFAULT; break; }
             if (cur == d2) {
@@ -1958,9 +4196,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_UNAME: {
             char uts[390];
             k68_memset(uts, 0, sizeof(uts));
-            /* glibc 2.39 checks uname().release >= 4.19 in _dl_discover_osversion */
             k68_strcpy(uts + 0,   "Linux");
-            k68_strcpy(uts + 65,  "amiga060");
+            k68_strncpy(uts + 65, g_hostname, 64);
             k68_strcpy(uts + 130, "6.6.0-amiga060");
             k68_strcpy(uts + 195, "#1 AmigaOS68k Clean-Room MC68060 POSIX+Exec");
             k68_strcpy(uts + 260, "m68k");
@@ -1981,7 +4218,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     if (!pa) { res = (int32_t)p->brk_cur; goto out_res; }
                     mmu68_map_user_page(p->urp, va, pa, true);
                 }
-                vma_add(p, oend, nend, L_PROT_READ | L_PROT_WRITE, 1);
+                vma_add(p, oend, nend, L_PROT_READ | L_PROT_WRITE, VMA_FLAG_ANON, 0, -1);
             } else if (nend < oend) {
                 for (uint32_t va = nend; va < oend; va += PAGE_SZ) {
                     mmu68_unmap_user_page(p->urp, va);
@@ -1997,73 +4234,126 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_MMAP2:
             res = do_mmap_common(p, d1, d2, d3, d4, (int32_t)d5, (uint64_t)a0 * 4096ULL);
             break;
-
         case SYS_MMAP: {
             uint32_t args[6];
             if (u_copy_from(p, args, d1, sizeof(args)) != 0) { res = -EFAULT; break; }
             res = do_mmap_common(p, args[0], args[1], args[2], args[3], (int32_t)args[4], (uint64_t)args[5]);
             break;
         }
-
         case SYS_MUNMAP: {
+            if (!d2) { res = -EINVAL; break; }
             uint32_t s = PAGE_ALIGN_DOWN(d1), e = PAGE_ALIGN_UP(d1 + d2);
             if (s >= K68_POSIX_VA_BASE && e <= K68_POSIX_VA_END) {
+                smap_sync_vma(p, s, e);
                 for (uint32_t va = s; va < e; va += PAGE_SZ) mmu68_unmap_user_page(p->urp, va);
                 vma_remove_range(p, s, e);
             }
             res = 0; break;
         }
-
+        case SYS_MSYNC: {
+            uint32_t s = PAGE_ALIGN_DOWN(d1), e = PAGE_ALIGN_UP(d1 + d2);
+            if (s >= K68_POSIX_VA_BASE && e <= K68_POSIX_VA_END) smap_sync_vma(p, s, e);
+            res = 0; break;
+        }
         case SYS_MPROTECT: {
             uint32_t s = PAGE_ALIGN_DOWN(d1), e = PAGE_ALIGN_UP(d1 + d2);
             uint8_t prot = (uint8_t)(d3 & 7U);
-            bool w = (prot & L_PROT_WRITE) != 0;
+            bool rd = (prot & L_PROT_READ) != 0 || (prot & L_PROT_EXEC) != 0;
+            bool wr = (prot & L_PROT_WRITE) != 0;
             vma_set_prot(p, s, e, prot);
             for (uint32_t va = s; va < e; va += PAGE_SZ) {
-                uint32_t pa = 0;
-                if (mmu68_translate_user(p->urp, va, false, &pa) == 0) {
-                    mmu68_protect_user_page(p->urp, va, w);
+                if (mmu68_translate_pa(p->urp, va) != 0) {
+                    mmu68_protect_user_page_prot(p->urp, va, rd, wr);
                 }
             }
             res = 0; break;
         }
-
         case SYS_MREMAP: {
             uint32_t old_a = PAGE_ALIGN_DOWN(d1), old_sz = PAGE_ALIGN_UP(d2), new_sz = PAGE_ALIGN_UP(d3);
-            if (new_sz <= old_sz) {
+            uint32_t mflags = d4, new_hint = d5;
+            if (!new_sz) { res = -EINVAL; break; }
+            vma_t *ov = vma_find(p, old_a);
+            uint8_t oprot = ov ? ov->prot : (L_PROT_READ | L_PROT_WRITE);
+            uint8_t oflags = ov ? ov->flags : VMA_FLAG_ANON;
+            if (new_sz <= old_sz && !(mflags & L_MREMAP_FIXED)) {
                 for (uint32_t va = old_a + new_sz; va < old_a + old_sz; va += PAGE_SZ)
                     mmu68_unmap_user_page(p->urp, va);
                 vma_remove_range(p, old_a + new_sz, old_a + old_sz);
                 res = (int32_t)old_a;
                 break;
             }
-            int na = do_mmap_common(p, 0, new_sz, L_PROT_READ | L_PROT_WRITE, L_MAP_ANON, -1, 0);
-            if (na < 0) { res = na; break; }
-            for (uint32_t off = 0; off < old_sz; off += PAGE_SZ) {
-                uint32_t spa = 0, dpa = 0;
-                if (mmu68_translate_user(p->urp, old_a + off, false, &spa) == 0 &&
-                    mmu68_translate_user(p->urp, (uint32_t)na + off, true, &dpa) == 0) {
-                    k68_memcpy(k68_phys_to_kva(dpa), k68_phys_to_kva(spa), PAGE_SZ);
-                }
-                mmu68_unmap_user_page(p->urp, old_a + off);
+            if (!(mflags & (L_MREMAP_MAYMOVE | L_MREMAP_FIXED))) {
+                res = -ENOMEM; break;
             }
+            uint32_t m_fl = L_MAP_ANON | ((oflags & VMA_FLAG_SHARED) ? L_MAP_SHARED : L_MAP_PRIVATE);
+            if (mflags & L_MREMAP_FIXED) m_fl |= L_MAP_FIXED;
+            int na = do_mmap_common(p, (mflags & L_MREMAP_FIXED) ? new_hint : 0, new_sz,
+                                    L_PROT_READ | L_PROT_WRITE, m_fl, -1, 0);
+            if (na < 0) { res = na; break; }
+            uint32_t copy_sz = old_sz < new_sz ? old_sz : new_sz;
+            for (uint32_t off = 0; off < copy_sz; off += PAGE_SZ) {
+                uint32_t spa = mmu68_translate_pa(p->urp, old_a + off);
+                if (!spa) continue;
+                uint32_t dpa = mmu68_translate_pa(p->urp, (uint32_t)na + off);
+                if (!dpa) {
+                    dpa = mmu68_alloc_frame();
+                    if (!dpa) { res = -ENOMEM; goto out_res; }
+                    if (oflags & VMA_FLAG_SHARED) mmu68_map_user_page_shared(p->urp, (uint32_t)na + off, dpa, true);
+                    else mmu68_map_user_page(p->urp, (uint32_t)na + off, dpa, true);
+                }
+                k68_memcpy(k68_phys_to_kva(dpa), k68_phys_to_kva(spa), PAGE_SZ);
+            }
+            for (uint32_t off = 0; off < old_sz; off += PAGE_SZ) mmu68_unmap_user_page(p->urp, old_a + off);
             vma_remove_range(p, old_a, old_a + old_sz);
+            if (oprot != (L_PROT_READ | L_PROT_WRITE)) {
+                bool rd = (oprot & L_PROT_READ) != 0 || (oprot & L_PROT_EXEC) != 0;
+                bool wr = (oprot & L_PROT_WRITE) != 0;
+                for (uint32_t off = 0; off < new_sz; off += PAGE_SZ) {
+                    if (mmu68_translate_pa(p->urp, (uint32_t)na + off) != 0)
+                        mmu68_protect_user_page_prot(p->urp, (uint32_t)na + off, rd, wr);
+                }
+                vma_set_prot(p, (uint32_t)na, (uint32_t)na + new_sz, oprot);
+            }
             res = na;
             break;
         }
+        case SYS_MADVISE: case SYS_FADVISE64: case SYS_FADVISE64_64: res = 0; break;
 
-        case SYS_MADVISE: res = 0; break;
-
-        case SYS_OPEN: {
-            char path[256];
-            if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
-            res = do_open_path(p, L_AT_FDCWD, path, d2, d3);
-            break;
-        }
+        case SYS_OPEN:
+        case SYS_CREAT:
         case SYS_OPENAT: {
             char path[256];
-            if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
-            res = do_open_path(p, (int32_t)d1, path, d3, d4);
+            int dfd = L_AT_FDCWD;
+            uint32_t pu = d1, fl = d2, md = d3;
+            if (nr == SYS_CREAT) {
+                fl = L_O_CREAT | L_O_WRONLY | L_O_TRUNC;
+                md = d2;
+            } else if (nr == SYS_OPENAT) {
+                dfd = (int32_t)d1;
+                pu = d2;
+                fl = d3;
+                md = d4;
+            }
+            if (u_copy_str(p, path, pu, sizeof(path)) < 0) { res = -EFAULT; break; }
+            bool wb = false;
+            int bpidx = -1;
+            int r = do_open_path(p, dfd, path, fl, md, &wb, &bpidx);
+            if (wb) {
+                trapframe_t *ntf = cooperative_io_block(ci, WAIT_PIPE, bpidx);
+                if (ntf) return ntf;
+                if (p->wait_fifo_slot_plus1 > 0) {
+                    int fi = (int)p->wait_fifo_slot_plus1 - 1;
+                    if (fi >= 0 && fi < MAX_NAMED_FIFOS) {
+                        if (p->wait_fifo_dir == 1 && g_named_fifos[fi].waiting_readers > 0) g_named_fifos[fi].waiting_readers--;
+                        if (p->wait_fifo_dir == 2 && g_named_fifos[fi].waiting_writers > 0) g_named_fifos[fi].waiting_writers--;
+                    }
+                    p->wait_fifo_slot_plus1 = 0;
+                    p->wait_fifo_dir = 0;
+                }
+                res = -EINTR;
+                break;
+            }
+            res = r;
             break;
         }
         case SYS_CLOSE: {
@@ -2071,6 +4361,58 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (!ft || d1 >= MAX_PROC_FDS || ft->fds[d1] < 0) res = -EBADF;
             else { proc_close_fd(p, (int)d1); res = 0; }
             break;
+        }
+        case SYS_CLOSE_RANGE: {
+            uint32_t lo = d1, hi = d2;
+            if (lo > hi) { res = -EINVAL; break; }
+            if (hi >= MAX_PROC_FDS) hi = MAX_PROC_FDS - 1;
+            fd_table_t *ft = proc_fdtbl(p);
+            for (uint32_t fd = lo; fd <= hi; fd++) {
+                if (d3 & 4U /* CLOSE_RANGE_CLOEXEC */) { if (ft && ft->fds[fd] >= 0) ft->fd_cloexec[fd] = 1; }
+                else proc_close_fd(p, (int)fd);
+            }
+            res = 0; break;
+        }
+        case SYS_MEMFD_CREATE: {
+            fd_table_t *ft = proc_fdtbl(p);
+            int fd = proc_alloc_fd(p, 0);
+            if (!ft || fd < 0) { res = fd < 0 ? fd : -EMFILE; break; }
+            int o = ofile_alloc(OF_MEMFD);
+            if (o < 0) { res = -ENFILE; break; }
+            g_ofiles[o].flags = L_O_RDWR | ((d2 & 1U) ? L_O_CLOEXEC : 0);
+            ft->fds[fd] = (int16_t)o;
+            ft->fd_cloexec[fd] = (d2 & 1U) ? 1 : 0;
+            res = fd; break;
+        }
+        case SYS_MKNOD:
+        case SYS_MKNODAT: {
+            char path[256], px[512];
+            int dfd = (nr == SYS_MKNOD) ? L_AT_FDCWD : (int32_t)d1;
+            uint32_t pu = (nr == SYS_MKNOD) ? d1 : d2;
+            uint32_t mode = (nr == SYS_MKNOD) ? d2 : d3;
+            if (u_copy_str(p, path, pu, sizeof(path)) < 0) { res = -EFAULT; break; }
+            resolve_proc_path(p, dfd, path, px, sizeof(px));
+            if ((mode & 0170000U) != 0010000U /* S_IFIFO */) { res = -EPERM; break; }
+            if (fifo_find_by_path(px) >= 0) { res = -EEXIST; break; }
+            fs_stat_t st;
+            if (vfs_stat_posix(px, &st, false) == 0) { res = -EEXIST; break; }
+            int fidx = -1, pidx = -1;
+            for (int i = 0; i < MAX_NAMED_FIFOS; i++) if (!g_named_fifos[i].used) { fidx = i; break; }
+            for (int i = 0; i < MAX_PIPES; i++) if (!g_pipes[i].used) { pidx = i; break; }
+            if (fidx < 0 || pidx < 0) { res = -ENOSPC; break; }
+            uint8_t *pbuf = (uint8_t *)k68_zalloc(PIPE_BUF_SZ);
+            if (!pbuf) { res = -ENOMEM; break; }
+            g_pipes[pidx].used = true;
+            g_pipes[pidx].buf = pbuf;
+            g_pipes[pidx].rpos = g_pipes[pidx].wpos = g_pipes[pidx].count = 0;
+            g_pipes[pidx].readers = g_pipes[pidx].writers = 0;
+            k68_memset(&g_named_fifos[fidx], 0, sizeof(named_fifo_t));
+            g_named_fifos[fidx].used = true;
+            k68_strncpy(g_named_fifos[fidx].path, px, sizeof(g_named_fifos[fidx].path) - 1);
+            g_named_fifos[fidx].pipe_idx = pidx;
+            g_named_fifos[fidx].mode = (mode & ~p->umask_val) & 07777U;
+            vfs_write_all(px, "", 0);
+            res = 0; break;
         }
 
         case SYS_READ:
@@ -2082,18 +4424,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             bool wb = false;
             res = do_read_ofile(p, of, d2, d3, use_pos, off, &wb);
             if (wb) {
-                int other = pick_runnable_other(ci);
-                if (other >= 0) {
-                    p->tf.pc -= 2; /* retry TRAP #0 */
-                    p->wait_pipe_idx = of->pipe_idx;
-                    p->state = PROC_WAITING;
-                    switch_to_proc(other);
-                    return &g_procs[other].tf;
-                }
+                trapframe_t *ntf = cooperative_io_block(ci, (of->pipe_idx >= 0) ? WAIT_PIPE : WAIT_IO, of->pipe_idx);
+                if (ntf) return ntf;
             }
             break;
         }
-
         case SYS_WRITE:
         case SYS_PWRITE64: {
             ofile_t *of = proc_get_of(p, (int)d1);
@@ -2103,33 +4438,37 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             bool wb = false;
             res = do_write_ofile(p, of, d2, d3, use_pos, off, &wb);
             if (wb) {
-                int other = pick_runnable_other(ci);
-                if (other >= 0) {
-                    p->tf.pc -= 2;
-                    p->wait_pipe_idx = of->pipe_idx;
-                    p->state = PROC_WAITING;
-                    switch_to_proc(other);
-                    return &g_procs[other].tf;
-                }
+                trapframe_t *ntf = cooperative_io_block(ci, (of->pipe_idx >= 0) ? WAIT_PIPE : WAIT_IO, of->pipe_idx);
+                if (ntf) return ntf;
             }
             break;
         }
-
-        case SYS_READV:
-        case SYS_WRITEV: {
+        case SYS_READV: case SYS_PREADV: case SYS_PREADV2:
+        case SYS_WRITEV: case SYS_PWRITEV: case SYS_PWRITEV2: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
+            bool is_rd = (nr == SYS_READV || nr == SYS_PREADV || nr == SYS_PREADV2);
+            bool use_pos = (nr == SYS_PREADV || nr == SYS_PWRITEV || nr == SYS_PREADV2);
+            uint64_t off = use_pos ? (((uint64_t)d5 << 32) | d4) : 0;
+            if (nr == SYS_PREADV2 || nr == SYS_PWRITEV2) {
+                if ((int32_t)d4 == -1 && (int32_t)d5 == -1) use_pos = false;
+            }
             int32_t tot = 0;
+            bool any_wb = false;
             for (uint32_t i = 0; i < d3 && i < 64; i++) {
                 uint32_t iov[2];
                 if (u_copy_from(p, iov, d2 + i * 8U, 8) != 0) { tot = -EFAULT; break; }
                 if (!iov[1]) continue;
                 bool wb = false;
-                int32_t r = (nr == SYS_READV) ? do_read_ofile(p, of, iov[0], iov[1], false, 0, &wb)
-                                              : do_write_ofile(p, of, iov[0], iov[1], false, 0, &wb);
-                if (r < 0) { if (tot == 0) tot = r; break; }
+                int32_t r = is_rd ? do_read_ofile(p, of, iov[0], iov[1], use_pos, off + (uint64_t)tot, &wb)
+                                  : do_write_ofile(p, of, iov[0], iov[1], use_pos, off + (uint64_t)tot, &wb);
+                if (r < 0) { if (tot == 0) { tot = r; any_wb = wb; } break; }
                 tot += r;
                 if ((uint32_t)r < iov[1]) break;
+            }
+            if (tot == -EAGAIN && any_wb) {
+                trapframe_t *ntf = cooperative_io_block(ci, (of->pipe_idx >= 0) ? WAIT_PIPE : WAIT_IO, of->pipe_idx);
+                if (ntf) return ntf;
             }
             res = tot;
             break;
@@ -2138,14 +4477,15 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_LSEEK: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
-            if (of->kind == OF_PIPE_R || of->kind == OF_PIPE_W || of->kind == OF_TTY) { res = -ESPIPE; break; }
+            if (of->kind == OF_PIPE_R || of->kind == OF_PIPE_W || of->kind == OF_FIFO_R || of->kind == OF_FIFO_W ||
+                of->kind == OF_TTY || of->kind == OF_SOCKET || of->kind == OF_UNIX_SOCK) { res = -ESPIPE; break; }
             int64_t off = (int64_t)(int32_t)d2;
             int64_t np = (int64_t)of->pos;
             if (d3 == 0) np = off;
             else if (d3 == 1) np += off;
             else if (d3 == 2) {
                 fs_stat_t st;
-                if (fstat_ofile(p, of, &st) != 0) { res = -EIO; break; }
+                if (fstat_ofile(p, of, &st, NULL) != 0) { res = -EIO; break; }
                 np = (int64_t)st.size + off;
             }
             if (np < 0) { res = -EINVAL; break; }
@@ -2153,18 +4493,18 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             res = (int32_t)np;
             break;
         }
-
         case SYS_LLSEEK: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
-            if (of->kind == OF_PIPE_R || of->kind == OF_PIPE_W || of->kind == OF_TTY) { res = -ESPIPE; break; }
+            if (of->kind == OF_PIPE_R || of->kind == OF_PIPE_W || of->kind == OF_FIFO_R || of->kind == OF_FIFO_W ||
+                of->kind == OF_TTY || of->kind == OF_SOCKET || of->kind == OF_UNIX_SOCK) { res = -ESPIPE; break; }
             int64_t off = (int64_t)(((uint64_t)d2 << 32) | d3);
             int64_t np = (int64_t)of->pos;
             if (d5 == 0) np = off;
             else if (d5 == 1) np += off;
             else if (d5 == 2) {
                 fs_stat_t st;
-                if (fstat_ofile(p, of, &st) != 0) { res = -EIO; break; }
+                if (fstat_ofile(p, of, &st, NULL) != 0) { res = -EIO; break; }
                 np = (int64_t)st.size + off;
             }
             if (np < 0) { res = -EINVAL; break; }
@@ -2183,10 +4523,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             ft->fds[nf] = ft->fds[d1];
             ft->fd_cloexec[nf] = 0;
             of->refcnt++;
-            res = nf;
-            break;
+            res = nf; break;
         }
-
         case SYS_DUP2:
         case SYS_DUP3: {
             fd_table_t *ft = proc_fdtbl(p);
@@ -2194,15 +4532,13 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (!ft || !of || d2 >= MAX_PROC_FDS) { res = -EBADF; break; }
             if (d1 == d2) {
                 if (nr == SYS_DUP3) { res = -EINVAL; break; }
-                res = (int32_t)d2;
-                break;
+                res = (int32_t)d2; break;
             }
             proc_close_fd(p, (int)d2);
             ft->fds[d2] = ft->fds[d1];
             ft->fd_cloexec[d2] = (nr == SYS_DUP3 && (d3 & L_O_CLOEXEC)) ? 1 : 0;
             of->refcnt++;
-            res = (int32_t)d2;
-            break;
+            res = (int32_t)d2; break;
         }
 
         case SYS_PIPE:
@@ -2216,7 +4552,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (!pbuf) { res = -ENOMEM; break; }
             int rfd = proc_alloc_fd(p, 0);
             if (rfd < 0) { k68_free(pbuf); res = rfd; break; }
-            ft->fds[rfd] = 999; /* reserve slot temporarily */
+            ft->fds[rfd] = 999;
             int wfd = proc_alloc_fd(p, 0);
             if (wfd < 0) { ft->fds[rfd] = -1; k68_free(pbuf); res = wfd; break; }
             int ro = ofile_alloc(OF_PIPE_R), wo = ofile_alloc(OF_PIPE_W);
@@ -2239,6 +4575,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             ft->fd_cloexec[rfd] = ft->fd_cloexec[wfd] = (pf & L_O_CLOEXEC) ? 1 : 0;
             int pair[2] = { rfd, wfd };
             res = u_copy_to(p, d1, pair, sizeof(pair));
+            if (res < 0) { proc_close_fd(p, rfd); proc_close_fd(p, wfd); }
             break;
         }
 
@@ -2255,8 +4592,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     ft->fds[nf] = ft->fds[d1];
                     ft->fd_cloexec[nf] = (d2 == L_F_DUPFD_CLOEXEC) ? 1 : 0;
                     of->refcnt++;
-                    res = nf;
-                    break;
+                    res = nf; break;
                 }
                 case L_F_GETFD: res = ft->fd_cloexec[d1] ? 1 : 0; break;
                 case L_F_SETFD: ft->fd_cloexec[d1] = (d3 & 1U) ? 1 : 0; res = 0; break;
@@ -2264,20 +4600,57 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 case L_F_SETFL:
                     of->flags = (of->flags & L_O_ACCMODE) | (d3 & ~L_O_ACCMODE);
                     if (of->kind == OF_SOCKET) bsd_set_nonblock(of->sock_id, (of->flags & L_O_NONBLOCK) != 0);
-                    res = 0;
+                    if (of->kind == OF_UNIX_SOCK && usock_get(of->sock_id))
+                        usock_get(of->sock_id)->nonblock = (of->flags & L_O_NONBLOCK) != 0;
+                    res = 0; break;
+                case L_F_GETLK: case L_F_SETLK: case L_F_SETLKW:
+                case L_F_GETLK64: case L_F_SETLK64: case L_F_SETLKW64:
+                    res = do_fcntl_lock(p, of, d2, d3);
                     break;
-                default: res = 0; break;
+                default: res = -EINVAL; break;
             }
             break;
+        }
+        case SYS_FLOCK: {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of) { res = -EBADF; break; }
+            if (!of->path[0]) { res = 0; break; }
+            if (d2 & L_LOCK_UN) { flock_release_pid_path(p->tgid, of->path, true); res = 0; break; }
+            int16_t lt = (d2 & L_LOCK_EX) ? L_F_WRLCK : L_F_RDLCK;
+            file_lock_t req; k68_memset(&req, 0, sizeof(req));
+            k68_strncpy(req.path, of->path, sizeof(req.path) - 1);
+            req.pid = p->tgid; req.lock_type = lt; req.is_flock = true; req.start = 0; req.len = 0;
+            bool conflict = false;
+            for (int i = 0; i < MAX_FLOCKS; i++) {
+                if (g_flocks[i].used && flocks_overlap(&g_flocks[i], &req)) { conflict = true; break; }
+            }
+            if (conflict) { res = -EAGAIN; break; }
+            flock_release_pid_path(p->tgid, of->path, true);
+            for (int i = 0; i < MAX_FLOCKS; i++) {
+                if (!g_flocks[i].used) { g_flocks[i] = req; g_flocks[i].used = true; res = 0; goto out_res; }
+            }
+            res = -ENFILE; break;
         }
 
         case SYS_IOCTL: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
-            if (d2 == L_FIONREAD && of->kind == OF_PIPE_R) {
+            if (d2 == L_FIONREAD && (of->kind == OF_PIPE_R || of->kind == OF_FIFO_R)) {
                 uint32_t cnt = g_pipes[of->pipe_idx].count;
-                res = u_copy_to(p, d3, &cnt, 4);
-                break;
+                res = u_copy_to(p, d3, &cnt, 4); break;
+            }
+            if (d2 == L_FIONREAD && of->kind == OF_UNIX_SOCK) {
+                unix_sock_t *u = usock_get(of->sock_id);
+                uint32_t cnt = u ? ((u->type == L_SOCK_DGRAM) ? usock_dgram_peek_len(u) : u->rx_cnt) : 0;
+                res = u_copy_to(p, d3, &cnt, 4); break;
+            }
+            if (d2 == L_FIONBIO && of->kind == OF_UNIX_SOCK) {
+                unix_sock_t *u = usock_get(of->sock_id);
+                uint32_t v = 0;
+                if (u_copy_from(p, &v, d3, 4) != 0) { res = -EFAULT; break; }
+                if (u) u->nonblock = (v != 0);
+                if (v) of->flags |= L_O_NONBLOCK; else of->flags &= ~L_O_NONBLOCK;
+                res = 0; break;
             }
             if (of->kind == OF_SOCKET && (d2 == L_FIONREAD || d2 == L_FIONBIO)) {
                 uint32_t v = 0;
@@ -2290,111 +4663,133 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (of->kind != OF_TTY) { res = -ENOTTY; break; }
             if (d2 == L_TCGETS) {
                 uint8_t tio[36]; k68_memset(tio, 0, sizeof(tio));
-                wr_be32(tio + 0,  0x0500U); /* ICRNL|IXON */
-                wr_be32(tio + 4,  0x0005U); /* OPOST|ONLCR */
-                wr_be32(tio + 8,  0x00BFU); /* B38400|CS8|CREAD */
-                wr_be32(tio + 12, 0x8A3BU); /* ISIG|ICANON|ECHO... */
+                wr_be32(tio + 0,  g_tty_iflag);
+                wr_be32(tio + 4,  g_tty_oflag);
+                wr_be32(tio + 8,  g_tty_cflag);
+                wr_be32(tio + 12, g_tty_lflag);
+                tio[16] = 0;
+                k68_memcpy(tio + 17, g_tty_cc, 19);
                 res = u_copy_to(p, d3, tio, sizeof(tio));
+            } else if (d2 == L_TCSETS || d2 == L_TCSETSW || d2 == L_TCSETSF) {
+                uint8_t tio[36];
+                if (u_copy_from(p, tio, d3, sizeof(tio)) != 0) { res = -EFAULT; break; }
+                g_tty_iflag = fs_rd32be(tio + 0);
+                g_tty_oflag = fs_rd32be(tio + 4);
+                g_tty_cflag = fs_rd32be(tio + 8);
+                g_tty_lflag = fs_rd32be(tio + 12);
+                k68_memcpy(g_tty_cc, tio + 17, 19);
+                if (d2 == L_TCSETSF) g_tty_lpos = g_tty_llen = 0;
+                res = 0;
+            } else if (d2 == L_FIONREAD) {
+                uint32_t cnt = (g_tty_lpos < g_tty_llen) ? (g_tty_llen - g_tty_lpos) : (kcon_has_key() ? 1U : 0U);
+                res = u_copy_to(p, d3, &cnt, 4);
             } else if (d2 == L_TIOCGWINSZ) {
                 uint16_t ws[4] = { 25, 80, 640, 400 };
                 res = u_copy_to(p, d3, ws, sizeof(ws));
             } else if (d2 == L_TIOCGPGRP) {
                 res = u_copy_to(p, d3, &p->pgid, 4);
+            } else if (d2 == L_TIOCSPGRP) {
+                uint32_t pg = 0;
+                if (u_copy_from(p, &pg, d3, 4) == 0) p->pgid = pg;
+                res = 0;
             } else {
                 res = 0;
             }
             break;
         }
 
-        case SYS_GETDENTS:
-            res = do_getdents(p, (int)d1, d2, d3, false);
-            break;
-        case SYS_GETDENTS64:
-            res = do_getdents(p, (int)d1, d2, d3, true);
-            break;
+        case SYS_GETDENTS:   res = do_getdents(p, (int)d1, d2, d3, false); break;
+        case SYS_GETDENTS64: res = do_getdents(p, (int)d1, d2, d3, true); break;
 
         case SYS_STAT: case SYS_LSTAT: {
             char path[256], px[512];
             if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
-            fs_stat_t st;
-            if (stat_virtual_or_vfs(p, px, nr == SYS_LSTAT, &st) != 0) { res = -ENOENT; break; }
-            uint8_t b[0x40]; fill_old_stat(b, &st);
-            res = u_copy_to(p, d2, b, sizeof(b));
-            break;
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = stat_virtual_or_vfs_ex(p, px, nr == SYS_LSTAT, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint8_t b[0x40]; fill_old_stat(b, &st, rdev);
+            res = u_copy_to(p, d2, b, sizeof(b)); break;
         }
         case SYS_FSTAT: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
-            fs_stat_t st;
-            if (fstat_ofile(p, of, &st) != 0) { res = -ENOENT; break; }
-            uint8_t b[0x40]; fill_old_stat(b, &st);
-            res = u_copy_to(p, d2, b, sizeof(b));
-            break;
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = fstat_ofile(p, of, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint8_t b[0x40]; fill_old_stat(b, &st, rdev);
+            res = u_copy_to(p, d2, b, sizeof(b)); break;
         }
         case SYS_STAT64: case SYS_LSTAT64: {
             char path[256], px[512];
             if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
-            fs_stat_t st;
-            if (stat_virtual_or_vfs(p, px, nr == SYS_LSTAT64, &st) != 0) { res = -ENOENT; break; }
-            uint8_t b[0x5C]; fill_stat64(b, &st);
-            res = u_copy_to(p, d2, b, sizeof(b));
-            break;
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = stat_virtual_or_vfs_ex(p, px, nr == SYS_LSTAT64, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint8_t b[0x5C]; fill_stat64(b, &st, rdev);
+            res = u_copy_to(p, d2, b, sizeof(b)); break;
         }
         case SYS_FSTAT64: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
-            fs_stat_t st;
-            if (fstat_ofile(p, of, &st) != 0) { res = -ENOENT; break; }
-            uint8_t b[0x5C]; fill_stat64(b, &st);
-            res = u_copy_to(p, d2, b, sizeof(b));
-            break;
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = fstat_ofile(p, of, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint8_t b[0x5C]; fill_stat64(b, &st, rdev);
+            res = u_copy_to(p, d2, b, sizeof(b)); break;
         }
         case SYS_FSTATAT64: {
             char path[256], px[512];
             if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
-            fs_stat_t st;
-            if ((d4 & 0x1000U) && !path[0]) { /* AT_EMPTY_PATH */
+            fs_stat_t st; uint64_t rdev = 0;
+            if ((d4 & 0x1000U) && !path[0]) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || fstat_ofile(p, of, &st) != 0) { res = -EBADF; break; }
+                if (!of) { res = -EBADF; break; }
+                int src = fstat_ofile(p, of, &st, &rdev);
+                if (src != 0) { res = src; break; }
             } else {
                 resolve_proc_path(p, (int32_t)d1, path, px, sizeof(px));
-                if (stat_virtual_or_vfs(p, px, (d4 & L_AT_SYMLINK_NOFOLLOW) != 0, &st) != 0) { res = -ENOENT; break; }
+                int src = stat_virtual_or_vfs_ex(p, px, (d4 & L_AT_SYMLINK_NOFOLLOW) != 0, &st, &rdev);
+                if (src != 0) { res = src; break; }
             }
-            uint8_t b[0x5C]; fill_stat64(b, &st);
-            res = u_copy_to(p, d3, b, sizeof(b));
-            break;
+            uint8_t b[0x5C]; fill_stat64(b, &st, rdev);
+            res = u_copy_to(p, d3, b, sizeof(b)); break;
         }
         case SYS_STATX: {
             char path[256], px[512];
             if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
-            fs_stat_t st;
+            fs_stat_t st; uint64_t rdev = 0;
             if ((d3 & 0x1000U) && !path[0]) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || fstat_ofile(p, of, &st) != 0) { res = -EBADF; break; }
+                if (!of) { res = -EBADF; break; }
+                int src = fstat_ofile(p, of, &st, &rdev);
+                if (src != 0) { res = src; break; }
             } else {
                 resolve_proc_path(p, (int32_t)d1, path, px, sizeof(px));
-                if (stat_virtual_or_vfs(p, px, (d3 & L_AT_SYMLINK_NOFOLLOW) != 0, &st) != 0) { res = -ENOENT; break; }
+                int src = stat_virtual_or_vfs_ex(p, px, (d3 & L_AT_SYMLINK_NOFOLLOW) != 0, &st, &rdev);
+                if (src != 0) { res = src; break; }
             }
-            uint8_t b[0x100]; fill_statx(b, &st);
-            res = u_copy_to(p, d5, b, sizeof(b));
-            break;
+            uint8_t b[0x100]; fill_statx(b, &st, rdev);
+            res = u_copy_to(p, d5, b, sizeof(b)); break;
         }
-
+        case SYS_STATFS:
         case SYS_STATFS64: {
             char path[256], px[512];
             if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
             uint8_t b[0x54]; fill_statfs64(b, px);
-            res = u_copy_to(p, d3, b, d2 < sizeof(b) ? d2 : sizeof(b));
+            if (nr == SYS_STATFS) res = u_copy_to(p, d2, b, 64);
+            else res = u_copy_to(p, d3, b, d2 < sizeof(b) ? d2 : sizeof(b));
             break;
         }
+        case SYS_FSTATFS:
         case SYS_FSTATFS64: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
             uint8_t b[0x54]; fill_statfs64(b, of->path[0] ? of->path : "/");
-            res = u_copy_to(p, d3, b, d2 < sizeof(b) ? d2 : sizeof(b));
+            if (nr == SYS_FSTATFS) res = u_copy_to(p, d2, b, 64);
+            else res = u_copy_to(p, d3, b, d2 < sizeof(b) ? d2 : sizeof(b));
             break;
         }
 
@@ -2403,12 +4798,19 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_FACCESSAT2: {
             char path[256], px[512];
             uint32_t puva = (nr == SYS_ACCESS) ? d1 : d2;
+            uint32_t mode = (nr == SYS_ACCESS) ? d2 : d3;
             int dfd = (nr == SYS_ACCESS) ? L_AT_FDCWD : (int32_t)d1;
             if (u_copy_str(p, path, puva, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, dfd, path, px, sizeof(px));
-            fs_stat_t st;
-            res = (stat_virtual_or_vfs(p, px, false, &st) == 0) ? 0 : -ENOENT;
-            break;
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = stat_virtual_or_vfs_ex(p, px, false, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            if ((mode & 1U /* X_OK */) && !(st.mode & FS_MODE_IFDIR) && !(st.mode & 0111U) && p->euid != 0) {
+                res = -EACCES; break;
+            }
+            if ((mode & 2U /* W_OK */) && !(st.mode & 0222U) && p->euid != 0) { res = -EACCES; break; }
+            if ((mode & 4U /* R_OK */) && !(st.mode & 0444U) && p->euid != 0) { res = -EACCES; break; }
+            res = 0; break;
         }
 
         case SYS_CHDIR: {
@@ -2416,23 +4818,23 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
             fs_stat_t st;
-            if (vfs_stat(px, &st) != 0) { res = -ENOENT; break; }
+            int src = vfs_stat_posix(px, &st, true);
+            if (src != 0) { res = src; break; }
             if (!(st.mode & FS_MODE_IFDIR)) { res = -ENOTDIR; break; }
-            k68_strncpy(p->cwd, px, sizeof(p->cwd));
+            k68_strncpy(p->cwd, px, sizeof(p->cwd) - 1);
             res = 0; break;
         }
         case SYS_FCHDIR: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of || of->kind != OF_DIR) { res = -ENOTDIR; break; }
-            k68_strncpy(p->cwd, of->path, sizeof(p->cwd));
+            k68_strncpy(p->cwd, of->path, sizeof(p->cwd) - 1);
             res = 0; break;
         }
         case SYS_GETCWD: {
             size_t cl = k68_strlen(p->cwd) + 1U;
             if (d2 < cl) { res = -ERANGE; break; }
             if (u_copy_to(p, d1, p->cwd, cl) != 0) { res = -EFAULT; break; }
-            res = (int32_t)cl;
-            break;
+            res = (int32_t)cl; break;
         }
 
         case SYS_MKDIR:
@@ -2443,11 +4845,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             uint32_t mode = (nr == SYS_MKDIR) ? d2 : d3;
             if (u_copy_str(p, path, puva, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, dfd, path, px, sizeof(px));
-            if (vfs_mkdir(px) != 0) { res = -EEXIST; break; }
+            int mrc = vfs_mkdir(px);
+            if (mrc != 0) { res = (mrc < 0) ? mrc : -EEXIST; break; }
             if (mode & 07777U) vfs_chmod(px, (mode & ~p->umask_val) & 07777U);
             res = 0; break;
         }
-
         case SYS_UNLINK:
         case SYS_RMDIR:
         case SYS_UNLINKAT: {
@@ -2457,10 +4859,25 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             bool is_dir = (nr == SYS_RMDIR) || (nr == SYS_UNLINKAT && (d3 & L_AT_REMOVEDIR));
             if (u_copy_str(p, path, puva, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, dfd, path, px, sizeof(px));
-            res = (is_dir ? vfs_rmdir(px) : vfs_unlink(px)) == 0 ? 0 : -ENOENT;
+            if (!is_dir) {
+                int fidx = fifo_find_by_path(px);
+                if (fidx >= 0) {
+                    int pidx = g_named_fifos[fidx].pipe_idx;
+                    g_named_fifos[fidx].used = false;
+                    if (pidx >= 0 && g_pipes[pidx].readers == 0 && g_pipes[pidx].writers == 0) {
+                        if (g_pipes[pidx].buf) k68_free(g_pipes[pidx].buf);
+                        k68_memset(&g_pipes[pidx], 0, sizeof(pipe_t));
+                    }
+                    vfs_unlink(px);
+                    res = 0; break;
+                }
+                int uid = usock_find_by_path(px);
+                if (uid >= 0) { g_unix_socks[uid].path[0] = '\0'; vfs_unlink(px); res = 0; break; }
+                detach_open_files_for_path(px);
+            }
+            res = is_dir ? vfs_rmdir(px) : vfs_unlink(px);
             break;
         }
-
         case SYS_RENAME:
         case SYS_RENAMEAT:
         case SYS_RENAMEAT2: {
@@ -2469,25 +4886,23 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             uint32_t ou = (nr == SYS_RENAME) ? d1 : d2;
             int nd = (nr == SYS_RENAME) ? L_AT_FDCWD : (int32_t)d3;
             uint32_t nu = (nr == SYS_RENAME) ? d2 : d4;
+            uint32_t rflags = (nr == SYS_RENAMEAT2) ? d5 : 0;
             if (u_copy_str(p, op, ou, sizeof(op)) < 0 || u_copy_str(p, np, nu, sizeof(np)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, od, op, opx, sizeof(opx));
             resolve_proc_path(p, nd, np, npx, sizeof(npx));
-            res = vfs_rename(opx, npx) == 0 ? 0 : -ENOENT;
+            res = vfs_rename_posix(opx, npx, rflags);
             break;
         }
-
         case SYS_SYMLINK:
         case SYS_SYMLINKAT: {
             char tgt[256], lp[256], lpx[512];
-            uint32_t tu = d1;
             int lfd = (nr == SYS_SYMLINK) ? L_AT_FDCWD : (int32_t)d2;
             uint32_t lu = (nr == SYS_SYMLINK) ? d2 : d3;
-            if (u_copy_str(p, tgt, tu, sizeof(tgt)) < 0 || u_copy_str(p, lp, lu, sizeof(lp)) < 0) { res = -EFAULT; break; }
+            if (u_copy_str(p, tgt, d1, sizeof(tgt)) < 0 || u_copy_str(p, lp, lu, sizeof(lp)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, lfd, lp, lpx, sizeof(lpx));
-            res = vfs_symlink(tgt, lpx) == 0 ? 0 : -EIO;
+            res = vfs_symlink(tgt, lpx);
             break;
         }
-
         case SYS_READLINK:
         case SYS_READLINKAT: {
             char path[256], px[512], out[256];
@@ -2497,22 +4912,28 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             uint32_t bs = (nr == SYS_READLINK) ? d3 : d4;
             if (u_copy_str(p, path, pu, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, dfd, path, px, sizeof(px));
-            if (k68_strcmp(px, "/proc/self/exe") == 0) {
-                uint32_t n = (uint32_t)k68_strlen(p->exe_path);
+            const char *vtarget = NULL;
+            if (k68_strcmp(px, "/proc/self/exe") == 0) vtarget = p->exe_path;
+            else if (k68_strcmp(px, "/proc/self/cwd") == 0) vtarget = p->cwd;
+            else if (k68_strcmp(px, "/dev/stdin") == 0) vtarget = "/proc/self/fd/0";
+            else if (k68_strcmp(px, "/dev/stdout") == 0) vtarget = "/proc/self/fd/1";
+            else if (k68_strcmp(px, "/dev/stderr") == 0) vtarget = "/proc/self/fd/2";
+            else if (k68_strcmp(px, "/dev/fd") == 0) vtarget = "/proc/self/fd";
+            else if (k68_strcmp(px, "/proc/self") == 0) { k68_snprintf(out, sizeof(out), "%u", p->tgid); vtarget = out; }
+            if (vtarget) {
+                uint32_t n = (uint32_t)k68_strlen(vtarget);
                 if (n > bs) n = bs;
-                res = (u_copy_to(p, bu, p->exe_path, n) == 0) ? (int32_t)n : -EFAULT;
+                res = (u_copy_to(p, bu, vtarget, n) == 0) ? (int32_t)n : -EFAULT;
                 break;
             }
             int rl = vfs_readlink(px, out, sizeof(out));
-            if (rl < 0) { res = -EINVAL; break; }
+            if (rl < 0) { res = rl; break; }
             if ((uint32_t)rl > bs) rl = (int)bs;
             res = (u_copy_to(p, bu, out, (size_t)rl) == 0) ? rl : -EFAULT;
             break;
         }
-
         case SYS_LINK:
         case SYS_LINKAT: {
-            /* Copy-link fallback (preserves content on PFS3 without hardlink refcounts) */
             char op[256], np[256], opx[512], npx[512];
             int od = (nr == SYS_LINK) ? L_AT_FDCWD : (int32_t)d1;
             uint32_t ou = (nr == SYS_LINK) ? d1 : d2;
@@ -2521,10 +4942,21 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (u_copy_str(p, op, ou, sizeof(op)) < 0 || u_copy_str(p, np, nu, sizeof(np)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, od, op, opx, sizeof(opx));
             resolve_proc_path(p, nd, np, npx, sizeof(npx));
-            res = vfs_symlink(opx, npx) == 0 ? 0 : -EIO;
-            break;
+            fs_stat_t ost, nst;
+            int src = vfs_stat_posix(opx, &ost, true);
+            if (src != 0) { res = src; break; }
+            if (ost.mode & FS_MODE_IFDIR) { res = -EPERM; break; }
+            if (vfs_stat_posix(npx, &nst, false) == 0) { res = -EEXIST; break; }
+            uint32_t sz = (uint32_t)ost.size;
+            uint8_t *buf = sz ? (uint8_t *)k68_malloc(sz) : NULL;
+            if (sz && !buf) { res = -ENOMEM; break; }
+            uint32_t rd = 0;
+            if (sz) vfs_read_at(opx, 0, buf, sz, &rd);
+            int wrc = vfs_write_all(npx, buf ? (const void *)buf : "", rd);
+            if (buf) k68_free(buf);
+            if (wrc == 0) vfs_chmod(npx, ost.mode & 07777U);
+            res = wrc; break;
         }
-
         case SYS_CHMOD:
         case SYS_FCHMODAT: {
             char path[256], px[512];
@@ -2533,99 +4965,290 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             uint32_t mode = (nr == SYS_CHMOD) ? d2 : d3;
             if (u_copy_str(p, path, pu, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, dfd, path, px, sizeof(px));
-            res = vfs_chmod(px, mode) == 0 ? 0 : -ENOENT;
-            break;
+            res = vfs_chmod(px, mode); break;
         }
         case SYS_FCHMOD: {
             ofile_t *of = proc_get_of(p, (int)d1);
             if (!of) { res = -EBADF; break; }
-            res = (of->kind == OF_FILE || of->kind == OF_DIR) ? (vfs_chmod(of->path, d2) == 0 ? 0 : -EIO) : 0;
+            res = (of->kind == OF_FILE && !of->detached) || of->kind == OF_DIR ? vfs_chmod(of->path, d2) : 0;
             break;
         }
-        case SYS_CHOWN32: case SYS_FCHOWN32: case SYS_LCHOWN32: case SYS_FCHOWNAT:
-        case SYS_UTIMENSAT: case SYS_UTIMENSAT64:
-        case SYS_SYNC: case SYS_FSYNC: case SYS_FDATASYNC:
+        case SYS_CHOWN32: case SYS_LCHOWN32: case SYS_FCHOWNAT: {
+            char path[256], px[512];
+            int dfd = (nr == SYS_FCHOWNAT) ? (int32_t)d1 : L_AT_FDCWD;
+            uint32_t pu = (nr == SYS_FCHOWNAT) ? d2 : d1;
+            uint32_t uid = (nr == SYS_FCHOWNAT) ? d3 : d2;
+            uint32_t gid = (nr == SYS_FCHOWNAT) ? d4 : d3;
+            if (u_copy_str(p, path, pu, sizeof(path)) < 0) { res = -EFAULT; break; }
+            resolve_proc_path(p, dfd, path, px, sizeof(px));
+            res = vfs_set_owner(px, uid, gid); break;
+        }
+        case SYS_FCHOWN32: {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of) { res = -EBADF; break; }
+            res = (of->path[0] && !of->detached) ? vfs_set_owner(of->path, d2, d3) : 0;
+            break;
+        }
+        case SYS_UTIME:
+        case SYS_UTIMES:
+        case SYS_FUTIMESAT:
+        case SYS_UTIMENSAT:
+        case SYS_UTIMENSAT64: {
+            char path[256], px[512];
+            px[0] = '\0';
+            uint64_t mt = (uint64_t)k68_rtc_now_sec();
+            bool skip = false;
+            if (nr == SYS_UTIMENSAT || nr == SYS_UTIMENSAT64) {
+                if (d2 == 0) {
+                    ofile_t *of = proc_get_of(p, (int)d1);
+                    if (!of) { res = -EBADF; break; }
+                    k68_strncpy(px, of->path, sizeof(px) - 1);
+                } else {
+                    if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+                    resolve_proc_path(p, (int32_t)d1, path, px, sizeof(px));
+                }
+                if (d3) {
+                    uint64_t s = 0, ns = 0;
+                    if (nr == SYS_UTIMENSAT64) {
+                        uint8_t b[32];
+                        if (u_copy_from(p, b, d3, 32) != 0) { res = -EFAULT; break; }
+                        s = fs_rd64be(b + 16); ns = fs_rd64be(b + 24);
+                    } else {
+                        uint8_t b[16];
+                        if (u_copy_from(p, b, d3, 16) != 0) { res = -EFAULT; break; }
+                        s = fs_rd32be(b + 8); ns = fs_rd32be(b + 12);
+                    }
+                    if (ns == 0x3ffffffeULL) skip = true;
+                    else if (ns != 0x3fffffffULL) mt = s;
+                }
+            } else if (nr == SYS_UTIME) {
+                if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
+                resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
+                if (d2) { uint32_t ut[2]; if (u_copy_from(p, ut, d2, 8) != 0) { res = -EFAULT; break; } mt = ut[1]; }
+            } else {
+                int dfd = (nr == SYS_FUTIMESAT) ? (int32_t)d1 : L_AT_FDCWD;
+                uint32_t pu = (nr == SYS_FUTIMESAT) ? d2 : d1;
+                uint32_t tvu = (nr == SYS_FUTIMESAT) ? d3 : d2;
+                if (u_copy_str(p, path, pu, sizeof(path)) < 0) { res = -EFAULT; break; }
+                resolve_proc_path(p, dfd, path, px, sizeof(px));
+                if (tvu) { uint32_t tv[4]; if (u_copy_from(p, tv, tvu, 16) != 0) { res = -EFAULT; break; } mt = tv[2]; }
+            }
+            res = (!skip && px[0]) ? vfs_set_mtime(px, mt) : 0;
+            break;
+        }
+        case SYS_SYNC: res = vfs_sync_all(); break;
+        case SYS_FSYNC:
+        case SYS_FDATASYNC: {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of) { res = -EBADF; break; }
+            res = vfs_sync_all(); break;
+        }
+        case SYS_FALLOCATE: {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of || (of->kind != OF_FILE && of->kind != OF_MEMFD)) { res = -EBADF; break; }
+            uint64_t end = (((uint64_t)d3 << 32) | d4) + (((uint64_t)d5 << 32) | a0);
+            fs_stat_t st;
+            if (fstat_ofile(p, of, &st, NULL) == 0 && end > st.size) {
+                if (of->kind == OF_MEMFD || of->detached) {
+                    char *nb = (char *)k68_zalloc((size_t)end);
+                    if (!nb) { res = -ENOMEM; break; }
+                    if (of->vdata && of->vlen) k68_memcpy(nb, of->vdata, of->vlen);
+                    if (of->vdata) k68_free(of->vdata);
+                    of->vdata = nb; of->vlen = of->vcap = (uint32_t)end;
+                } else {
+                    res = vfs_truncate(of->path, end); break;
+                }
+            }
             res = 0; break;
-
+        }
         case SYS_TRUNCATE:
         case SYS_TRUNCATE64: {
             char path[256], px[512];
             if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
             uint64_t sz = (nr == SYS_TRUNCATE64) ? (((uint64_t)d2 << 32) | d3) : d2;
-            res = vfs_truncate(px, sz) == 0 ? 0 : -EIO;
-            break;
+            res = vfs_truncate(px, sz); break;
         }
         case SYS_FTRUNCATE:
         case SYS_FTRUNCATE64: {
             ofile_t *of = proc_get_of(p, (int)d1);
-            if (!of || of->kind != OF_FILE) { res = -EBADF; break; }
+            if (!of || (of->kind != OF_FILE && of->kind != OF_MEMFD)) { res = -EBADF; break; }
+            if ((of->flags & L_O_ACCMODE) == L_O_RDONLY) { res = -EINVAL; break; }
             uint64_t sz = (nr == SYS_FTRUNCATE64) ? (((uint64_t)d2 << 32) | d3) : d2;
-            res = vfs_truncate(of->path, sz) == 0 ? 0 : -EIO;
-            break;
+            if (of->kind == OF_MEMFD || of->detached) {
+                if (sz > 16U * 1024U * 1024U) { res = -ENOSPC; break; }
+                if (sz > of->vcap) {
+                    char *nb = (char *)k68_zalloc((size_t)sz);
+                    if (!nb) { res = -ENOMEM; break; }
+                    if (of->vdata && of->vlen) k68_memcpy(nb, of->vdata, of->vlen);
+                    if (of->vdata) k68_free(of->vdata);
+                    of->vdata = nb; of->vcap = (uint32_t)sz;
+                } else if (sz > of->vlen && of->vdata) {
+                    k68_memset(of->vdata + of->vlen, 0, (size_t)(sz - of->vlen));
+                }
+                of->vlen = (uint32_t)sz;
+                res = 0; break;
+            }
+            res = vfs_truncate(of->path, sz); break;
         }
 
         case SYS_TIME: {
-            uint32_t ep = pv_r32(KPV_RTC_BASE + 0x00);
+            uint32_t ep = k68_rtc_now_sec();
             if (d1) u_copy_to(p, d1, &ep, 4);
-            res = (int32_t)ep;
-            break;
+            res = (int32_t)ep; break;
         }
         case SYS_GETTIMEOFDAY: {
-            uint32_t tv[2] = { pv_r32(KPV_RTC_BASE + 0x00), (pv_r32(KPV_RTC_BASE + 0x08) % 1000U) * 1000U };
+            uint64_t ms = k68_now_ms();
+            uint32_t tv[2] = { k68_rtc_now_sec(), (uint32_t)((ms % 1000ULL) * 1000ULL) };
             if (d1) u_copy_to(p, d1, tv, 8);
             res = 0; break;
         }
-        case SYS_CLOCK_GETTIME: {
-            uint32_t ts[2];
-            if (d1 == 1 /* CLOCK_MONOTONIC */) {
-                uint32_t ms = pv_r32(KPV_RTC_BASE + 0x08);
-                ts[0] = ms / 1000U;
-                ts[1] = (ms % 1000U) * 1000000U;
-            } else {
-                ts[0] = pv_r32(KPV_RTC_BASE + 0x00);
-                ts[1] = (pv_r32(KPV_RTC_BASE + 0x08) % 1000U) * 1000000U;
-            }
-            res = u_copy_to(p, d2, ts, 8);
-            break;
-        }
+        case SYS_CLOCK_GETTIME:
         case SYS_CLOCK_GETTIME64: {
-            uint8_t ts[16];
             uint64_t sec, nsec;
-            if (d1 == 1 /* CLOCK_MONOTONIC */) {
-                uint64_t ms = ((uint64_t)pv_r32(KPV_RTC_BASE + 0x0C) << 32) | pv_r32(KPV_RTC_BASE + 0x08);
+            uint64_t ms = k68_now_ms();
+            if (d1 == 1 || d1 == 4 || d1 == 6 || d1 == 7) {
                 sec = ms / 1000ULL;
                 nsec = (ms % 1000ULL) * 1000000ULL;
             } else {
-                sec = ((uint64_t)pv_r32(KPV_RTC_BASE + 0x04) << 32) | pv_r32(KPV_RTC_BASE + 0x00);
-                nsec = (uint64_t)(pv_r32(KPV_RTC_BASE + 0x08) % 1000U) * 1000000ULL;
+                sec = (uint64_t)k68_rtc_now_sec();
+                nsec = (ms % 1000ULL) * 1000000ULL;
             }
-            wr_be64(ts + 0, sec);
-            wr_be64(ts + 8, nsec);
-            res = u_copy_to(p, d2, ts, 16);
-            break;
+            write_timespec_uva(p, d2, nr == SYS_CLOCK_GETTIME64, sec, nsec);
+            res = 0; break;
         }
-        case SYS_NANOSLEEP: case SYS_CLOCK_NANOSLEEP: case SYS_CLOCK_NSLEEP64: {
+        case SYS_CLOCK_GETRES:
+        case SYS_CLOCK_GETRES64:
+            if (d2) write_timespec_uva(p, d2, nr == SYS_CLOCK_GETRES64, 0, 1000000ULL);
+            res = 0; break;
+        case SYS_CLOCK_SETTIME:
+        case SYS_CLOCK_SETTIME64:
+            res = (d1 == 1) ? -EINVAL : 0;
+            break;
+
+        case SYS_NANOSLEEP:
+        case SYS_CLOCK_NANOSLEEP:
+        case SYS_CLOCK_NSLEEP64: {
+            bool is64 = (nr == SYS_CLOCK_NSLEEP64);
+            uint32_t req_uva = (nr == SYS_NANOSLEEP) ? d1 : d3;
+            uint32_t rem_uva = (nr == SYS_NANOSLEEP) ? d2 : d4;
+            uint32_t cflags  = (nr == SYS_NANOSLEEP) ? 0 : d2;
+            uint64_t s = 0, ns = 0;
+            int prc = parse_timespec_uva(p, req_uva, is64, &s, &ns);
+            if (prc != 0) { res = prc; break; }
+            uint64_t now = k68_now_ms();
+            uint64_t target_ms = ts_to_ms_ceil(s, ns);
+            uint64_t deadline = (cflags & 1U /* TIMER_ABSTIME */) ? target_ms : (now + target_ms);
+            if (deadline <= now) { res = 0; break; }
             int other = pick_runnable_other(ci);
             if (other >= 0) {
+                p->wait_kind = WAIT_SLEEP;
+                p->sleep_until_ms = deadline;
+                p->state = PROC_SLEEPING;
                 p->tf.d[0] = 0;
                 switch_to_proc(other);
-                return &g_procs[other].tf;
+                return deliver_pending_signals(other);
+            }
+            bool got_sig = single_proc_sleep_until(p, deadline);
+            if (got_sig) {
+                uint64_t cur = k68_now_ms();
+                if (rem_uva && cur < deadline) {
+                    uint64_t left = deadline - cur;
+                    write_timespec_uva(p, rem_uva, is64, left / 1000ULL, (left % 1000ULL) * 1000000ULL);
+                }
+                res = -EINTR;
+            } else {
+                res = 0;
+            }
+            break;
+        }
+        case SYS_ALARM: {
+            uint64_t now = k68_now_ms();
+            uint32_t prev = (p->itimer_real_next_ms > now) ? (uint32_t)((p->itimer_real_next_ms - now + 999ULL) / 1000ULL) : 0U;
+            p->itimer_real_int_ms = 0;
+            p->itimer_real_next_ms = d1 ? (now + (uint64_t)d1 * 1000ULL) : 0ULL;
+            res = (int32_t)prev; break;
+        }
+        case SYS_SETITIMER: {
+            uint64_t now = k68_now_ms();
+            if (d1 != 0 /* ITIMER_REAL */) { res = 0; break; }
+            if (d3) {
+                uint32_t oldv[4];
+                oldv[0] = (uint32_t)(p->itimer_real_int_ms / 1000ULL);
+                oldv[1] = (uint32_t)((p->itimer_real_int_ms % 1000ULL) * 1000ULL);
+                uint64_t rem = (p->itimer_real_next_ms > now) ? (p->itimer_real_next_ms - now) : 0ULL;
+                oldv[2] = (uint32_t)(rem / 1000ULL);
+                oldv[3] = (uint32_t)((rem % 1000ULL) * 1000ULL);
+                u_copy_to(p, d3, oldv, 16);
+            }
+            if (d2) {
+                uint32_t nv[4];
+                if (u_copy_from(p, nv, d2, 16) != 0) { res = -EFAULT; break; }
+                uint64_t iv = (uint64_t)nv[0] * 1000ULL + ((uint64_t)nv[1] + 999ULL) / 1000ULL;
+                uint64_t val = (uint64_t)nv[2] * 1000ULL + ((uint64_t)nv[3] + 999ULL) / 1000ULL;
+                p->itimer_real_int_ms = iv;
+                p->itimer_real_next_ms = val ? (now + val) : 0ULL;
             }
             res = 0; break;
         }
-        case SYS_TIMES: case SYS_GETRUSAGE:
+        case SYS_GETITIMER: {
+            uint64_t now = k68_now_ms();
+            if (d2) {
+                uint32_t oldv[4] = {0,0,0,0};
+                if (d1 == 0) {
+                    oldv[0] = (uint32_t)(p->itimer_real_int_ms / 1000ULL);
+                    oldv[1] = (uint32_t)((p->itimer_real_int_ms % 1000ULL) * 1000ULL);
+                    uint64_t rem = (p->itimer_real_next_ms > now) ? (p->itimer_real_next_ms - now) : 0ULL;
+                    oldv[2] = (uint32_t)(rem / 1000ULL);
+                    oldv[3] = (uint32_t)((rem % 1000ULL) * 1000ULL);
+                }
+                u_copy_to(p, d2, oldv, 16);
+            }
             res = 0; break;
+        }
+        case SYS_PAUSE: {
+            if (proc_has_unmasked_pending(p)) { res = -EINTR; break; }
+            int other = pick_runnable_other(ci);
+            if (other >= 0) {
+                p->wait_kind = WAIT_SIG;
+                p->sleep_until_ms = 0;
+                p->state = PROC_SLEEPING;
+                p->tf.d[0] = (uint32_t)-EINTR;
+                switch_to_proc(other);
+                return deliver_pending_signals(other);
+            }
+            uint64_t lim = p->itimer_real_next_ms ? (p->itimer_real_next_ms + 200ULL) : (k68_now_ms() + 5000ULL);
+            single_proc_sleep_until(p, lim);
+            res = -EINTR; break;
+        }
+        case SYS_TIMES: {
+            uint32_t t = (uint32_t)((k68_now_ms() - p->ru_start_ms) / 10ULL);
+            if (d1) {
+                uint32_t tms[4] = { t, t / 4U, 0, 0 };
+                u_copy_to(p, d1, tms, 16);
+            }
+            res = (int32_t)g_timer_ticks; break;
+        }
+        case SYS_GETRUSAGE: {
+            if (d2) {
+                uint8_t ru[72];
+                fill_rusage(ru, p);
+                res = u_copy_to(p, d2, ru, sizeof(ru));
+            } else res = 0;
+            break;
+        }
 
         case SYS_SYSINFO: {
             uint8_t si[64]; k68_memset(si, 0, sizeof(si));
-            wr_be32(si + 0, pv_r32(KPV_RTC_BASE + 0x08) / 1000U);
+            uint16_t live = 0;
+            for (int i = 0; i < MAX_PROCS; i++) if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE) live++;
+            if (!live) live = 1;
+            wr_be32(si + 0,  (uint32_t)(k68_now_ms() / 1000ULL));
             wr_be32(si + 16, mmu68_total_frames() * 4096U);
             wr_be32(si + 20, mmu68_free_frames() * 4096U);
-            wr_be16(si + 36, 1);
-            wr_be32(si + 52, 1);
-            res = u_copy_to(p, d1, si, sizeof(si));
-            break;
+            wr_be16(si + 40, live); /* Exact m68k offsetof(struct sysinfo, procs) == 40! */
+            wr_be32(si + 52, 1U);   /* Exact m68k offsetof(struct sysinfo, mem_unit) == 52! */
+            res = u_copy_to(p, d1, si, sizeof(si)); break;
         }
 
         case SYS_GETRANDOM: {
@@ -2641,28 +5264,43 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (u_copy_to(p, d1 + done, rb, ch) != 0) { res = -EFAULT; goto out_res; }
                 done += ch;
             }
-            res = (int32_t)done;
-            break;
+            res = (int32_t)done; break;
         }
 
+        case SYS_GETRLIMIT:
         case SYS_UGETRLIMIT:
         case SYS_PRLIMIT64: {
-            if (nr == SYS_UGETRLIMIT && d2) {
+            if (nr == SYS_PRLIMIT64) {
+                if (d1 != 0 && d1 != p->tgid) {
+                    bool found = false;
+                    for (int i = 0; i < MAX_PROCS; i++)
+                        if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == d1) { found = true; break; }
+                    if (!found) { res = -ESRCH; break; }
+                }
+                if (d3) {
+                    uint64_t nrl[2];
+                    if (u_copy_from(p, nrl, d3, 16) != 0) { res = -EFAULT; break; }
+                    if (nrl[0] > nrl[1]) { res = -EINVAL; break; }
+                }
+                if (d4) {
+                    uint64_t rl[2] = { 0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL };
+                    if (d2 == 3) { rl[0] = K68_USER_STACK_MAX; rl[1] = K68_USER_STACK_MAX; }
+                    else if (d2 == 7) { rl[0] = MAX_PROC_FDS; rl[1] = MAX_PROC_FDS; }
+                    u_copy_to(p, d4, rl, 16);
+                }
+            } else if (d2) {
                 uint32_t rl[2] = { 0xFFFFFFFFU, 0xFFFFFFFFU };
-                if (d1 == 3) rl[0] = K68_USER_STACK_MAX;
-                else if (d1 == 7) rl[0] = MAX_PROC_FDS;
+                if (d1 == 3) { rl[0] = K68_USER_STACK_MAX; rl[1] = K68_USER_STACK_MAX; }
+                else if (d1 == 7) { rl[0] = MAX_PROC_FDS; rl[1] = MAX_PROC_FDS; }
                 u_copy_to(p, d2, rl, 8);
-            } else if (nr == SYS_PRLIMIT64 && d4) {
-                uint64_t rl[2] = { 0xFFFFFFFFULL, 0xFFFFFFFFULL };
-                if (d2 == 3) rl[0] = K68_USER_STACK_MAX;
-                else if (d2 == 7) rl[0] = MAX_PROC_FDS;
-                u_copy_to(p, d4, rl, 16);
             }
             res = 0; break;
         }
         case SYS_SETRLIMIT: res = 0; break;
         case SYS_SCHED_GETAFF: {
-            uint8_t mask[16]; k68_memset(mask, 0, sizeof(mask)); mask[0] = 1;
+            if (d2 < 4U) { res = -EINVAL; break; }
+            uint8_t mask[16]; k68_memset(mask, 0, sizeof(mask));
+            wr_be32(mask, 1U); /* CPU 0 bit in big-endian 32-bit unsigned long! */
             uint32_t n = d2 < sizeof(mask) ? d2 : sizeof(mask);
             res = (u_copy_to(p, d3, mask, n) == 0) ? (int32_t)n : -EFAULT;
             break;
@@ -2670,12 +5308,12 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
 
         case SYS_RT_SIGACTION: {
             int sig = (int)d1;
-            if (sig < 1 || sig >= 64) { res = -EINVAL; break; }
+            if (sig < 1 || sig > 64) { res = -EINVAL; break; }
+            if (d2 && (sig == 9 || sig == 19)) { res = -EINVAL; break; }
             if (d3) u_copy_to(p, d3, p->sig_actions[sig], 20);
             if (d2) {
                 uint8_t act[20];
                 if (u_copy_from(p, act, d2, 20) != 0) { res = -EFAULT; break; }
-                k68_memcpy(p->sig_actions[sig], act, 20);
                 for (int i = 0; i < MAX_PROCS; i++) {
                     if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE &&
                         g_procs[i].tgid == p->tgid) {
@@ -2697,17 +5335,95 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             }
             res = 0; break;
         }
-        case SYS_SIGALTSTACK:
+        case SYS_RT_SIGPENDING:
+            res = u_copy_to(p, d1, p->sig_pending, d2 < 8U ? d2 : 8U);
+            break;
+        case SYS_RT_SIGSUSPEND: {
+            uint32_t nmask[2] = { 0, 0 };
+            if (u_copy_from(p, nmask, d1, 8) != 0) { res = -EFAULT; break; }
+            uint32_t saved0 = p->sig_mask[0], saved1 = p->sig_mask[1];
+            p->sig_mask[0] = nmask[0] & ~((1U << (9 - 1)) | (1U << (19 - 1)));
+            p->sig_mask[1] = nmask[1];
+            if (!proc_has_unmasked_pending(p)) {
+                int other = pick_runnable_other(ci);
+                if (other >= 0) {
+                    p->wait_kind = WAIT_SIG;
+                    p->sleep_until_ms = 0;
+                    p->state = PROC_SLEEPING;
+                    p->tf.d[0] = (uint32_t)-EINTR;
+                    switch_to_proc(other);
+                    return deliver_pending_signals(other);
+                }
+                single_proc_sleep_until(p, k68_now_ms() + 1000ULL);
+            }
+            trapframe_t *dtf = deliver_pending_signals(ci);
+            p->sig_mask[0] = saved0; p->sig_mask[1] = saved1;
+            p->tf.d[0] = (uint32_t)-EINTR;
+            return dtf;
+        }
+        case SYS_RT_SIGTIMEDWAIT:
+        case SYS_RT_SIGTIMEDWAIT64: {
+            uint32_t want[2] = { 0, 0 };
+            if (u_copy_from(p, want, d1, 8) != 0) { res = -EFAULT; break; }
+            for (int sig = 1; sig <= 64; sig++) {
+                int w = (sig - 1) >> 5;
+                uint32_t bit = 1U << ((sig - 1) & 31);
+                if ((want[w] & bit) && (p->sig_pending[w] & bit)) {
+                    p->sig_pending[w] &= ~bit;
+                    if (d2) { uint8_t si[128]; k68_memset(si, 0, sizeof(si)); fs_wr32be(si, (uint32_t)sig); u_copy_to(p, d2, si, 128); }
+                    res = sig; goto out_res;
+                }
+            }
+            uint64_t ms = 0;
+            if (d3) {
+                uint64_t s = 0, ns = 0;
+                if (parse_timespec_uva(p, d3, nr == SYS_RT_SIGTIMEDWAIT64, &s, &ns) == 0) ms = ts_to_ms_ceil(s, ns);
+            }
+            if (ms == 0 && d3) { res = -EAGAIN; break; }
+            uint64_t deadline = k68_now_ms() + (ms ? ms : 1000ULL);
+            single_proc_sleep_until(p, deadline);
+            for (int sig = 1; sig <= 64; sig++) {
+                int w = (sig - 1) >> 5;
+                uint32_t bit = 1U << ((sig - 1) & 31);
+                if ((want[w] & bit) && (p->sig_pending[w] & bit)) {
+                    p->sig_pending[w] &= ~bit;
+                    if (d2) { uint8_t si[128]; k68_memset(si, 0, sizeof(si)); fs_wr32be(si, (uint32_t)sig); u_copy_to(p, d2, si, 128); }
+                    res = sig; goto out_res;
+                }
+            }
+            res = -EAGAIN; break;
+        }
+        case SYS_SIGALTSTACK: {
+            if (d2) {
+                uint32_t oldss[3] = { p->altstack_sp, p->altstack_flags, p->altstack_size };
+                u_copy_to(p, d2, oldss, 12);
+            }
+            if (d1) {
+                uint32_t nss[3];
+                if (u_copy_from(p, nss, d1, 12) != 0) { res = -EFAULT; break; }
+                if (nss[1] & L_SS_DISABLE) {
+                    p->altstack_sp = 0; p->altstack_size = 0; p->altstack_flags = L_SS_DISABLE;
+                } else {
+                    if (nss[2] < 2048U) { res = -ENOMEM; break; }
+                    p->altstack_sp = nss[0]; p->altstack_flags = 0; p->altstack_size = nss[2];
+                }
+            }
             res = 0; break;
+        }
         case SYS_RT_SIGRETURN: {
             uint32_t frame_uva = p->tf.usp - 4U;
-            k68_sigframe_t sf;
-            if (u_copy_from(p, &sf, frame_uva, sizeof(sf)) != 0 || sf.magic != K68_SIGFRAME_MAGIC) {
+            k68_sigframe_t *sf = (k68_sigframe_t *)k68_malloc(sizeof(k68_sigframe_t));
+            if (!sf) return proc_do_exit(ci, 0, 11, true);
+            if (u_copy_from(p, sf, frame_uva, sizeof(*sf)) != 0 || sf->magic != K68_SIGFRAME_MAGIC) {
+                k68_free(sf);
                 return proc_do_exit(ci, 0, 11, true);
             }
-            p->sig_mask[0] = sf.saved_mask[0] & ~((1U << (9 - 1)) | (1U << (19 - 1)));
-            p->sig_mask[1] = sf.saved_mask[1];
-            p->tf = sf.saved_tf;
+            p->sig_mask[0] = sf->saved_mask[0] & ~((1U << (9 - 1)) | (1U << (19 - 1)));
+            p->sig_mask[1] = sf->saved_mask[1];
+            p->tf = sf->saved_tf;
+            k68_memcpy(p->fpu_state, sf->saved_fpu, sizeof(p->fpu_state));
+            k68_restore_fpu(p->fpu_state);
+            k68_free(sf);
             return deliver_pending_signals(ci);
         }
 
@@ -2715,9 +5431,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_TKILL:
         case SYS_TGKILL: {
             int sig = (nr == SYS_TGKILL) ? (int)d3 : (int)d2;
-            if (sig < 0 || sig >= 64) { res = -EINVAL; break; }
-            bool found = false;
-            bool killed_self = false;
+            if (sig < 0 || sig > 64) { res = -EINVAL; break; }
+            int32_t kpid = (int32_t)d1;
+            bool found = false, killed_self = false;
             int self_sig = 0;
             for (int i = 0; i < MAX_PROCS; i++) {
                 proc_t *t = &g_procs[i];
@@ -2725,176 +5441,420 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 bool match = false;
                 if (nr == SYS_TGKILL)      match = (t->tgid == d1 && t->pid == d2);
                 else if (nr == SYS_TKILL)  match = (t->pid == d1);
-                else {
-                    uint32_t target = (d1 == 0) ? p->tgid : d1;
-                    match = (t->pid == target || t->tgid == target);
-                }
+                else if (kpid > 0)         match = (t->pid == (uint32_t)kpid || t->tgid == (uint32_t)kpid);
+                else if (kpid == 0)        match = (t->pgid == p->pgid);
+                else if (kpid == -1)       match = (t->tgid != p->tgid);
+                else                       match = (t->pgid == (uint32_t)(-kpid));
                 if (!match) continue;
                 found = true;
                 if (sig == 0) continue;
+                if (sig == 18 /* SIGCONT */ && t->state == PROC_STOPPED) {
+                    t->state = PROC_RUNNABLE;
+                    t->continued = 1;
+                    wake_parent_for_child(t, t->parent_idx, false, true);
+                }
+                bool masked = sig_is_masked(t, sig);
+                uint32_t handler = fs_rd32be(t->sig_actions[sig] + 0);
                 if (i == ci) {
-                    uint32_t handler = fs_rd32be(t->sig_actions[sig] + 0);
-                    if (sig == 9 || (handler == 0 && !sig_is_default_ignore(sig))) {
-                        killed_self = true;
-                        self_sig = sig;
+                    if (!masked && (sig == 9 || (handler == 0 && !sig_is_default_ignore(sig) && !sig_is_stop(sig)))) {
+                        killed_self = true; self_sig = sig;
                     } else {
                         proc_set_sig_pending(t, sig);
                     }
-                    break;
+                    if (nr != SYS_KILL || kpid > 0) break;
+                    continue;
                 }
-                uint32_t handler = fs_rd32be(t->sig_actions[sig] + 0);
-                if (sig == 9 || (handler == 0 && !sig_is_default_ignore(sig))) {
+                if (!masked && (sig == 9 || (handler == 0 && !sig_is_default_ignore(sig) && !sig_is_stop(sig)))) {
                     proc_kill_other(i, sig);
                 } else {
                     proc_set_sig_pending(t, sig);
-                    if (t->state == PROC_WAIT_FUTEX || (t->state == PROC_WAITING && t->wait_pipe_idx >= 0)) {
+                    if (!masked && (t->state == PROC_WAIT_FUTEX || t->state == PROC_SLEEPING ||
+                                    (t->state == PROC_WAITING && (t->wait_kind == WAIT_PIPE || t->wait_kind == WAIT_IO)))) {
                         t->wait_pipe_idx = -1;
-                        t->futex_wait_urp = 0;
-                        t->futex_wait_uva = 0;
+                        t->wait_kind = WAIT_NONE;
+                        t->futex_wait_urp = t->futex_wait_uva = t->futex_wait_pa = 0;
+                        t->futex_deadline_ms = 0;
+                        t->sleep_until_ms = 0;
                         t->state = PROC_RUNNABLE;
                         t->tf.d[0] = (uint32_t)-EINTR;
                     }
                 }
-                if (nr != SYS_KILL) break;
+                if (nr != SYS_KILL || kpid > 0) break;
             }
             if (killed_self) return proc_do_exit(ci, 0, self_sig, true);
-            res = found ? 0 : -ESRCH;
-            break;
+            res = found ? 0 : -ESRCH; break;
         }
 
         case SYS_FUTEX:
         case SYS_FUTEX64: {
-            int op = (int)(d2 & 0x7FU); /* strip FUTEX_PRIVATE_FLAG (0x80) & CLOCK_REALTIME (0x100) */
+            bool is64 = (nr == SYS_FUTEX64);
+            bool is_priv = (d2 & 0x80U) != 0;
+            int op = (int)(d2 & 0x7FU);
+            uint32_t fpa = is_priv ? 0 : mmu68_translate_pa(p->urp, d1);
             if (op == 0 /* FUTEX_WAIT */ || op == 9 /* FUTEX_WAIT_BITSET */) {
+                uint32_t bitset = (op == 9) ? a0 : 0xFFFFFFFFU;
+                if (bitset == 0) { res = -EINVAL; break; }
                 uint32_t cur = 0;
                 if (u_copy_from(p, &cur, d1, 4) != 0) { res = -EFAULT; break; }
                 if (cur != d3) { res = -EAGAIN; break; }
-                uint32_t bitset = (op == 9) ? a0 : 0xFFFFFFFFU;
+                uint64_t deadline = 0;
+                if (d4) {
+                    uint64_t s = 0, ns = 0;
+                    int prc = parse_timespec_uva(p, d4, is64, &s, &ns);
+                    if (prc != 0) { res = prc; break; }
+                    uint64_t ms = ts_to_ms_ceil(s, ns);
+                    uint64_t now = k68_now_ms();
+                    if (op == 9) {
+                        uint64_t clock_base = (d2 & 0x100U) ? ((uint64_t)k68_rtc_now_sec() * 1000ULL) : 0ULL;
+                        deadline = (ms > clock_base) ? (now + (ms - clock_base)) : now;
+                    } else {
+                        deadline = now + ms;
+                    }
+                    if (deadline <= now) { res = -ETIMEDOUT; break; }
+                }
                 int other = pick_runnable_other(ci);
                 if (other < 0) {
-                    /* Avoid single-thread deadlock */
-                    res = (d4 != 0) ? -ETIMEDOUT : 0;
+                    if (deadline) {
+                        bool got_sig = single_proc_sleep_until(p, deadline);
+                        res = got_sig ? -EINTR : -ETIMEDOUT;
+                    } else res = 0;
                     break;
                 }
-                p->futex_wait_urp  = p->urp;
-                p->futex_wait_uva  = d1;
-                p->futex_wait_mask = bitset ? bitset : 0xFFFFFFFFU;
+                p->futex_wait_urp = p->urp;
+                p->futex_wait_uva = d1;
+                p->futex_wait_pa  = fpa;
+                p->futex_wait_mask = bitset;
+                p->futex_deadline_ms = deadline;
+                p->wait_kind = WAIT_FUTEX;
                 p->state = PROC_WAIT_FUTEX;
                 p->tf.d[0] = 0;
                 switch_to_proc(other);
                 return deliver_pending_signals(other);
             } else if (op == 1 /* FUTEX_WAKE */ || op == 10 /* FUTEX_WAKE_BITSET */) {
                 uint32_t bitset = (op == 10) ? a0 : 0xFFFFFFFFU;
-                res = (int32_t)futex_wake_addr(p->urp, d1, d3, bitset ? bitset : 0xFFFFFFFFU);
+                if (bitset == 0) { res = -EINVAL; break; }
+                res = (int32_t)futex_wake_addr(p->urp, d1, fpa, d3, bitset);
             } else if (op == 3 /* FUTEX_REQUEUE */ || op == 4 /* FUTEX_CMP_REQUEUE */) {
                 if (op == 4) {
                     uint32_t cur = 0;
                     if (u_copy_from(p, &cur, d1, 4) != 0) { res = -EFAULT; break; }
                     if (cur != a0) { res = -EAGAIN; break; }
                 }
-                uint32_t woken = futex_wake_addr(p->urp, d1, d3, 0xFFFFFFFFU);
+                uint32_t fpa2 = is_priv ? 0 : mmu68_translate_pa(p->urp, d5);
+                uint32_t woken = futex_wake_addr(p->urp, d1, fpa, d3, 0xFFFFFFFFU);
                 uint32_t req = 0;
                 for (int i = 0; i < MAX_PROCS && req < d4; i++) {
                     proc_t *q = &g_procs[i];
                     if (q->state == PROC_WAIT_FUTEX && q->futex_wait_urp == p->urp && q->futex_wait_uva == d1) {
-                        q->futex_wait_uva = d5;
-                        req++;
+                        q->futex_wait_uva = d5; q->futex_wait_pa = fpa2; req++;
                     }
                 }
                 res = (int32_t)(woken + req);
             } else if (op == 5 /* FUTEX_WAKE_OP */) {
                 uint32_t oldv = 0;
                 if (u_copy_from(p, &oldv, d5, 4) != 0) { res = -EFAULT; break; }
-                uint32_t opc = (a0 >> 28) & 7U;
-                uint32_t cmp = (a0 >> 24) & 0xFU;
-                uint32_t oparg = (a0 >> 12) & 0xFFFU;
-                uint32_t cmparg = a0 & 0xFFFU;
+                uint32_t opc = (a0 >> 28) & 7U, cmp = (a0 >> 24) & 0xFU;
+                uint32_t oparg = (a0 >> 12) & 0xFFFU, cmparg = a0 & 0xFFFU;
                 if (oparg & 0x800U) oparg |= 0xFFFFF000U;
                 if (cmparg & 0x800U) cmparg |= 0xFFFFF000U;
                 if (a0 & 0x80000000U) oparg = 1U << (oparg & 31U);
                 uint32_t newv = oldv;
                 switch (opc) {
-                    case 0: newv = oparg; break;
-                    case 1: newv = oldv + oparg; break;
-                    case 2: newv = oldv | oparg; break;
-                    case 3: newv = oldv & ~oparg; break;
-                    case 4: newv = oldv ^ oparg; break;
-                    default: break;
+                    case 0: newv = oparg; break; case 1: newv = oldv + oparg; break;
+                    case 2: newv = oldv | oparg; break; case 3: newv = oldv & ~oparg; break;
+                    case 4: newv = oldv ^ oparg; break; default: break;
                 }
                 u_copy_to(p, d5, &newv, 4);
-                uint32_t woken = futex_wake_addr(p->urp, d1, d3, 0xFFFFFFFFU);
+                uint32_t fpa2 = is_priv ? 0 : mmu68_translate_pa(p->urp, d5);
+                uint32_t woken = futex_wake_addr(p->urp, d1, fpa, d3, 0xFFFFFFFFU);
                 bool c_ok = false;
                 switch (cmp) {
-                    case 0: c_ok = (oldv == cmparg); break;
-                    case 1: c_ok = (oldv != cmparg); break;
+                    case 0: c_ok = (oldv == cmparg); break; case 1: c_ok = (oldv != cmparg); break;
                     case 2: c_ok = ((int32_t)oldv < (int32_t)cmparg); break;
                     case 3: c_ok = ((int32_t)oldv <= (int32_t)cmparg); break;
                     case 4: c_ok = ((int32_t)oldv > (int32_t)cmparg); break;
                     case 5: c_ok = ((int32_t)oldv >= (int32_t)cmparg); break;
                     default: break;
                 }
-                if (c_ok) woken += futex_wake_addr(p->urp, d5, d4, 0xFFFFFFFFU);
+                if (c_ok) woken += futex_wake_addr(p->urp, d5, fpa2, d4, 0xFFFFFFFFU);
                 res = (int32_t)woken;
-            } else if (op == 6 || op == 7 /* LOCK_PI / UNLOCK_PI */) {
-                res = -ENOSYS;
-            } else {
-                res = 0;
-            }
+            } else if (op == 6 || op == 7) res = -ENOSYS;
+            else res = -EINVAL;
             break;
         }
 
         case SYS_POLL:
         case SYS_PPOLL:
-        case SYS_PPOLL64:
-        case SYS_NEWSELECT:
-        case SYS_PSELECT6: {
-            if ((nr == SYS_POLL || nr == SYS_PPOLL || nr == SYS_PPOLL64) && d1 && d2 > 0) {
-                int ready = 0;
-                for (uint32_t i = 0; i < d2 && i < 64; i++) {
-                    uint8_t pfd[8];
-                    if (u_copy_from(p, pfd, d1 + i * 8U, 8) != 0) break;
-                    int32_t fd = (int32_t)fs_rd32be(pfd);
-                    uint16_t ev = fs_rd16be(pfd + 4), rev = 0;
-                    ofile_t *of = proc_get_of(p, fd);
-                    if (!of) rev = 0x0020; /* POLLNVAL */
-                    else if (of->kind == OF_SOCKET) {
-                        if ((ev & 1) && bsd_poll_readable(of->sock_id)) rev |= 1;
-                        if (ev & 4) rev |= 4;
-                    } else {
-                        if (ev & 1) rev |= 1;
-                        if (ev & 4) rev |= 4;
-                    }
-                    fs_wr16be(pfd + 6, rev);
-                    u_copy_to(p, d1 + i * 8U, pfd, 8);
-                    if (rev) ready++;
-                }
-                res = ready;
-            } else {
-                res = 1;
+        case SYS_PPOLL64: {
+            int64_t tmo_ms = -1;
+            if (nr == SYS_POLL) {
+                tmo_ms = (int32_t)d3;
+            } else if (d3) {
+                uint64_t s = 0, ns = 0;
+                if (parse_timespec_uva(p, d3, nr == SYS_PPOLL64, &s, &ns) == 0) tmo_ms = (int64_t)ts_to_ms_ceil(s, ns);
             }
-            break;
+            if (!p->io_waiting) {
+                p->io_deadline_ms = (tmo_ms >= 0) ? (k68_now_ms() + (uint64_t)tmo_ms) : 0ULL;
+            }
+            int r = (d1 && d2 > 0) ? do_poll_once(p, d1, d2) : 0;
+            if (r != 0 || tmo_ms == 0 || (p->io_deadline_ms && k68_now_ms() >= p->io_deadline_ms)) {
+                p->io_waiting = 0; p->io_deadline_ms = 0;
+                res = r; break;
+            }
+            int other = pick_runnable_other(ci);
+            if (other >= 0) {
+                p->io_waiting = 1;
+                trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                if (ntf) return ntf;
+            }
+            uint64_t dl = p->io_deadline_ms ? p->io_deadline_ms : (k68_now_ms() + 100ULL);
+            while (k68_now_ms() < dl) {
+                net_poll(); check_timers_and_sleepers();
+                r = (d1 && d2 > 0) ? do_poll_once(p, d1, d2) : 0;
+                if (r != 0) break;
+                if (proc_has_unmasked_pending(p)) { r = -EINTR; break; }
+            }
+            p->io_waiting = 0; p->io_deadline_ms = 0;
+            res = r; break;
+        }
+        case SYS_NEWSELECT:
+        case SYS_PSELECT6:
+        case SYS_PSELECT6_64: {
+            uint32_t nfds = d1;
+            if (nfds > MAX_PROC_FDS) nfds = MAX_PROC_FDS;
+            uint32_t nwords = (nfds + 31U) / 32U;
+            uint32_t nbytes = nwords * 4U;
+            if (nbytes > 16U) nbytes = 16U;
+            uint32_t rin[4], win[4], ein[4];
+            k68_memset(rin, 0, sizeof(rin)); k68_memset(win, 0, sizeof(win)); k68_memset(ein, 0, sizeof(ein));
+            if (d2 && nbytes && u_copy_from(p, rin, d2, nbytes) != 0) { res = -EFAULT; break; }
+            if (d3 && nbytes && u_copy_from(p, win, d3, nbytes) != 0) { res = -EFAULT; break; }
+            if (d4 && nbytes && u_copy_from(p, ein, d4, nbytes) != 0) { res = -EFAULT; break; }
+            int64_t tmo_ms = -1;
+            if (d5) {
+                if (nr == SYS_NEWSELECT) {
+                    uint32_t tv[2];
+                    if (u_copy_from(p, tv, d5, 8) == 0) tmo_ms = (int64_t)tv[0] * 1000LL + ((int64_t)tv[1] + 999LL) / 1000LL;
+                } else {
+                    uint64_t s = 0, ns = 0;
+                    if (parse_timespec_uva(p, d5, nr == SYS_PSELECT6_64, &s, &ns) == 0) tmo_ms = (int64_t)ts_to_ms_ceil(s, ns);
+                }
+            }
+            if (!p->io_waiting) p->io_deadline_ms = (tmo_ms >= 0) ? (k68_now_ms() + (uint64_t)tmo_ms) : 0ULL;
+            int r = do_select_once(p, nfds, d2, d3, d4, rin, win, ein, nbytes);
+            if (r != 0 || tmo_ms == 0 || (p->io_deadline_ms && k68_now_ms() >= p->io_deadline_ms)) {
+                p->io_waiting = 0; p->io_deadline_ms = 0;
+                if (r == 0) {
+                    uint32_t z[4]; k68_memset(z, 0, sizeof(z));
+                    if (d2 && nbytes) u_copy_to(p, d2, z, nbytes);
+                    if (d3 && nbytes) u_copy_to(p, d3, z, nbytes);
+                    if (d4 && nbytes) u_copy_to(p, d4, z, nbytes);
+                }
+                res = r; break;
+            }
+            int other = pick_runnable_other(ci);
+            if (other >= 0) {
+                p->io_waiting = 1;
+                trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                if (ntf) return ntf;
+            }
+            uint64_t dl = p->io_deadline_ms ? p->io_deadline_ms : (k68_now_ms() + 100ULL);
+            while (k68_now_ms() < dl) {
+                net_poll(); check_timers_and_sleepers();
+                r = do_select_once(p, nfds, d2, d3, d4, rin, win, ein, nbytes);
+                if (r != 0) break;
+                if (proc_has_unmasked_pending(p)) { r = -EINTR; break; }
+            }
+            if (r == 0) {
+                uint32_t z[4]; k68_memset(z, 0, sizeof(z));
+                if (d2 && nbytes) u_copy_to(p, d2, z, nbytes);
+                if (d3 && nbytes) u_copy_to(p, d3, z, nbytes);
+                if (d4 && nbytes) u_copy_to(p, d4, z, nbytes);
+            }
+            p->io_waiting = 0; p->io_deadline_ms = 0;
+            res = r; break;
         }
 
+        case SYS_EPOLL_CREATE:
+        case SYS_EPOLL_CREATE1: {
+            if (nr == SYS_EPOLL_CREATE && (int32_t)d1 <= 0) { res = -EINVAL; break; }
+            fd_table_t *ft = proc_fdtbl(p);
+            int fd = proc_alloc_fd(p, 0);
+            if (!ft || fd < 0) { res = fd < 0 ? fd : -EMFILE; break; }
+            int eidx = -1;
+            for (int i = 0; i < MAX_EPOLL_SETS; i++) if (!g_epolls[i].used) { eidx = i; break; }
+            if (eidx < 0) { res = -EMFILE; break; }
+            int o = ofile_alloc(OF_EPOLL);
+            if (o < 0) { res = -ENFILE; break; }
+            k68_memset(&g_epolls[eidx], 0, sizeof(epoll_set_t));
+            g_epolls[eidx].used = true;
+            g_ofiles[o].aux_idx = eidx;
+            ft->fds[fd] = (int16_t)o;
+            ft->fd_cloexec[fd] = (nr == SYS_EPOLL_CREATE1 && (d1 & L_O_CLOEXEC)) ? 1 : 0;
+            res = fd; break;
+        }
+        case SYS_EPOLL_CTL: {
+            ofile_t *eof = proc_get_of(p, (int)d1);
+            if (!eof || eof->kind != OF_EPOLL || eof->aux_idx < 0) { res = -EBADF; break; }
+            if (d1 == d3 || !proc_get_of(p, (int)d3)) { res = (d1 == d3) ? -EINVAL : -EBADF; break; }
+            epoll_set_t *ep = &g_epolls[eof->aux_idx];
+            int found = -1, free_s = -1;
+            for (int i = 0; i < MAX_EPOLL_FDS; i++) {
+                if (ep->items[i].used && ep->items[i].fd == (int)d3) found = i;
+                if (!ep->items[i].used && free_s < 0) free_s = i;
+            }
+            if (d2 == L_EPOLL_CTL_DEL) {
+                if (found < 0) { res = -ENOENT; break; }
+                ep->items[found].used = false; res = 0; break;
+            }
+            uint8_t evb[12];
+            if (u_copy_from(p, evb, d4, 12) != 0) { res = -EFAULT; break; }
+            uint32_t evs = fs_rd32be(evb + 0);
+            uint64_t data = fs_rd64be(evb + 4);
+            if (d2 == L_EPOLL_CTL_ADD) {
+                if (found >= 0) { res = -EEXIST; break; }
+                if (free_s < 0) { res = -ENOSPC; break; }
+                ep->items[free_s].used = true; ep->items[free_s].fd = (int)d3;
+                ep->items[free_s].events = evs; ep->items[free_s].data = data;
+                res = 0;
+            } else if (d2 == L_EPOLL_CTL_MOD) {
+                if (found < 0) { res = -ENOENT; break; }
+                ep->items[found].events = evs; ep->items[found].data = data;
+                res = 0;
+            } else res = -EINVAL;
+            break;
+        }
+        case SYS_EPOLL_WAIT:
+        case SYS_EPOLL_PWAIT:
+        case SYS_EPOLL_PWAIT2: {
+            ofile_t *eof = proc_get_of(p, (int)d1);
+            if (!eof || eof->kind != OF_EPOLL || eof->aux_idx < 0) { res = -EBADF; break; }
+            if ((int32_t)d3 <= 0) { res = -EINVAL; break; }
+            int64_t tmo_ms = -1;
+            if (nr == SYS_EPOLL_PWAIT2) {
+                if (d4) {
+                    uint64_t s = 0, ns = 0;
+                    if (parse_timespec_uva(p, d4, true, &s, &ns) == 0) tmo_ms = (int64_t)ts_to_ms_ceil(s, ns);
+                }
+            } else tmo_ms = (int32_t)d4;
+            if (!p->io_waiting) p->io_deadline_ms = (tmo_ms >= 0) ? (k68_now_ms() + (uint64_t)tmo_ms) : 0ULL;
+            epoll_set_t *ep = &g_epolls[eof->aux_idx];
+            int r = do_epoll_scan(p, ep, d2, (int)d3);
+            if (r != 0 || tmo_ms == 0 || (p->io_deadline_ms && k68_now_ms() >= p->io_deadline_ms)) {
+                p->io_waiting = 0; p->io_deadline_ms = 0;
+                res = r; break;
+            }
+            int other = pick_runnable_other(ci);
+            if (other >= 0) {
+                p->io_waiting = 1;
+                trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                if (ntf) return ntf;
+            }
+            uint64_t dl = p->io_deadline_ms ? p->io_deadline_ms : (k68_now_ms() + 100ULL);
+            while (k68_now_ms() < dl) {
+                net_poll(); check_timers_and_sleepers();
+                r = do_epoll_scan(p, ep, d2, (int)d3);
+                if (r != 0) break;
+                if (proc_has_unmasked_pending(p)) { r = -EINTR; break; }
+            }
+            p->io_waiting = 0; p->io_deadline_ms = 0;
+            res = r; break;
+        }
+        case SYS_EVENTFD:
+        case SYS_EVENTFD2: {
+            fd_table_t *ft = proc_fdtbl(p);
+            int fd = proc_alloc_fd(p, 0);
+            if (!ft || fd < 0) { res = fd < 0 ? fd : -EMFILE; break; }
+            int o = ofile_alloc(OF_EVENTFD);
+            if (o < 0) { res = -ENFILE; break; }
+            uint32_t eflags = (nr == SYS_EVENTFD2) ? d2 : 0;
+            g_ofiles[o].eventfd_val = d1;
+            g_ofiles[o].eventfd_sem = (eflags & L_EFD_SEMAPHORE) ? 1 : 0;
+            g_ofiles[o].flags = (eflags & L_EFD_NONBLOCK) ? L_O_NONBLOCK : 0;
+            ft->fds[fd] = (int16_t)o;
+            ft->fd_cloexec[fd] = (eflags & L_EFD_CLOEXEC) ? 1 : 0;
+            res = fd; break;
+        }
+        case SYS_TIMERFD_CREATE: {
+            fd_table_t *ft = proc_fdtbl(p);
+            int fd = proc_alloc_fd(p, 0);
+            if (!ft || fd < 0) { res = fd < 0 ? fd : -EMFILE; break; }
+            int o = ofile_alloc(OF_TIMERFD);
+            if (o < 0) { res = -ENFILE; break; }
+            g_ofiles[o].timerfd_clock = d1;
+            g_ofiles[o].flags = (d2 & L_TFD_NONBLOCK) ? L_O_NONBLOCK : 0;
+            ft->fds[fd] = (int16_t)o;
+            ft->fd_cloexec[fd] = (d2 & L_TFD_CLOEXEC) ? 1 : 0;
+            res = fd; break;
+        }
+        case SYS_TIMERFD_SETTIME:
+        case SYS_TIMERFD_SETTIME64: {
+            bool is64 = (nr == SYS_TIMERFD_SETTIME64);
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of || of->kind != OF_TIMERFD) { res = -EBADF; break; }
+            uint64_t now = k68_now_ms();
+            if (d4) {
+                uint64_t rem = (of->timerfd_next_ms > now) ? (of->timerfd_next_ms - now) : 0ULL;
+                write_timespec_uva(p, d4, is64, of->timerfd_int_ms / 1000ULL, (of->timerfd_int_ms % 1000ULL) * 1000000ULL);
+                write_timespec_uva(p, d4 + (is64 ? 16U : 8U), is64, rem / 1000ULL, (rem % 1000ULL) * 1000000ULL);
+            }
+            uint64_t isec = 0, insec = 0, vsec = 0, vnsec = 0;
+            if (parse_timespec_uva(p, d3, is64, &isec, &insec) != 0 ||
+                parse_timespec_uva(p, d3 + (is64 ? 16U : 8U), is64, &vsec, &vnsec) != 0) { res = -EFAULT; break; }
+            uint64_t iv = ts_to_ms_ceil(isec, insec), val = ts_to_ms_ceil(vsec, vnsec);
+            of->timerfd_int_ms = iv;
+            of->timerfd_exp = 0;
+            if (val == 0) of->timerfd_next_ms = 0;
+            else if (d2 & L_TFD_TIMER_ABSTIME) {
+                uint64_t base = (of->timerfd_clock == 1) ? 0ULL : ((uint64_t)k68_rtc_now_sec() * 1000ULL);
+                of->timerfd_next_ms = (val > base) ? (now + (val - base)) : now;
+            } else of->timerfd_next_ms = now + val;
+            res = 0; break;
+        }
+        case SYS_TIMERFD_GETTIME:
+        case SYS_TIMERFD_GETTIME64: {
+            bool is64 = (nr == SYS_TIMERFD_GETTIME64);
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of || of->kind != OF_TIMERFD) { res = -EBADF; break; }
+            uint64_t now = k68_now_ms();
+            uint64_t rem = (of->timerfd_next_ms > now) ? (of->timerfd_next_ms - now) : 0ULL;
+            write_timespec_uva(p, d2, is64, of->timerfd_int_ms / 1000ULL, (of->timerfd_int_ms % 1000ULL) * 1000000ULL);
+            write_timespec_uva(p, d2 + (is64 ? 16U : 8U), is64, rem / 1000ULL, (rem % 1000ULL) * 1000000ULL);
+            res = 0; break;
+        }
+
+        case SYS_SENDFILE:
         case SYS_SENDFILE64:
         case SYS_COPY_FILE_RANGE: {
             int out_fd = (int)d1, in_fd = (int)d2;
-            uint32_t cnt = (nr == SYS_SENDFILE64) ? d4 : d5;
+            uint32_t cnt = (nr == SYS_COPY_FILE_RANGE) ? d5 : d4;
             if (nr == SYS_COPY_FILE_RANGE) { in_fd = (int)d1; out_fd = (int)d3; }
             ofile_t *oin = proc_get_of(p, in_fd), *oout = proc_get_of(p, out_fd);
             if (!oin || !oout) { res = -EBADF; break; }
+            uint64_t in_pos = oin->pos, out_pos = oout->pos;
+            bool upd_in = true, upd_out = true;
+            if (nr == SYS_SENDFILE && d3) { uint32_t o32 = 0; if (u_copy_from(p, &o32, d3, 4) == 0) { in_pos = o32; upd_in = false; } }
+            if (nr == SYS_SENDFILE64 && d3) { if (u_copy_from(p, &in_pos, d3, 8) == 0) upd_in = false; }
+            if (nr == SYS_COPY_FILE_RANGE && d2) { if (u_copy_from(p, &in_pos, d2, 8) == 0) upd_in = false; }
+            if (nr == SYS_COPY_FILE_RANGE && d4) { if (u_copy_from(p, &out_pos, d4, 8) == 0) upd_out = false; }
             uint8_t *tmp = (uint8_t *)k68_malloc(32768);
             if (!tmp) { res = -ENOMEM; break; }
             uint32_t done = 0;
             while (done < cnt) {
                 uint32_t ch = (cnt - done) < 32768U ? (cnt - done) : 32768U;
                 uint32_t rd = 0, wr = 0;
-                if (vfs_read_at(oin->path, oin->pos, tmp, ch, &rd) != 0 || rd == 0) break;
-                if (vfs_write_at(oout->path, oout->pos, tmp, rd, &wr) != 0 || wr == 0) break;
-                oin->pos += rd; oout->pos += wr; done += wr;
+                if (vfs_read_at(oin->path, in_pos, tmp, ch, &rd) != 0 || rd == 0) break;
+                if (vfs_write_at(oout->path, out_pos, tmp, rd, &wr) != 0 || wr == 0) break;
+                in_pos += rd; out_pos += wr; done += wr;
             }
             k68_free(tmp);
-            res = (int32_t)done;
-            break;
+            if (upd_in) oin->pos = in_pos;
+            else if (nr == SYS_SENDFILE) { uint32_t o32 = (uint32_t)in_pos; u_copy_to(p, d3, &o32, 4); }
+            else if (nr == SYS_SENDFILE64) u_copy_to(p, d3, &in_pos, 8);
+            else if (nr == SYS_COPY_FILE_RANGE && d2) u_copy_to(p, d2, &in_pos, 8);
+            if (upd_out) oout->pos = out_pos;
+            else if (nr == SYS_COPY_FILE_RANGE && d4) u_copy_to(p, d4, &out_pos, 8);
+            res = (int32_t)done; break;
         }
 
         case SYS_SCHED_YIELD: {
@@ -2902,37 +5862,35 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (other >= 0) {
                 p->tf.d[0] = 0;
                 switch_to_proc(other);
-                return &g_procs[other].tf;
+                return deliver_pending_signals(other);
             }
             res = 0; break;
         }
-
         case SYS_FORK: {
             int child = do_fork_or_clone(ci, 0, 0, 0, 0, 0);
             res = (child < 0) ? child : (int32_t)g_procs[child].pid;
             break;
         }
-
         case SYS_VFORK: {
-            int child = do_fork_or_clone(ci, L_CLONE_VFORK, 0, 0, 0, 0);
+            int child = do_fork_or_clone(ci, L_CLONE_VFORK | L_CLONE_VM, 0, 0, 0, 0);
             if (child < 0) { res = child; break; }
             p->tf.d[0] = g_procs[child].pid;
             p->wait_vfork_child = child;
+            p->wait_kind = WAIT_VFORK;
             p->state = PROC_WAITING;
             switch_to_proc(child);
-            return &g_procs[child].tf;
+            return deliver_pending_signals(child);
         }
-
         case SYS_CLONE: {
-            /* Linux/m68k clone(flags=d1, newsp=d2, parent_tid=d3, child_tid=d4, tls=d5) */
             int child = do_fork_or_clone(ci, d1, d2, d3, d5, d4);
             if (child < 0) { res = child; break; }
             if (d1 & L_CLONE_VFORK) {
                 p->tf.d[0] = g_procs[child].pid;
                 p->wait_vfork_child = child;
+                p->wait_kind = WAIT_VFORK;
                 p->state = PROC_WAITING;
                 switch_to_proc(child);
-                return &g_procs[child].tf;
+                return deliver_pending_signals(child);
             }
             res = (int32_t)g_procs[child].pid;
             break;
@@ -2943,17 +5901,21 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
             resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
 
-            /* Copy argv and envp BEFORE replacing address space */
-            char *argv_k[64]; char *envp_k[32];
+            char **argv_k = (char **)k68_zalloc(256U * sizeof(char *));
+            char **envp_k = (char **)k68_zalloc(128U * sizeof(char *));
+            char *tmp = (char *)k68_malloc(4096U);
+            if (!argv_k || !envp_k || !tmp) {
+                if (argv_k) k68_free(argv_k);
+                if (envp_k) k68_free(envp_k);
+                if (tmp) k68_free(tmp);
+                res = -ENOMEM; break;
+            }
             int argc = 0, envc = 0;
-            k68_memset(argv_k, 0, sizeof(argv_k));
-            k68_memset(envp_k, 0, sizeof(envp_k));
             if (d2) {
-                while (argc < 63) {
+                while (argc < 255) {
                     uint32_t sp = 0;
                     if (u_copy_from(p, &sp, d2 + (uint32_t)argc * 4U, 4) != 0 || sp == 0) break;
-                    char tmp[256];
-                    if (u_copy_str(p, tmp, sp, sizeof(tmp)) < 0) break;
+                    if (u_copy_str(p, tmp, sp, 4096U) < 0) break;
                     size_t l = k68_strlen(tmp) + 1U;
                     argv_k[argc] = (char *)k68_malloc(l);
                     if (argv_k[argc]) k68_memcpy(argv_k[argc], tmp, l);
@@ -2967,23 +5929,30 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 argc = 1;
             }
             if (d3) {
-                while (envc < 31) {
+                while (envc < 127) {
                     uint32_t sp = 0;
                     if (u_copy_from(p, &sp, d3 + (uint32_t)envc * 4U, 4) != 0 || sp == 0) break;
-                    char tmp[256];
-                    if (u_copy_str(p, tmp, sp, sizeof(tmp)) < 0) break;
+                    if (u_copy_str(p, tmp, sp, 4096U) < 0) break;
                     size_t l = k68_strlen(tmp) + 1U;
                     envp_k[envc] = (char *)k68_malloc(l);
                     if (envp_k[envc]) k68_memcpy(envp_k[envc], tmp, l);
                     envc++;
                 }
             }
+            k68_free(tmp);
 
             int erc = load_elf_into_proc(p, px, argc, argv_k, envc, envp_k, 0);
             for (int i = 0; i < argc; i++) if (argv_k[i]) k68_free(argv_k[i]);
             for (int i = 0; i < envc; i++) if (envp_k[i]) k68_free(envp_k[i]);
+            k68_free(argv_k); k68_free(envp_k);
             if (erc != 0) { res = erc; break; }
 
+            teardown_tgid_siblings(ci, p->tgid);
+            /* Reset caught signal handlers to SIG_DFL (keep SIG_IGN!) */
+            for (int s = 1; s <= 64; s++) {
+                uint32_t h = fs_rd32be(p->sig_actions[s] + 0);
+                if (h > 1U) k68_memset(p->sig_actions[s], 0, 20);
+            }
             /* Close FD_CLOEXEC descriptors */
             {
                 fd_table_t *ft = proc_fdtbl(p);
@@ -3000,45 +5969,92 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         }
 
         case SYS_WAITPID:
-        case SYS_WAIT4: {
+        case SYS_WAIT4:
+        case SYS_WAITID: {
             int32_t target = (int32_t)d1;
-            uint32_t st_uva = d2;
-            uint32_t opts = d3;
+            uint32_t st_uva = d2, opts = d3, ru_uva = (nr == SYS_WAIT4) ? d4 : 0;
+            uint32_t info_uva = 0;
+            if (nr == SYS_WAITID) {
+                uint32_t idtype = d1, id = d2;
+                info_uva = d3; opts = d4; ru_uva = d5; st_uva = 0;
+                if (idtype == 0) target = -1;
+                else if (idtype == 1) target = (int32_t)id;
+                else if (idtype == 2) target = -(int32_t)id;
+                else { res = -EINVAL; break; }
+            }
             bool has_child = false;
             int run_child = -1;
             for (int i = 0; i < MAX_PROCS; i++) {
-                if (g_procs[i].state == PROC_FREE || g_procs[i].is_thread || g_procs[i].parent_idx != ci) continue;
-                bool match = (target == -1 || target == 0 || (target > 0 && (uint32_t)target == g_procs[i].pid));
+                proc_t *c = &g_procs[i];
+                if (c->state == PROC_FREE || c->is_thread || c->parent_idx != ci) continue;
+                bool match = (target == -1) ||
+                             (target == 0 && c->pgid == p->pgid) ||
+                             (target < -1 && c->pgid == (uint32_t)(-target)) ||
+                             (target > 0 && (uint32_t)target == c->tgid);
                 if (!match) continue;
                 has_child = true;
-                if (g_procs[i].state == PROC_ZOMBIE) {
-                    uint32_t cpid = g_procs[i].pid, cst = g_procs[i].exit_status;
-                    k68_memset(&g_procs[i], 0, sizeof(proc_t));
-                    g_procs[i].fd_tbl_idx = -1;
+                if (c->state == PROC_ZOMBIE) {
+                    uint32_t cpid = c->tgid, cst = c->exit_status;
+                    if (ru_uva) { uint8_t ru[72]; fill_rusage(ru, c); u_copy_to(p, ru_uva, ru, sizeof(ru)); }
+                    if (info_uva) {
+                        uint8_t si[128]; k68_memset(si, 0, sizeof(si));
+                        fs_wr32be(si + 0, 17); fs_wr32be(si + 8, (cst & 0x7F) ? 2 : 1);
+                        fs_wr32be(si + 12, cpid); fs_wr32be(si + 20, (cst & 0x7F) ? (cst & 0x7F) : (cst >> 8));
+                        u_copy_to(p, info_uva, si, 128);
+                    }
+                    if (!(nr == SYS_WAITID && (opts & 0x01000000U /* WNOWAIT */))) {
+                        k68_memset(c, 0, sizeof(proc_t));
+                        c->fd_tbl_idx = -1;
+                    }
                     if (st_uva) u_copy_to(p, st_uva, &cst, 4);
-                    res = (int32_t)cpid;
+                    res = (nr == SYS_WAITID) ? 0 : (int32_t)cpid;
                     goto out_res;
                 }
-                if (g_procs[i].state == PROC_RUNNABLE && run_child < 0) run_child = i;
+                if (c->state == PROC_STOPPED && (opts & 2U /* WUNTRACED */) && c->stopped_sig) {
+                    uint32_t cpid = c->tgid, cst = ((uint32_t)c->stopped_sig << 8) | 0x7FU;
+                    c->stopped_sig = 0;
+                    if (st_uva) u_copy_to(p, st_uva, &cst, 4);
+                    res = (nr == SYS_WAITID) ? 0 : (int32_t)cpid;
+                    goto out_res;
+                }
+                if (c->continued && (opts & 8U /* WCONTINUED */)) {
+                    uint32_t cpid = c->tgid, cst = 0xFFFFU;
+                    c->continued = 0;
+                    if (st_uva) u_copy_to(p, st_uva, &cst, 4);
+                    res = (nr == SYS_WAITID) ? 0 : (int32_t)cpid;
+                    goto out_res;
+                }
+                if (c->state == PROC_RUNNABLE && run_child < 0) run_child = i;
             }
             if (!has_child) { res = -ECHILD; break; }
-            if (opts & 1U /* WNOHANG */) { res = 0; break; }
-            if (run_child >= 0) {
-                p->wait_pid = target;
-                p->wait_status_uva = st_uva;
-                p->wait_pipe_idx = -1;
-                p->wait_vfork_child = -1;
-                p->state = PROC_WAITING;
-                switch_to_proc(run_child);
-                return &g_procs[run_child].tf;
+            if (opts & 1U /* WNOHANG */) {
+                if (info_uva) { uint8_t z[128]; k68_memset(z, 0, 128); u_copy_to(p, info_uva, z, 128); }
+                res = 0; break;
             }
-            res = -ECHILD;
-            break;
+            p->wait_pid = target;
+            p->wait_status_uva = st_uva;
+            p->wait_rusage_uva = ru_uva;
+            p->wait_options = opts;
+            p->wait_pipe_idx = -1;
+            p->wait_vfork_child = -1;
+            p->wait_kind = WAIT_CHILD;
+            p->state = PROC_WAITING;
+            int next = (run_child >= 0) ? run_child : pick_runnable_other(ci);
+            if (next >= 0) {
+                switch_to_proc(next);
+                return deliver_pending_signals(next);
+            }
+            /* Wait for child sleeping on timer/signal */
+            single_proc_sleep_until(p, k68_now_ms() + 10000ULL);
+            p->wait_kind = WAIT_NONE; p->state = PROC_RUNNABLE;
+            res = -EINTR; break;
         }
 
         case SYS_SOCKETCALL: {
+            static const uint8_t nargs_tbl[19] = { 0,3,3,3,2,3,3,3,4,4,4,6,6,2,5,5,3,3,4 };
+            if (d1 < 1 || d1 > 18) { res = -ENOSYS; break; }
             uint32_t sc_args[6] = {0,0,0,0,0,0};
-            if (u_copy_from(p, sc_args, d2, sizeof(sc_args)) != 0) { res = -EFAULT; break; }
+            if (u_copy_from(p, sc_args, d2, (size_t)nargs_tbl[d1] * 4U) != 0) { res = -EFAULT; break; }
             switch (d1) {
                 case 1:  nr = SYS_SOCKET; break;
                 case 2:  nr = SYS_BIND; break;
@@ -3058,7 +6074,6 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 case 16: nr = SYS_SENDMSG; break;
                 case 17: nr = SYS_RECVMSG; break;
                 case 18: nr = SYS_ACCEPT4; break;
-                default: res = -ENOSYS; goto out_res;
             }
             d1 = sc_args[0]; d2 = sc_args[1]; d3 = sc_args[2];
             d4 = sc_args[3]; d5 = sc_args[4]; a0 = sc_args[5];
@@ -3066,6 +6081,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         }
 
         case SYS_SOCKET:
+        case SYS_SOCKETPAIR:
         case SYS_BIND:
         case SYS_CONNECT:
         case SYS_LISTEN:
@@ -3076,46 +6092,160 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_GETPEERNAME:
         case SYS_SENDTO:
         case SYS_RECVFROM:
+        case SYS_SENDMSG:
+        case SYS_RECVMSG:
         case SYS_SHUTDOWN:
         sock_dispatch:
             if (nr == SYS_SOCKET) {
                 fd_table_t *ft = proc_fdtbl(p);
                 int fd = proc_alloc_fd(p, 0);
                 if (!ft || fd < 0) { res = fd < 0 ? fd : -EMFILE; break; }
+                int stype = (int)(d2 & 0x0FU);
+                if (d1 == L_AF_UNIX) {
+                    if (stype != L_SOCK_STREAM && stype != L_SOCK_DGRAM) { res = -EOPNOTSUPP; break; }
+                    int o = ofile_alloc(OF_UNIX_SOCK);
+                    if (o < 0) { res = -ENFILE; break; }
+                    int uid = usock_alloc(stype);
+                    if (uid < 0) { ofile_put(o); res = -ENFILE; break; }
+                    g_ofiles[o].sock_id = uid;
+                    if (d2 & 0x800U) { g_ofiles[o].flags |= L_O_NONBLOCK; g_unix_socks[uid].nonblock = true; }
+                    ft->fds[fd] = (int16_t)o;
+                    ft->fd_cloexec[fd] = (d2 & 0x80000U) ? 1 : 0;
+                    res = fd; break;
+                }
                 int o = ofile_alloc(OF_SOCKET);
                 if (o < 0) { res = -ENFILE; break; }
-                int sid = bsd_socket((int)d1, (int)(d2 & 0x0FU), (int)d3);
+                int sid = bsd_socket((int)d1, stype, (int)d3);
                 if (sid < 0) { ofile_put(o); res = -bsd_errno(); break; }
                 g_ofiles[o].sock_id = sid;
                 if (d2 & 0x800U) { g_ofiles[o].flags |= L_O_NONBLOCK; bsd_set_nonblock(sid, true); }
                 ft->fds[fd] = (int16_t)o;
                 ft->fd_cloexec[fd] = (d2 & 0x80000U) ? 1 : 0;
                 res = fd;
+            } else if (nr == SYS_SOCKETPAIR) {
+                if (d1 != L_AF_UNIX) { res = -EAFNOSUPPORT; break; }
+                int stype = (int)(d2 & 0x0FU);
+                if (stype != L_SOCK_STREAM && stype != L_SOCK_DGRAM) { res = -EOPNOTSUPP; break; }
+                fd_table_t *ft = proc_fdtbl(p);
+                if (!ft) { res = -EMFILE; break; }
+                int f0 = proc_alloc_fd(p, 0); if (f0 < 0) { res = f0; break; }
+                ft->fds[f0] = 999;
+                int f1 = proc_alloc_fd(p, 0); if (f1 < 0) { ft->fds[f0] = -1; res = f1; break; }
+                int o0 = ofile_alloc(OF_UNIX_SOCK), o1 = ofile_alloc(OF_UNIX_SOCK);
+                int u0 = usock_alloc(stype), u1 = usock_alloc(stype);
+                if (o0 < 0 || o1 < 0 || u0 < 0 || u1 < 0) {
+                    ft->fds[f0] = ft->fds[f1] = -1;
+                    if (o0 >= 0) ofile_put(o0);
+                    if (o1 >= 0) ofile_put(o1);
+                    if (u0 >= 0) usock_close(u0);
+                    if (u1 >= 0) usock_close(u1);
+                    res = -ENFILE; break;
+                }
+                g_unix_socks[u0].peer = u1; g_unix_socks[u0].connected = true;
+                g_unix_socks[u1].peer = u0; g_unix_socks[u1].connected = true;
+                g_unix_socks[u0].peer_pid = g_unix_socks[u1].peer_pid = p->tgid;
+                if (d2 & 0x800U) { g_unix_socks[u0].nonblock = g_unix_socks[u1].nonblock = true; g_ofiles[o0].flags = g_ofiles[o1].flags = L_O_NONBLOCK; }
+                g_ofiles[o0].sock_id = u0; g_ofiles[o1].sock_id = u1;
+                ft->fds[f0] = (int16_t)o0; ft->fds[f1] = (int16_t)o1;
+                ft->fd_cloexec[f0] = ft->fd_cloexec[f1] = (d2 & 0x80000U) ? 1 : 0;
+                int sv[2] = { f0, f1 };
+                res = u_copy_to(p, d4, sv, 8);
+                if (res < 0) { proc_close_fd(p, f0); proc_close_fd(p, f1); }
             } else if (nr == SYS_BIND || nr == SYS_CONNECT) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
-                uint8_t sa[128]; uint32_t al = d3 > sizeof(sa) ? sizeof(sa) : d3;
-                if (al < 8 || u_copy_from(p, sa, d2, al) != 0) { res = -EFAULT; break; }
+                if (!of) { res = -EBADF; break; }
+                uint8_t sa[128]; uint32_t al = d3 > sizeof(sa) - 1 ? sizeof(sa) - 1 : d3;
+                if (al < 3 || u_copy_from(p, sa, d2, al) != 0) { res = -EFAULT; break; }
+                sa[al] = '\0';
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (!u) { res = -EBADF; break; }
+                    const char *up = (const char *)(sa + 2);
+                    if (!up[0]) { res = -EINVAL; break; }
+                    if (nr == SYS_BIND) {
+                        if (usock_find_by_path(up) >= 0) { res = -EADDRINUSE; break; }
+                        k68_strncpy(u->path, up, sizeof(u->path) - 1);
+                        res = 0;
+                    } else {
+                        int srv_id = usock_find_by_path(up);
+                        unix_sock_t *srv = usock_get(srv_id);
+                        if (!srv) { res = -ECONNREFUSED; break; }
+                        if (u->type == L_SOCK_DGRAM) { u->peer = srv_id; u->connected = true; res = 0; break; }
+                        if (!srv->listening || srv->accept_cnt >= 8) { res = -ECONNREFUSED; break; }
+                        int cid = usock_alloc(L_SOCK_STREAM);
+                        if (cid < 0) { res = -ENFILE; break; }
+                        g_unix_socks[cid].peer = of->sock_id;
+                        g_unix_socks[cid].connected = true;
+                        g_unix_socks[cid].peer_pid = p->tgid;
+                        k68_strncpy(g_unix_socks[cid].path, srv->path, sizeof(g_unix_socks[cid].path) - 1);
+                        u->peer = cid; u->connected = true; u->peer_pid = srv->peer_pid;
+                        int tail = (srv->accept_head + srv->accept_cnt) % 8;
+                        srv->accept_q[tail] = cid; srv->accept_cnt++;
+                        wake_io_waiters();
+                        res = 0;
+                    }
+                    break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 int rc = (nr == SYS_BIND) ? bsd_bind(of->sock_id, sa, al)
                                           : bsd_connect(of->sock_id, sa, al);
                 res = (rc < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_LISTEN) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (!u || u->type != L_SOCK_STREAM) { res = -EOPNOTSUPP; break; }
+                    u->listening = true; u->peer_pid = p->tgid; res = 0; break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 res = (bsd_listen(of->sock_id, (int)d2) < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_ACCEPT4) {
                 fd_table_t *ft = proc_fdtbl(p);
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!ft || !of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                if (!ft || !of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (!u || !u->listening) { res = -EINVAL; break; }
+                    if (u->accept_cnt == 0) {
+                        if (u->nonblock || (of->flags & L_O_NONBLOCK)) { res = -EAGAIN; break; }
+                        trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                        if (ntf) return ntf;
+                        res = -EAGAIN; break;
+                    }
+                    int cid = u->accept_q[u->accept_head];
+                    u->accept_head = (u->accept_head + 1) % 8;
+                    u->accept_cnt--;
+                    int nfd = proc_alloc_fd(p, 0), no = ofile_alloc(OF_UNIX_SOCK);
+                    if (nfd < 0 || no < 0) { usock_close(cid); if (no >= 0) ofile_put(no); res = -EMFILE; break; }
+                    g_ofiles[no].sock_id = cid;
+                    if (d4 & 0x800U) { g_ofiles[no].flags |= L_O_NONBLOCK; g_unix_socks[cid].nonblock = true; }
+                    ft->fds[nfd] = (int16_t)no;
+                    ft->fd_cloexec[nfd] = (d4 & 0x80000U) ? 1 : 0;
+                    if (d2 && d3) {
+                        uint8_t sa[4]; fs_wr16be(sa, L_AF_UNIX); sa[2] = sa[3] = 0;
+                        uint32_t al = 2;
+                        u_copy_to(p, d2, sa, 2); u_copy_to(p, d3, &al, 4);
+                    }
+                    res = nfd; break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 uint8_t sa[128]; uint32_t al = sizeof(sa);
                 if (d3) u_copy_from(p, &al, d3, 4);
                 if (al > sizeof(sa)) al = sizeof(sa);
-                int csid = bsd_accept(of->sock_id, sa, d2 ? &al : NULL);
+                int csid = bsd_accept_nb(of->sock_id, sa, d2 ? &al : NULL);
+                if (csid < 0 && bsd_errno() == EAGAIN) {
+                    if (!(of->flags & L_O_NONBLOCK)) {
+                        trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                        if (ntf) return ntf;
+                        csid = bsd_accept(of->sock_id, sa, d2 ? &al : NULL);
+                    }
+                }
                 if (csid < 0) { res = -bsd_errno(); break; }
-                int nfd = proc_alloc_fd(p, 0);
-                int no  = ofile_alloc(OF_SOCKET);
+                int nfd = proc_alloc_fd(p, 0), no = ofile_alloc(OF_SOCKET);
                 if (nfd < 0 || no < 0) { bsd_close_socket(csid); if (no >= 0) ofile_put(no); res = -EMFILE; break; }
                 g_ofiles[no].sock_id = csid;
+                if (d4 & 0x800U) { g_ofiles[no].flags |= L_O_NONBLOCK; bsd_set_nonblock(csid, true); }
                 ft->fds[nfd] = (int16_t)no;
                 ft->fd_cloexec[nfd] = (d4 & 0x80000U) ? 1 : 0;
                 if (d2 && al) u_copy_to(p, d2, sa, al);
@@ -3123,7 +6253,40 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 res = nfd;
             } else if (nr == SYS_SENDTO) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    bool wb = false;
+                    uint8_t mh[28]; k68_memset(mh, 0, sizeof(mh));
+                    uint32_t iov[2] = { d2, d3 };
+                    /* Build inline via direct push */
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (!u) { res = -EBADF; break; }
+                    unix_sock_t *peer = usock_get(u->peer);
+                    if (d5 && a0 >= 3) {
+                        uint8_t sa[112]; uint32_t al = a0 > sizeof(sa) - 1 ? sizeof(sa) - 1 : a0;
+                        if (u_copy_from(p, sa, d5, al) != 0) { res = -EFAULT; break; }
+                        sa[al] = '\0';
+                        peer = usock_get(usock_find_by_path((const char *)(sa + 2)));
+                    }
+                    if (!peer || peer->shut_rd || u->shut_wr || u->peer_fin) {
+                        if (!(d4 & L_MSG_NOSIGNAL)) proc_set_sig_pending(p, 13);
+                        res = -EPIPE; break;
+                    }
+                    uint32_t blen = d3 > 4096U ? 4096U : d3;
+                    uint8_t *buf = (uint8_t *)k68_malloc(blen ? blen : 1);
+                    if (!buf) { res = -ENOMEM; break; }
+                    if (blen && u_copy_from(p, buf, d2, blen) != 0) { k68_free(buf); res = -EFAULT; break; }
+                    res = (u->type == L_SOCK_DGRAM) ? usock_dgram_push(peer, of->sock_id, buf, blen)
+                                                    : usock_rx_push(peer, buf, blen);
+                    k68_free(buf);
+                    (void)mh; (void)iov; (void)wb;
+                    if (res == -EAGAIN && !(u->nonblock || (of->flags & L_O_NONBLOCK) || (d4 & L_MSG_DONTWAIT))) {
+                        trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                        if (ntf) return ntf;
+                    }
+                    break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 uint32_t blen = d3 > 16384U ? 16384U : d3;
                 uint8_t *buf = (uint8_t *)k68_malloc(blen ? blen : 1);
                 if (!buf) { res = -ENOMEM; break; }
@@ -3132,41 +6295,187 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (al && u_copy_from(p, sa, d5, al) != 0) { k68_free(buf); res = -EFAULT; break; }
                 int r = bsd_sendto(of->sock_id, buf, blen, d4, al ? sa : NULL, al);
                 k68_free(buf);
+                if (r < 0 && bsd_errno() == EPIPE && !(d4 & L_MSG_NOSIGNAL)) proc_set_sig_pending(p, 13);
                 res = (r < 0) ? -bsd_errno() : r;
             } else if (nr == SYS_RECVFROM) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (!u) { res = -EBADF; break; }
+                    if (u->rx_cnt == 0) {
+                        if (u->peer_fin || u->shut_rd) { res = 0; break; }
+                        if (!(u->nonblock || (of->flags & L_O_NONBLOCK) || (d4 & L_MSG_DONTWAIT))) {
+                            trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                            if (ntf) return ntf;
+                        }
+                        res = -EAGAIN; break;
+                    }
+                    uint32_t blen = d3 > 4096U ? 4096U : d3;
+                    uint8_t *buf = (uint8_t *)k68_malloc(blen ? blen : 1);
+                    if (!buf) { res = -ENOMEM; break; }
+                    int fid = u->peer;
+                    int r = (u->type == L_SOCK_DGRAM) ? usock_dgram_pop(u, &fid, buf, blen, (d4 & L_MSG_PEEK) != 0)
+                                                      : (int)usock_rx_pop(u, buf, blen, (d4 & L_MSG_PEEK) != 0);
+                    if (r > 0 && u_copy_to(p, d2, buf, (size_t)r) != 0) { k68_free(buf); res = -EFAULT; break; }
+                    k68_free(buf);
+                    if (r >= 0 && d5 && a0) {
+                        unix_sock_t *src = usock_get(fid);
+                        uint8_t sa[110]; k68_memset(sa, 0, sizeof(sa));
+                        fs_wr16be(sa, L_AF_UNIX);
+                        uint32_t sl = 2;
+                        if (src && src->path[0]) { size_t pl = k68_strlen(src->path); if (pl > 107) pl = 107; k68_memcpy(sa + 2, src->path, pl); sl = (uint32_t)(pl + 3); }
+                        u_copy_to(p, d5, sa, sl); u_copy_to(p, a0, &sl, 4);
+                    }
+                    res = r; break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 uint32_t blen = d3 > 16384U ? 16384U : d3;
                 uint8_t *buf = (uint8_t *)k68_malloc(blen ? blen : 1);
                 if (!buf) { res = -ENOMEM; break; }
                 uint8_t sa[128]; uint32_t al = sizeof(sa);
                 if (a0) u_copy_from(p, &al, a0, 4);
                 if (al > sizeof(sa)) al = sizeof(sa);
-                int r = bsd_recvfrom(of->sock_id, buf, blen, d4, d5 ? sa : NULL, a0 ? &al : NULL);
+                int r = bsd_recvfrom_nb(of->sock_id, buf, blen, d4, d5 ? sa : NULL, a0 ? &al : NULL);
+                if (r < 0 && bsd_errno() == EAGAIN && !(of->flags & L_O_NONBLOCK) && !(d4 & L_MSG_DONTWAIT)) {
+                    int other = pick_runnable_other(ci);
+                    if (other >= 0) {
+                        k68_free(buf);
+                        trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                        if (ntf) return ntf;
+                        res = -EAGAIN; break;
+                    }
+                    r = bsd_recvfrom(of->sock_id, buf, blen, d4, d5 ? sa : NULL, a0 ? &al : NULL);
+                }
                 if (r > 0 && u_copy_to(p, d2, buf, (size_t)r) != 0) { k68_free(buf); res = -EFAULT; break; }
                 k68_free(buf);
                 if (r >= 0 && d5 && al) u_copy_to(p, d5, sa, al);
                 if (r >= 0 && a0) u_copy_to(p, a0, &al, 4);
                 res = (r < 0) ? -bsd_errno() : r;
+            } else if (nr == SYS_SENDMSG) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    bool wb = false;
+                    res = do_unix_sendmsg(p, of, d2, d3, &wb);
+                    if (res == -EAGAIN && wb) {
+                        trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                        if (ntf) return ntf;
+                    }
+                    break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t mh[28];
+                if (u_copy_from(p, mh, d2, sizeof(mh)) != 0) { res = -EFAULT; break; }
+                uint32_t iov_uva = fs_rd32be(mh + 8), iov_len = fs_rd32be(mh + 12);
+                int32_t tot = 0;
+                for (uint32_t i = 0; i < iov_len && i < 32; i++) {
+                    uint32_t iov[2];
+                    if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) { tot = -EFAULT; break; }
+                    if (!iov[1]) continue;
+                    bool wb = false;
+                    int32_t s = do_write_ofile(p, of, iov[0], iov[1], false, 0, &wb);
+                    if (s < 0) { if (tot == 0) tot = s; break; }
+                    tot += s;
+                }
+                res = tot;
+            } else if (nr == SYS_RECVMSG) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    bool wb = false;
+                    res = do_unix_recvmsg(p, of, d2, d3, &wb);
+                    if (res == -EAGAIN && wb) {
+                        trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                        if (ntf) return ntf;
+                    }
+                    break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t mh[28];
+                if (u_copy_from(p, mh, d2, sizeof(mh)) != 0) { res = -EFAULT; break; }
+                uint32_t iov_uva = fs_rd32be(mh + 8), iov_len = fs_rd32be(mh + 12);
+                int32_t tot = 0; bool any_wb = false;
+                for (uint32_t i = 0; i < iov_len && i < 32; i++) {
+                    uint32_t iov[2];
+                    if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) { tot = -EFAULT; break; }
+                    if (!iov[1]) continue;
+                    bool wb = false;
+                    int32_t r = do_read_ofile(p, of, iov[0], iov[1], false, 0, &wb);
+                    if (r < 0) { if (tot == 0) { tot = r; any_wb = wb; } break; }
+                    tot += r; if ((uint32_t)r < iov[1]) break;
+                }
+                if (tot == -EAGAIN && any_wb) {
+                    trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
+                    if (ntf) return ntf;
+                }
+                fs_wr32be(mh + 20, 0); fs_wr32be(mh + 24, 0);
+                u_copy_to(p, d2, mh, sizeof(mh));
+                res = tot;
             } else if (nr == SYS_SHUTDOWN) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
-                res = bsd_shutdown(of->sock_id, (int)d2);
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (!u) { res = -EBADF; break; }
+                    if (d2 == 0 || d2 == 2) u->shut_rd = true;
+                    if (d2 == 1 || d2 == 2) {
+                        u->shut_wr = true;
+                        unix_sock_t *peer = usock_get(u->peer);
+                        if (peer) peer->peer_fin = true;
+                        wake_io_waiters();
+                    }
+                    res = 0; break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
+                res = (bsd_shutdown(of->sock_id, (int)d2) < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_SETSOCKOPT) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
-                res = bsd_setsockopt(of->sock_id, (int)d2, (int)d3, NULL, d5);
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) { res = 0; break; }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t ov[16]; uint32_t ol = d5 > sizeof(ov) ? sizeof(ov) : d5;
+                if (d4 && ol && u_copy_from(p, ov, d4, ol) != 0) { res = -EFAULT; break; }
+                res = (bsd_setsockopt(of->sock_id, (int)d2, (int)d3, d4 ? ov : NULL, ol) < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_GETSOCKOPT) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
-                uint32_t v = 0, ol = 4;
-                int rc = bsd_getsockopt(of->sock_id, (int)d2, (int)d3, &v, &ol);
-                if (rc == 0 && d4) u_copy_to(p, d4, &v, 4);
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    uint32_t ol = 4;
+                    if (d5) u_copy_from(p, &ol, d5, 4);
+                    if (d2 == L_SOL_SOCKET && d3 == 3 /* SO_TYPE */ && d4 && ol >= 4) {
+                        uint32_t t = u ? (uint32_t)u->type : 1; u_copy_to(p, d4, &t, 4); ol = 4;
+                    } else if (d2 == L_SOL_SOCKET && d3 == 17 /* SO_PEERCRED */ && d4 && ol >= 12) {
+                        uint32_t cr[3] = { u ? u->peer_pid : p->tgid, p->uid, p->gid };
+                        u_copy_to(p, d4, cr, 12); ol = 12;
+                    } else if (d4 && ol >= 4) { uint32_t z = 0; u_copy_to(p, d4, &z, 4); ol = 4; }
+                    if (d5) u_copy_to(p, d5, &ol, 4);
+                    res = 0; break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t ov[16]; uint32_t ol = sizeof(ov);
+                if (d5) u_copy_from(p, &ol, d5, 4);
+                if (ol > sizeof(ov)) ol = sizeof(ov);
+                int rc = bsd_getsockopt(of->sock_id, (int)d2, (int)d3, ov, &ol);
+                if (rc == 0 && d4 && ol) u_copy_to(p, d4, ov, ol);
                 if (rc == 0 && d5) u_copy_to(p, d5, &ol, 4);
-                res = rc;
+                res = (rc < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_GETSOCKNAME || nr == SYS_GETPEERNAME) {
                 ofile_t *of = proc_get_of(p, (int)d1);
-                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                if (!of) { res = -EBADF; break; }
+                if (of->kind == OF_UNIX_SOCK) {
+                    unix_sock_t *u = usock_get(of->sock_id);
+                    if (nr == SYS_GETPEERNAME) u = u ? usock_get(u->peer) : NULL;
+                    uint8_t sa[110]; k68_memset(sa, 0, sizeof(sa));
+                    fs_wr16be(sa, L_AF_UNIX);
+                    uint32_t sl = 2;
+                    if (u && u->path[0]) { size_t pl = k68_strlen(u->path); if (pl > 107) pl = 107; k68_memcpy(sa + 2, u->path, pl); sl = (uint32_t)(pl + 3); }
+                    if (d2) u_copy_to(p, d2, sa, sl);
+                    if (d3) u_copy_to(p, d3, &sl, 4);
+                    res = 0; break;
+                }
+                if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 uint8_t sa[128]; uint32_t al = sizeof(sa);
                 if (d3) u_copy_from(p, &al, d3, 4);
                 if (al > sizeof(sa)) al = sizeof(sa);
@@ -3190,7 +6499,7 @@ out_res:
     return deliver_pending_signals(ci);
 }
 
-/* Legacy supervisor TRAP #0 wrapper (kept for kernel internal callers like cmd_posixsh fallback) */
+/* Legacy supervisor TRAP #0 wrapper */
 uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3,
                        uint32_t d4, uint32_t d5, uint32_t a0) {
     (void)d2; (void)d3; (void)d4; (void)d5; (void)a0;
@@ -3198,7 +6507,7 @@ uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3,
         char *u = (char *)(uintptr_t)d1;
         k68_memset(u, 0, 390);
         k68_strcpy(u + 0,   "Linux");
-        k68_strcpy(u + 65,  "amiga060");
+        k68_strncpy(u + 65, g_hostname, 64);
         k68_strcpy(u + 130, "6.6.0-amiga060");
         k68_strcpy(u + 195, "#1 AmigaOS68k Clean-Room MC68060 POSIX+Exec");
         k68_strcpy(u + 260, "m68k");
@@ -3223,6 +6532,13 @@ trapframe_t *mmu68_handle_fault_trap(trapframe_t *tf) {
     if (proc_demand_page(p, tf->fa, is_write) == 0) {
         return &p->tf;
     }
+    uint32_t handler = fs_rd32be(p->sig_actions[11] + 0);
+    if (handler > 1U && !sig_is_masked(p, 11)) {
+        p->sig_fault_addr = tf->fa;
+        p->sig_code = vma_find(p, tf->fa) ? 2 /* SEGV_ACCERR */ : 1 /* SEGV_MAPERR */;
+        proc_set_sig_pending(p, 11);
+        return deliver_pending_signals(ci);
+    }
     kcon_printf("\n[SIGSEGV] pid=%u exe=%s pc=0x%08x fa=0x%08x fslw=0x%08x usp=0x%08x\n",
                 p->pid, p->exe_path, tf->pc, tf->fa, tf->fslw, tf->usp);
     return proc_do_exit(ci, 0, 11, true);
@@ -3243,6 +6559,7 @@ int elf32_m68k_exec(const char *path, int argc, char **argv) {
     proc_t *p = &g_procs[slot];
     k68_memset(p, 0, sizeof(*p));
     p->state = PROC_RUNNABLE;
+    p->wait_kind = WAIT_NONE;
     p->parent_idx = -1;
     p->pid = g_next_pid++;
     p->tgid = p->pid;
@@ -3253,6 +6570,8 @@ int elf32_m68k_exec(const char *path, int argc, char **argv) {
     p->wait_vfork_child = -1;
     p->fd_tbl_idx = ft_idx;
     p->umask_val = 0022U;
+    p->altstack_flags = L_SS_DISABLE;
+    p->ru_start_ms = k68_now_ms();
     vfs_translate_path(g_cwd, NULL, p->cwd, sizeof(p->cwd));
     if (k68_strcmp(p->cwd, "/sys") == 0) {
         k68_strcpy(p->cwd, "/");
@@ -3261,17 +6580,16 @@ int elf32_m68k_exec(const char *path, int argc, char **argv) {
         k68_memcpy(p->cwd, p->cwd + 4, l + 1);
     }
 
-    /* Standard stdin/stdout/stderr attached to console TTY */
     fd_table_t *ft = proc_fdtbl(p);
     for (int fd = 0; fd < 3; fd++) {
         int o = ofile_alloc(OF_TTY);
-        if (o >= 0) ft->fds[fd] = (int16_t)o;
+        if (o >= 0) { g_ofiles[o].flags = L_O_RDWR; ft->fds[fd] = (int16_t)o; }
     }
 
     char *def_argv[1] = { px };
     if (argc <= 0 || !argv) { argc = 1; argv = def_argv; }
     char *def_env[6] = {
-        "PATH=/usr/bin:/bin",
+        "PATH=/usr/bin:/bin:/sbin:/usr/sbin",
         "HOME=/root",
         "TMPDIR=/tmp",
         "TERM=vt100",

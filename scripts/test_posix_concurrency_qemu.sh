@@ -236,7 +236,7 @@ def main():
                 ("/usr/bin/g++ -std=c++17 -O0 /tmp/test_cpp17.cpp -o /tmp/test_cpp17", "1.SYS:>", 900),
                 ("/tmp/test_cpp17", "[CPP17] sum=100 PASS", 90),
             ]
-        cmds.append(("SYS:Tests/glibc_compliance_test_dyn", "30 passed, 0 failed", 90))
+        cmds.append(("SYS:Tests/glibc_compliance_test_dyn", "passed, 0 failed", 120))
         for c, expect, tmo in cmds:
             send_line(p, c)
             _, hit = read_until(p, expect, tmo)

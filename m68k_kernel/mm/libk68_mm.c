@@ -301,7 +301,8 @@ extern void k68_pflusha_asm(void);
 #define PTE_VALID        0x01U
 #define PTE_WP           (1U << 2)
 #define PTE_SUPER        (1U << 7)
-#define PTE_COW          (1U << 9) /* Software COW marker (68060 U1 bit, ignored by hardware) */
+#define PTE_COW          (1U << 9)  /* Software COW marker (68060 U1 bit, ignored by hardware) */
+#define PTE_SHARED       (1U << 10) /* Software MAP_SHARED marker (68060 U2 bit) */
 
 static uint16_t g_frame_ref[POSIX_MAX_FRAMES];
 static uint32_t g_total_frames = 0;
@@ -502,9 +503,31 @@ void mmu68_free_user_space(uint32_t urp) {
 }
 
 int mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+    uint32_t *pte_p = lookup_pte(urp, va);
+    if (pte_p && (*pte_p & 3U) != 0 && va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
+        uint32_t old_pa = *pte_p & 0xFFFFF000U;
+        if (old_pa != (pa & 0xFFFFF000U)) mmu68_free_frame(old_pa);
+    }
     int rc = map_4k(urp, va, pa, writable ? 0 : PTE_WP);
     if (urp == g_urp) k68_pflusha_asm();
     return rc;
+}
+
+int mmu68_map_user_page_shared(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+    uint32_t *pte_p = lookup_pte(urp, va);
+    if (pte_p && (*pte_p & 3U) != 0 && va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
+        uint32_t old_pa = *pte_p & 0xFFFFF000U;
+        if (old_pa != (pa & 0xFFFFF000U)) mmu68_free_frame(old_pa);
+    }
+    int rc = map_4k(urp, va, pa, (writable ? 0 : PTE_WP) | PTE_SHARED);
+    if (urp == g_urp) k68_pflusha_asm();
+    return rc;
+}
+
+uint32_t mmu68_translate_pa(uint32_t urp, uint32_t va) {
+    uint32_t *pte_p = lookup_pte(urp, va);
+    if (!pte_p || (*pte_p & 3U) == 0) return 0;
+    return (*pte_p & 0xFFFFF000U) | (va & 0xFFFU);
 }
 
 void mmu68_unmap_user_page(uint32_t urp, uint32_t va) {
@@ -517,15 +540,31 @@ void mmu68_unmap_user_page(uint32_t urp, uint32_t va) {
     if (urp == g_urp) k68_pflusha_asm();
 }
 
-int mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable) {
+int mmu68_protect_user_page_prot(uint32_t urp, uint32_t va, bool readable, bool writable) {
     uint32_t *pte_p = lookup_pte(urp, va);
     if (!pte_p || (*pte_p & 3U) == 0) return -1;
     uint32_t pte = *pte_p;
-    if (writable) pte &= ~(PTE_WP | PTE_COW);
-    else pte = (pte | PTE_WP) & ~PTE_COW;
+    uint32_t pa = pte & 0xFFFFF000U;
+    uint32_t keep_shared = pte & PTE_SHARED;
+    if (!readable && !writable) {
+        pte = pa | PTE_SUPER | PTE_WP | keep_shared | PTE_VALID;
+    } else if (writable) {
+        if (!keep_shared && is_posix_pa(pa) && g_frame_ref[(pa - K68_POSIX_POOL_PA) / 4096U] > 1U) {
+            /* Keep COW armed so parent/child diverge on next write instead of corrupting shared RAM */
+            pte = pa | PTE_WP | PTE_COW | PTE_VALID;
+        } else {
+            pte = pa | keep_shared | PTE_VALID;
+        }
+    } else {
+        pte = pa | PTE_WP | keep_shared | PTE_VALID;
+    }
     *pte_p = pte;
     if (urp == g_urp) k68_pflusha_asm();
     return 0;
+}
+
+int mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable) {
+    return mmu68_protect_user_page_prot(urp, va, true, writable);
 }
 
 uint32_t mmu68_clone_cow(uint32_t src_urp) {
@@ -546,8 +585,15 @@ uint32_t mmu68_clone_cow(uint32_t src_urp) {
                 uint32_t pa = pte & 0xFFFFF000U;
                 uint32_t va = (ri << 25) | (pi << 18) | (pgi << 12);
                 if (is_posix_pa(pa)) {
-                    uint32_t cfl = (pte & PTE_WP) && !(pte & PTE_COW) ? PTE_WP : (PTE_WP | PTE_COW);
-                    spg[pgi] = pa | cfl | PTE_VALID;
+                    uint32_t cfl;
+                    if (pte & PTE_SHARED) {
+                        cfl = (pte & (PTE_WP | PTE_SHARED | PTE_SUPER));
+                    } else if (pte & PTE_SUPER) {
+                        cfl = PTE_SUPER | PTE_WP;
+                    } else {
+                        cfl = (pte & PTE_WP) && !(pte & PTE_COW) ? PTE_WP : (PTE_WP | PTE_COW);
+                        spg[pgi] = pa | cfl | PTE_VALID;
+                    }
                     mmu68_ref_frame(pa);
                     if (map_4k(dst_urp, va, pa, cfl) != 0) {
                         mmu68_free_user_space(dst_urp);
