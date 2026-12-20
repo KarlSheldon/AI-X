@@ -91,6 +91,10 @@ def main():
         subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "kickstart31.rom"), "::/boot/kickstart31.rom"])
         subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "kickstart31_ext.rom"), "::/boot/kickstart31_ext.rom"])
         subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, "sample_drv.kmod"), "::/boot/kmods/sample_drv.kmod"])
+        startup_nsh = os.path.join(td, "startup.nsh")
+        with open(startup_nsh, "wb") as nf:
+            nf.write(b"\\EFI\\BOOT\\BOOTX64.EFI\r\n")
+        subprocess.check_call(["mcopy", "-i", esp_img, startup_nsh, "::/startup.nsh"])
 
         # 2. Populate PFS3 AmigaSys rootfs skeleton
         sys_dir = os.path.join(td, "sys")

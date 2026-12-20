@@ -3,6 +3,11 @@ build/
 out/
 *.img
 *.iso
+*.ova
+*.vdi
+*.vmdk
+*.vbox
+*.zip
 *.ppm
 *.o
 *.a

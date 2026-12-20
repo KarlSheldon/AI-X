@@ -8,12 +8,16 @@ AMIGADEV_ID="1ep0xO00VADvGZq6roLgswfl2EsZjSvX5"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DRY_RUN=0
 USB_IMG=""
+VBOX_OVA=""
+VBOX_ZIP=""
 SCREENSHOT=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --usb-img) USB_IMG="$2"; shift 2 ;;
+    --vbox-ova) VBOX_OVA="$2"; shift 2 ;;
+    --vbox-zip) VBOX_ZIP="$2"; shift 2 ;;
     --screenshot) SCREENSHOT="$2"; shift 2 ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
@@ -88,6 +92,7 @@ echo "releases folder ID: $REL_FOLDER_ID"
 
 TMP_TAR="/tmp/AmigaDev-src-amigados-checkin.tar.gz"
 tar --exclude='build' --exclude='.git' --exclude='*.img' --exclude='*.tar.gz' \
+    --exclude='*.ova' --exclude='*.vdi' --exclude='*.vmdk' --exclude='*.vbox' --exclude='*.zip' \
     -czf "$TMP_TAR" -C "$(dirname "$REPO_ROOT")" "$(basename "$REPO_ROOT")"
 sha256sum "$TMP_TAR" > "${TMP_TAR}.sha256"
 
@@ -95,11 +100,24 @@ upload_or_update "$SRC_FOLDER_ID" "$TMP_TAR"
 upload_or_update "$SRC_FOLDER_ID" "${TMP_TAR}.sha256"
 upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/BUILD_WINDOWS_VS.md"
 upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/INSTALL_USB_HDD.md"
+upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VIRTUALBOX_VM.md"
 
 if [[ -n "$USB_IMG" && -f "$USB_IMG" ]]; then
   sha256sum "$USB_IMG" > "${USB_IMG}.sha256"
   upload_or_update "$REL_FOLDER_ID" "$USB_IMG"
   upload_or_update "$REL_FOLDER_ID" "${USB_IMG}.sha256"
+fi
+
+if [[ -n "$VBOX_OVA" && -f "$VBOX_OVA" ]]; then
+  sha256sum "$VBOX_OVA" > "${VBOX_OVA}.sha256"
+  upload_or_update "$REL_FOLDER_ID" "$VBOX_OVA"
+  upload_or_update "$REL_FOLDER_ID" "${VBOX_OVA}.sha256"
+fi
+
+if [[ -n "$VBOX_ZIP" && -f "$VBOX_ZIP" ]]; then
+  sha256sum "$VBOX_ZIP" > "${VBOX_ZIP}.sha256"
+  upload_or_update "$REL_FOLDER_ID" "$VBOX_ZIP"
+  upload_or_update "$REL_FOLDER_ID" "${VBOX_ZIP}.sha256"
 fi
 
 if [[ -n "$SCREENSHOT" && -f "$SCREENSHOT" ]]; then

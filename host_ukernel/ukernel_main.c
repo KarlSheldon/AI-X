@@ -47,6 +47,7 @@ void ukernel_main(BootInfo *bi) {
     nvme_driver_init();
     ahci_driver_init();
     xhci_driver_init();
+    ps2_hid_init();
     hda_driver_init();
     printer_driver_init();
 

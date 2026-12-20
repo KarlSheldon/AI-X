@@ -1013,8 +1013,8 @@ int wb_desktop_run(void) {
     while (!g_wb_quit_req) {
         intuition_poll_input();
         /* Poll serial console so automated QEMU/host scripts execute seamlessly inside AmigaShell! */
-        int sc;
-        while ((sc = kcon_serial_try_getc()) >= 0) {
+        int sc, sc_n = 0;
+        while (sc_n++ < 64 && (sc = kcon_serial_try_getc()) >= 0) {
             if (sc == '\r' || sc == '\n') {
                 ser_line[ser_len] = 0;
                 ser_len = 0;

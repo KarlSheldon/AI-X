@@ -1312,7 +1312,6 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
 
     /* Right mouse button toggles pull-down menu bar */
     if (new_rmb && !g_rmb) {
-        g_rmb_down_ms = wb_millis();
         g_rmb_down_x = g_mx;
         g_rmb_down_y = g_my;
         struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
@@ -1323,6 +1322,7 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             update_menu_hover(scr, g_mx, g_my);
             intuition_redraw_all();
         }
+        g_rmb_down_ms = wb_millis();
         g_rmb = new_rmb; g_lmb = new_lmb;
         return;
     }
@@ -1621,7 +1621,13 @@ void intuition_poll_input(void) {
     }
     if (moved) {
         if (g_menu_open) {
+            int pm = g_sel_menu, pi = g_sel_item, ps = g_sel_sub;
             update_menu_hover(scr, g_mx, g_my);
+            if (pm == g_sel_menu && pi == g_sel_item && ps == g_sel_sub) {
+                restore_pointer_under();
+                intuition_draw_pointer(g_busy);
+                gfx_present();
+            }
         } else if (g_drag_mode == DRAG_WIN_MOVE && g_drag_win) {
             LONG nx = g_drag_orig_x + (g_mx - g_drag_ox);
             LONG ny = g_drag_orig_y + (g_my - g_drag_oy);

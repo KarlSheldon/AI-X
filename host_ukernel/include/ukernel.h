@@ -329,6 +329,7 @@ typedef struct {
 int nvme_driver_init(void);
 int ahci_driver_init(void);
 int xhci_driver_init(void);
+int ps2_hid_init(void);
 int hda_driver_init(void);
 int printer_driver_init(void);
 

@@ -15,6 +15,7 @@
 #define PX_TFD   0x20
 #define PX_SIG   0x24
 #define PX_SSTS  0x28
+#define PX_SERR  0x30
 #define PX_CI    0x38
 
 typedef struct __attribute__((packed)) {
@@ -101,7 +102,7 @@ static int ahci_rw(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf, b
     uint8_t *p = (uint8_t *)buf;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 8) chunk = 8;
+        if (chunk > 128) chunk = 128;
         if (write) kmemcpy(dk->dma_buf, p + done * 512U, chunk * 512U);
         int rc = ahci_issue_cmd(dk, write ? 0x35 : 0x25, lba + done, (uint16_t)chunk, write);
         if (rc != 0) return rc;
@@ -127,7 +128,8 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         volatile uint8_t *port = hba + HBA_PORT_BASE + (uint32_t)i * HBA_PORT_SIZE;
         uint32_t ssts = pr32(port, PX_SSTS);
         if ((ssts & 0x0F) != 3) continue; /* device present + phy comm */
-        if (pr32(port, PX_SIG) == 0xEB140101U) continue; /* skip ATAPI for now */
+        uint32_t sig = pr32(port, PX_SIG);
+        if (sig == 0xEB140101U || sig == 0xC33C0101U || sig == 0x96690101U) continue; /* skip ATAPI/SEMB/PM */
 
         /* Stop port */
         pw32(port, PX_CMD, pr32(port, PX_CMD) & ~((1U << 0) | (1U << 4)));
@@ -139,13 +141,17 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         dk->clb = (ahci_cmd_hdr_t *)dma_alloc_coherent(4096, &dk->clb_phys);
         dk->fb  = (uint8_t *)dma_alloc_coherent(4096, &dk->fb_phys);
         dk->tbl = (ahci_cmd_tbl_t *)dma_alloc_coherent(4096, &dk->tbl_phys);
-        dk->dma_buf = (uint8_t *)dma_alloc_coherent(4096, &dk->dma_phys);
+        dk->dma_buf = (uint8_t *)dma_alloc_coherent(65536, &dk->dma_phys);
 
         pw32(port, PX_CLB,  (uint32_t)dk->clb_phys);
         pw32(port, PX_CLBU, (uint32_t)(dk->clb_phys >> 32));
         pw32(port, PX_FB,   (uint32_t)dk->fb_phys);
         pw32(port, PX_FBU,  (uint32_t)(dk->fb_phys >> 32));
-        pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 4) | (1U << 0)); /* FRE | ST */
+        pw32(port, PX_SERR, 0xFFFFFFFFU);
+        pw32(port, PX_IS,   0xFFFFFFFFU);
+        for (int t = 0; t < 500000 && (pr32(port, PX_TFD) & 0x88); t++) cpu_pause();
+        pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 4)); /* FRE */
+        pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 0)); /* ST */
 
         if (ahci_issue_cmd(dk, 0xEC, 0, 1, false) != 0) continue;
         uint16_t *id = (uint16_t *)dk->dma_buf;

@@ -118,6 +118,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/nvme.c
         host_ukernel/drivers/ahci.c
         host_ukernel/drivers/xhci_usb.c
+        host_ukernel/drivers/ps2_hid.c
         host_ukernel/drivers/hda_printer.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c
@@ -275,4 +276,20 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
+
+    find_program(QEMU_IMG_EXE qemu-img)
+    if(QEMU_IMG_EXE)
+        set(VBOX_NAME "AmigaOS68k-Workbench32")
+        set(VBOX_OVA "${CMAKE_BINARY_DIR}/${VBOX_NAME}.ova")
+        set(VBOX_VDI "${CMAKE_BINARY_DIR}/${VBOX_NAME}.vdi")
+        set(VBOX_ZIP "${CMAKE_BINARY_DIR}/${VBOX_NAME}-VBoxVM.zip")
+        add_custom_command(
+            OUTPUT ${VBOX_OVA} ${VBOX_VDI} ${VBOX_ZIP}
+            COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkvbox.py ${USB_IMG} ${CMAKE_BINARY_DIR}
+                    --name ${VBOX_NAME} --ram-mb 2048 --cpus 2
+                    --readme ${CMAKE_SOURCE_DIR}/docs/VIRTUALBOX_VM.md
+            DEPENDS ${USB_IMG} image/mkvbox.py docs/VIRTUALBOX_VM.md
+        )
+        add_custom_target(vbox_vm ALL DEPENDS ${VBOX_OVA} ${VBOX_VDI} ${VBOX_ZIP})
+    endif()
 endif()

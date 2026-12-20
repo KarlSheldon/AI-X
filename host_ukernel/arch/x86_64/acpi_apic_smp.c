@@ -206,7 +206,7 @@ static void pit_wait_10ms(void) {
     outb(0x43, 0xB0);
     outb(0x42, (uint8_t)(11932 & 0xFF));
     outb(0x42, (uint8_t)(11932 >> 8));
-    while ((inb(0x61) & 0x20) == 0) cpu_pause();
+    for (uint32_t t = 0; t < 20000000U && (inb(0x61) & 0x20) == 0; t++) cpu_pause();
 }
 
 static void timer_irq_handler(isr_frame_t *f) {

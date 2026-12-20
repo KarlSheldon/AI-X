@@ -1,8 +1,14 @@
 #include "ukernel.h"
 
 #define COM1 0x3F8
+static bool g_serial_present = false;
 
 void serial_init(void) {
+    if (inb(COM1 + 5) == 0xFF) { g_serial_present = false; return; }
+    outb(COM1 + 7, 0xA5);
+    if (inb(COM1 + 7) != 0xA5) { g_serial_present = false; return; }
+    outb(COM1 + 7, 0x5A);
+    if (inb(COM1 + 7) != 0x5A) { g_serial_present = false; return; }
     outb(COM1 + 1, 0x00); /* disable interrupts */
     outb(COM1 + 3, 0x80); /* DLAB on */
     outb(COM1 + 0, 0x01); /* 115200 baud */
@@ -10,9 +16,11 @@ void serial_init(void) {
     outb(COM1 + 3, 0x03); /* 8N1 */
     outb(COM1 + 2, 0xC7); /* enable FIFO */
     outb(COM1 + 4, 0x0B); /* RTS/DSR/OUT2 */
+    g_serial_present = true;
 }
 
 void serial_putc(char c) {
+    if (!g_serial_present) return;
     int timeout = 100000;
     while (((inb(COM1 + 5) & 0x20) == 0) && timeout-- > 0) cpu_pause();
     outb(COM1, (uint8_t)c);
@@ -26,10 +34,10 @@ void serial_puts(const char *s) {
 }
 
 int serial_try_getc(void) {
-    if (inb(COM1 + 5) & 0x01) {
-        return (int)(uint8_t)inb(COM1);
-    }
-    return -1;
+    if (!g_serial_present) return -1;
+    uint8_t lsr = inb(COM1 + 5);
+    if (lsr == 0xFF || !(lsr & 0x01)) return -1;
+    return (int)(uint8_t)inb(COM1);
 }
 
 static uint8_t cmos_read(uint8_t reg) {
