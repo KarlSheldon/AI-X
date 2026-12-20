@@ -207,6 +207,28 @@ extern void lvo_loc_open(void);
 extern void lvo_loc_close(void);
 extern void lvo_wb_addicon(void);
 extern void lvo_cw_hsb(void);
+extern void lvo_bsd_socket(void);
+extern void lvo_bsd_bind(void);
+extern void lvo_bsd_listen(void);
+extern void lvo_bsd_accept(void);
+extern void lvo_bsd_connect(void);
+extern void lvo_bsd_sendto(void);
+extern void lvo_bsd_send(void);
+extern void lvo_bsd_recvfrom(void);
+extern void lvo_bsd_recv(void);
+extern void lvo_bsd_shutdown(void);
+extern void lvo_bsd_setsockopt(void);
+extern void lvo_bsd_getsockopt(void);
+extern void lvo_bsd_getsockname(void);
+extern void lvo_bsd_getpeername(void);
+extern void lvo_bsd_ioctlsocket(void);
+extern void lvo_bsd_closesocket(void);
+extern void lvo_bsd_errno(void);
+extern void lvo_bsd_inet_ntoa(void);
+extern void lvo_bsd_inet_addr(void);
+extern void lvo_bsd_gethostbyname(void);
+extern void lvo_bsd_gethostname(void);
+extern void lvo_bsd_gethostid(void);
 
 void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *id, APTR lvo_table, UWORD neg_sz) {
     (void)lvo_table;
@@ -260,6 +282,29 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
         set_lvo(b, 60,  (APTR)lvo_wb_addicon);
     } else if (k68_stricmp(name, "colorwheel.library") == 0) {
         set_lvo(b, 36,  (APTR)lvo_cw_hsb);
+    } else if (k68_stricmp(name, "bsdsocket.library") == 0) {
+        set_lvo(b, 30,  (APTR)lvo_bsd_socket);
+        set_lvo(b, 36,  (APTR)lvo_bsd_bind);
+        set_lvo(b, 42,  (APTR)lvo_bsd_listen);
+        set_lvo(b, 48,  (APTR)lvo_bsd_accept);
+        set_lvo(b, 54,  (APTR)lvo_bsd_connect);
+        set_lvo(b, 60,  (APTR)lvo_bsd_sendto);
+        set_lvo(b, 66,  (APTR)lvo_bsd_send);
+        set_lvo(b, 72,  (APTR)lvo_bsd_recvfrom);
+        set_lvo(b, 78,  (APTR)lvo_bsd_recv);
+        set_lvo(b, 84,  (APTR)lvo_bsd_shutdown);
+        set_lvo(b, 90,  (APTR)lvo_bsd_setsockopt);
+        set_lvo(b, 96,  (APTR)lvo_bsd_getsockopt);
+        set_lvo(b, 102, (APTR)lvo_bsd_getsockname);
+        set_lvo(b, 108, (APTR)lvo_bsd_getpeername);
+        set_lvo(b, 114, (APTR)lvo_bsd_ioctlsocket);
+        set_lvo(b, 120, (APTR)lvo_bsd_closesocket);
+        set_lvo(b, 162, (APTR)lvo_bsd_errno);
+        set_lvo(b, 192, (APTR)lvo_bsd_inet_ntoa);
+        set_lvo(b, 198, (APTR)lvo_bsd_inet_addr);
+        set_lvo(b, 210, (APTR)lvo_bsd_gethostbyname);
+        set_lvo(b, 282, (APTR)lvo_bsd_gethostname);
+        set_lvo(b, 288, (APTR)lvo_bsd_gethostid);
     }
     exec_add_tail(&g_sysbase->LibList, &lib->lib_Node);
 }
@@ -323,11 +368,13 @@ void kickstart_register_all_modules(void) {
     exec_register_library("amigaguide.library",        40, 1,  "amigaguide 40.1",        NULL, 120);
     exec_register_library("bullet.library",            40, 1,  "bullet 40.1 (Intellifont)", NULL, 120);
     exec_register_library("colorwheel.library",        40, 1,  "colorwheel 40.1",        NULL, 60);
+    exec_register_library("bsdsocket.library",         4,  307,"bsdsocket 4.307 (TCP/IP)",NULL, 360);
 
     /* Exec Devices (v40+) */
     exec_register_device("timer.device",     40, 1, "timer 40.1");
     exec_register_device("scsi.device",      40, 12,"scsi 40.12 (NVMe/SATA/USB TD64)");
     exec_register_device("pcblk.device",     40, 1, "pcblk 40.1 (Paravirt Block)");
+    exec_register_device("amiganet.device",  4,  1, "amiganet 4.1 (SANA-II e1000/virtio)");
     exec_register_device("trackdisk.device", 40, 1, "trackdisk 40.1");
     exec_register_device("ramdrive.device",  40, 1, "ramdrive 40.1");
     exec_register_device("console.device",   40, 2, "console 40.2 (GOP+ANSI+Serial)");

@@ -326,6 +326,18 @@ typedef struct {
     uint64_t    addr;
 } kmod_export_t;
 
+/* Network Device Interface (Intel e1000/e1000e, VirtIO-Net) */
+typedef struct uk_net_ops {
+    const char *name;
+    uint8_t     mac[6];
+    bool        link_up;
+    int  (*send)(const void *frame, uint32_t len);
+    int  (*recv)(void *buf, uint32_t max_len); /* returns bytes >0, 0 if empty, <0 on err */
+    void (*poll)(void);
+} uk_net_ops_t;
+void uk_net_register(const uk_net_ops_t *ops);
+const uk_net_ops_t *uk_net_get(void);
+
 /* Drivers init (built-in or .kmod) */
 int nvme_driver_init(void);
 int ahci_driver_init(void);
@@ -333,6 +345,7 @@ int xhci_driver_init(void);
 int ps2_hid_init(void);
 int hda_driver_init(void);
 int printer_driver_init(void);
+int net_driver_init(void);
 
 /* USB class registration inside xHCI */
 typedef struct {

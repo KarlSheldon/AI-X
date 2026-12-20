@@ -50,6 +50,7 @@ void ukernel_main(BootInfo *bi) {
     ps2_hid_init();
     hda_driver_init();
     printer_driver_init();
+    net_driver_init();
 
     /* Dynamically load all ELF64 .kmod expansion modules staged in \boot\kmods\ */
     for (uint32_t i = 0; i < bi->num_kmods; i++) {

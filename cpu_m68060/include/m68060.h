@@ -294,6 +294,21 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_RTC_MS_LO       0x08
 #define PV_RTC_MS_HI       0x0C
 
+#define PV_NET_BASE    0xFF009000U
+
+/* PV_NET registers */
+#define PV_NET_STATUS      0x00 /* RO: bit0=present, bit1=link_up, bit2=rx_ready */
+#define PV_NET_MAC_LO      0x04 /* RO: mac[0]<<24 | mac[1]<<16 | mac[2]<<8 | mac[3] */
+#define PV_NET_MAC_HI      0x08 /* RO: mac[4]<<8 | mac[5] */
+#define PV_NET_TX_PA       0x0C /* RW: guest phys addr of Ethernet frame */
+#define PV_NET_TX_LEN      0x10 /* RW: frame byte length (max 1518) */
+#define PV_NET_TX_CMD      0x14 /* WO: 1=transmit */
+#define PV_NET_RX_PA       0x18 /* RW: guest phys addr of RX buffer */
+#define PV_NET_RX_MAX      0x1C /* RW: max RX buffer bytes */
+#define PV_NET_RX_CMD      0x20 /* WO: 1=poll & dequeue 1 frame */
+#define PV_NET_RX_LEN      0x24 /* RO: received bytes (0 if none) */
+#define PV_NET_RESULT      0x28 /* RO: last TX/RX status (0=OK) */
+
 #define PV_TMR_PERIOD_MS   0x00 /* RW: 0 disables, else Level 6 IRQ period */
 #define PV_TMR_ACK         0x04 /* WO: acknowledge Level 6 timer IRQ */
 

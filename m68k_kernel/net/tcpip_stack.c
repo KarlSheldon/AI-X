@@ -1,0 +1,1521 @@
+#ifdef K68_NET_HOST_TEST
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include "k68_net.h"
+
+#define k68_memset  memset
+#define k68_memcpy  memcpy
+#define k68_memcmp  memcmp
+#define k68_strlen  strlen
+#define k68_strcmp  strcmp
+#define k68_stricmp strcasecmp
+#define k68_strcpy  strcpy
+#define k68_strncpy strncpy
+#define k68_malloc  malloc
+#define k68_free    free
+#define k68_snprintf snprintf
+#define kcon_puts(s) fputs((s), stdout)
+#define kcon_printf printf
+#define k68_atoi atoi
+#else
+#include "k68_kernel.h"
+#include "k68_net.h"
+#endif
+
+/* Clean-room AmigaOS68k TCP/IP Stack:
+ *   Ethernet / ARP / IPv4 / ICMP / UDP / DHCP / DNS / TCP + Loopback
+ *   bsdsocket.library v4.307 API & AmigaDOS CLI (IfConfig, Ping, NetStat, WGet) */
+
+#define NET_IP4(a,b,c,d) (((uint32_t)(a)<<24)|((uint32_t)(b)<<16)|((uint32_t)(c)<<8)|(uint32_t)(d))
+#define LOOPBACK_IP      NET_IP4(127,0,0,1)
+
+#define ETH_TYPE_ARP   0x0806U
+#define ETH_TYPE_IPV4  0x0800U
+#define IP_PROTO_ICMP  1U
+#define IP_PROTO_TCP   6U
+#define IP_PROTO_UDP   17U
+
+#define TCP_CLOSED      0
+#define TCP_LISTEN      1
+#define TCP_SYN_SENT    2
+#define TCP_SYN_RECV    3
+#define TCP_ESTABLISHED 4
+#define TCP_CLOSE_WAIT  5
+#define TCP_FIN_WAIT1   6
+#define TCP_LAST_ACK    7
+
+#define TCP_FIN 0x01U
+#define TCP_SYN 0x02U
+#define TCP_RST 0x04U
+#define TCP_PSH 0x08U
+#define TCP_ACK 0x10U
+
+#define MAX_SOCKS    16
+#define SOCK_RX_CAP  8192U
+#define ACCEPT_Q_CAP 4
+#define ARP_CACHE_SZ 16
+
+/* Explicit endian-safe BE helpers (identical behavior on m68k BE & x86_64 LE) */
+static inline uint16_t n_rd16(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+static inline void n_wr16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)(v & 0xFFU);
+}
+static inline uint32_t n_rd32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+}
+static inline void n_wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);  p[3] = (uint8_t)(v & 0xFFU);
+}
+
+static uint16_t ip_checksum(const uint8_t *data, uint32_t len) {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i + 1 < len; i += 2) {
+        sum += ((uint32_t)data[i] << 8) | (uint32_t)data[i + 1];
+    }
+    if (len & 1U) sum += (uint32_t)data[len - 1] << 8;
+    while (sum >> 16) sum = (sum & 0xFFFFU) + (sum >> 16);
+    return (uint16_t)(~sum & 0xFFFFU);
+}
+
+static uint16_t l4_checksum(uint32_t src_ip, uint32_t dst_ip, uint8_t proto,
+                            const uint8_t *seg, uint32_t len) {
+    uint8_t ph[12];
+    n_wr32(ph + 0, src_ip);
+    n_wr32(ph + 4, dst_ip);
+    ph[8] = 0; ph[9] = proto;
+    n_wr16(ph + 10, (uint16_t)len);
+    uint32_t sum = 0;
+    for (int i = 0; i < 12; i += 2) sum += ((uint32_t)ph[i] << 8) | ph[i + 1];
+    for (uint32_t i = 0; i + 1 < len; i += 2) sum += ((uint32_t)seg[i] << 8) | seg[i + 1];
+    if (len & 1U) sum += (uint32_t)seg[len - 1] << 8;
+    while (sum >> 16) sum = (sum & 0xFFFFU) + (sum >> 16);
+    return (uint16_t)(~sum & 0xFFFFU);
+}
+
+typedef struct {
+    bool     valid;
+    uint32_t ip;
+    uint8_t  mac[6];
+} arp_ent_t;
+
+typedef struct {
+    bool     used;
+    int      type;       /* K68_SOCK_STREAM or K68_SOCK_DGRAM */
+    int      proto;
+    int      state;      /* TCP_* */
+    bool     nonblock;
+    bool     is_loopback;
+    int      loop_peer;  /* paired socket index for 127.0.0.1 TCP */
+    uint32_t local_ip;
+    uint16_t local_port;
+    uint32_t remote_ip;
+    uint16_t remote_port;
+    uint32_t snd_nxt;
+    uint32_t snd_una;
+    uint32_t rcv_nxt;
+    uint32_t last_tx_ms;
+    bool     peer_fin;
+    bool     peer_rst;
+    int      accept_q[ACCEPT_Q_CAP];
+    int      accept_head, accept_tail, accept_cnt;
+    uint8_t *rx_buf;
+    uint32_t rx_r, rx_w, rx_cnt;
+    uint32_t udp_last_ip;
+    uint16_t udp_last_port;
+} k68_sock_t;
+
+static k68_net_info_t g_net;
+static arp_ent_t      g_arp[ARP_CACHE_SZ];
+static k68_sock_t     g_socks[MAX_SOCKS];
+static uint16_t       g_ip_id = 1;
+static uint16_t       g_ephem_port = 49152;
+static int            g_bsd_errno = 0;
+static uint32_t       g_last_ping_seq = 0xFFFF;
+static bool           g_ping_got = false;
+static uint32_t       g_ping_src_ip = 0;
+
+/* DHCP transient state */
+static bool     g_dhcp_active = false;
+static uint32_t g_dhcp_xid = 0x68060314U;
+static int      g_dhcp_stage = 0; /* 1=wait offer, 2=wait ack, 3=done */
+static uint32_t g_dhcp_offer_ip = 0;
+static uint32_t g_dhcp_server_ip = 0;
+static uint32_t g_dhcp_mask = 0;
+static uint32_t g_dhcp_gw = 0;
+static uint32_t g_dhcp_dns = 0;
+
+/* DNS transient state */
+static bool     g_dns_wait = false;
+static uint16_t g_dns_id = 0x4100;
+static uint16_t g_dns_sport = 53001;
+static uint32_t g_dns_result_ip = 0;
+static bool     g_dns_got = false;
+
+static uint8_t  g_tx_frame[1536];
+static uint8_t  g_rx_frame[1536];
+static char     g_ntoa_buf[20];
+static char     g_hostname[64] = "amiga060";
+
+/* Static hostent storage for bsd_gethostbyname() */
+static uint8_t  g_hostent_ip[4];
+static uint32_t g_hostent_addr_list[2];
+static uint32_t g_hostent_blob[8];
+static char     g_hostent_name[64];
+
+#ifndef K68_NET_NO_TEST_HOOKS
+static const k68_net_backend_t *g_test_be = NULL;
+void net_set_test_backend(const k68_net_backend_t *be) {
+    g_test_be = be;
+    if (be && be->mac) {
+        g_net.present = true;
+        g_net.link_up = true;
+        k68_memcpy(g_net.mac, be->mac, 6);
+    }
+}
+#endif
+
+static uint64_t net_now_ms(void) {
+#ifndef K68_NET_NO_TEST_HOOKS
+    if (g_test_be && g_test_be->now_ms) return g_test_be->now_ms();
+#endif
+#ifdef K68_NET_HOST_TEST
+    return 0;
+#else
+    uint32_t lo = pv_r32(KPV_RTC_BASE + 0x08);
+    uint32_t hi = pv_r32(KPV_RTC_BASE + 0x0C);
+    return ((uint64_t)hi << 32) | (uint64_t)lo;
+#endif
+}
+
+static void net_delay_ms(uint32_t ms) {
+#ifdef K68_NET_HOST_TEST
+    (void)ms;
+#else
+    uint64_t start = net_now_ms();
+    while ((net_now_ms() - start) < ms) {
+        net_poll();
+    }
+#endif
+}
+
+static int net_hw_send(const uint8_t *frame, uint32_t len) {
+    if (len == 0 || len > 1518U) return -1;
+    g_net.tx_pkts++;
+    g_net.tx_bytes += len;
+#ifndef K68_NET_NO_TEST_HOOKS
+    if (g_test_be && g_test_be->send_frame) return g_test_be->send_frame(frame, len);
+#endif
+#ifdef K68_NET_HOST_TEST
+    (void)frame;
+    return -1;
+#else
+    k68_memcpy(g_tx_frame, frame, len);
+    pv_w32(KPV_NET_BASE + 0x0C, k68_pv_buf_to_pa(g_tx_frame));
+    pv_w32(KPV_NET_BASE + 0x10, len);
+    pv_w32(KPV_NET_BASE + 0x14, 1);
+    return (pv_r32(KPV_NET_BASE + 0x28) == 0) ? 0 : -1;
+#endif
+}
+
+static int net_hw_recv(uint8_t *buf, uint32_t max_len) {
+#ifndef K68_NET_NO_TEST_HOOKS
+    if (g_test_be && g_test_be->recv_frame) return g_test_be->recv_frame(buf, max_len);
+#endif
+#ifdef K68_NET_HOST_TEST
+    (void)buf; (void)max_len;
+    return 0;
+#else
+    pv_w32(KPV_NET_BASE + 0x18, k68_pv_buf_to_pa(g_rx_frame));
+    pv_w32(KPV_NET_BASE + 0x1C, max_len > 1518U ? 1518U : max_len);
+    pv_w32(KPV_NET_BASE + 0x20, 1);
+    uint32_t got = pv_r32(KPV_NET_BASE + 0x24);
+    if (got > 0 && got <= max_len) {
+        k68_memcpy(buf, g_rx_frame, got);
+        g_net.rx_pkts++;
+        g_net.rx_bytes += got;
+        return (int)got;
+    }
+    return 0;
+#endif
+}
+
+/* ==================== ARP & L2/L3 Helpers ==================== */
+static void arp_update(uint32_t ip, const uint8_t mac[6]) {
+    if (!ip) return;
+    int free_idx = -1;
+    for (int i = 0; i < ARP_CACHE_SZ; i++) {
+        if (g_arp[i].valid && g_arp[i].ip == ip) {
+            k68_memcpy(g_arp[i].mac, mac, 6);
+            return;
+        }
+        if (!g_arp[i].valid && free_idx < 0) free_idx = i;
+    }
+    int idx = (free_idx >= 0) ? free_idx : 0;
+    g_arp[idx].valid = true;
+    g_arp[idx].ip = ip;
+    k68_memcpy(g_arp[idx].mac, mac, 6);
+}
+
+static bool arp_lookup(uint32_t ip, uint8_t out_mac[6]) {
+    for (int i = 0; i < ARP_CACHE_SZ; i++) {
+        if (g_arp[i].valid && g_arp[i].ip == ip) {
+            k68_memcpy(out_mac, g_arp[i].mac, 6);
+            return true;
+        }
+    }
+    return false;
+}
+
+static int send_arp(uint16_t oper, const uint8_t dst_mac[6], uint32_t target_ip) {
+    uint8_t f[42];
+    k68_memcpy(f + 0, dst_mac, 6);
+    k68_memcpy(f + 6, g_net.mac, 6);
+    n_wr16(f + 12, ETH_TYPE_ARP);
+    n_wr16(f + 14, 1); /* Ethernet */
+    n_wr16(f + 16, ETH_TYPE_IPV4);
+    f[18] = 6; f[19] = 4;
+    n_wr16(f + 20, oper);
+    k68_memcpy(f + 22, g_net.mac, 6);
+    n_wr32(f + 28, g_net.ip_be);
+    if (oper == 1) k68_memset(f + 32, 0, 6);
+    else k68_memcpy(f + 32, dst_mac, 6);
+    n_wr32(f + 38, target_ip);
+    return net_hw_send(f, 42);
+}
+
+static uint32_t route_next_hop(uint32_t dst_ip) {
+    if (dst_ip == 0xFFFFFFFFU) return 0xFFFFFFFFU;
+    if (g_net.mask_be && ((dst_ip & g_net.mask_be) == (g_net.ip_be & g_net.mask_be))) {
+        return dst_ip;
+    }
+    if (g_net.gw_be) return g_net.gw_be;
+    return dst_ip;
+}
+
+static bool resolve_mac(uint32_t dst_ip, uint8_t out_mac[6]) {
+    if (dst_ip == 0xFFFFFFFFU) {
+        k68_memset(out_mac, 0xFF, 6);
+        return true;
+    }
+    uint32_t nh = route_next_hop(dst_ip);
+    if (arp_lookup(nh, out_mac)) return true;
+
+    static const uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    for (int retry = 0; retry < 3; retry++) {
+        send_arp(1, bcast, nh);
+        uint64_t t0 = net_now_ms();
+        for (int spin = 0; spin < 200; spin++) {
+            net_poll();
+            if (arp_lookup(nh, out_mac)) return true;
+#ifndef K68_NET_HOST_TEST
+            if ((net_now_ms() - t0) >= 250) break;
+#else
+            (void)t0;
+#endif
+        }
+    }
+    return false;
+}
+
+static int send_ipv4(uint32_t src_ip, uint32_t dst_ip, uint8_t proto,
+                     const uint8_t *payload, uint32_t plen) {
+    if (plen > 1480U) return -1;
+    uint8_t dst_mac[6];
+    if (!resolve_mac(dst_ip, dst_mac)) return -1;
+
+    uint8_t f[1520];
+    k68_memcpy(f + 0, dst_mac, 6);
+    k68_memcpy(f + 6, g_net.mac, 6);
+    n_wr16(f + 12, ETH_TYPE_IPV4);
+
+    uint8_t *ip = f + 14;
+    ip[0] = 0x45; ip[1] = 0;
+    n_wr16(ip + 2, (uint16_t)(20U + plen));
+    n_wr16(ip + 4, g_ip_id++);
+    n_wr16(ip + 6, 0);
+    ip[8] = 64; ip[9] = proto;
+    n_wr16(ip + 10, 0);
+    n_wr32(ip + 12, src_ip);
+    n_wr32(ip + 16, dst_ip);
+    n_wr16(ip + 10, ip_checksum(ip, 20));
+    if (plen > 0) k68_memcpy(ip + 20, payload, plen);
+    return net_hw_send(f, 14U + 20U + plen);
+}
+
+static int send_udp(uint32_t src_ip, uint16_t sport, uint32_t dst_ip, uint16_t dport,
+                    const uint8_t *data, uint32_t len) {
+    if (len > 1472U) return -1;
+    uint8_t seg[1480];
+    n_wr16(seg + 0, sport);
+    n_wr16(seg + 2, dport);
+    n_wr16(seg + 4, (uint16_t)(8U + len));
+    n_wr16(seg + 6, 0);
+    if (len > 0) k68_memcpy(seg + 8, data, len);
+    return send_ipv4(src_ip, dst_ip, IP_PROTO_UDP, seg, 8U + len);
+}
+
+static int send_tcp_seg(uint32_t src_ip, uint16_t sport, uint32_t dst_ip, uint16_t dport,
+                        uint32_t seq, uint32_t ack, uint8_t flags,
+                        const uint8_t *data, uint32_t len) {
+    if (len > 1400U) len = 1400U;
+    uint8_t seg[1460];
+    uint32_t hlen = (flags & TCP_SYN) ? 24U : 20U;
+    k68_memset(seg, 0, hlen);
+    n_wr16(seg + 0, sport);
+    n_wr16(seg + 2, dport);
+    n_wr32(seg + 4, seq);
+    n_wr32(seg + 8, ack);
+    seg[12] = (uint8_t)((hlen / 4U) << 4);
+    seg[13] = flags;
+    n_wr16(seg + 14, 8192U); /* window */
+    if (flags & TCP_SYN) {
+        seg[20] = 2; seg[21] = 4; n_wr16(seg + 22, 1460U); /* MSS */
+    }
+    if (len > 0) k68_memcpy(seg + hlen, data, len);
+    uint16_t cs = l4_checksum(src_ip, dst_ip, IP_PROTO_TCP, seg, hlen + len);
+    n_wr16(seg + 16, cs);
+    return send_ipv4(src_ip, dst_ip, IP_PROTO_TCP, seg, hlen + len);
+}
+
+/* ==================== Socket Helpers ==================== */
+static void sock_rx_push(k68_sock_t *s, const uint8_t *data, uint32_t len) {
+    if (!s->rx_buf) return;
+    for (uint32_t i = 0; i < len && s->rx_cnt < SOCK_RX_CAP; i++) {
+        s->rx_buf[s->rx_w] = data[i];
+        s->rx_w = (s->rx_w + 1U) % SOCK_RX_CAP;
+        s->rx_cnt++;
+    }
+}
+
+static uint32_t sock_rx_pop(k68_sock_t *s, uint8_t *out, uint32_t len) {
+    uint32_t n = 0;
+    while (n < len && s->rx_cnt > 0) {
+        out[n++] = s->rx_buf[s->rx_r];
+        s->rx_r = (s->rx_r + 1U) % SOCK_RX_CAP;
+        s->rx_cnt--;
+    }
+    return n;
+}
+
+static void sock_accept_push(k68_sock_t *ls, int child_id) {
+    if (ls->accept_cnt >= ACCEPT_Q_CAP) return;
+    ls->accept_q[ls->accept_tail] = child_id;
+    ls->accept_tail = (ls->accept_tail + 1) % ACCEPT_Q_CAP;
+    ls->accept_cnt++;
+}
+
+static int sock_alloc_slot(int type, int proto) {
+    for (int i = 0; i < MAX_SOCKS; i++) {
+        if (!g_socks[i].used) {
+            k68_memset(&g_socks[i], 0, sizeof(g_socks[i]));
+            g_socks[i].rx_buf = (uint8_t *)k68_malloc(SOCK_RX_CAP);
+            if (!g_socks[i].rx_buf) return -1;
+            g_socks[i].used = true;
+            g_socks[i].type = type;
+            g_socks[i].proto = proto;
+            g_socks[i].state = TCP_CLOSED;
+            g_socks[i].loop_peer = -1;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static k68_sock_t *sock_get(int s) {
+    if (s < 0 || s >= MAX_SOCKS || !g_socks[s].used) return NULL;
+    return &g_socks[s];
+}
+
+static uint16_t alloc_ephem_port(void) {
+    uint16_t p = g_ephem_port++;
+    if (g_ephem_port >= 60000) g_ephem_port = 49152;
+    return p;
+}
+
+static uint32_t initial_seq(void) {
+    return (uint32_t)(0x10203040U + (uint32_t)(net_now_ms() * 131U) + (uint32_t)g_ephem_port);
+}
+
+/* ==================== DHCP / DNS / RX Dispatch ==================== */
+static void handle_dhcp_rx(const uint8_t *p, uint32_t len) {
+    if (!g_dhcp_active || len < 240U) return;
+    if (p[0] != 2) return; /* BOOTREPLY */
+    if (n_rd32(p + 4) != g_dhcp_xid) return;
+    if (n_rd32(p + 236) != 0x63825363U) return;
+
+    uint32_t yiaddr = n_rd32(p + 16);
+    uint32_t siaddr = n_rd32(p + 20);
+    uint8_t msg_type = 0;
+    uint32_t opt_mask = 0, opt_gw = 0, opt_dns = 0, opt_srv = siaddr;
+
+    uint32_t off = 240U;
+    while (off < len) {
+        uint8_t code = p[off++];
+        if (code == 255) break;
+        if (code == 0) continue;
+        if (off >= len) break;
+        uint8_t olen = p[off++];
+        if (off + olen > len) break;
+        if (code == 53 && olen >= 1) msg_type = p[off];
+        else if (code == 1 && olen >= 4) opt_mask = n_rd32(p + off);
+        else if (code == 3 && olen >= 4) opt_gw = n_rd32(p + off);
+        else if (code == 6 && olen >= 4) opt_dns = n_rd32(p + off);
+        else if (code == 54 && olen >= 4) opt_srv = n_rd32(p + off);
+        off += olen;
+    }
+
+    if (msg_type == 2 && g_dhcp_stage == 1) { /* DHCPOFFER */
+        g_dhcp_offer_ip = yiaddr;
+        g_dhcp_server_ip = opt_srv;
+        g_dhcp_mask = opt_mask ? opt_mask : NET_IP4(255,255,255,0);
+        g_dhcp_gw = opt_gw;
+        g_dhcp_dns = opt_dns;
+        g_dhcp_stage = 2;
+    } else if (msg_type == 5 && g_dhcp_stage == 2) { /* DHCPACK */
+        g_net.ip_be   = yiaddr ? yiaddr : g_dhcp_offer_ip;
+        g_net.mask_be = opt_mask ? opt_mask : g_dhcp_mask;
+        g_net.gw_be   = opt_gw ? opt_gw : g_dhcp_gw;
+        g_net.dns_be  = opt_dns ? opt_dns : g_dhcp_dns;
+        g_net.dhcp_ok = true;
+        g_dhcp_stage  = 3;
+    }
+}
+
+static uint32_t dns_skip_name(const uint8_t *msg, uint32_t len, uint32_t off) {
+    while (off < len) {
+        uint8_t c = msg[off];
+        if (c == 0) return off + 1;
+        if ((c & 0xC0U) == 0xC0U) return off + 2;
+        off += (uint32_t)c + 1U;
+    }
+    return len;
+}
+
+static void handle_dns_rx(const uint8_t *p, uint32_t len) {
+    if (!g_dns_wait || len < 12U) return;
+    if (n_rd16(p + 0) != g_dns_id) return;
+    if (!(n_rd16(p + 2) & 0x8000U)) return; /* must be response */
+    uint16_t qd = n_rd16(p + 4);
+    uint16_t an = n_rd16(p + 6);
+    uint32_t off = 12U;
+    for (uint16_t i = 0; i < qd && off < len; i++) {
+        off = dns_skip_name(p, len, off);
+        off += 4;
+    }
+    for (uint16_t i = 0; i < an && off + 10U <= len; i++) {
+        off = dns_skip_name(p, len, off);
+        if (off + 10U > len) break;
+        uint16_t rtype = n_rd16(p + off);
+        uint16_t rclass = n_rd16(p + off + 2);
+        uint16_t rdlen = n_rd16(p + off + 8);
+        off += 10U;
+        if (off + rdlen > len) break;
+        if (rtype == 1 && rclass == 1 && rdlen == 4) {
+            g_dns_result_ip = n_rd32(p + off);
+            g_dns_got = true;
+            return;
+        }
+        off += rdlen;
+    }
+}
+
+static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, uint32_t len) {
+    if (len < 20U) return;
+    uint16_t sport = n_rd16(seg + 0);
+    uint16_t dport = n_rd16(seg + 2);
+    uint32_t seq   = n_rd32(seg + 4);
+    uint32_t ack   = n_rd32(seg + 8);
+    uint32_t hlen  = ((uint32_t)(seg[12] >> 4)) * 4U;
+    uint8_t  flags = seg[13];
+    if (hlen < 20U || hlen > len) return;
+    const uint8_t *data = seg + hlen;
+    uint32_t dlen = len - hlen;
+
+    /* 1. Exact established/connecting socket match */
+    k68_sock_t *s = NULL;
+    for (int i = 0; i < MAX_SOCKS; i++) {
+        k68_sock_t *c = &g_socks[i];
+        if (!c->used || c->type != K68_SOCK_STREAM || c->is_loopback) continue;
+        if (c->state != TCP_CLOSED && c->state != TCP_LISTEN &&
+            c->local_port == dport && c->remote_port == sport && c->remote_ip == src_ip) {
+            s = c;
+            break;
+        }
+    }
+
+    /* 2. Passive listener match for SYN */
+    if (!s && (flags & TCP_SYN) && !(flags & TCP_ACK)) {
+        for (int i = 0; i < MAX_SOCKS; i++) {
+            k68_sock_t *ls = &g_socks[i];
+            if (!ls->used || ls->type != K68_SOCK_STREAM || ls->state != TCP_LISTEN) continue;
+            if (ls->local_port == dport && (ls->local_ip == 0 || ls->local_ip == dst_ip)) {
+                int cid = sock_alloc_slot(K68_SOCK_STREAM, K68_IPPROTO_TCP);
+                if (cid < 0) return;
+                k68_sock_t *ch = &g_socks[cid];
+                ch->local_ip = dst_ip;
+                ch->local_port = dport;
+                ch->remote_ip = src_ip;
+                ch->remote_port = sport;
+                ch->rcv_nxt = seq + 1U;
+                ch->snd_nxt = initial_seq();
+                ch->snd_una = ch->snd_nxt;
+                ch->state = TCP_SYN_RECV;
+                send_tcp_seg(ch->local_ip, ch->local_port, ch->remote_ip, ch->remote_port,
+                             ch->snd_nxt, ch->rcv_nxt, TCP_SYN | TCP_ACK, NULL, 0);
+                ch->snd_nxt++;
+                sock_accept_push(ls, cid);
+                return;
+            }
+        }
+        return;
+    }
+
+    if (!s) return;
+
+    if (flags & TCP_RST) {
+        s->peer_rst = true;
+        s->state = TCP_CLOSED;
+        return;
+    }
+
+    if (s->state == TCP_SYN_SENT) {
+        if ((flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK)) {
+            s->rcv_nxt = seq + 1U;
+            s->snd_una = ack;
+            s->snd_nxt++;
+            s->state = TCP_ESTABLISHED;
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0);
+        }
+        return;
+    }
+
+    if (s->state == TCP_SYN_RECV) {
+        if (flags & TCP_ACK) {
+            s->snd_una = ack;
+            s->state = TCP_ESTABLISHED;
+        }
+        return;
+    }
+
+    if (flags & TCP_ACK) s->snd_una = ack;
+
+    if (dlen > 0) {
+        if (seq == s->rcv_nxt) {
+            uint32_t room = SOCK_RX_CAP - s->rx_cnt;
+            uint32_t take = (dlen < room) ? dlen : room;
+            if (take > 0) {
+                sock_rx_push(s, data, take);
+                s->rcv_nxt += take;
+            }
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0);
+        } else if (seq < s->rcv_nxt) {
+            /* Duplicate segment: re-ACK current rcv_nxt */
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0);
+        }
+    }
+
+    if (flags & TCP_FIN) {
+        uint32_t fin_seq = seq + dlen;
+        if (fin_seq == s->rcv_nxt) {
+            s->rcv_nxt++;
+            s->peer_fin = true;
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0);
+            if (s->state == TCP_ESTABLISHED) s->state = TCP_CLOSE_WAIT;
+            else if (s->state == TCP_FIN_WAIT1) s->state = TCP_CLOSED;
+        }
+    } else if (s->state == TCP_LAST_ACK && (flags & TCP_ACK)) {
+        s->state = TCP_CLOSED;
+    }
+}
+
+void net_poll(void) {
+    if (!g_net.present) return;
+    for (int iter = 0; iter < 32; iter++) {
+        uint8_t *f = g_rx_frame;
+        int n = net_hw_recv(f, 1518U);
+        if (n <= 14) break;
+        /* Copy locally before any nested TX/poll overwrites g_rx_frame */
+        uint8_t local[1520];
+        k68_memcpy(local, f, (uint32_t)n);
+
+        uint16_t etype = n_rd16(local + 12);
+        if (etype == ETH_TYPE_ARP && n >= 42) {
+            uint16_t oper = n_rd16(local + 20);
+            uint32_t spa = n_rd32(local + 28);
+            uint32_t tpa = n_rd32(local + 38);
+            arp_update(spa, local + 22);
+            if (oper == 1 && g_net.ip_be && tpa == g_net.ip_be) {
+                send_arp(2, local + 22, spa);
+            }
+        } else if (etype == ETH_TYPE_IPV4 && n >= 34) {
+            uint8_t *ip = local + 14;
+            uint32_t ihl = (uint32_t)(ip[0] & 0x0FU) * 4U;
+            uint32_t tot = n_rd16(ip + 2);
+            if (ihl < 20U || 14U + tot > (uint32_t)n || tot < ihl) continue;
+            uint8_t proto = ip[9];
+            uint32_t src_ip = n_rd32(ip + 12);
+            uint32_t dst_ip = n_rd32(ip + 16);
+            arp_update(src_ip, local + 6);
+            uint8_t *pay = ip + ihl;
+            uint32_t plen = tot - ihl;
+
+            if (proto == IP_PROTO_ICMP && plen >= 8U) {
+                uint8_t itype = pay[0];
+                if (itype == 8 && g_net.ip_be && dst_ip == g_net.ip_be) {
+                    /* ICMP Echo Reply */
+                    uint8_t rep[1480];
+                    uint32_t rl = plen < sizeof(rep) ? plen : sizeof(rep);
+                    k68_memcpy(rep, pay, rl);
+                    rep[0] = 0; rep[1] = 0;
+                    n_wr16(rep + 2, 0);
+                    n_wr16(rep + 2, ip_checksum(rep, rl));
+                    send_ipv4(g_net.ip_be, src_ip, IP_PROTO_ICMP, rep, rl);
+                } else if (itype == 0) {
+                    g_last_ping_seq = n_rd16(pay + 6);
+                    g_ping_src_ip = src_ip;
+                    g_ping_got = true;
+                }
+            } else if (proto == IP_PROTO_UDP && plen >= 8U) {
+                uint16_t sport = n_rd16(pay + 0);
+                uint16_t dport = n_rd16(pay + 2);
+                uint16_t ulen  = n_rd16(pay + 4);
+                if (ulen < 8U || ulen > plen) continue;
+                uint8_t *ud = pay + 8;
+                uint32_t udlen = (uint32_t)ulen - 8U;
+                if (dport == 68 && sport == 67) handle_dhcp_rx(ud, udlen);
+                else if (g_dns_wait && dport == g_dns_sport) handle_dns_rx(ud, udlen);
+                else {
+                    for (int i = 0; i < MAX_SOCKS; i++) {
+                        k68_sock_t *s = &g_socks[i];
+                        if (s->used && s->type == K68_SOCK_DGRAM && s->local_port == dport) {
+                            s->udp_last_ip = src_ip;
+                            s->udp_last_port = sport;
+                            sock_rx_push(s, ud, udlen);
+                            break;
+                        }
+                    }
+                }
+            } else if (proto == IP_PROTO_TCP) {
+                handle_tcp_rx(src_ip, dst_ip, pay, plen);
+            }
+        }
+    }
+}
+
+/* ==================== DHCP, DNS, Ping, HTTP ==================== */
+static void dhcp_send_pkt(uint8_t msg_type, uint32_t req_ip, uint32_t srv_ip) {
+    uint8_t p[300];
+    k68_memset(p, 0, sizeof(p));
+    p[0] = 1; p[1] = 1; p[2] = 6; /* BOOTREQUEST, Ethernet */
+    n_wr32(p + 4, g_dhcp_xid);
+    n_wr16(p + 10, 0x8000U); /* broadcast reply flag */
+    k68_memcpy(p + 28, g_net.mac, 6);
+    n_wr32(p + 236, 0x63825363U);
+    uint32_t o = 240;
+    p[o++] = 53; p[o++] = 1; p[o++] = msg_type;
+    if (req_ip) {
+        p[o++] = 50; p[o++] = 4; n_wr32(p + o, req_ip); o += 4;
+    }
+    if (srv_ip) {
+        p[o++] = 54; p[o++] = 4; n_wr32(p + o, srv_ip); o += 4;
+    }
+    p[o++] = 55; p[o++] = 3; p[o++] = 1; p[o++] = 3; p[o++] = 6; /* mask, gw, dns */
+    p[o++] = 255;
+    send_udp(0, 68, 0xFFFFFFFFU, 67, p, o);
+}
+
+int net_dhcp_acquire(uint32_t timeout_ms) {
+    if (!g_net.present) return -1;
+    g_dhcp_active = true;
+    g_dhcp_stage = 1;
+    g_dhcp_xid++;
+    g_dhcp_offer_ip = 0;
+
+    uint64_t t0 = net_now_ms();
+    uint64_t next_retry = 600;
+    dhcp_send_pkt(1 /* DISCOVER */, 0, 0);
+    bool sent_req = false;
+    while (g_dhcp_stage < 3) {
+        net_poll();
+        if (g_dhcp_stage == 2 && !sent_req) {
+            dhcp_send_pkt(3 /* REQUEST */, g_dhcp_offer_ip, g_dhcp_server_ip);
+            sent_req = true;
+        }
+#ifdef K68_NET_HOST_TEST
+        if (sent_req) { net_poll(); break; }
+        break;
+#else
+        uint64_t dt = net_now_ms() - t0;
+        if (dt >= timeout_ms) break;
+        if (g_dhcp_stage == 1 && dt >= next_retry) {
+            dhcp_send_pkt(1, 0, 0);
+            next_retry = dt + 600;
+        }
+#endif
+    }
+    g_dhcp_active = false;
+    if (g_dhcp_stage == 3 && g_net.ip_be) {
+#ifndef K68_NET_HOST_TEST
+        if (g_net.dns_be) {
+            char rc[96];
+            k68_snprintf(rc, sizeof(rc), "nameserver %u.%u.%u.%u\n",
+                         (g_net.dns_be >> 24) & 0xFFU, (g_net.dns_be >> 16) & 0xFFU,
+                         (g_net.dns_be >> 8) & 0xFFU, g_net.dns_be & 0xFFU);
+            vfs_write_all("/etc/resolv.conf", rc, (uint32_t)k68_strlen(rc));
+        }
+#endif
+        return 0;
+    }
+    return -1;
+}
+
+void net_set_static(uint32_t ip_be, uint32_t mask_be, uint32_t gw_be, uint32_t dns_be) {
+    g_net.ip_be = ip_be;
+    g_net.mask_be = mask_be;
+    g_net.gw_be = gw_be;
+    g_net.dns_be = dns_be;
+    g_net.dhcp_ok = false;
+}
+
+void net_get_info(k68_net_info_t *out) {
+    if (!out) return;
+#ifndef K68_NET_HOST_TEST
+    if (g_net.present) {
+        uint32_t st = pv_r32(KPV_NET_BASE + 0x00);
+        g_net.link_up = (st & 2U) != 0;
+    }
+#endif
+    *out = g_net;
+}
+
+void net_init(void) {
+    k68_memset(&g_net, 0, sizeof(g_net));
+    k68_memset(g_arp, 0, sizeof(g_arp));
+    k68_memset(g_socks, 0, sizeof(g_socks));
+#ifndef K68_NET_HOST_TEST
+    uint32_t st = pv_r32(KPV_NET_BASE + 0x00);
+    if (!(st & 1U)) return;
+    g_net.present = true;
+    g_net.link_up = (st & 2U) != 0;
+    uint32_t mlo = pv_r32(KPV_NET_BASE + 0x04);
+    uint32_t mhi = pv_r32(KPV_NET_BASE + 0x08);
+    g_net.mac[0] = (uint8_t)(mlo >> 24); g_net.mac[1] = (uint8_t)(mlo >> 16);
+    g_net.mac[2] = (uint8_t)(mlo >> 8);  g_net.mac[3] = (uint8_t)(mlo);
+    g_net.mac[4] = (uint8_t)(mhi >> 8);  g_net.mac[5] = (uint8_t)(mhi);
+    if (net_dhcp_acquire(2500) == 0) {
+        kcon_printf("[NET] DHCP OK: IP=%u.%u.%u.%u GW=%u.%u.%u.%u DNS=%u.%u.%u.%u MAC=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                    (g_net.ip_be>>24)&255, (g_net.ip_be>>16)&255, (g_net.ip_be>>8)&255, g_net.ip_be&255,
+                    (g_net.gw_be>>24)&255, (g_net.gw_be>>16)&255, (g_net.gw_be>>8)&255, g_net.gw_be&255,
+                    (g_net.dns_be>>24)&255, (g_net.dns_be>>16)&255, (g_net.dns_be>>8)&255, g_net.dns_be&255,
+                    g_net.mac[0], g_net.mac[1], g_net.mac[2], g_net.mac[3], g_net.mac[4], g_net.mac[5]);
+    } else {
+        kcon_printf("[NET] NIC online (MAC=%02x:%02x:%02x:%02x:%02x:%02x, no DHCP lease)\n",
+                    g_net.mac[0], g_net.mac[1], g_net.mac[2], g_net.mac[3], g_net.mac[4], g_net.mac[5]);
+    }
+#endif
+}
+
+static uint32_t parse_ipv4(const char *s, bool *ok) {
+    if (ok) *ok = false;
+    if (!s || !*s) return 0;
+    uint32_t parts[4] = {0,0,0,0};
+    int idx = 0;
+    const char *p = s;
+    while (*p && idx < 4) {
+        if (*p < '0' || *p > '9') return 0;
+        uint32_t v = 0;
+        while (*p >= '0' && *p <= '9') { v = v * 10U + (uint32_t)(*p - '0'); p++; }
+        if (v > 255U) return 0;
+        parts[idx++] = v;
+        if (*p == '.') p++;
+        else if (*p == '\0') break;
+        else return 0;
+    }
+    if (idx != 4 || *p != '\0') return 0;
+    if (ok) *ok = true;
+    return NET_IP4(parts[0], parts[1], parts[2], parts[3]);
+}
+
+int net_dns_resolve(const char *host, uint32_t *out_ip_be) {
+    if (!host || !*host || !out_ip_be) return -1;
+    bool ok = false;
+    uint32_t lit = parse_ipv4(host, &ok);
+    if (ok) { *out_ip_be = lit; return 0; }
+    if (k68_stricmp(host, "localhost") == 0 || k68_stricmp(host, g_hostname) == 0) {
+        *out_ip_be = LOOPBACK_IP;
+        return 0;
+    }
+    if (!g_net.present || !g_net.dns_be || !g_net.ip_be) return -1;
+
+    uint8_t q[280];
+    k68_memset(q, 0, sizeof(q));
+    g_dns_id++;
+    g_dns_sport = alloc_ephem_port();
+    n_wr16(q + 0, g_dns_id);
+    n_wr16(q + 2, 0x0100U); /* RD=1 */
+    n_wr16(q + 4, 1);
+    uint32_t o = 12U;
+    const char *p = host;
+    while (*p && o < 250U) {
+        uint32_t lpos = o++;
+        uint8_t l = 0;
+        while (*p && *p != '.' && l < 63 && o < 255U) { q[o++] = (uint8_t)*p++; l++; }
+        q[lpos] = l;
+        if (*p == '.') p++;
+    }
+    q[o++] = 0;
+    n_wr16(q + o, 1); o += 2; /* A */
+    n_wr16(q + o, 1); o += 2; /* IN */
+
+    g_dns_wait = true;
+    g_dns_got = false;
+    g_dns_result_ip = 0;
+    send_udp(g_net.ip_be, g_dns_sport, g_net.dns_be, 53, q, o);
+
+    uint64_t t0 = net_now_ms();
+    for (int spin = 0; spin < 50000; spin++) {
+        net_poll();
+        if (g_dns_got) break;
+#ifdef K68_NET_HOST_TEST
+        if (spin > 50) break;
+#else
+        if ((net_now_ms() - t0) >= 2000) break;
+#endif
+    }
+    g_dns_wait = false;
+    if (g_dns_got) { *out_ip_be = g_dns_result_ip; return 0; }
+    return -1;
+}
+
+int net_ping(uint32_t dst_ip_be, uint16_t seq, uint32_t timeout_ms, uint32_t *out_rtt_ms) {
+    if (dst_ip_be == LOOPBACK_IP) {
+        if (out_rtt_ms) *out_rtt_ms = 0;
+        return 0;
+    }
+    if (!g_net.present || !g_net.ip_be) return -1;
+    uint8_t pkt[40];
+    k68_memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 8; pkt[1] = 0;
+    n_wr16(pkt + 4, 0x6806U);
+    n_wr16(pkt + 6, seq);
+    for (int i = 8; i < 40; i++) pkt[i] = (uint8_t)('A' + (i - 8) % 26);
+    n_wr16(pkt + 2, ip_checksum(pkt, 40));
+
+    g_ping_got = false;
+    g_last_ping_seq = 0xFFFF;
+    uint64_t t0 = net_now_ms();
+    if (send_ipv4(g_net.ip_be, dst_ip_be, IP_PROTO_ICMP, pkt, 40) != 0) return -1;
+    while (!g_ping_got || g_last_ping_seq != seq) {
+        net_poll();
+#ifdef K68_NET_HOST_TEST
+        break;
+#else
+        if ((net_now_ms() - t0) >= timeout_ms) return -1;
+#endif
+    }
+    if (g_ping_got && g_last_ping_seq == seq) {
+        if (out_rtt_ms) *out_rtt_ms = (uint32_t)(net_now_ms() - t0);
+        return 0;
+    }
+    return -1;
+}
+
+/* ==================== Clean-Room bsdsocket.library v4.307 ==================== */
+int bsd_socket(int domain, int type, int proto) {
+    if (domain != K68_AF_INET) { g_bsd_errno = 97; return -1; }
+    if (type != K68_SOCK_STREAM && type != K68_SOCK_DGRAM) { g_bsd_errno = 94; return -1; }
+    int s = sock_alloc_slot(type, proto ? proto : (type == K68_SOCK_STREAM ? K68_IPPROTO_TCP : K68_IPPROTO_UDP));
+    if (s < 0) { g_bsd_errno = 24; return -1; }
+    g_bsd_errno = 0;
+    return s;
+}
+
+int bsd_bind(int sid, const void *addr, uint32_t addrlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !addr || addrlen < 8U) { g_bsd_errno = 22; return -1; }
+    const uint8_t *a = (const uint8_t *)addr;
+    s->local_port = n_rd16(a + 2);
+    s->local_ip   = n_rd32(a + 4);
+    if (s->local_port == 0) s->local_port = alloc_ephem_port();
+    g_bsd_errno = 0;
+    return 0;
+}
+
+int bsd_listen(int sid, int backlog) {
+    (void)backlog;
+    k68_sock_t *s = sock_get(sid);
+    if (!s || s->type != K68_SOCK_STREAM) { g_bsd_errno = 95; return -1; }
+    s->state = TCP_LISTEN;
+    g_bsd_errno = 0;
+    return 0;
+}
+
+int bsd_accept(int sid, void *addr, uint32_t *addrlen) {
+    k68_sock_t *ls = sock_get(sid);
+    if (!ls || ls->state != TCP_LISTEN) { g_bsd_errno = 22; return -1; }
+    uint64_t t0 = net_now_ms();
+    while (ls->accept_cnt == 0) {
+        net_poll();
+        if (ls->nonblock) { g_bsd_errno = 11; return -1; }
+#ifdef K68_NET_HOST_TEST
+        g_bsd_errno = 11; return -1;
+#else
+        if ((net_now_ms() - t0) >= 5000) { g_bsd_errno = 110; return -1; }
+#endif
+    }
+    int cid = ls->accept_q[ls->accept_head];
+    ls->accept_head = (ls->accept_head + 1) % ACCEPT_Q_CAP;
+    ls->accept_cnt--;
+    k68_sock_t *ch = sock_get(cid);
+    if (ch && addr && addrlen && *addrlen >= 16U) {
+        uint8_t *a = (uint8_t *)addr;
+        k68_memset(a, 0, 16);
+        n_wr16(a + 0, K68_AF_INET);
+        n_wr16(a + 2, ch->remote_port);
+        n_wr32(a + 4, ch->remote_ip);
+        *addrlen = 16U;
+    }
+    g_bsd_errno = 0;
+    return cid;
+}
+
+int bsd_connect(int sid, const void *addr, uint32_t addrlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !addr || addrlen < 8U) { g_bsd_errno = 22; return -1; }
+    const uint8_t *a = (const uint8_t *)addr;
+    uint16_t dport = n_rd16(a + 2);
+    uint32_t dip   = n_rd32(a + 4);
+    s->remote_ip = dip;
+    s->remote_port = dport;
+    if (s->local_port == 0) s->local_port = alloc_ephem_port();
+
+    if (s->type == K68_SOCK_DGRAM) {
+        s->local_ip = (dip == LOOPBACK_IP) ? LOOPBACK_IP : g_net.ip_be;
+        g_bsd_errno = 0;
+        return 0;
+    }
+
+    /* Loopback fast-path */
+    if (dip == LOOPBACK_IP || (g_net.ip_be && dip == g_net.ip_be)) {
+        for (int i = 0; i < MAX_SOCKS; i++) {
+            k68_sock_t *ls = &g_socks[i];
+            if (ls->used && ls->type == K68_SOCK_STREAM && ls->state == TCP_LISTEN &&
+                ls->local_port == dport) {
+                int cid = sock_alloc_slot(K68_SOCK_STREAM, K68_IPPROTO_TCP);
+                if (cid < 0) { g_bsd_errno = 24; return -1; }
+                k68_sock_t *ch = &g_socks[cid];
+                ch->is_loopback = true;
+                ch->loop_peer = sid;
+                ch->local_ip = dip; ch->local_port = dport;
+                ch->remote_ip = LOOPBACK_IP; ch->remote_port = s->local_port;
+                ch->state = TCP_ESTABLISHED;
+                s->is_loopback = true;
+                s->loop_peer = cid;
+                s->local_ip = LOOPBACK_IP;
+                s->state = TCP_ESTABLISHED;
+                sock_accept_push(ls, cid);
+                g_bsd_errno = 0;
+                return 0;
+            }
+        }
+        g_bsd_errno = 111; /* ECONNREFUSED */
+        return -1;
+    }
+
+    if (!g_net.present || !g_net.ip_be) { g_bsd_errno = 101; return -1; }
+    s->local_ip = g_net.ip_be;
+    s->snd_nxt = initial_seq();
+    s->snd_una = s->snd_nxt;
+    s->state = TCP_SYN_SENT;
+    s->peer_rst = false;
+    s->peer_fin = false;
+
+    for (int retry = 0; retry < 6; retry++) {
+        send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                     s->snd_nxt, 0, TCP_SYN, NULL, 0);
+        uint64_t t0 = net_now_ms();
+        while (s->state == TCP_SYN_SENT && !s->peer_rst) {
+            net_poll();
+#ifdef K68_NET_HOST_TEST
+            break;
+#else
+            if ((net_now_ms() - t0) >= 400) break;
+#endif
+        }
+        if (s->state == TCP_ESTABLISHED) {
+            g_bsd_errno = 0;
+            return 0;
+        }
+        if (s->peer_rst) { g_bsd_errno = 111; return -1; }
+#ifdef K68_NET_HOST_TEST
+        break;
+#endif
+    }
+    s->state = TCP_CLOSED;
+    g_bsd_errno = 110; /* ETIMEDOUT */
+    return -1;
+}
+
+int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
+               const void *to, uint32_t tolen) {
+    (void)flags;
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !buf) { g_bsd_errno = 9; return -1; }
+    if (s->type == K68_SOCK_DGRAM) {
+        uint32_t dip = s->remote_ip;
+        uint16_t dport = s->remote_port;
+        if (to && tolen >= 8U) {
+            const uint8_t *a = (const uint8_t *)to;
+            dport = n_rd16(a + 2);
+            dip = n_rd32(a + 4);
+        }
+        if (s->local_port == 0) s->local_port = alloc_ephem_port();
+        if (dip == LOOPBACK_IP) {
+            for (int i = 0; i < MAX_SOCKS; i++) {
+                k68_sock_t *d = &g_socks[i];
+                if (d->used && d->type == K68_SOCK_DGRAM && d->local_port == dport) {
+                    d->udp_last_ip = LOOPBACK_IP;
+                    d->udp_last_port = s->local_port;
+                    sock_rx_push(d, (const uint8_t *)buf, len);
+                    break;
+                }
+            }
+            return (int)len;
+        }
+        if (!g_net.present || !g_net.ip_be) { g_bsd_errno = 101; return -1; }
+        return (send_udp(g_net.ip_be, s->local_port, dip, dport, (const uint8_t *)buf, len) == 0) ? (int)len : -1;
+    }
+
+    /* TCP stream */
+    if (s->state != TCP_ESTABLISHED && s->state != TCP_CLOSE_WAIT) { g_bsd_errno = 107; return -1; }
+    if (s->is_loopback) {
+        k68_sock_t *peer = sock_get(s->loop_peer);
+        if (!peer) { g_bsd_errno = 32; return -1; }
+        sock_rx_push(peer, (const uint8_t *)buf, len);
+        return (int)len;
+    }
+    const uint8_t *p = (const uint8_t *)buf;
+    uint32_t sent = 0;
+    while (sent < len) {
+        uint32_t ch = (len - sent) > 1400U ? 1400U : (len - sent);
+        if (send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_ACK | TCP_PSH, p + sent, ch) != 0) {
+            break;
+        }
+        s->snd_nxt += ch;
+        sent += ch;
+        net_poll();
+    }
+    return sent > 0 ? (int)sent : -1;
+}
+
+int bsd_send(int sid, const void *buf, uint32_t len, uint32_t flags) {
+    return bsd_sendto(sid, buf, len, flags, NULL, 0);
+}
+
+int bsd_recvfrom(int sid, void *buf, uint32_t len, uint32_t flags,
+                 void *from, uint32_t *fromlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !buf) { g_bsd_errno = 9; return -1; }
+    bool nb = s->nonblock || ((flags & K68_MSG_DONTWAIT) != 0);
+    uint64_t t0 = net_now_ms();
+    while (s->rx_cnt == 0) {
+        net_poll();
+        if (s->rx_cnt > 0) break;
+        if (s->type == K68_SOCK_STREAM &&
+            (s->peer_fin || s->peer_rst || s->state == TCP_CLOSED || s->state == TCP_CLOSE_WAIT)) {
+            return 0; /* EOF */
+        }
+        if (nb) { g_bsd_errno = 11; return -1; }
+#ifdef K68_NET_HOST_TEST
+        return 0;
+#else
+        if ((net_now_ms() - t0) >= 5000) { g_bsd_errno = 11; return -1; }
+#endif
+    }
+    uint32_t got = sock_rx_pop(s, (uint8_t *)buf, len);
+    if (from && fromlen && *fromlen >= 16U) {
+        uint8_t *a = (uint8_t *)from;
+        k68_memset(a, 0, 16);
+        n_wr16(a + 0, K68_AF_INET);
+        n_wr16(a + 2, s->type == K68_SOCK_DGRAM ? s->udp_last_port : s->remote_port);
+        n_wr32(a + 4, s->type == K68_SOCK_DGRAM ? s->udp_last_ip : s->remote_ip);
+        *fromlen = 16U;
+    }
+    g_bsd_errno = 0;
+    return (int)got;
+}
+
+int bsd_recv(int sid, void *buf, uint32_t len, uint32_t flags) {
+    return bsd_recvfrom(sid, buf, len, flags, NULL, NULL);
+}
+
+int bsd_shutdown(int sid, int how) {
+    (void)how;
+    k68_sock_t *s = sock_get(sid);
+    if (!s) return -1;
+    if (s->type == K68_SOCK_STREAM) {
+        if (s->is_loopback) {
+            k68_sock_t *peer = sock_get(s->loop_peer);
+            if (peer) peer->peer_fin = true;
+        } else if (s->state == TCP_ESTABLISHED) {
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
+            s->snd_nxt++;
+            s->state = TCP_FIN_WAIT1;
+        }
+    }
+    return 0;
+}
+
+int bsd_close_socket(int sid) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) { g_bsd_errno = 9; return -1; }
+    if (s->type == K68_SOCK_STREAM) {
+        if (s->is_loopback) {
+            k68_sock_t *peer = sock_get(s->loop_peer);
+            if (peer) { peer->peer_fin = true; peer->loop_peer = -1; }
+        } else if (s->state == TCP_ESTABLISHED || s->state == TCP_CLOSE_WAIT) {
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
+            s->snd_nxt++;
+        }
+    }
+    if (s->rx_buf) { k68_free(s->rx_buf); s->rx_buf = NULL; }
+    k68_memset(s, 0, sizeof(*s));
+    s->loop_peer = -1;
+    g_bsd_errno = 0;
+    return 0;
+}
+
+int bsd_setsockopt(int s, int level, int optname, const void *optval, uint32_t optlen) {
+    (void)level; (void)optname; (void)optval; (void)optlen;
+    return sock_get(s) ? 0 : -1;
+}
+int bsd_getsockopt(int s, int level, int optname, void *optval, uint32_t *optlen) {
+    (void)level; (void)optname;
+    if (!sock_get(s)) return -1;
+    if (optval && optlen && *optlen >= 4) { *(uint32_t *)optval = 0; *optlen = 4; }
+    return 0;
+}
+int bsd_getsockname(int sid, void *addr, uint32_t *addrlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !addr || !addrlen || *addrlen < 16U) return -1;
+    uint8_t *a = (uint8_t *)addr; k68_memset(a, 0, 16);
+    n_wr16(a + 0, K68_AF_INET); n_wr16(a + 2, s->local_port); n_wr32(a + 4, s->local_ip);
+    *addrlen = 16U;
+    return 0;
+}
+int bsd_getpeername(int sid, void *addr, uint32_t *addrlen) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s || !addr || !addrlen || *addrlen < 16U) return -1;
+    uint8_t *a = (uint8_t *)addr; k68_memset(a, 0, 16);
+    n_wr16(a + 0, K68_AF_INET); n_wr16(a + 2, s->remote_port); n_wr32(a + 4, s->remote_ip);
+    *addrlen = 16U;
+    return 0;
+}
+int bsd_ioctl_socket(int sid, uint32_t req, void *argp) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) return -1;
+    if (req == 0x5421U || req == 0x8004667EU) { /* FIONBIO */
+        s->nonblock = argp ? (*(const uint32_t *)argp != 0) : false;
+        return 0;
+    }
+    if (req == 0x541BU || req == 0x4004667FU) { /* FIONREAD */
+        net_poll();
+        if (argp) *(uint32_t *)argp = s->rx_cnt;
+        return 0;
+    }
+    return 0;
+}
+int bsd_errno(void) { return g_bsd_errno; }
+int bsd_poll_readable(int sid) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) return 0;
+    net_poll();
+    return (s->rx_cnt > 0 || s->accept_cnt > 0 || s->peer_fin || s->peer_rst) ? 1 : 0;
+}
+int bsd_set_nonblock(int sid, bool nb) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) return -1;
+    s->nonblock = nb;
+    return 0;
+}
+int bsd_bytes_avail(int sid) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) return 0;
+    net_poll();
+    return (int)s->rx_cnt;
+}
+
+uint32_t bsd_inet_addr(const char *cp) {
+    bool ok = false;
+    uint32_t ip = parse_ipv4(cp, &ok);
+    return ok ? ip : 0xFFFFFFFFU;
+}
+
+char *bsd_inet_ntoa(uint32_t in_be) {
+    k68_snprintf(g_ntoa_buf, sizeof(g_ntoa_buf), "%u.%u.%u.%u",
+                 (in_be >> 24) & 255U, (in_be >> 16) & 255U,
+                 (in_be >> 8) & 255U, in_be & 255U);
+    return g_ntoa_buf;
+}
+
+void *bsd_gethostbyname(const char *name) {
+    uint32_t ip = 0;
+    if (net_dns_resolve(name, &ip) != 0) return NULL;
+    k68_strncpy(g_hostent_name, name, sizeof(g_hostent_name) - 1);
+    n_wr32(g_hostent_ip, ip);
+    g_hostent_addr_list[0] = (uint32_t)(uintptr_t)g_hostent_ip;
+    g_hostent_addr_list[1] = 0;
+    /* m68k struct hostent layout: h_name(4), h_aliases(4), h_addrtype(4), h_length(4), h_addr_list(4) */
+    g_hostent_blob[0] = (uint32_t)(uintptr_t)g_hostent_name;
+    g_hostent_blob[1] = 0;
+    g_hostent_blob[2] = K68_AF_INET;
+    g_hostent_blob[3] = 4;
+    g_hostent_blob[4] = (uint32_t)(uintptr_t)g_hostent_addr_list;
+    return g_hostent_blob;
+}
+
+int bsd_gethostname(char *buf, int len) {
+    if (!buf || len <= 0) return -1;
+    k68_strncpy(buf, g_hostname, (size_t)(len - 1));
+    buf[len - 1] = '\0';
+    return 0;
+}
+
+uint32_t bsd_gethostid(void) {
+    return g_net.ip_be ? g_net.ip_be : LOOPBACK_IP;
+}
+
+/* ==================== HTTP/1.0 GET ==================== */
+int net_http_get(const char *url, char *out_buf, uint32_t max_len, uint32_t *out_len, int *out_status) {
+    if (out_len) *out_len = 0;
+    if (out_status) *out_status = 0;
+    if (!url || !out_buf || max_len == 0) return -1;
+    const char *p = url;
+    if (p[0]=='h' && p[1]=='t' && p[2]=='t' && p[3]=='p' && p[4]==':' && p[5]=='/' && p[6]=='/') p += 7;
+    char host[128]; uint32_t hi = 0;
+    while (*p && *p != ':' && *p != '/' && hi < sizeof(host) - 1) host[hi++] = *p++;
+    host[hi] = '\0';
+    uint16_t port = 80;
+    if (*p == ':') {
+        p++;
+        port = 0;
+        while (*p >= '0' && *p <= '9') { port = (uint16_t)(port * 10U + (uint16_t)(*p - '0')); p++; }
+        if (port == 0) port = 80;
+    }
+    const char *path = (*p == '/') ? p : "/";
+
+    uint32_t ip = 0;
+    if (net_dns_resolve(host, &ip) != 0) return -2;
+    int s = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+    if (s < 0) return -3;
+    uint8_t sa[16]; k68_memset(sa, 0, sizeof(sa));
+    n_wr16(sa + 0, K68_AF_INET); n_wr16(sa + 2, port); n_wr32(sa + 4, ip);
+    if (bsd_connect(s, sa, sizeof(sa)) != 0) { bsd_close_socket(s); return -4; }
+
+    char req[384];
+    k68_snprintf(req, sizeof(req),
+                 "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\nUser-Agent: AmigaOS68k-WGet/1.0\r\n\r\n",
+                 path, host);
+    bsd_send(s, req, (uint32_t)k68_strlen(req), 0);
+
+    uint32_t tot = 0;
+    while (tot + 1 < max_len) {
+        int r = bsd_recv(s, out_buf + tot, max_len - 1 - tot, 0);
+        if (r <= 0) break;
+        tot += (uint32_t)r;
+    }
+    out_buf[tot] = '\0';
+    bsd_close_socket(s);
+
+    if (out_status && tot >= 12 && out_buf[0] == 'H' && out_buf[1] == 'T' && out_buf[2] == 'T' && out_buf[3] == 'P') {
+        const char *sp = out_buf;
+        while (*sp && *sp != ' ') sp++;
+        if (*sp == ' ') *out_status = k68_atoi(sp + 1);
+    }
+    if (out_len) *out_len = tot;
+    return 0;
+}
+
+/* ==================== AmigaDOS CLI Commands ==================== */
+static void ntok(const char **p, char *out, size_t mx) {
+    while (**p == ' ' || **p == '\t') (*p)++;
+    size_t i = 0;
+    while (**p && **p != ' ' && **p != '\t' && i + 1 < mx) out[i++] = *(*p)++;
+    out[i] = '\0';
+}
+
+int cmd_ifconfig(const char *args) {
+    const char *p = args ? args : "";
+    char t1[48], t2[48], t3[48], t4[48];
+    ntok(&p, t1, sizeof(t1));
+    if (t1[0]) {
+        if (k68_stricmp(t1, "DHCP") == 0) {
+            if (net_dhcp_acquire(3000) == 0) {
+                kcon_printf("eth0: DHCP lease acquired -> %s\n", bsd_inet_ntoa(g_net.ip_be));
+                return 0;
+            }
+            kcon_puts("IfConfig: DHCP failed\n");
+            return 10;
+        }
+        bool ok = false;
+        uint32_t ip = parse_ipv4(t1, &ok);
+        if (!ok) { kcon_puts("Usage: IfConfig [DHCP | <ip> [mask] [gw] [dns]]\n"); return 10; }
+        ntok(&p, t2, sizeof(t2)); ntok(&p, t3, sizeof(t3)); ntok(&p, t4, sizeof(t4));
+        uint32_t mk = t2[0] ? bsd_inet_addr(t2) : NET_IP4(255,255,255,0);
+        uint32_t gw = t3[0] ? bsd_inet_addr(t3) : 0;
+        uint32_t dn = t4[0] ? bsd_inet_addr(t4) : 0;
+        net_set_static(ip, mk, gw, dn);
+        return 0;
+    }
+    k68_net_info_t ni;
+    net_get_info(&ni);
+    if (!ni.present) {
+        kcon_puts("eth0: no NIC detected (lo0: 127.0.0.1/8 UP)\n");
+        return 0;
+    }
+    kcon_printf("eth0: flags=<%s> MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+                ni.link_up ? "UP,RUNNING" : "DOWN",
+                ni.mac[0], ni.mac[1], ni.mac[2], ni.mac[3], ni.mac[4], ni.mac[5]);
+    kcon_printf("      inet %u.%u.%u.%u  netmask %u.%u.%u.%u  gw %u.%u.%u.%u  dns %u.%u.%u.%u%s\n",
+                (ni.ip_be>>24)&255, (ni.ip_be>>16)&255, (ni.ip_be>>8)&255, ni.ip_be&255,
+                (ni.mask_be>>24)&255, (ni.mask_be>>16)&255, (ni.mask_be>>8)&255, ni.mask_be&255,
+                (ni.gw_be>>24)&255, (ni.gw_be>>16)&255, (ni.gw_be>>8)&255, ni.gw_be&255,
+                (ni.dns_be>>24)&255, (ni.dns_be>>16)&255, (ni.dns_be>>8)&255, ni.dns_be&255,
+                ni.dhcp_ok ? " [DHCP]" : "");
+    kcon_printf("      TX packets %u (%u B)  RX packets %u (%u B)\n",
+                ni.tx_pkts, ni.tx_bytes, ni.rx_pkts, ni.rx_bytes);
+    kcon_puts("lo0:  flags=<UP,LOOPBACK> inet 127.0.0.1  netmask 255.0.0.0\n");
+    return 0;
+}
+
+int cmd_ping(const char *args) {
+    const char *p = args ? args : "";
+    char host[128], cnt_s[16];
+    ntok(&p, host, sizeof(host));
+    ntok(&p, cnt_s, sizeof(cnt_s));
+    if (!host[0]) { kcon_puts("Usage: Ping <host|ip> [count]\n"); return 10; }
+    int count = cnt_s[0] ? k68_atoi(cnt_s) : 4;
+    if (count < 1) count = 1;
+    if (count > 20) count = 20;
+
+    uint32_t ip = 0;
+    if (net_dns_resolve(host, &ip) != 0) {
+        kcon_printf("Ping: cannot resolve '%s'\n", host);
+        return 10;
+    }
+    kcon_printf("PING %s (%u.%u.%u.%u): 32 data bytes\n", host,
+                (ip>>24)&255, (ip>>16)&255, (ip>>8)&255, ip&255);
+    int rx = 0;
+    for (int i = 0; i < count; i++) {
+        uint32_t rtt = 0;
+        if (net_ping(ip, (uint16_t)(i + 1), 1500, &rtt) == 0) {
+            rx++;
+            kcon_printf("40 bytes from %u.%u.%u.%u: icmp_seq=%d time=%u ms\n",
+                        (ip>>24)&255, (ip>>16)&255, (ip>>8)&255, ip&255, i + 1, rtt);
+        } else {
+            kcon_printf("Request timed out for icmp_seq=%d\n", i + 1);
+        }
+        if (i + 1 < count) net_delay_ms(100);
+    }
+    int loss = ((count - rx) * 100) / count;
+    kcon_printf("--- %s ping statistics: %d transmitted, %d received, %d%% packet loss ---\n",
+                host, count, rx, loss);
+    return rx > 0 ? 0 : 10;
+}
+
+int cmd_netstat(const char *args) {
+    (void)args;
+    static const char *st_names[] = {
+        "CLOSED", "LISTEN", "SYN_SENT", "SYN_RECV",
+        "ESTABLISHED", "CLOSE_WAIT", "FIN_WAIT1", "LAST_ACK"
+    };
+    kcon_puts("Active Internet connections (bsdsocket.library v4.307):\n");
+    kcon_puts("Proto  Local                   Remote                  State\n");
+    int cnt = 0;
+    for (int i = 0; i < MAX_SOCKS; i++) {
+        k68_sock_t *s = &g_socks[i];
+        if (!s->used) continue;
+        cnt++;
+        kcon_printf("%-5s  %u.%u.%u.%u:%-5u  %u.%u.%u.%u:%-5u  %s\n",
+                    s->type == K68_SOCK_STREAM ? "tcp" : "udp",
+                    (s->local_ip>>24)&255, (s->local_ip>>16)&255, (s->local_ip>>8)&255, s->local_ip&255, s->local_port,
+                    (s->remote_ip>>24)&255, (s->remote_ip>>16)&255, (s->remote_ip>>8)&255, s->remote_ip&255, s->remote_port,
+                    s->type == K68_SOCK_STREAM ? st_names[s->state & 7] : "OPEN");
+    }
+    if (!cnt) kcon_puts("  (no active sockets)\n");
+    kcon_puts("ARP cache:\n");
+    for (int i = 0; i < ARP_CACHE_SZ; i++) {
+        if (!g_arp[i].valid) continue;
+        kcon_printf("  %u.%u.%u.%u -> %02x:%02x:%02x:%02x:%02x:%02x\n",
+                    (g_arp[i].ip>>24)&255, (g_arp[i].ip>>16)&255, (g_arp[i].ip>>8)&255, g_arp[i].ip&255,
+                    g_arp[i].mac[0], g_arp[i].mac[1], g_arp[i].mac[2],
+                    g_arp[i].mac[3], g_arp[i].mac[4], g_arp[i].mac[5]);
+    }
+    return 0;
+}
+
+int cmd_wget(const char *args) {
+#ifdef K68_NET_HOST_TEST
+    (void)args;
+    return 0;
+#else
+    const char *p = args ? args : "";
+    char url[256], tok[32], outp[256] = "";
+    ntok(&p, url, sizeof(url));
+    if (!url[0]) { kcon_puts("Usage: WGet <http://host[:port]/path> [OUT <file>]\n"); return 10; }
+    while (ntok(&p, tok, sizeof(tok)), tok[0]) {
+        if (k68_stricmp(tok, "OUT") == 0) ntok(&p, outp, sizeof(outp));
+    }
+    uint32_t cap = 65536U, got = 0;
+    int status = 0;
+    char *buf = (char *)k68_malloc(cap);
+    if (!buf) { kcon_puts("WGet: out of memory\n"); return 20; }
+    int rc = net_http_get(url, buf, cap, &got, &status);
+    if (rc != 0) {
+        kcon_printf("WGet: failed (rc=%d) for %s\n", rc, url);
+        k68_free(buf);
+        return 10;
+    }
+    const char *body = buf;
+    uint32_t body_len = got;
+    for (uint32_t i = 0; i + 3 < got; i++) {
+        if (buf[i]=='\r' && buf[i+1]=='\n' && buf[i+2]=='\r' && buf[i+3]=='\n') {
+            body = buf + i + 4;
+            body_len = got - (i + 4);
+            break;
+        }
+    }
+    kcon_printf("WGet: HTTP %d (%u bytes body)\n", status, body_len);
+    if (outp[0]) {
+        char ppath[256];
+        vfs_translate_path(outp, g_cwd, ppath, sizeof(ppath));
+        if (vfs_write_all(ppath, body, body_len) != 0) {
+            kcon_printf("WGet: write failed to %s\n", outp);
+            k68_free(buf);
+            return 20;
+        }
+        kcon_printf("WGet: saved to %s\n", outp);
+    } else {
+        for (uint32_t i = 0; i < body_len; i++) kcon_putc(body[i]);
+        if (body_len && body[body_len - 1] != '\n') kcon_putc('\n');
+    }
+    k68_free(buf);
+    return (status >= 200 && status < 400) ? 0 : 10;
+#endif
+}

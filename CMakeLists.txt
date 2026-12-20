@@ -87,6 +87,14 @@ if(BUILD_HOST_TESTS)
             DEPENDS image/build_wb_assets.py
         )
         add_test(NAME workbench_subsystems COMMAND test_workbench_subsystems ${CMAKE_BINARY_DIR}/wb_assets)
+
+        add_executable(test_tcpip_stack
+            m68k_kernel/net/tcpip_stack.c
+            tests/net/test_tcpip_stack.c
+        )
+        target_include_directories(test_tcpip_stack PRIVATE m68k_kernel/include)
+        target_compile_definitions(test_tcpip_stack PRIVATE K68_NET_HOST_TEST)
+        add_test(NAME tcpip_bsdsocket_stack COMMAND test_tcpip_stack)
     endif()
 endif()
 
@@ -136,6 +144,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/xhci_usb.c
         host_ukernel/drivers/ps2_hid.c
         host_ukernel/drivers/hda_printer.c
+        host_ukernel/drivers/net_e1000_virtio.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c
         cpu_m68060/fpu/fpu_soft80.c
@@ -185,6 +194,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/mm/libk68_mm.c
         m68k_kernel/sched/exec_core.c
         m68k_kernel/vfs/console_blk_vfs.c
+        m68k_kernel/net/tcpip_stack.c
         m68k_kernel/posix/posix_loaders.c
         kickstart/libs/utility_lib.c
         kickstart/libs/keymap_locale_lib.c
@@ -277,7 +287,13 @@ if(BUILD_M68K_OS)
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_wb_lvo_test.py ${WB_LVO_TEST}
         DEPENDS tests/amigados_arexx/mk_wb_lvo_test.py
     )
-    add_custom_target(guest_tests ALL DEPENDS ${HUNK_TEST} ${WB_LVO_TEST} ${POSIX_ELF})
+    set(BSD_LVO_TEST ${CMAKE_BINARY_DIR}/bsdsocket_lvo_test)
+    add_custom_command(
+        OUTPUT ${BSD_LVO_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_bsdsocket_test.py ${BSD_LVO_TEST}
+        DEPENDS tests/amigados_arexx/mk_bsdsocket_test.py
+    )
+    add_custom_target(guest_tests ALL DEPENDS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF})
 endif()
 
 # 4. Bootable GPT UEFI USB Image
@@ -290,7 +306,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

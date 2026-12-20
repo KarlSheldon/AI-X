@@ -1,4 +1,5 @@
 #include "k68_kernel.h"
+#include "k68_net.h"
 
 /* Clean-room Multi-Process MC68060 User-Mode POSIX Runtime, Streaming ELF32 +
  * PT_INTERP (/lib/ld.so.1) + #! Loader, Complete Linux/m68k unistd_32.h Syscall
@@ -255,8 +256,24 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define SYS_ATOMIC_CMPXCHG  335
 #define SYS_ATOMIC_BARRIER  336
 #define SYS_PRLIMIT64       339
+#define SYS_SOCKETCALL      102
 #define SYS_RENAMEAT2       351
 #define SYS_GETRANDOM       352
+#define SYS_SOCKET          356
+#define SYS_SOCKETPAIR      357
+#define SYS_BIND            358
+#define SYS_CONNECT         359
+#define SYS_LISTEN          360
+#define SYS_ACCEPT4         361
+#define SYS_GETSOCKOPT      362
+#define SYS_SETSOCKOPT      363
+#define SYS_GETSOCKNAME     364
+#define SYS_GETPEERNAME     365
+#define SYS_SENDTO          366
+#define SYS_SENDMSG         367
+#define SYS_RECVFROM        368
+#define SYS_RECVMSG         369
+#define SYS_SHUTDOWN        370
 #define SYS_COPY_FILE_RANGE 376
 #define SYS_STATX           379
 #define SYS_RSEQ            384
@@ -290,6 +307,7 @@ extern int k68_enter_user_mode(trapframe_t *tf);
 #define OF_DEV_ZERO    7
 #define OF_DEV_URANDOM 8
 #define OF_PROC_MEM    9
+#define OF_SOCKET      10
 
 typedef struct {
     bool     used;
@@ -304,6 +322,7 @@ typedef struct {
     uint32_t flags;
     uint64_t pos;
     int      pipe_idx;
+    int      sock_id;
     char     path[256];
     char    *vdata;      /* for /proc virtual files */
     uint32_t vlen;
@@ -385,6 +404,7 @@ static int ofile_alloc(uint8_t kind) {
             g_ofiles[i].refcnt = 1;
             g_ofiles[i].kind = kind;
             g_ofiles[i].pipe_idx = -1;
+            g_ofiles[i].sock_id = -1;
             return i;
         }
     }
@@ -406,6 +426,10 @@ static void ofile_put(int idx) {
     g_ofiles[idx].refcnt--;
     if (g_ofiles[idx].refcnt > 0) return;
     ofile_t *of = &g_ofiles[idx];
+    if (of->kind == OF_SOCKET && of->sock_id >= 0) {
+        bsd_close_socket(of->sock_id);
+        of->sock_id = -1;
+    }
     if (of->pipe_idx >= 0 && of->pipe_idx < MAX_PIPES) {
         pipe_t *pp = &g_pipes[of->pipe_idx];
         if (of->kind == OF_PIPE_R && pp->readers > 0) pp->readers--;
@@ -702,6 +726,10 @@ static int fstat_ofile(proc_t *p, ofile_t *of, fs_stat_t *st) {
             st->ino = 90030U;
             st->mode = FS_MODE_IFREG | 0444U;
             st->size = of->vlen;
+            return 0;
+        case OF_SOCKET:
+            st->ino = 90040U + (uint32_t)(of->sock_id >= 0 ? of->sock_id : 0);
+            st->mode = 0140666U; /* S_IFSOCK */
             return 0;
         default:
             (void)p;
@@ -1412,6 +1440,15 @@ static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t 
         if (!use_pos) of->pos += n;
         return (int32_t)n;
     }
+    if (of->kind == OF_SOCKET) {
+        uint32_t lim = len < 4096U ? len : 4096U;
+        uint8_t *io = (uint8_t *)k68_malloc(lim);
+        if (!io) return -ENOMEM;
+        int r = bsd_recv(of->sock_id, io, lim, (of->flags & L_O_NONBLOCK) ? K68_MSG_DONTWAIT : 0);
+        if (r > 0 && u_copy_to(p, buf_uva, io, (size_t)r) != 0) { k68_free(io); return -EFAULT; }
+        k68_free(io);
+        return (r < 0) ? -bsd_errno() : r;
+    }
     if (of->kind == OF_DIR) return -EISDIR;
     uint8_t *io = (uint8_t *)k68_malloc(len < 32768U ? len : 32768U);
     if (!io) return -ENOMEM;
@@ -1470,6 +1507,15 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
         }
         wake_pipe_waiters(of->pipe_idx);
         return (int32_t)done;
+    }
+    if (of->kind == OF_SOCKET) {
+        uint32_t lim = len < 4096U ? len : 4096U;
+        uint8_t *io = (uint8_t *)k68_malloc(lim);
+        if (!io) return -ENOMEM;
+        if (u_copy_from(p, io, buf_uva, lim) != 0) { k68_free(io); return -EFAULT; }
+        int s = bsd_send(of->sock_id, io, lim, 0);
+        k68_free(io);
+        return (s < 0) ? -bsd_errno() : s;
     }
     if (of->kind != OF_FILE) return -EBADF;
     uint64_t pos = use_pos ? off : of->pos;
@@ -1854,7 +1900,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 case L_F_GETFD: res = p->fd_cloexec[d1] ? 1 : 0; break;
                 case L_F_SETFD: p->fd_cloexec[d1] = (d3 & 1U) ? 1 : 0; res = 0; break;
                 case L_F_GETFL: res = (int32_t)of->flags; break;
-                case L_F_SETFL: of->flags = (of->flags & L_O_ACCMODE) | (d3 & ~L_O_ACCMODE); res = 0; break;
+                case L_F_SETFL:
+                    of->flags = (of->flags & L_O_ACCMODE) | (d3 & ~L_O_ACCMODE);
+                    if (of->kind == OF_SOCKET) bsd_set_nonblock(of->sock_id, (of->flags & L_O_NONBLOCK) != 0);
+                    res = 0;
+                    break;
                 default: res = 0; break;
             }
             break;
@@ -1866,6 +1916,14 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (d2 == L_FIONREAD && of->kind == OF_PIPE_R) {
                 uint32_t cnt = g_pipes[of->pipe_idx].count;
                 res = u_copy_to(p, d3, &cnt, 4);
+                break;
+            }
+            if (of->kind == OF_SOCKET && (d2 == L_FIONREAD || d2 == L_FIONBIO)) {
+                uint32_t v = 0;
+                if (d2 == L_FIONBIO && u_copy_from(p, &v, d3, 4) != 0) { res = -EFAULT; break; }
+                int rc = bsd_ioctl_socket(of->sock_id, d2, &v);
+                if (d2 == L_FIONREAD && rc == 0) res = u_copy_to(p, d3, &v, 4);
+                else res = rc;
                 break;
             }
             if (of->kind != OF_TTY) { res = -ENOTTY; break; }
@@ -2309,7 +2367,10 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     uint16_t ev = fs_rd16be(pfd + 4), rev = 0;
                     ofile_t *of = proc_get_of(p, fd);
                     if (!of) rev = 0x0020; /* POLLNVAL */
-                    else {
+                    else if (of->kind == OF_SOCKET) {
+                        if ((ev & 1) && bsd_poll_readable(of->sock_id)) rev |= 1;
+                        if (ev & 4) rev |= 4;
+                    } else {
                         if (ev & 1) rev |= 1;
                         if (ev & 4) rev |= 4;
                     }
@@ -2478,6 +2539,148 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             res = -ECHILD;
             break;
         }
+
+        case SYS_SOCKETCALL: {
+            uint32_t sc_args[6] = {0,0,0,0,0,0};
+            if (u_copy_from(p, sc_args, d2, sizeof(sc_args)) != 0) { res = -EFAULT; break; }
+            switch (d1) {
+                case 1:  nr = SYS_SOCKET; break;
+                case 2:  nr = SYS_BIND; break;
+                case 3:  nr = SYS_CONNECT; break;
+                case 4:  nr = SYS_LISTEN; break;
+                case 5:  nr = SYS_ACCEPT4; sc_args[3] = 0; break;
+                case 6:  nr = SYS_GETSOCKNAME; break;
+                case 7:  nr = SYS_GETPEERNAME; break;
+                case 8:  nr = SYS_SOCKETPAIR; break;
+                case 9:  nr = SYS_SENDTO; sc_args[4] = 0; sc_args[5] = 0; break;
+                case 10: nr = SYS_RECVFROM; sc_args[4] = 0; sc_args[5] = 0; break;
+                case 11: nr = SYS_SENDTO; break;
+                case 12: nr = SYS_RECVFROM; break;
+                case 13: nr = SYS_SHUTDOWN; break;
+                case 14: nr = SYS_SETSOCKOPT; break;
+                case 15: nr = SYS_GETSOCKOPT; break;
+                case 16: nr = SYS_SENDMSG; break;
+                case 17: nr = SYS_RECVMSG; break;
+                case 18: nr = SYS_ACCEPT4; break;
+                default: res = -ENOSYS; goto out_res;
+            }
+            d1 = sc_args[0]; d2 = sc_args[1]; d3 = sc_args[2];
+            d4 = sc_args[3]; d5 = sc_args[4]; a0 = sc_args[5];
+            goto sock_dispatch;
+        }
+
+        case SYS_SOCKET:
+        case SYS_BIND:
+        case SYS_CONNECT:
+        case SYS_LISTEN:
+        case SYS_ACCEPT4:
+        case SYS_GETSOCKOPT:
+        case SYS_SETSOCKOPT:
+        case SYS_GETSOCKNAME:
+        case SYS_GETPEERNAME:
+        case SYS_SENDTO:
+        case SYS_RECVFROM:
+        case SYS_SHUTDOWN:
+        sock_dispatch:
+            if (nr == SYS_SOCKET) {
+                int fd = proc_alloc_fd(p, 0);
+                if (fd < 0) { res = fd; break; }
+                int o = ofile_alloc(OF_SOCKET);
+                if (o < 0) { res = -ENFILE; break; }
+                int sid = bsd_socket((int)d1, (int)(d2 & 0x0FU), (int)d3);
+                if (sid < 0) { ofile_put(o); res = -bsd_errno(); break; }
+                g_ofiles[o].sock_id = sid;
+                if (d2 & 0x800U) { g_ofiles[o].flags |= L_O_NONBLOCK; bsd_set_nonblock(sid, true); }
+                p->fds[fd] = (int16_t)o;
+                p->fd_cloexec[fd] = (d2 & 0x80000U) ? 1 : 0;
+                res = fd;
+            } else if (nr == SYS_BIND || nr == SYS_CONNECT) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t sa[128]; uint32_t al = d3 > sizeof(sa) ? sizeof(sa) : d3;
+                if (al < 8 || u_copy_from(p, sa, d2, al) != 0) { res = -EFAULT; break; }
+                int rc = (nr == SYS_BIND) ? bsd_bind(of->sock_id, sa, al)
+                                          : bsd_connect(of->sock_id, sa, al);
+                res = (rc < 0) ? -bsd_errno() : 0;
+            } else if (nr == SYS_LISTEN) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                res = (bsd_listen(of->sock_id, (int)d2) < 0) ? -bsd_errno() : 0;
+            } else if (nr == SYS_ACCEPT4) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t sa[128]; uint32_t al = sizeof(sa);
+                if (d3) u_copy_from(p, &al, d3, 4);
+                if (al > sizeof(sa)) al = sizeof(sa);
+                int csid = bsd_accept(of->sock_id, sa, d2 ? &al : NULL);
+                if (csid < 0) { res = -bsd_errno(); break; }
+                int nfd = proc_alloc_fd(p, 0);
+                int no  = ofile_alloc(OF_SOCKET);
+                if (nfd < 0 || no < 0) { bsd_close_socket(csid); if (no >= 0) ofile_put(no); res = -EMFILE; break; }
+                g_ofiles[no].sock_id = csid;
+                p->fds[nfd] = (int16_t)no;
+                p->fd_cloexec[nfd] = (d4 & 0x80000U) ? 1 : 0;
+                if (d2 && al) u_copy_to(p, d2, sa, al);
+                if (d3) u_copy_to(p, d3, &al, 4);
+                res = nfd;
+            } else if (nr == SYS_SENDTO) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint32_t blen = d3 > 16384U ? 16384U : d3;
+                uint8_t *buf = (uint8_t *)k68_malloc(blen ? blen : 1);
+                if (!buf) { res = -ENOMEM; break; }
+                if (blen && u_copy_from(p, buf, d2, blen) != 0) { k68_free(buf); res = -EFAULT; break; }
+                uint8_t sa[128]; uint32_t al = (d5 && a0) ? (a0 > sizeof(sa) ? sizeof(sa) : a0) : 0;
+                if (al && u_copy_from(p, sa, d5, al) != 0) { k68_free(buf); res = -EFAULT; break; }
+                int r = bsd_sendto(of->sock_id, buf, blen, d4, al ? sa : NULL, al);
+                k68_free(buf);
+                res = (r < 0) ? -bsd_errno() : r;
+            } else if (nr == SYS_RECVFROM) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint32_t blen = d3 > 16384U ? 16384U : d3;
+                uint8_t *buf = (uint8_t *)k68_malloc(blen ? blen : 1);
+                if (!buf) { res = -ENOMEM; break; }
+                uint8_t sa[128]; uint32_t al = sizeof(sa);
+                if (a0) u_copy_from(p, &al, a0, 4);
+                if (al > sizeof(sa)) al = sizeof(sa);
+                int r = bsd_recvfrom(of->sock_id, buf, blen, d4, d5 ? sa : NULL, a0 ? &al : NULL);
+                if (r > 0 && u_copy_to(p, d2, buf, (size_t)r) != 0) { k68_free(buf); res = -EFAULT; break; }
+                k68_free(buf);
+                if (r >= 0 && d5 && al) u_copy_to(p, d5, sa, al);
+                if (r >= 0 && a0) u_copy_to(p, a0, &al, 4);
+                res = (r < 0) ? -bsd_errno() : r;
+            } else if (nr == SYS_SHUTDOWN) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                res = bsd_shutdown(of->sock_id, (int)d2);
+            } else if (nr == SYS_SETSOCKOPT) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                res = bsd_setsockopt(of->sock_id, (int)d2, (int)d3, NULL, d5);
+            } else if (nr == SYS_GETSOCKOPT) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint32_t v = 0, ol = 4;
+                int rc = bsd_getsockopt(of->sock_id, (int)d2, (int)d3, &v, &ol);
+                if (rc == 0 && d4) u_copy_to(p, d4, &v, 4);
+                if (rc == 0 && d5) u_copy_to(p, d5, &ol, 4);
+                res = rc;
+            } else if (nr == SYS_GETSOCKNAME || nr == SYS_GETPEERNAME) {
+                ofile_t *of = proc_get_of(p, (int)d1);
+                if (!of || of->kind != OF_SOCKET) { res = -EBADF; break; }
+                uint8_t sa[128]; uint32_t al = sizeof(sa);
+                if (d3) u_copy_from(p, &al, d3, 4);
+                if (al > sizeof(sa)) al = sizeof(sa);
+                int rc = (nr == SYS_GETSOCKNAME) ? bsd_getsockname(of->sock_id, sa, &al)
+                                                 : bsd_getpeername(of->sock_id, sa, &al);
+                if (rc == 0 && d2 && al) u_copy_to(p, d2, sa, al);
+                if (rc == 0 && d3) u_copy_to(p, d3, &al, 4);
+                res = (rc < 0) ? -bsd_errno() : 0;
+            } else {
+                res = -ENOSYS;
+            }
+            break;
 
         default:
             res = -ENOSYS;

@@ -149,9 +149,10 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        wb_lvo = os.path.join(build_dir, "wb_lvo_test")
-        if os.path.exists(wb_lvo):
-            shutil.copy2(wb_lvo, os.path.join(sys_dir, "Tests", "wb_lvo_test"))
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test"]:
+            tp = os.path.join(build_dir, extra_t)
+            if os.path.exists(tp):
+                shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn"]:
             gp = os.path.join(build_dir, gt)

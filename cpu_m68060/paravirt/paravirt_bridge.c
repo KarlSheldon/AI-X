@@ -24,6 +24,7 @@ typedef struct {
 
     uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
     uint32_t aud_rate, aud_fmt, aud_buf_pa, aud_len, aud_status;
+    uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
 
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
@@ -119,6 +120,26 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
         if (off == PV_RTC_MS_HI)    return (uint32_t)(ms >> 32);
     } else if (page == PV_TIMER_BASE) {
         if (off == PV_TMR_PERIOD_MS) return s->tmr_period_ms;
+    } else if (page == PV_NET_BASE) {
+        const uk_net_ops_t *net = uk_net_get();
+        if (off == PV_NET_STATUS) {
+            if (!net) return 0;
+            if (net->poll) net->poll();
+            return 1U | (net->link_up ? 2U : 0U);
+        }
+        if (off == PV_NET_MAC_LO) {
+            return net ? (((uint32_t)net->mac[0] << 24) | ((uint32_t)net->mac[1] << 16) |
+                          ((uint32_t)net->mac[2] << 8)  |  (uint32_t)net->mac[3]) : 0U;
+        }
+        if (off == PV_NET_MAC_HI) {
+            return net ? (((uint32_t)net->mac[4] << 8) | (uint32_t)net->mac[5]) : 0U;
+        }
+        if (off == PV_NET_TX_PA)  return s->net_tx_pa;
+        if (off == PV_NET_TX_LEN) return s->net_tx_len;
+        if (off == PV_NET_RX_PA)  return s->net_rx_pa;
+        if (off == PV_NET_RX_MAX) return s->net_rx_max;
+        if (off == PV_NET_RX_LEN) return s->net_rx_len;
+        if (off == PV_NET_RESULT) return s->net_res;
     }
     return 0;
 }
@@ -258,6 +279,44 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         }
     } else if (page == PV_TIMER_BASE) {
         if (off == PV_TMR_PERIOD_MS) { s->tmr_period_ms = val; s->tmr_last_ms = timer_ms(); }
+    } else if (page == PV_NET_BASE) {
+        const uk_net_ops_t *net = uk_net_get();
+        if (off == PV_NET_TX_PA)  s->net_tx_pa = val;
+        else if (off == PV_NET_TX_LEN) s->net_tx_len = val;
+        else if (off == PV_NET_RX_PA)  s->net_rx_pa = val;
+        else if (off == PV_NET_RX_MAX) s->net_rx_max = val;
+        else if (off == PV_NET_TX_CMD && val == 1) {
+            if (!net || !net->send || s->net_tx_len == 0 || s->net_tx_len > 1518U ||
+                (uint64_t)s->net_tx_pa + s->net_tx_len > s->ram_size) {
+                s->net_res = 1;
+            } else {
+                s->net_res = (uint32_t)(net->send(s->ram + s->net_tx_pa, s->net_tx_len) == 0 ? 0 : 2);
+            }
+        } else if (off == PV_NET_RX_CMD && val == 1) {
+            s->net_rx_len = 0;
+            if (!net || !net->recv || s->net_rx_max == 0 ||
+                (uint64_t)s->net_rx_pa + s->net_rx_max > s->ram_size) {
+                s->net_res = 1;
+            } else {
+                uint32_t maxb = (s->net_rx_max > 1518U) ? 1518U : s->net_rx_max;
+                int got = net->recv(s->ram + s->net_rx_pa, maxb);
+                if (got > 0) {
+                    s->net_rx_len = (uint32_t)got;
+                    s->net_res = 0;
+                    if (g_cpu.jit) {
+                        uint32_t pg0 = s->net_rx_pa >> 12;
+                        uint32_t pg1 = (s->net_rx_pa + (uint32_t)got - 1U) >> 12;
+                        for (uint32_t pg = pg0; pg <= pg1; pg++) {
+                            if (m68060_jit_page_has_code(&g_cpu, pg << 12)) {
+                                m68060_jit_on_write(&g_cpu, pg << 12, 4096U);
+                            }
+                        }
+                    }
+                } else {
+                    s->net_res = (got < 0) ? 2 : 0;
+                }
+            }
+        }
     }
 }
 

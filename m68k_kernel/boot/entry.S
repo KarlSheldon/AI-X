@@ -576,6 +576,205 @@ k68_pflusha_asm:
     pflusha
     rts
 
+/* Clean-room bsdsocket.library v4.307 LVO Trampolines (AmiTCP/Roadshow offsets) */
+.global lvo_bsd_socket
+lvo_bsd_socket:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d2, -(%sp); move.l %d1, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_socket
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_bind
+lvo_bsd_bind:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_bind
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_listen
+lvo_bsd_listen:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d1, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_listen
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_accept
+lvo_bsd_accept:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_accept
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_connect
+lvo_bsd_connect:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_connect
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_sendto
+lvo_bsd_sendto:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d3, -(%sp); move.l %a1, -(%sp); move.l %d2, -(%sp)
+    move.l  %d1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_sendto
+    lea     24(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_send
+lvo_bsd_send:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d2, -(%sp); move.l %d1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_send
+    lea     16(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_recvfrom
+lvo_bsd_recvfrom:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a2, -(%sp); move.l %a1, -(%sp); move.l %d2, -(%sp)
+    move.l  %d1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_recvfrom
+    lea     24(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_recv
+lvo_bsd_recv:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d2, -(%sp); move.l %d1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_recv
+    lea     16(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_shutdown
+lvo_bsd_shutdown:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d1, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_shutdown
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_setsockopt
+lvo_bsd_setsockopt:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d3, -(%sp); move.l %a0, -(%sp); move.l %d2, -(%sp)
+    move.l  %d1, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_setsockopt
+    lea     20(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_getsockopt
+lvo_bsd_getsockopt:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp); move.l %a0, -(%sp); move.l %d2, -(%sp)
+    move.l  %d1, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_getsockopt
+    lea     20(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_getsockname
+lvo_bsd_getsockname:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_getsockname
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_getpeername
+lvo_bsd_getpeername:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp); move.l %a0, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_getpeername
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_ioctlsocket
+lvo_bsd_ioctlsocket:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp); move.l %d1, -(%sp); move.l %d0, -(%sp)
+    jsr     bsd_ioctl_socket
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_closesocket
+lvo_bsd_closesocket:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     bsd_close_socket
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_errno
+lvo_bsd_errno:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     bsd_errno
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_inet_ntoa
+lvo_bsd_inet_ntoa:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     bsd_inet_ntoa
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_inet_addr
+lvo_bsd_inet_addr:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     bsd_inet_addr
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_gethostbyname
+lvo_bsd_gethostbyname:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     bsd_gethostbyname
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_gethostname
+lvo_bsd_gethostname:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d0, -(%sp); move.l %a0, -(%sp)
+    jsr     bsd_gethostname
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bsd_gethostid
+lvo_bsd_gethostid:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     bsd_gethostid
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
 .section .bss
 .align 4
 saved_ksp:       .long 0

@@ -1,0 +1,336 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdbool.h>
+#include "k68_net.h"
+
+/* Host unit test for clean-room AmigaOS68k TCP/IP stack:
+ *   - ARP request/reply + cache
+ *   - IPv4 + ICMP echo request/reply
+ *   - DHCP DISCOVER/OFFER/REQUEST/ACK state machine
+ *   - DNS UDP/53 query & compressed A-record response parsing
+ *   - Loopback TCP stream (socket/bind/listen/connect/accept/send/recv/close)
+ *   - Loopback UDP datagram (sendto/recvfrom)
+ *   - bsdsocket.library inet_addr / inet_ntoa / gethostbyname / gethostname / gethostid */
+
+static int g_checks = 0, g_fails = 0;
+#define CHECK(cond, msg) do { \
+    g_checks++; \
+    if (!(cond)) { fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); g_fails++; } \
+} while (0)
+
+static inline uint16_t rd16(const uint8_t *p) { return (uint16_t)(((uint16_t)p[0] << 8) | p[1]); }
+static inline void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)(v & 0xFFU); }
+static inline uint32_t rd32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+static inline void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)(v & 0xFFU);
+}
+
+static uint16_t ip_csum(const uint8_t *d, uint32_t n) {
+    uint32_t s = 0;
+    for (uint32_t i = 0; i + 1 < n; i += 2) s += ((uint32_t)d[i] << 8) | d[i + 1];
+    if (n & 1) s += (uint32_t)d[n - 1] << 8;
+    while (s >> 16) s = (s & 0xFFFFU) + (s >> 16);
+    return (uint16_t)(~s & 0xFFFFU);
+}
+
+static uint8_t g_rxq[8][1520];
+static uint32_t g_rxlen[8];
+static int g_rxh = 0, g_rxt = 0;
+static const uint8_t g_guest_mac[6] = {0x52,0x54,0x00,0x68,0x06,0x00};
+static const uint8_t g_gw_mac[6]    = {0x52,0x55,0x0A,0x00,0x02,0x02};
+static uint32_t g_tx_seen = 0;
+static uint32_t g_arp_replies = 0;
+static uint32_t g_icmp_replies = 0;
+static uint32_t g_dhcp_stage_seen = 0;
+static uint64_t g_fake_ms = 100;
+static uint16_t g_mock_cli_port = 0;
+static uint32_t g_mock_syn_seq = 0, g_mock_ack_seq = 0;
+
+static void push_rx(const uint8_t *f, uint32_t n) {
+    memcpy(g_rxq[g_rxt], f, n);
+    g_rxlen[g_rxt] = n;
+    g_rxt = (g_rxt + 1) % 8;
+}
+
+static int mock_recv(void *buf, uint32_t max_len) {
+    if (g_rxh == g_rxt) return 0;
+    uint32_t n = g_rxlen[g_rxh];
+    if (n > max_len) n = max_len;
+    memcpy(buf, g_rxq[g_rxh], n);
+    g_rxh = (g_rxh + 1) % 8;
+    return (int)n;
+}
+
+static void build_ip_udp_frame(uint8_t *out, uint32_t *out_len,
+                               uint32_t sip, uint16_t sp, uint32_t dip, uint16_t dp,
+                               const uint8_t *pay, uint32_t plen) {
+    memcpy(out + 0, g_guest_mac, 6);
+    memcpy(out + 6, g_gw_mac, 6);
+    wr16(out + 12, 0x0800);
+    uint8_t *ip = out + 14;
+    ip[0] = 0x45; ip[1] = 0;
+    wr16(ip + 2, (uint16_t)(28 + plen));
+    wr16(ip + 4, 1); wr16(ip + 6, 0);
+    ip[8] = 64; ip[9] = 17;
+    wr16(ip + 10, 0);
+    wr32(ip + 12, sip); wr32(ip + 16, dip);
+    wr16(ip + 10, ip_csum(ip, 20));
+    wr16(ip + 20, sp); wr16(ip + 22, dp);
+    wr16(ip + 24, (uint16_t)(8 + plen)); wr16(ip + 26, 0);
+    memcpy(ip + 28, pay, plen);
+    *out_len = 14 + 28 + plen;
+}
+
+static int mock_send(const void *frame, uint32_t len) {
+    const uint8_t *f = (const uint8_t *)frame;
+    g_tx_seen++;
+    uint16_t et = rd16(f + 12);
+    if (et == 0x0806 && len >= 42) {
+        uint16_t oper = rd16(f + 20);
+        uint32_t tpa = rd32(f + 38);
+        if (oper == 1 && (tpa == 0x0A000202U || tpa == 0x0A000203U)) {
+            uint8_t rep[42];
+            memcpy(rep + 0, g_guest_mac, 6);
+            memcpy(rep + 6, g_gw_mac, 6);
+            wr16(rep + 12, 0x0806);
+            wr16(rep + 14, 1); wr16(rep + 16, 0x0800);
+            rep[18] = 6; rep[19] = 4; wr16(rep + 20, 2);
+            memcpy(rep + 22, g_gw_mac, 6); wr32(rep + 28, tpa);
+            memcpy(rep + 32, g_guest_mac, 6); wr32(rep + 38, rd32(f + 28));
+            push_rx(rep, 42);
+        } else if (oper == 2) {
+            g_arp_replies++;
+        }
+    } else if (et == 0x0800 && len >= 34) {
+        const uint8_t *ip = f + 14;
+        uint8_t proto = ip[9];
+        if (proto == 1 && ip[20] == 8) {
+            /* ICMP Echo Request -> synthesize Echo Reply */
+            uint8_t rep[128];
+            memcpy(rep, f, len);
+            memcpy(rep + 0, g_guest_mac, 6);
+            memcpy(rep + 6, g_gw_mac, 6);
+            wr32(rep + 14 + 12, rd32(ip + 16));
+            wr32(rep + 14 + 16, rd32(ip + 12));
+            wr16(rep + 14 + 10, 0);
+            wr16(rep + 14 + 10, ip_csum(rep + 14, 20));
+            rep[14 + 20] = 0;
+            wr16(rep + 14 + 22, 0);
+            wr16(rep + 14 + 22, ip_csum(rep + 14 + 20, len - 34));
+            push_rx(rep, len);
+        } else if (proto == 1 && ip[20] == 0) {
+            g_icmp_replies++;
+        } else if (proto == 17) {
+            uint16_t sp = rd16(ip + 20), dp = rd16(ip + 22);
+            const uint8_t *ud = ip + 28;
+            if (dp == 67) {
+                uint32_t xid = rd32(ud + 4);
+                uint8_t mt = ud[242];
+                uint8_t resp[270]; memset(resp, 0, sizeof(resp));
+                resp[0] = 2; resp[1] = 1; resp[2] = 6;
+                wr32(resp + 4, xid);
+                wr32(resp + 16, 0x0A00020FU); /* 10.0.2.15 */
+                wr32(resp + 20, 0x0A000202U); /* server 10.0.2.2 */
+                memcpy(resp + 28, g_guest_mac, 6);
+                wr32(resp + 236, 0x63825363U);
+                uint32_t o = 240;
+                resp[o++] = 53; resp[o++] = 1; resp[o++] = (mt == 1) ? 2 : 5;
+                resp[o++] = 1; resp[o++] = 4; wr32(resp + o, 0xFFFFFF00U); o += 4;
+                resp[o++] = 3; resp[o++] = 4; wr32(resp + o, 0x0A000202U); o += 4;
+                resp[o++] = 6; resp[o++] = 4; wr32(resp + o, 0x0A000203U); o += 4;
+                resp[o++] = 54; resp[o++] = 4; wr32(resp + o, 0x0A000202U); o += 4;
+                resp[o++] = 255;
+                uint8_t fr[400]; uint32_t fl = 0;
+                build_ip_udp_frame(fr, &fl, 0x0A000202U, 67, 0x0A00020FU, 68, resp, o);
+                push_rx(fr, fl);
+                g_dhcp_stage_seen = mt;
+            } else if (dp == 53) {
+                /* DNS query -> synthesize compressed A record reply 93.184.216.34 */
+                uint16_t id = rd16(ud + 0);
+                uint32_t ulen = rd16(ip + 24) - 8;
+                uint8_t rep[300]; memcpy(rep, ud, ulen);
+                wr16(rep + 0, id);
+                wr16(rep + 2, 0x8180); /* response, no error */
+                wr16(rep + 6, 1);      /* 1 answer */
+                uint32_t o = ulen;
+                rep[o++] = 0xC0; rep[o++] = 0x0C; /* compressed pointer to qname */
+                wr16(rep + o, 1); o += 2;         /* TYPE A */
+                wr16(rep + o, 1); o += 2;         /* CLASS IN */
+                wr32(rep + o, 60); o += 4;        /* TTL */
+                wr16(rep + o, 4); o += 2;         /* RDLEN */
+                wr32(rep + o, 0x5DB8D822U); o += 4; /* 93.184.216.34 */
+                uint8_t fr[400]; uint32_t fl = 0;
+                build_ip_udp_frame(fr, &fl, 0x0A000203U, 53, 0x0A00020FU, sp, rep, o);
+                push_rx(fr, fl);
+            }
+        } else if (proto == 6 && len >= 54) {
+            const uint8_t *tcp = ip + 20;
+            uint16_t sp = rd16(tcp + 0), dp = rd16(tcp + 2);
+            uint32_t seq = rd32(tcp + 4);
+            uint8_t fl = tcp[13];
+            if ((fl & 0x02U) && !(fl & 0x10U) && dp == 8088) {
+                g_mock_cli_port = sp;
+                g_mock_syn_seq = seq;
+                /* Synthesize SYN+ACK with server ISN 50000 */
+                uint8_t fr[54]; memset(fr, 0, sizeof(fr));
+                memcpy(fr + 0, g_guest_mac, 6); memcpy(fr + 6, g_gw_mac, 6);
+                wr16(fr + 12, 0x0800);
+                fr[14] = 0x45; wr16(fr + 16, 40); fr[22] = 64; fr[23] = 6;
+                wr32(fr + 26, 0x0A000202U); wr32(fr + 30, 0x0A00020FU);
+                wr16(fr + 24, ip_csum(fr + 14, 20));
+                wr16(fr + 34, dp); wr16(fr + 36, sp);
+                wr32(fr + 38, 50000U); wr32(fr + 42, seq + 1U);
+                fr[46] = 0x50; fr[47] = 0x12; /* SYN|ACK */
+                wr16(fr + 48, 8192);
+                push_rx(fr, 54);
+            } else if ((fl & 0x10U) && !(fl & 0x02U) && dp == 8088 && sp == g_mock_cli_port) {
+                if (g_mock_ack_seq == 0) g_mock_ack_seq = seq;
+            }
+        }
+    }
+    return 0;
+}
+
+static uint64_t mock_now(void) { g_fake_ms += 1; return g_fake_ms; }
+
+static const k68_net_backend_t g_mock_be = {
+    .send_frame = mock_send,
+    .recv_frame = mock_recv,
+    .now_ms = mock_now,
+    .mac = g_guest_mac,
+};
+
+int main(void) {
+    net_init();
+    net_set_test_backend(&g_mock_be);
+
+    /* 1. DHCP */
+    CHECK(net_dhcp_acquire(1000) == 0, "DHCP acquire");
+    k68_net_info_t ni;
+    net_get_info(&ni);
+    CHECK(ni.ip_be == 0x0A00020FU, "DHCP assigned 10.0.2.15");
+    CHECK(ni.gw_be == 0x0A000202U, "DHCP gateway 10.0.2.2");
+    CHECK(ni.dns_be == 0x0A000203U, "DHCP dns 10.0.2.3");
+    CHECK(g_dhcp_stage_seen == 3, "DHCP sent DISCOVER + REQUEST");
+
+    /* 2. ARP + ICMP Ping */
+    uint32_t rtt = 999;
+    CHECK(net_ping(0x0A000202U, 1, 500, &rtt) == 0, "ICMP ping to 10.0.2.2");
+    CHECK(strcmp(bsd_inet_ntoa(ni.ip_be), "10.0.2.15") == 0, "inet_ntoa");
+    CHECK(bsd_inet_addr("10.0.2.2") == 0x0A000202U, "inet_addr");
+
+    /* 3. DNS compressed A record + localhost */
+    uint32_t dns_ip = 0;
+    CHECK(net_dns_resolve("localhost", &dns_ip) == 0 && dns_ip == 0x7F000001U, "DNS localhost");
+    CHECK(net_dns_resolve("example.com", &dns_ip) == 0 && dns_ip == 0x5DB8D822U, "DNS A record parse");
+
+    /* 4. Incoming ARP request + ICMP echo reply */
+    uint8_t arpreq[42];
+    memcpy(arpreq + 0, "\xFF\xFF\xFF\xFF\xFF\xFF", 6);
+    memcpy(arpreq + 6, g_gw_mac, 6);
+    wr16(arpreq + 12, 0x0806);
+    wr16(arpreq + 14, 1); wr16(arpreq + 16, 0x0800);
+    arpreq[18] = 6; arpreq[19] = 4; wr16(arpreq + 20, 1);
+    memcpy(arpreq + 22, g_gw_mac, 6); wr32(arpreq + 28, 0x0A000202U);
+    memset(arpreq + 32, 0, 6); wr32(arpreq + 38, 0x0A00020FU);
+    push_rx(arpreq, 42);
+    net_poll();
+    CHECK(g_arp_replies == 1, "Stack answered incoming ARP request");
+
+    uint8_t pingreq[74]; memset(pingreq, 0, sizeof(pingreq));
+    memcpy(pingreq + 0, g_guest_mac, 6); memcpy(pingreq + 6, g_gw_mac, 6);
+    wr16(pingreq + 12, 0x0800);
+    pingreq[14] = 0x45; wr16(pingreq + 16, 60); pingreq[22] = 64; pingreq[23] = 1;
+    wr32(pingreq + 26, 0x0A000202U); wr32(pingreq + 30, 0x0A00020FU);
+    wr16(pingreq + 24, ip_csum(pingreq + 14, 20));
+    pingreq[34] = 8; wr16(pingreq + 36, ip_csum(pingreq + 34, 40));
+    push_rx(pingreq, 74);
+    net_poll();
+    CHECK(g_icmp_replies == 1, "Stack answered incoming ICMP echo");
+
+    /* 5. Loopback TCP stream (listen/connect/accept/send/recv/close) */
+    int ls = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+    CHECK(ls >= 0, "TCP listen socket");
+    uint8_t sa[16]; memset(sa, 0, sizeof(sa));
+    wr16(sa + 0, K68_AF_INET); wr16(sa + 2, 8080); wr32(sa + 4, 0x7F000001U);
+    CHECK(bsd_bind(ls, sa, 16) == 0, "TCP bind");
+    CHECK(bsd_listen(ls, 4) == 0, "TCP listen");
+    int cs = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+    CHECK(bsd_connect(cs, sa, 16) == 0, "TCP loopback connect");
+    uint8_t peer[16]; uint32_t plen = 16;
+    int as = bsd_accept(ls, peer, &plen);
+    CHECK(as >= 0, "TCP loopback accept");
+    const char *msg = "Hello bsdsocket TCP!";
+    CHECK(bsd_send(cs, msg, (uint32_t)strlen(msg), 0) == (int)strlen(msg), "TCP send");
+    char rbuf[64]; memset(rbuf, 0, sizeof(rbuf));
+    CHECK(bsd_recv(as, rbuf, sizeof(rbuf) - 1, 0) == (int)strlen(msg), "TCP recv");
+    CHECK(strcmp(rbuf, msg) == 0, "TCP payload match");
+    CHECK(bsd_close_socket(cs) == 0 && bsd_close_socket(as) == 0 && bsd_close_socket(ls) == 0, "TCP close");
+
+    /* 6. Loopback UDP datagram */
+    int u1 = bsd_socket(K68_AF_INET, K68_SOCK_DGRAM, K68_IPPROTO_UDP);
+    int u2 = bsd_socket(K68_AF_INET, K68_SOCK_DGRAM, K68_IPPROTO_UDP);
+    wr16(sa + 2, 9090);
+    CHECK(bsd_bind(u1, sa, 16) == 0, "UDP bind");
+    CHECK(bsd_sendto(u2, "PINGUDP", 7, 0, sa, 16) == 7, "UDP sendto");
+    memset(rbuf, 0, sizeof(rbuf));
+    CHECK(bsd_recvfrom(u1, rbuf, sizeof(rbuf) - 1, 0, peer, &plen) == 7, "UDP recvfrom");
+    CHECK(strcmp(rbuf, "PINGUDP") == 0, "UDP payload match");
+    bsd_close_socket(u1); bsd_close_socket(u2);
+
+    /* 7. Host metadata helpers */
+    char hbuf[32];
+    CHECK(bsd_gethostname(hbuf, sizeof(hbuf)) == 0 && strcmp(hbuf, "amiga060") == 0, "gethostname");
+    CHECK(bsd_gethostid() == 0x0A00020FU, "gethostid");
+
+    /* 8. Non-loopback TCP handshake ACK seq + coalesced [PSH|ACK] + [FIN|ACK] */
+    int ts = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+    CHECK(ts >= 0, "TCP remote socket");
+    memset(sa, 0, sizeof(sa));
+    wr16(sa + 0, K68_AF_INET); wr16(sa + 2, 8088); wr32(sa + 4, 0x0A000202U);
+    CHECK(bsd_connect(ts, sa, 16) == 0, "TCP remote connect");
+    CHECK(g_mock_cli_port != 0 && g_mock_ack_seq == g_mock_syn_seq + 1U, "TCP final ACK seq == ISN+1");
+
+    const char *http_resp = "HTTP/1.0 200 OK\r\n\r\nOK";
+    uint32_t hlen = (uint32_t)strlen(http_resp);
+    {
+        /* Enqueue data [PSH|ACK] and [FIN|ACK] back-to-back before bsd_recv */
+        uint8_t fr[128]; memset(fr, 0, sizeof(fr));
+        memcpy(fr + 0, g_guest_mac, 6); memcpy(fr + 6, g_gw_mac, 6);
+        wr16(fr + 12, 0x0800);
+        fr[14] = 0x45; wr16(fr + 16, (uint16_t)(40U + hlen)); fr[22] = 64; fr[23] = 6;
+        wr32(fr + 26, 0x0A000202U); wr32(fr + 30, 0x0A00020FU);
+        wr16(fr + 24, ip_csum(fr + 14, 20));
+        wr16(fr + 34, 8088); wr16(fr + 36, g_mock_cli_port);
+        wr32(fr + 38, 50001U); wr32(fr + 42, g_mock_syn_seq + 1U);
+        fr[46] = 0x50; fr[47] = 0x18; /* PSH|ACK */
+        wr16(fr + 48, 8192);
+        memcpy(fr + 54, http_resp, hlen);
+        push_rx(fr, 54U + hlen);
+
+        uint8_t finf[54]; memset(finf, 0, sizeof(finf));
+        memcpy(finf + 0, g_guest_mac, 6); memcpy(finf + 6, g_gw_mac, 6);
+        wr16(finf + 12, 0x0800);
+        finf[14] = 0x45; wr16(finf + 16, 40); finf[22] = 64; finf[23] = 6;
+        wr32(finf + 26, 0x0A000202U); wr32(finf + 30, 0x0A00020FU);
+        wr16(finf + 24, ip_csum(finf + 14, 20));
+        wr16(finf + 34, 8088); wr16(finf + 36, g_mock_cli_port);
+        wr32(finf + 38, 50001U + hlen); wr32(finf + 42, g_mock_syn_seq + 1U);
+        finf[46] = 0x50; finf[47] = 0x11; /* FIN|ACK */
+        wr16(finf + 48, 8192);
+        push_rx(finf, 54);
+    }
+    memset(rbuf, 0, sizeof(rbuf));
+    int r1 = bsd_recv(ts, rbuf, sizeof(rbuf) - 1, 0);
+    CHECK(r1 == (int)hlen && strcmp(rbuf, http_resp) == 0, "TCP coalesced data+FIN delivers payload");
+    int r2 = bsd_recv(ts, rbuf, sizeof(rbuf) - 1, 0);
+    CHECK(r2 == 0, "TCP coalesced data+FIN delivers EOF second");
+    CHECK(bsd_close_socket(ts) == 0, "TCP remote close");
+
+    printf("[TCPIP-TEST] %d checks, %d failed (tx_frames=%u)\n", g_checks, g_fails, g_tx_seen);
+    return g_fails ? 1 : 0;
+}
