@@ -102,21 +102,25 @@ def main():
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(
-                "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + POSIX)\n"
+                "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + Workbench 3.2 + POSIX)\n"
                 "SetPatch QUIET\n"
                 "BindDrivers\n"
                 "AddBuffers >NIL: DF0: 15\n"
-                "Echo \"AmigaDOS 3.1 (Kickstart 40.68 / PFS3) booted on emulated MC68060!\"\n"
-                "CPU\n"
-                "Info\n"
-                "Echo \"Type 'HDInstall' to install to HDD, 'RX <script>' for ARexx, 'PosixSh' for POSIX.\"\n"
+                "AddDataTypes REFRESH QUIET\n"
+                "IPrefs\n"
+                "ConClip\n"
+                "LoadWB\n"
             )
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
             f.write("; User-Startup\n")
         with open(os.path.join(sys_dir, "etc", "hostname"), "w") as f:
             f.write("amiga060\n")
         with open(os.path.join(sys_dir, "etc", "os-release"), "w") as f:
-            f.write("NAME=\"AmigaOS68k POSIX+Exec\"\nVERSION=\"3.1.40\"\nID=amigaos68k\nARCH=m68k\n")
+            f.write("NAME=\"AmigaOS68k POSIX+Exec\"\nVERSION=\"3.2.47\"\nID=amigaos68k\nARCH=m68k\n")
+
+        # Populate clean-room Workbench 3.1/3.2 Fonts (Bitmap/Intellifont/TTF/OTF), GlowIcons, DataTypes, Samples & Apps!
+        wb_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_wb_assets.py")
+        subprocess.check_call([sys.executable, wb_script, sys_dir])
 
         # 3 Sample AMPL OS Plugins
         with open(os.path.join(sys_dir, "Plugins", "hello_cmd.plugin"), "w") as f:
@@ -141,6 +145,9 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
+        wb_lvo = os.path.join(build_dir, "wb_lvo_test")
+        if os.path.exists(wb_lvo):
+            shutil.copy2(wb_lvo, os.path.join(sys_dir, "Tests", "wb_lvo_test"))
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn"]:
             gp = os.path.join(build_dir, gt)

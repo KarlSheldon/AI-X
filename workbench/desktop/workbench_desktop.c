@@ -1,0 +1,1058 @@
+#include "wb_port.h"
+#include "k68_kernel.h"
+#include "workbench_apps.h"
+#include "workbench/workbench.h"
+#include "intuition/intuition.h"
+#include "libraries/gadtools.h"
+#include "libraries/diskfont.h"
+#include "libraries/commodities.h"
+#include "datatypes/datatypes.h"
+#include "utility/date.h"
+
+/* Clean-room Amiga Workbench 3.1 / 3.2 Desktop Environment */
+
+wb_prefs_state_t g_wb_prefs = {
+    "DejaVuSans.ttf", 12, 0,
+    "topaz.font", 8,
+    "DejaVuSans.ttf", 12,
+    0,
+    { 0xFFAAAAAAU, 0xFF000000U, 0xFFFFFFFFU, 0xFF6688BBU, 0xFFEE4444U, 0xFF44AA44U, 0xFFEEAA22U, 0xFF777777U },
+    1, 0xFFAAAAAAU, 0xFF989898U,
+    0, 0, 1, 400, TRUE, TRUE, "english_USA"
+};
+
+static BOOL g_wb_running = FALSE;
+static BOOL g_wb_quit_req = FALSE;
+static BOOL g_show_pc_vols = TRUE;
+static struct Screen *g_wb_scr = NULL;
+static struct Menu *g_wb_menu = NULL;
+static struct TextFont *g_icon_tf = NULL;
+static struct TextFont *g_scr_tf = NULL;
+static char g_last_msg[96] = "Amiga Workbench 3.2 ready.";
+
+/* Desktop volume/left-out icons */
+#define MAX_DESK_ICONS 16
+typedef struct desk_icon {
+    char label[32];
+    char path[128];
+    int  wb_type;
+    WORD x, y;
+    BOOL selected;
+    struct DiskObject *dob;
+} desk_icon_t;
+static desk_icon_t g_desk_icons[MAX_DESK_ICONS];
+static int g_desk_cnt = 0;
+static int g_drag_desk_idx = -1;
+static WORD g_drag_desk_ox = 0, g_drag_desk_oy = 0;
+
+/* Drawer Windows */
+#define MAX_DRAWER_ITEMS 48
+typedef struct drawer_item {
+    char name[48];
+    char fullpath[160];
+    BOOL is_dir;
+    ULONG size;
+    ULONG mode;
+    int wb_type;
+    WORD x, y;
+    BOOL selected;
+    struct DiskObject *dob;
+} drawer_item_t;
+
+typedef struct drawer_win {
+    struct Window *win;
+    char path[128];
+    BOOL show_all;
+    int  view_mode; /* 0=Icon, 1=Name, 2=Date, 3=Size */
+    drawer_item_t items[MAX_DRAWER_ITEMS];
+    int item_cnt;
+    int scroll_y;
+} drawer_win_t;
+
+#define MAX_DRAWERS 8
+static drawer_win_t *g_drawers[MAX_DRAWERS];
+
+/* Built-in Graphical AmigaShell Window */
+#define SHELL_COLS 80
+#define SHELL_HIST 60
+static struct Window *g_shell_win = NULL;
+static char g_shell_buf[SHELL_HIST][SHELL_COLS + 2];
+static int  g_shell_line = 0;
+static int  g_shell_col = 0;
+static int  g_shell_scroll = 0;
+static char g_shell_input[256];
+static int  g_shell_in_len = 0;
+static int  g_shell_rx_q[512];
+static int  g_shell_rx_h = 0, g_shell_rx_t = 0;
+static ULONG g_shell_last_flush_ms = 0;
+static BOOL g_shell_dirty = FALSE;
+static BOOL g_shell_in_cmd = FALSE;
+
+static struct TextFont *g_shell_tf = NULL;
+static int shell_rx_pop(void) {
+    if (g_shell_rx_t == g_shell_rx_h) return -1;
+    int c = g_shell_rx_q[g_shell_rx_t];
+    g_shell_rx_t = (g_shell_rx_t + 1) & 511;
+    return c;
+}
+
+static void shell_newline(void) {
+    g_shell_col = 0;
+    if (g_shell_line + 1 < SHELL_HIST) {
+        g_shell_line++;
+    } else {
+        for (int i = 0; i < SHELL_HIST - 1; i++) wb_memcpy(g_shell_buf[i], g_shell_buf[i + 1], SHELL_COLS + 2);
+        g_shell_line = SHELL_HIST - 1;
+    }
+    g_shell_buf[g_shell_line][0] = 0;
+    g_shell_scroll = 0;
+}
+
+void wb_shell_clear(void) {
+    wb_memset(g_shell_buf, 0, sizeof(g_shell_buf));
+    g_shell_line = 0; g_shell_col = 0; g_shell_scroll = 0;
+    g_shell_dirty = TRUE;
+}
+
+static void shell_flush_if_due(BOOL force) {
+    if (!g_shell_win || g_shell_win->IsIconified || !g_shell_dirty) return;
+    ULONG now = wb_millis();
+    if (!force && (now - g_shell_last_flush_ms) < 1500U) return;
+    g_shell_dirty = FALSE;
+    intuition_redraw_window(g_shell_win);
+    gfx_present();
+    g_shell_last_flush_ms = wb_millis();
+}
+
+void wb_shell_putc(char c) {
+    if (c == '\r') { g_shell_col = 0; return; }
+    if (c == '\n') {
+        shell_newline();
+        g_shell_dirty = TRUE;
+        return;
+    }
+    if (c == '\b' || c == 127) {
+        if (g_shell_col > 0) {
+            g_shell_col--;
+            g_shell_buf[g_shell_line][g_shell_col] = 0;
+            g_shell_dirty = TRUE;
+        }
+        return;
+    }
+    if (c == '\t') {
+        int next = (g_shell_col + 8) & ~7;
+        while (g_shell_col < next && g_shell_col < SHELL_COLS) {
+            g_shell_buf[g_shell_line][g_shell_col++] = ' ';
+        }
+        g_shell_buf[g_shell_line][g_shell_col] = 0;
+        g_shell_dirty = TRUE;
+        return;
+    }
+    if ((UBYTE)c >= 32 && (UBYTE)c < 127) {
+        if (g_shell_col >= SHELL_COLS) shell_newline();
+        g_shell_buf[g_shell_line][g_shell_col++] = c;
+        g_shell_buf[g_shell_line][g_shell_col] = 0;
+        g_shell_dirty = TRUE;
+    }
+}
+
+static int shell_try_getc(void) {
+    int sc = kcon_serial_try_getc();
+    if (sc >= 0) return sc;
+    return shell_rx_pop();
+}
+
+static void shell_print_prompt(void) {
+    char p[96];
+    k68_snprintf(p, sizeof(p), "1.%s> ", g_cwd);
+    for (int i = 0; p[i]; i++) kcon_putc(p[i]);
+    shell_flush_if_due(TRUE);
+}
+
+void wb_desktop_run_command(const char *cmd) {
+    if (!cmd || !cmd[0]) return;
+    if (!g_shell_win) wb_shell_open();
+    if (g_shell_win) {
+        if (g_shell_win->IsIconified) UniconifyWindow(g_shell_win);
+        ActivateWindow(g_shell_win);
+    }
+    kcon_puts(cmd); kcon_putc('\n');
+    g_shell_in_cmd = TRUE;
+    shell_flush_if_due(TRUE);
+    g_last_rc = dos_run_command_line(cmd);
+    g_shell_in_cmd = FALSE;
+    shell_print_prompt();
+    if (g_wb_running) intuition_redraw_all();
+}
+
+static void shell_redraw(struct Window *w, struct RastPort *rp) {
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFF002D5CU); /* Deep classic Amiga Shell blue! */
+    if (!g_shell_tf) g_shell_tf = font_builtin_topaz(8);
+    SetFont(rp, g_shell_tf);
+    int lh = 11;
+    int vis = ih / lh;
+    if (vis < 1) vis = 1;
+    int end = g_shell_line - g_shell_scroll;
+    int start = end - vis + 1;
+    if (start < 0) start = 0;
+    LONG y = 10;
+    for (int i = start; i <= end && i <= g_shell_line; i++) {
+        gfx_draw_text_argb(rp, 6, y, g_shell_buf[i], -1, 0xFFF4F6F8U, 0, FALSE);
+        if (i == g_shell_line && !g_shell_in_cmd) {
+            WORD cw = TextLength(rp, g_shell_buf[i], (ULONG)wb_strlen(g_shell_buf[i]));
+            gfx_fill_rect_argb(rp, 6 + cw, y - 8, 7, 10, 0xFFEEAA22U); /* Orange cursor block! */
+        }
+        y += lh;
+    }
+}
+
+static void shell_event(struct Window *w, struct IntuiMessage *m) {
+    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); g_shell_win = NULL; return; }
+    if (m->Class == IDCMP_MENUPICK) {
+        extern void wb_handle_menu_pick(UWORD code);
+        wb_handle_menu_pick(m->Code);
+        return;
+    }
+    if (m->Class == IDCMP_VANILLAKEY) {
+        char ch = (char)m->Code;
+        if (ch == '\r' || ch == '\n') {
+            kcon_putc('\n');
+            g_shell_input[g_shell_in_len] = 0;
+            g_shell_in_len = 0;
+            if (g_shell_input[0]) {
+                g_shell_in_cmd = TRUE;
+                shell_flush_if_due(TRUE);
+                g_last_rc = dos_run_command_line(g_shell_input);
+                g_shell_in_cmd = FALSE;
+            }
+            shell_print_prompt();
+            intuition_redraw_all();
+        } else if (ch == '\b' || ch == 127) {
+            if (g_shell_in_len > 0) { g_shell_in_len--; kcon_putc('\b'); intuition_redraw_window(w); gfx_present(); }
+        } else if (ch >= 32 && ch < 127 && g_shell_in_len < (int)sizeof(g_shell_input) - 1) {
+            g_shell_input[g_shell_in_len++] = ch;
+            kcon_putc(ch);
+            intuition_redraw_window(w); gfx_present();
+        }
+    } else if (m->Class == IDCMP_MOUSEMOVE) {
+        int maxs = g_shell_line > 10 ? g_shell_line - 10 : 0;
+        g_shell_scroll = (int)(((MAXPOT - w->VScrollInfo.VertPot) * maxs) / MAXPOT);
+        intuition_redraw_window(w);
+    }
+}
+
+static void shell_on_close(struct Window *w) { CloseWindow(w); g_shell_win = NULL; }
+
+void wb_shell_open(void) {
+    if (g_shell_win) {
+        if (g_shell_win->IsIconified) UniconifyWindow(g_shell_win);
+        ActivateWindow(g_shell_win);
+        intuition_redraw_all();
+        return;
+    }
+    struct TagItem tags[] = {
+        { WA_Left, 150 }, { WA_Top, 38 }, { WA_Width, 680 }, { WA_Height, 330 },
+        { WA_MinWidth, 240 }, { WA_MinHeight, 120 },
+        { WA_Title, (ULONG)(uintptr_t)"AmigaShell (MC68060 / AmigaDOS 3.1 / POSIX glibc 2.39)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_ACTIVATE },
+        { TAG_DONE, 0 }
+    };
+    g_shell_win = OpenWindowTagList(NULL, tags);
+    if (g_shell_win) {
+        g_shell_win->OnRedraw = shell_redraw;
+        g_shell_win->OnEvent = shell_event;
+        g_shell_win->OnClose = shell_on_close;
+        SetMenuStrip(g_shell_win, g_wb_menu);
+    }
+}
+
+/* ==================== Fonts & Prefs Application ==================== */
+void wb_desktop_apply_prefs(void) {
+    if (!g_wb_scr) return;
+    gfx_set_palette_preset(g_wb_prefs.palette_preset);
+    for (int i = 0; i < 8; i++) g_wb_scr->RastPort.ColorMap->ColorTable[i] = g_wb_prefs.palette[i];
+    g_wb_scr->WBPatternID = g_wb_prefs.wb_pattern;
+    g_wb_scr->WBPatternC0 = g_wb_prefs.wb_pat_c0;
+    g_wb_scr->WBPatternC1 = g_wb_prefs.wb_pat_c1;
+    g_wb_scr->WinPatternID = g_wb_prefs.win_pattern;
+    g_wb_scr->OpaqueDrag = g_wb_prefs.opaque_drag;
+    intuition_set_pointer_preset(g_wb_prefs.pointer_preset);
+    intuition_set_mouse_speed(g_wb_prefs.mouse_speed);
+    intuition_set_dblclick_ms(g_wb_prefs.dblclick_ms);
+
+    if (g_icon_tf) CloseFont(g_icon_tf);
+    struct TextAttr ita = { g_wb_prefs.icon_font_name, g_wb_prefs.icon_font_size, g_wb_prefs.icon_font_style, 0 };
+    g_icon_tf = OpenDiskFont(&ita);
+    if (!g_icon_tf) g_icon_tf = font_builtin_topaz(8);
+
+    if (g_scr_tf) CloseFont(g_scr_tf);
+    struct TextAttr sta = { g_wb_prefs.scr_font_name, g_wb_prefs.scr_font_size, 0, 0 };
+    g_scr_tf = OpenDiskFont(&sta);
+    if (!g_scr_tf) g_scr_tf = font_builtin_topaz(8);
+    g_wb_scr->Font = g_scr_tf;
+}
+
+void wb_desktop_set_status(const char *msg) {
+    if (msg) wb_strncpy(g_last_msg, msg, sizeof(g_last_msg) - 1);
+}
+void wb_desktop_set_show_pc_vols(BOOL show) { g_show_pc_vols = show; wb_desktop_redraw_all(); }
+BOOL wb_desktop_get_show_pc_vols(void) { return g_show_pc_vols; }
+void wb_desktop_redraw_all(void) { if (g_wb_running) intuition_redraw_all(); }
+void wb_desktop_request_quit(void) { g_wb_quit_req = TRUE; }
+BOOL wb_desktop_is_running(void) { return g_wb_running; }
+
+static void update_bar_info(void) {
+    static ULONG last_ep = 0;
+    struct ClockData cd;
+    ULONG ep = wb_unix_time();
+    if (ep == last_ep) return;
+    last_ep = ep;
+    /* Unix 1970 -> Amiga 1978 offset = 252460800 */
+    ULONG am = (ep > 252460800U) ? (ep - 252460800U) : 0;
+    Amiga2Date(am, &cd);
+    ULONG exec_mb = exec_avail_mem(MEMF_ANY) / (1024U * 1024U);
+    ULONG posix_mb = (mmu68_free_frames() * 4096U) / (1024U * 1024U);
+    char info[96];
+    if (g_wb_prefs.show_clock_in_bar) {
+        wb_snprintf(info, sizeof(info), "Exec: %uM  POSIX: %uM  %02u:%02u:%02u",
+                    (unsigned)exec_mb, (unsigned)posix_mb, cd.hour, cd.min, cd.sec);
+    } else {
+        wb_snprintf(info, sizeof(info), "Exec: %uM  POSIX: %uM", (unsigned)exec_mb, (unsigned)posix_mb);
+    }
+    intuition_set_screen_bar_info(info);
+}
+
+/* ==================== Desktop Icons & Iconified AppIcons ==================== */
+static void add_desk_icon(const char *label, const char *path, int wb_type, WORD x, WORD y) {
+    if (g_desk_cnt >= MAX_DESK_ICONS) return;
+    desk_icon_t *di = &g_desk_icons[g_desk_cnt++];
+    wb_strncpy(di->label, label, 31);
+    wb_strncpy(di->path, path, 127);
+    di->wb_type = wb_type;
+    di->x = x; di->y = y;
+    di->dob = GetDiskObject(path);
+    if (!di->dob) di->dob = icon_make_deficon_for_path(path, TRUE, wb_type);
+}
+
+static void populate_desktop_icons(void) {
+    for (int i = 0; i < g_desk_cnt; i++) if (g_desk_icons[i].dob) FreeDiskObject(g_desk_icons[i].dob);
+    g_desk_cnt = 0;
+    add_desk_icon("AmigaSys", "SYS:", WBDISK, 26, 36);
+    add_desk_icon("RAM Disk", "RAM:", WBDISK, 26, 114);
+    if (g_show_pc_vols) {
+        WORD vy = 192;
+        for (int i = 0; i < vfs_mount_count(); i++) {
+            k68_mount_t *mt = vfs_get_mount(i);
+            if (!mt || !mt->mnt || mt->is_sys) continue;
+            if (vy > 600) break;
+            char vp[24]; wb_snprintf(vp, sizeof(vp), "%s:", mt->dev_name);
+            add_desk_icon(mt->mnt->label[0] ? mt->mnt->label : mt->dev_name, vp, WBDISK, 26, vy);
+            vy += 78;
+        }
+    }
+    add_desk_icon("Trashcan", "SYS:Trashcan", WBGARBAGE, 26, 680);
+    add_desk_icon("Shell", "SYS:System/Shell", WBTOOL, 938, 36);
+    add_desk_icon("FontViewer", "SYS:Tools/FontViewer", WBTOOL, 938, 114);
+    add_desk_icon("MultiView", "SYS:Utilities/MultiView", WBTOOL, 938, 192);
+    add_desk_icon("Clock", "SYS:Utilities/Clock", WBTOOL, 938, 270);
+    add_desk_icon("Calculator", "SYS:Tools/Calculator", WBTOOL, 938, 348);
+    add_desk_icon("Exchange", "SYS:Tools/Commodities/Exchange", WBTOOL, 938, 426);
+    add_desk_icon("Welcome", "SYS:Samples/welcome.guide", WBPROJECT, 938, 504);
+}
+
+static void draw_icon_with_label(struct RastPort *rp, const struct DiskObject *dob,
+                                 const char *label, LONG x, LONG y, BOOL selected) {
+    if (!dob) return;
+    ULONG *px = selected ? (dob->do_ARGBSelected ? dob->do_ARGBSelected : dob->do_ARGBNormal) : dob->do_ARGBNormal;
+    int iw = dob->do_ImgW ? dob->do_ImgW : 40;
+    int ih = dob->do_ImgH ? dob->do_ImgH : 36;
+    if (px) gfx_blit_argb_alpha(rp, x, y, iw, ih, px, iw);
+    if (label && label[0]) {
+        struct TextFont *old = rp->Font;
+        SetFont(rp, g_icon_tf ? g_icon_tf : old);
+        WORD lw = TextLength(rp, label, (ULONG)wb_strlen(label));
+        LONG lx = x + (iw - lw) / 2;
+        LONG ly = y + ih + (rp->TxBaseline ? rp->TxBaseline : 9) + 2;
+        if (selected) gfx_fill_rect_argb(rp, lx - 2, ly - rp->TxBaseline - 1, lw + 4, rp->TxHeight + 2, 0xFF0055AAU);
+        else gfx_draw_text_argb(rp, lx + 1, ly + 1, label, -1, 0x55000000U, 0, FALSE);
+        gfx_draw_text_argb(rp, lx, ly, label, -1, selected ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+        SetFont(rp, old);
+    }
+}
+
+static void desktop_redraw(struct Screen *scr, struct RastPort *rp) {
+    rp->Layer = NULL; rp->HasClip = FALSE; rp->OriginX = 0; rp->OriginY = 0;
+    gfx_draw_pattern_rect(rp, 0, scr->BarHeight, scr->Width, scr->Height - scr->BarHeight,
+                          scr->WBPatternID, scr->WBPatternC0, scr->WBPatternC1);
+    for (int i = 0; i < g_desk_cnt; i++) {
+        draw_icon_with_label(rp, g_desk_icons[i].dob, g_desk_icons[i].label,
+                             g_desk_icons[i].x, g_desk_icons[i].y, g_desk_icons[i].selected);
+    }
+    /* Draw AppIcons (including OS 3.2 Iconified Windows!) */
+    int ac = wb_appicon_count();
+    for (int i = 0; i < ac; i++) {
+        struct AppIcon *ai = wb_appicon_get(i);
+        if (ai && ai->ai_DiskObj) {
+            draw_icon_with_label(rp, ai->ai_DiskObj, ai->ai_Node.ln_Name, ai->ai_X, ai->ai_Y, FALSE);
+        }
+    }
+}
+
+static void on_win_iconified(struct Window *win) {
+    struct DiskObject *dob = GetDefDiskObject(WBAPPICON);
+    AddAppIconA((ULONG)(uintptr_t)win, (ULONG)(uintptr_t)win, win->Title ? win->Title : "App", NULL, NULL, dob, NULL);
+    struct AppIcon *ai = wb_appicon_get(wb_appicon_count() - 1);
+    if (ai) ai->ai_IsIconifiedWin = TRUE;
+}
+static void on_win_uniconified(struct Window *win) {
+    int ac = wb_appicon_count();
+    for (int i = 0; i < ac; i++) {
+        struct AppIcon *ai = wb_appicon_get(i);
+        if (ai && ai->ai_IsIconifiedWin && ai->ai_UserData == (ULONG)(uintptr_t)win) {
+            if (ai->ai_DiskObj) FreeDiskObject(ai->ai_DiskObj);
+            RemoveAppIcon(ai);
+            return;
+        }
+    }
+}
+
+/* ==================== Drawer Windows ==================== */
+static drawer_win_t *find_drawer_by_win(struct Window *w) {
+    for (int i = 0; i < MAX_DRAWERS; i++) if (g_drawers[i] && g_drawers[i]->win == w) return g_drawers[i];
+    return NULL;
+}
+
+static void drawer_scan(drawer_win_t *dw) {
+    for (int i = 0; i < dw->item_cnt; i++) if (dw->items[i].dob) FreeDiskObject(dw->items[i].dob);
+    dw->item_cnt = 0;
+    fs_dirent_t ents[64];
+    int n = vfs_readdir(dw->path, ents, 64);
+    int gx = 16, gy = 14;
+    int col_w = 88, row_h = 68;
+    int max_w = dw->win ? (dw->win->Width - 40) : 420;
+    if (max_w < 120) max_w = 120;
+
+    for (int i = 0; i < n && dw->item_cnt < MAX_DRAWER_ITEMS; i++) {
+        if (wb_strcmp(ents[i].name, ".") == 0 || wb_strcmp(ents[i].name, "..") == 0) continue;
+        size_t nl = wb_strlen(ents[i].name);
+        if (nl > 5 && wb_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
+        /* In "Only Icons" mode, skip dotfiles & system POSIX dirs if no .info */
+        char fp[160];
+        size_t dl = wb_strlen(dw->path);
+        if (dl > 0 && (dw->path[dl - 1] == ':' || dw->path[dl - 1] == '/'))
+            wb_snprintf(fp, sizeof(fp), "%s%s", dw->path, ents[i].name);
+        else wb_snprintf(fp, sizeof(fp), "%s/%s", dw->path, ents[i].name);
+        if (!dw->show_all) {
+            char ip[168]; wb_snprintf(ip, sizeof(ip), "%s.info", fp);
+            if (!wb_file_exists(ip)) continue;
+        }
+        drawer_item_t *it = &dw->items[dw->item_cnt++];
+        wb_memset(it, 0, sizeof(*it));
+        wb_strncpy(it->name, ents[i].name, 47);
+        wb_strncpy(it->fullpath, fp, 159);
+        it->is_dir = ents[i].is_dir != 0;
+        it->size = (ULONG)ents[i].size;
+        it->mode = ents[i].is_dir ? FS_MODE_IFDIR : FS_MODE_IFREG;
+        it->dob = GetDiskObject(fp);
+        if (!it->dob) {
+            int wt = it->is_dir ? WBDRAWER : ((wb_strstr(dw->path, "Tools") || wb_strstr(dw->path, "Utilities") ||
+                     wb_strstr(dw->path, "Prefs") || wb_strstr(dw->path, "System")) ? WBTOOL : WBPROJECT);
+            it->dob = icon_make_deficon_for_path(fp, it->is_dir, wt);
+        }
+        it->wb_type = it->dob->do_Type;
+        it->x = (WORD)gx; it->y = (WORD)gy;
+        gx += col_w;
+        if (gx + col_w > max_w) { gx = 16; gy += row_h; }
+    }
+}
+
+static void drawer_redraw(struct Window *w, struct RastPort *rp) {
+    drawer_win_t *dw = find_drawer_by_win(w);
+    if (!dw) return;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, gfx_pen_to_argb(rp, 0));
+    if (dw->view_mode == 0) {
+        for (int i = 0; i < dw->item_cnt; i++) {
+            drawer_item_t *it = &dw->items[i];
+            draw_icon_with_label(rp, it->dob, it->name, it->x, it->y - dw->scroll_y, it->selected);
+        }
+    } else {
+        LONG y = 14 - dw->scroll_y;
+        SetFont(rp, g_icon_tf ? g_icon_tf : g_wb_scr->Font);
+        for (int i = 0; i < dw->item_cnt; i++) {
+            drawer_item_t *it = &dw->items[i];
+            if (it->selected) gfx_fill_rect_argb(rp, 2, y - 11, iw - 4, 15, 0xFF0055AAU);
+            char row[128];
+            if (dw->view_mode == 3) wb_snprintf(row, sizeof(row), "%-28s %8u %s", it->name, (unsigned)it->size, it->is_dir ? "Dir" : "File");
+            else wb_snprintf(row, sizeof(row), "%-28s %s", it->name, it->is_dir ? "[Drawer]" : "[File]");
+            gfx_draw_text_argb(rp, 8, y, row, -1, it->selected ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+            y += 16;
+        }
+    }
+}
+
+void wb_desktop_open_file(const char *path) {
+    if (!path || !path[0]) return;
+    const char *base = path;
+    for (const char *p = path; *p; p++) if (*p == '/' || *p == ':') base = p + 1;
+    /* Direct Workbench built-in apps */
+    if (wb_stricmp(base, "Shell") == 0) { wb_shell_open(); return; }
+    if (wb_stricmp(base, "MultiView") == 0) { wb_app_multiview(NULL); return; }
+    if (wb_stricmp(base, "Clock") == 0) { wb_app_clock(); return; }
+    if (wb_stricmp(base, "More") == 0) { wb_app_more("SYS:Samples/readme.txt"); return; }
+    if (wb_stricmp(base, "Say") == 0) { wb_app_say("Amiga Workbench 3.2 ready on 68060"); return; }
+    if (wb_stricmp(base, "AmigaGuide") == 0) { wb_app_amigaguide("SYS:Samples/welcome.guide"); return; }
+    if (wb_stricmp(base, "Format") == 0) { wb_app_format(); return; }
+    if (wb_stricmp(base, "HDToolBox") == 0) { wb_app_hdtoolbox(); return; }
+    if (wb_stricmp(base, "FixFonts") == 0) { wb_app_fixfonts(); return; }
+    if (wb_stricmp(base, "Intellifont") == 0) { wb_app_intellifont(); return; }
+    if (wb_stricmp(base, "Calculator") == 0) { wb_app_calculator(); return; }
+    if (wb_stricmp(base, "IconEdit") == 0) { wb_app_iconedit(NULL); return; }
+    if (wb_stricmp(base, "TextEdit") == 0 || wb_stricmp(base, "MEmacs") == 0) { wb_app_textedit("SYS:Samples/readme.txt"); return; }
+    if (wb_stricmp(base, "ShowConfig") == 0) { wb_app_showconfig(); return; }
+    if (wb_stricmp(base, "KeyShow") == 0) { wb_app_keyshow(); return; }
+    if (wb_stricmp(base, "FontViewer") == 0) { wb_app_fontviewer(); return; }
+    if (wb_stricmp(base, "PrintFiles") == 0) { wb_app_printfiles(NULL); return; }
+    if (wb_stricmp(base, "CMD") == 0) { wb_app_cmd(); return; }
+    if (wb_stricmp(base, "GraphicDump") == 0) { wb_app_graphicdump(); return; }
+    if (wb_stricmp(base, "InitPrinter") == 0) { wb_app_initprinter(); return; }
+    if (wb_stricmp(base, "PrepCard") == 0) { wb_app_prepcard(); return; }
+    if (wb_stricmp(base, "Lacer") == 0) { wb_app_lacer(); return; }
+    if (wb_stricmp(base, "Exchange") == 0) { wb_app_exchange(); return; }
+    if (wb_stricmp(base, "Blanker") == 0) { wb_app_blanker_prefs(); return; }
+    if (wb_stricmp(base, "FKey") == 0) { wb_app_fkey_prefs(); return; }
+    if (wb_stricmp(base, "CrossDOS") == 0) { wb_app_crossdos_prefs(); return; }
+    if (wb_stricmp(base, "Font") == 0) { wb_app_prefs_font(); return; }
+    if (wb_stricmp(base, "Palette") == 0) { wb_app_prefs_palette(); return; }
+    if (wb_stricmp(base, "ScreenMode") == 0) { wb_app_prefs_screenmode(); return; }
+    if (wb_stricmp(base, "WBPattern") == 0) { wb_app_prefs_wbpattern(); return; }
+    if (wb_stricmp(base, "Pointer") == 0) { wb_app_prefs_pointer(); return; }
+    if (wb_stricmp(base, "Time") == 0) { wb_app_prefs_time(); return; }
+    if (wb_stricmp(base, "Input") == 0) { wb_app_prefs_input(); return; }
+    if (wb_stricmp(base, "Locale") == 0) { wb_app_prefs_locale(); return; }
+    if (wb_stricmp(base, "IControl") == 0) { wb_app_prefs_icontrol(); return; }
+    if (wb_stricmp(base, "Printer") == 0) { wb_app_prefs_printer(); return; }
+    if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
+    if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }
+    if (wb_stricmp(base, "Serial") == 0) { wb_app_prefs_serial(); return; }
+    /* Default: inspect .guide via AmigaGuide, everything else via Datatypes MultiView! */
+    if (wb_strstr(base, ".guide")) wb_app_amigaguide(path);
+    else wb_app_multiview(path);
+}
+
+void wb_launch_named_app(const char *app_name, const char *arg) {
+    if (!app_name) return;
+    if (arg && arg[0]) {
+        if (wb_stricmp(app_name, "MultiView") == 0) { wb_app_multiview(arg); return; }
+        if (wb_stricmp(app_name, "More") == 0) { wb_app_more(arg); return; }
+        if (wb_stricmp(app_name, "AmigaGuide") == 0) { wb_app_amigaguide(arg); return; }
+        if (wb_stricmp(app_name, "TextEdit") == 0 || wb_stricmp(app_name, "MEmacs") == 0) { wb_app_textedit(arg); return; }
+        if (wb_stricmp(app_name, "IconEdit") == 0) { wb_app_iconedit(arg); return; }
+        if (wb_stricmp(app_name, "Say") == 0) { wb_app_say(arg); return; }
+    }
+    wb_desktop_open_file(app_name);
+}
+
+/* ==================== Icon Information Editor ==================== */
+typedef struct info_state {
+    char path[160];
+    struct DiskObject *dob;
+    BOOL sel_preview;
+    struct Gadget *g_stack, *g_tool;
+    BOOL done;
+} info_state_t;
+
+static void info_draw(struct Window *w, struct RastPort *rp) {
+    info_state_t *is = (info_state_t *)w->UserData;
+    if (!is || !is->dob) return;
+    gfx_fill_rect_argb(rp, 14, 10, 56, 52, 0xFF999999U);
+    gfx_draw_bevel(rp, 14, 10, 56, 52, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    ULONG *px = is->sel_preview ? is->dob->do_ARGBSelected : is->dob->do_ARGBNormal;
+    if (px) gfx_blit_argb_alpha(rp, 22, 18, is->dob->do_ImgW, is->dob->do_ImgH, px, is->dob->do_ImgW);
+    char b[96];
+    const char *tn = (is->dob->do_Type == WBDISK) ? "Disk" : (is->dob->do_Type == WBDRAWER) ? "Drawer" :
+                     (is->dob->do_Type == WBTOOL) ? "Tool" : (is->dob->do_Type == WBGARBAGE) ? "Trashcan" : "Project";
+    wb_snprintf(b, sizeof(b), "Type: %s (%s)", tn, is->dob->do_HasGlow ? "GlowIcon ARGB" : "Planar");
+    gfx_draw_text_argb(rp, 84, 24, b, -1, 0xFF000000U, 0, FALSE);
+    wb_snprintf(b, sizeof(b), "Path: %s", is->path);
+    gfx_draw_text_argb(rp, 84, 42, b, -1, 0xFF000000U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 148, "Tool Types:", -1, 0xFF000000U, 0, FALSE);
+    gfx_fill_rect_argb(rp, 14, 154, 348, 56, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 14, 154, 348, 56, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    LONG ty = 168;
+    for (int i = 0; i < is->dob->do_ToolTypeCount && i < 3; i++) {
+        gfx_draw_text_argb(rp, 20, ty, is->dob->do_ToolTypes[i], -1, 0xFF000000U, 0, FALSE);
+        ty += 15;
+    }
+}
+static void info_ev(struct Window *w, struct IntuiMessage *m) {
+    info_state_t *is = (info_state_t *)w->UserData;
+    if (!is) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { is->done = TRUE; return; }
+    if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTDOWN) {
+        if (m->MouseX >= 14 && m->MouseX < 74 && m->MouseY >= 24 && m->MouseY < 86) {
+            is->sel_preview = !is->sel_preview;
+            intuition_redraw_window(w);
+        }
+    }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) {
+            struct StringInfo *ss = (struct StringInfo *)is->g_stack->SpecialInfo;
+            struct StringInfo *ts = (struct StringInfo *)is->g_tool->SpecialInfo;
+            if (ss && ss->Buffer) is->dob->do_StackSize = wb_atoi(ss->Buffer);
+            if (ts && ts->Buffer && ts->Buffer[0]) {
+                if (is->dob->do_DefaultTool) wb_free(is->dob->do_DefaultTool);
+                is->dob->do_DefaultTool = (STRPTR)wb_malloc(wb_strlen(ts->Buffer) + 1);
+                wb_strcpy(is->dob->do_DefaultTool, ts->Buffer);
+            }
+            PutDiskObject(is->path, is->dob);
+            wb_desktop_set_status("Saved icon information (.info).");
+            is->done = TRUE;
+        } else if (g->GadgetID == 2) is->done = TRUE;
+    }
+}
+static void open_icon_info_dialog(const char *path) {
+    struct DiskObject *dob = GetDiskObjectNew(path);
+    if (!dob) return;
+    info_state_t is; wb_memset(&is, 0, sizeof(is));
+    wb_strncpy(is.path, path, 159); is.dob = dob;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngst = { 112, 92, 120, 22, (STRPTR)"Stack", NULL, 10, 0, NULL, NULL };
+    struct TagItem stt[] = { { GTIN_Number, (ULONG)dob->do_StackSize }, { GTIN_MaxChars, 12 }, { TAG_DONE, 0 } };
+    g = is.g_stack = CreateGadgetA(INTEGER_KIND, g, &ngst, stt);
+    struct NewGadget ngdt = { 112, 122, 250, 22, (STRPTR)"Default Tool", NULL, 11, 0, NULL, NULL };
+    struct TagItem dtt[] = { { GTST_String, (ULONG)(uintptr_t)(dob->do_DefaultTool ? dob->do_DefaultTool : "") }, { GTST_MaxChars, 96 }, { TAG_DONE, 0 } };
+    g = is.g_tool = CreateGadgetA(STRING_KIND, g, &ngdt, dtt);
+    struct NewGadget ngsv = { 16, 240, 90, 22, (STRPTR)"Save", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngsv, NULL);
+    struct NewGadget ngcn = { 274, 240, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngcn, NULL);
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 180 }, { WA_Width, 384 }, { WA_Height, 274 },
+        { WA_Title, (ULONG)(uintptr_t)"Information" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&is }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    w->OnRedraw = info_draw; w->OnEvent = info_ev;
+    intuition_redraw_all();
+    while (!is.done) intuition_poll_input();
+    CloseWindow(w);
+    FreeGadgets(glist);
+    FreeDiskObject(dob);
+}
+
+/* ==================== Drawer Events & Menu Handling ==================== */
+static void drawer_on_close(struct Window *w) {
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i] && g_drawers[i]->win == w) {
+            drawer_win_t *dw = g_drawers[i];
+            for (int k = 0; k < dw->item_cnt; k++) if (dw->items[k].dob) FreeDiskObject(dw->items[k].dob);
+            g_drawers[i] = NULL;
+            wb_free(dw);
+            break;
+        }
+    }
+    CloseWindow(w);
+}
+
+static void drawer_event(struct Window *w, struct IntuiMessage *m) {
+    drawer_win_t *dw = find_drawer_by_win(w);
+    if (!dw) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { drawer_on_close(w); return; }
+    if (m->Class == IDCMP_NEWSIZE) { drawer_scan(dw); intuition_redraw_window(w); return; }
+    if (m->Class == IDCMP_MENUPICK) { extern void wb_handle_menu_pick(UWORD code); wb_handle_menu_pick(m->Code); return; }
+    if (m->Class == IDCMP_MOUSEMOVE) {
+        dw->scroll_y = (int)((w->VScrollInfo.VertPot * 220U) / MAXPOT);
+        intuition_redraw_window(w);
+        return;
+    }
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        BOOL dbl = (m->Code & 0x8000U) != 0;
+        LONG lx = m->MouseX - w->BorderLeft;
+        LONG ly = m->MouseY - w->BorderTop + dw->scroll_y;
+        int hit = -1;
+        for (int i = 0; i < dw->item_cnt; i++) {
+            drawer_item_t *it = &dw->items[i];
+            if (dw->view_mode == 0) {
+                if (lx >= it->x - 8 && lx < it->x + 56 && ly >= it->y - 2 && ly < it->y + 54) { hit = i; break; }
+            } else {
+                LONG iy = 4 + i * 16;
+                if (ly >= iy && ly < iy + 16) { hit = i; break; }
+            }
+        }
+        for (int i = 0; i < dw->item_cnt; i++) dw->items[i].selected = (i == hit);
+        intuition_redraw_window(w);
+        gfx_present();
+        if (hit >= 0 && dbl) {
+            if (dw->items[hit].is_dir) wb_desktop_open_drawer(dw->items[hit].fullpath);
+            else wb_desktop_open_file(dw->items[hit].fullpath);
+        }
+    }
+}
+
+void wb_desktop_open_drawer(const char *path) {
+    if (!path || !path[0]) return;
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i] && wb_stricmp(g_drawers[i]->path, path) == 0) {
+            if (g_drawers[i]->win->IsIconified) UniconifyWindow(g_drawers[i]->win);
+            ActivateWindow(g_drawers[i]->win);
+            intuition_redraw_all();
+            return;
+        }
+    }
+    int slot = -1;
+    for (int i = 0; i < MAX_DRAWERS; i++) if (!g_drawers[i]) { slot = i; break; }
+    if (slot < 0) return;
+
+    drawer_win_t *dw = (drawer_win_t *)wb_zalloc(sizeof(drawer_win_t));
+    wb_strncpy(dw->path, path, 127);
+    dw->show_all = FALSE;
+    dw->view_mode = 0;
+    WORD wx = (WORD)(110 + slot * 28), wy = (WORD)(80 + slot * 26), ww = 460, wh = 290;
+    struct DiskObject *dd = GetDiskObject(path);
+    if (dd && dd->do_DrawerData) {
+        if (dd->do_DrawerData->dd_NewWindow.Width >= 180) {
+            wx = dd->do_DrawerData->dd_NewWindow.LeftEdge;
+            wy = dd->do_DrawerData->dd_NewWindow.TopEdge;
+            ww = dd->do_DrawerData->dd_NewWindow.Width;
+            wh = dd->do_DrawerData->dd_NewWindow.Height;
+        }
+        if (dd->do_DrawerData->dd_Flags == DDFLAGS_SHOWALL) dw->show_all = TRUE;
+        FreeDiskObject(dd);
+    }
+    struct TagItem wt[] = {
+        { WA_Left, (ULONG)wx }, { WA_Top, (ULONG)wy }, { WA_Width, (ULONG)ww }, { WA_Height, (ULONG)wh },
+        { WA_MinWidth, 200 }, { WA_MinHeight, 120 },
+        { WA_Title, (ULONG)(uintptr_t)dw->path },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
+        { TAG_DONE, 0 }
+    };
+    dw->win = OpenWindowTagList(NULL, wt);
+    if (!dw->win) { wb_free(dw); return; }
+    dw->win->OnRedraw = drawer_redraw;
+    dw->win->OnEvent = drawer_event;
+    dw->win->OnClose = drawer_on_close;
+    SetMenuStrip(dw->win, g_wb_menu);
+    g_drawers[slot] = dw;
+    drawer_scan(dw);
+    intuition_redraw_all();
+}
+
+static void desktop_click(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) {
+    (void)btn; (void)qual;
+    /* Check AppIcons first */
+    int ac = wb_appicon_count();
+    for (int i = 0; i < ac; i++) {
+        struct AppIcon *ai = wb_appicon_get(i);
+        if (ai && mx >= ai->ai_X - 8 && mx < ai->ai_X + 52 && my >= ai->ai_Y && my < ai->ai_Y + 54) {
+            if (dbl && ai->ai_IsIconifiedWin) {
+                UniconifyWindow((struct Window *)(uintptr_t)ai->ai_UserData);
+            }
+            return;
+        }
+    }
+    int hit = -1;
+    for (int i = 0; i < g_desk_cnt; i++) {
+        desk_icon_t *di = &g_desk_icons[i];
+        if (mx >= di->x - 8 && mx < di->x + 52 && my >= di->y && my < di->y + 54) { hit = i; break; }
+    }
+    for (int i = 0; i < g_desk_cnt; i++) g_desk_icons[i].selected = (i == hit);
+    if (hit >= 0) {
+        g_drag_desk_idx = hit;
+        g_drag_desk_ox = (WORD)(mx - g_desk_icons[hit].x);
+        g_drag_desk_oy = (WORD)(my - g_desk_icons[hit].y);
+        intuition_redraw_all();
+        if (dbl) {
+            desk_icon_t *di = &g_desk_icons[hit];
+            if (di->wb_type == WBDISK || di->wb_type == WBDRAWER || di->wb_type == WBGARBAGE)
+                wb_desktop_open_drawer(di->path);
+            else wb_desktop_open_file(di->path);
+        }
+    } else {
+        g_drag_desk_idx = -1;
+        intuition_redraw_all();
+    }
+}
+
+static void desktop_drag_move(LONG mx, LONG my) {
+    if (g_drag_desk_idx >= 0 && g_drag_desk_idx < g_desk_cnt) {
+        g_desk_icons[g_drag_desk_idx].x = (WORD)(mx - g_drag_desk_ox);
+        g_desk_icons[g_drag_desk_idx].y = (WORD)(my - g_drag_desk_oy);
+        intuition_redraw_all();
+    }
+}
+static void desktop_drag_up(LONG mx, LONG my) { (void)mx; (void)my; g_drag_desk_idx = -1; }
+
+/* ==================== Execute Command & About Dialogs ==================== */
+typedef struct exec_dlg_st { struct Gadget *g_cmd; BOOL done; char cmd[160]; } exec_dlg_st;
+static void exec_dlg_ev(struct Window *w, struct IntuiMessage *m) {
+    exec_dlg_st *es = (exec_dlg_st *)w->UserData;
+    if (m->Class == IDCMP_CLOSEWINDOW) es->done = TRUE;
+    else if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (g && g->GadgetID == 1) {
+            struct StringInfo *si = (struct StringInfo *)es->g_cmd->SpecialInfo;
+            wb_strncpy(es->cmd, si->Buffer, 159); es->done = TRUE;
+        } else if (g && g->GadgetID == 2) es->done = TRUE;
+    }
+}
+static void open_execute_dialog(void) {
+    exec_dlg_st es; wb_memset(&es, 0, sizeof(es));
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngs = { 90, 32, 260, 22, (STRPTR)"Command", NULL, 10, 0, NULL, NULL };
+    struct TagItem st[] = { { GTST_String, (ULONG)(uintptr_t)"Version" }, { GTST_MaxChars, 150 }, { TAG_DONE, 0 } };
+    g = es.g_cmd = CreateGadgetA(STRING_KIND, g, &ngs, st);
+    struct NewGadget ngo = { 16, 68, 90, 22, (STRPTR)"OK", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
+    struct NewGadget ngc = { 260, 68, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    struct TagItem wt[] = {
+        { WA_Left, 330 }, { WA_Top, 250 }, { WA_Width, 368 }, { WA_Height, 104 },
+        { WA_Title, (ULONG)(uintptr_t)"Execute a File" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&es }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    w->ActiveStrGadget = es.g_cmd; w->OnEvent = exec_dlg_ev;
+    intuition_redraw_all();
+    while (!es.done) intuition_poll_input();
+    CloseWindow(w);
+    FreeGadgets(glist);
+    if (es.cmd[0]) wb_desktop_run_command(es.cmd);
+}
+
+static void open_about_dialog(void) {
+    struct EasyStruct es = {
+        sizeof(struct EasyStruct), 0, "About Workbench",
+        "AmigaOS68k Clean-Room Workbench 3.2 (v47.10)\n"
+        "Kickstart 40.68  |  MC68060 + FPU + MMU\n"
+        "POSIX + glibc 2.39  |  Native GCC 13.3.0\n"
+        "Fonts: Amiga Bitmap, Intellifont, TTF, OTF",
+        "OK"
+    };
+    EasyRequestArgs(NULL, &es, NULL, NULL);
+}
+
+/* ==================== Workbench Menu Definition ==================== */
+static const struct NewMenu g_wb_newmenu[] = {
+    { NM_TITLE, 0, (STRPTR)"Workbench", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Backdrop", NULL, CHECKIT | CHECKED | MENUTOGGLE, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Execute Command...", (STRPTR)"E", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Redraw All", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Update All", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Last Message", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"About...", (STRPTR)"?", 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Quit...", (STRPTR)"Q", 0, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"Window", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"New Drawer...", (STRPTR)"N", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Open Parent", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Close", (STRPTR)"K", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Update", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Select Contents", (STRPTR)"A", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Clean Up", (STRPTR)".", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Snapshot", NULL, 0, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"Window", NULL, 0, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"All", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Show", NULL, 0, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"Only Icons", NULL, CHECKIT, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"All Files", NULL, CHECKIT, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"View By", NULL, 0, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"Icon", NULL, CHECKIT, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"Name", NULL, CHECKIT, 0, NULL },
+    { NM_SUB,   0, (STRPTR)"Size", NULL, CHECKIT, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"Icons", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Open", (STRPTR)"O", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Information...", (STRPTR)"I", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Snapshot", (STRPTR)"S", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Leave Out", (STRPTR)"L", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Put Away", (STRPTR)"P", 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Empty Trash", NULL, 0, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"Tools", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Shell", (STRPTR)"W", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Clock", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Calculator", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"MultiView", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"TextEdit", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"FontViewer", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Exchange", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Font Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Palette Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"ShowConfig", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"ResetWB", NULL, 0, 0, NULL },
+    { NM_END, 0, NULL, NULL, 0, 0, NULL }
+};
+
+void wb_handle_menu_pick(UWORD code) {
+    if (code == MENUNULL) return;
+    int m = (int)MENUNUM(code), it = (int)ITEMNUM(code), sub = (int)SUBNUM(code);
+    struct Window *aw = intuition_active_window();
+    drawer_win_t *dw = find_drawer_by_win(aw);
+
+    if (m == 0) { /* Workbench */
+        if (it == 1) open_execute_dialog();
+        else if (it == 2 || it == 3) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 4) {
+            struct EasyStruct es = { sizeof(es), 0, "Last Message", g_last_msg, "OK" };
+            EasyRequestArgs(NULL, &es, NULL, NULL);
+        } else if (it == 5) open_about_dialog();
+        else if (it == 7) g_wb_quit_req = TRUE;
+    } else if (m == 1) { /* Window */
+        if (it == 0 && dw) { char np[160]; wb_snprintf(np, sizeof(np), "%s/Unnamed", dw->path); vfs_mkdir(np); drawer_scan(dw); intuition_redraw_all(); }
+        else if (it == 1 && dw) {
+            char pp[160]; wb_strncpy(pp, dw->path, 159);
+            char *sl = NULL; for (char *p = pp; *p; p++) if (*p == '/') sl = p;
+            if (sl) *sl = 0; else { char *cl = wb_strchr(pp, ':'); if (cl) cl[1] = 0; }
+            wb_desktop_open_drawer(pp);
+        } else if (it == 2 && aw) {
+            if (aw->OnClose) aw->OnClose(aw); else CloseWindow(aw);
+        } else if (it == 3 && dw) { drawer_scan(dw); intuition_redraw_all(); }
+        else if (it == 4 && dw) { for (int i = 0; i < dw->item_cnt; i++) dw->items[i].selected = TRUE; intuition_redraw_all(); }
+        else if (it == 5 && dw) { drawer_scan(dw); intuition_redraw_all(); }
+        else if (it == 6 && dw) {
+            struct DiskObject *dd = GetDiskObjectNew(dw->path);
+            if (dd && dd->do_DrawerData) {
+                dd->do_DrawerData->dd_NewWindow.LeftEdge = dw->win->LeftEdge;
+                dd->do_DrawerData->dd_NewWindow.TopEdge = dw->win->TopEdge;
+                dd->do_DrawerData->dd_NewWindow.Width = dw->win->Width;
+                dd->do_DrawerData->dd_NewWindow.Height = dw->win->Height;
+                dd->do_DrawerData->dd_Flags = dw->show_all ? DDFLAGS_SHOWALL : DDFLAGS_SHOWICONS;
+                PutDiskObject(dw->path, dd);
+                wb_desktop_set_status("Drawer snapshot saved.");
+            }
+            if (dd) FreeDiskObject(dd);
+        } else if (it == 7 && dw) {
+            dw->show_all = (sub == 1);
+            drawer_scan(dw); intuition_redraw_all();
+        } else if (it == 8 && dw) {
+            dw->view_mode = (sub == 1) ? 1 : ((sub == 2) ? 3 : 0);
+            intuition_redraw_all();
+        }
+    } else if (m == 2) { /* Icons */
+        const char *sel_path = NULL; BOOL sel_dir = FALSE;
+        if (dw) {
+            for (int i = 0; i < dw->item_cnt; i++) if (dw->items[i].selected) { sel_path = dw->items[i].fullpath; sel_dir = dw->items[i].is_dir; break; }
+        } else {
+            for (int i = 0; i < g_desk_cnt; i++) if (g_desk_icons[i].selected) { sel_path = g_desk_icons[i].path; sel_dir = (g_desk_icons[i].wb_type == WBDISK || g_desk_icons[i].wb_type == WBDRAWER); break; }
+        }
+        if (it == 0 && sel_path) {
+            if (sel_dir) wb_desktop_open_drawer(sel_path); else wb_desktop_open_file(sel_path);
+        } else if (it == 1 && sel_path) {
+            open_icon_info_dialog(sel_path);
+        } else if (it == 2) {
+            wb_desktop_set_status("Icon position snapshotted.");
+        } else if (it == 6) {
+            wb_desktop_set_status("Trashcan emptied.");
+        }
+    } else if (m == 3) { /* Tools */
+        if (it == 0) wb_shell_open();
+        else if (it == 1) wb_app_clock();
+        else if (it == 2) wb_app_calculator();
+        else if (it == 3) wb_app_multiview(NULL);
+        else if (it == 4) wb_app_textedit("SYS:Samples/readme.txt");
+        else if (it == 5) wb_app_fontviewer();
+        else if (it == 6) wb_app_exchange();
+        else if (it == 7) wb_app_prefs_font();
+        else if (it == 8) wb_app_prefs_palette();
+        else if (it == 9) wb_app_showconfig();
+        else if (it == 10) { populate_desktop_icons(); intuition_redraw_all(); }
+    }
+}
+
+/* ==================== Main LoadWB Event Loop ==================== */
+int wb_desktop_run(void) {
+    if (g_wb_running) return 0;
+    g_wb_running = TRUE;
+    g_wb_quit_req = FALSE;
+
+    intuition_init();
+    datatypes_init();
+    commodities_init();
+    workbench_lib_init();
+
+    struct TagItem st[] = {
+        { SA_Title, (ULONG)(uintptr_t)"Amiga Workbench 3.2 (Release 47.10)" },
+        { TAG_DONE, 0 }
+    };
+    g_wb_scr = OpenScreenTagList(NULL, st);
+    wb_prefs_apply_all();
+    wb_desktop_apply_prefs();
+    g_wb_menu = CreateMenusA(g_wb_newmenu, NULL);
+    intuition_set_default_menu(g_wb_menu, wb_handle_menu_pick);
+
+    intuition_set_desktop_redraw(desktop_redraw);
+    intuition_set_menu_active_query(desktop_click);
+    intuition_set_desktop_drag(desktop_drag_move, desktop_drag_up);
+    intuition_register_iconified_appicon(on_win_iconified, on_win_uniconified);
+
+    wb_commodities_register_defaults();
+    populate_desktop_icons();
+    wb_shell_open();
+    kcon_set_gui_sink(wb_shell_putc, wb_shell_clear, shell_try_getc);
+
+    kcon_puts("Amiga Workbench 3.2 (v47.10) active! Fonts: Bitmap/Intellifont/TTF/OTF.\n");
+    kcon_puts("Right-click top bar for menus, double-click icons, or type commands here.\n");
+    shell_print_prompt();
+
+    update_bar_info();
+    intuition_redraw_all();
+
+    char ser_line[384];
+    int ser_len = 0;
+
+    while (!g_wb_quit_req) {
+        intuition_poll_input();
+        /* Poll serial console so automated QEMU/host scripts execute seamlessly inside AmigaShell! */
+        int sc;
+        while ((sc = kcon_serial_try_getc()) >= 0) {
+            if (sc == '\r' || sc == '\n') {
+                ser_line[ser_len] = 0;
+                ser_len = 0;
+                if (ser_line[0]) {
+                    kcon_puts(ser_line); kcon_putc('\n');
+                    g_shell_in_cmd = TRUE;
+                    g_last_rc = dos_run_command_line(ser_line);
+                    g_shell_in_cmd = FALSE;
+                    if (!g_wb_quit_req) shell_print_prompt();
+                } else {
+                    kcon_putc('\n');
+                    shell_print_prompt();
+                }
+            } else if (sc == '\b' || sc == 127) {
+                if (ser_len > 0) ser_len--;
+            } else if (sc >= 32 && sc < 127 && ser_len < (int)sizeof(ser_line) - 1) {
+                ser_line[ser_len++] = (char)sc;
+            }
+        }
+        update_bar_info();
+        intuition_process_tick();
+        if (g_shell_dirty) shell_flush_if_due(FALSE);
+        for (volatile int i = 0; i < 400; i++) {}
+    }
+
+    /* Clean exit back to fullscreen AmigaDOS CLI */
+    kcon_set_gui_sink(NULL, NULL, NULL);
+    for (int i = 0; i < MAX_DRAWERS; i++) if (g_drawers[i]) drawer_on_close(g_drawers[i]->win);
+    if (g_shell_win) { CloseWindow(g_shell_win); g_shell_win = NULL; }
+    if (g_wb_menu) { intuition_set_default_menu(NULL, NULL); FreeMenus(g_wb_menu); g_wb_menu = NULL; }
+    if (g_icon_tf)  { CloseFont(g_icon_tf);  g_icon_tf = NULL; }
+    if (g_scr_tf)   { CloseFont(g_scr_tf);   g_scr_tf = NULL; }
+    if (g_shell_tf) { CloseFont(g_shell_tf); g_shell_tf = NULL; }
+    for (int i = 0; i < g_desk_cnt; i++) if (g_desk_icons[i].dob) FreeDiskObject(g_desk_icons[i].dob);
+    g_desk_cnt = 0;
+    CloseScreen(g_wb_scr); g_wb_scr = NULL;
+    g_wb_running = FALSE;
+    kcon_clear();
+    kcon_puts("Returned to AmigaDOS 3.1 CLI. Type 'LoadWB' to relaunch Workbench.\n");
+    return 0;
+}

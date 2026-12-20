@@ -1,4 +1,7 @@
 #include "k68_kernel.h"
+#include "workbench_apps.h"
+#include "datatypes/datatypes.h"
+#include "libraries/diskfont.h"
 
 /* Complete Clean-Room AmigaDOS 3.1 Shell, Script Engine, Redirects, Aliases,
  * Resident Table, ENV:/ENVARC:, and all ~70 standard AmigaDOS 3.1 C: Commands! */
@@ -437,20 +440,45 @@ int dos_run_command_line(const char *raw_line) {
     }
     if (k68_stricmp(cmd, "LOADWB") == 0) {
         struct Library *wb = exec_open_library("workbench.library", 40);
-        struct Library *in = exec_open_library("intuition.library", 40);
-        kcon_printf("LoadWB: Stage 1 release (AmigaDOS 3.1 CLI). intuition.library v%u.%u & workbench.library v%u.%u ready for Stage 2 GUI!\n",
-                    in ? in->lib_Version : 0, in ? in->lib_Revision : 0,
-                    wb ? wb->lib_Version : 0, wb ? wb->lib_Revision : 0);
+        wb_desktop_run();
         if (wb) exec_close_library(wb);
-        if (in) exec_close_library(in);
+        return 0;
+    }
+    if (k68_stricmp(cmd, "ADDDATATYPES") == 0) {
+        int n = datatypes_refresh("SYS:Devs/DataTypes");
+        kcon_printf("AddDataTypes: %d datatype descriptor(s) loaded.\n", n);
+        return 0;
+    }
+    if (k68_stricmp(cmd, "IPREFS") == 0) {
+        wb_prefs_apply_all();
+        if (wb_desktop_is_running()) wb_desktop_apply_prefs();
+        return 0;
+    }
+    if (k68_stricmp(cmd, "CONCLIP") == 0) { return 0; }
+    if (k68_stricmp(cmd, "FIXFONTS") == 0) {
+        diskfont_fix_fonts("SYS:Fonts");
+        if (wb_desktop_is_running()) wb_app_fixfonts();
+        else kcon_puts("FixFonts: Reindexed SYS:Fonts/ (Bitmap/Intellifont/TTF/OTF).\n");
+        return 0;
+    }
+    if (wb_desktop_is_running() && (
+        k68_stricmp(cmd, "MULTIVIEW") == 0 || k68_stricmp(cmd, "CLOCK") == 0 ||
+        k68_stricmp(cmd, "CALCULATOR") == 0 || k68_stricmp(cmd, "FONTVIEWER") == 0 ||
+        k68_stricmp(cmd, "EXCHANGE") == 0 || k68_stricmp(cmd, "SHOWCONFIG") == 0 ||
+        k68_stricmp(cmd, "KEYSHOW") == 0 || k68_stricmp(cmd, "ICONEDIT") == 0 ||
+        k68_stricmp(cmd, "TEXTEDIT") == 0 || k68_stricmp(cmd, "MEMACS") == 0 ||
+        k68_stricmp(cmd, "HDTOOLBOX") == 0 || k68_stricmp(cmd, "INTELLIFONT") == 0 ||
+        k68_stricmp(cmd, "MORE") == 0 || k68_stricmp(cmd, "AMIGAGUIDE") == 0 ||
+        k68_stricmp(cmd, "FONT") == 0 || k68_stricmp(cmd, "PALETTE") == 0 ||
+        k68_stricmp(cmd, "WBPATTERN") == 0 || k68_stricmp(cmd, "SAY") == 0)) {
+        wb_launch_named_app(cmd, args);
         return 0;
     }
     if (k68_stricmp(cmd, "MOUNT") == 0) { vfs_rescan_and_mount(); kcon_printf("Mounted %d volume(s).\n", vfs_mount_count()); return 0; }
     if (k68_stricmp(cmd, "PROTECT") == 0 || k68_stricmp(cmd, "MAKELINK") == 0 ||
         k68_stricmp(cmd, "RELABEL") == 0 || k68_stricmp(cmd, "LOCK") == 0 ||
-        k68_stricmp(cmd, "ADDBUFFERS") == 0 || k68_stricmp(cmd, "ADDDATATYPES") == 0 ||
+        k68_stricmp(cmd, "ADDBUFFERS") == 0 ||
         k68_stricmp(cmd, "BINDDRIVERS") == 0 || k68_stricmp(cmd, "SETPATCH") == 0 ||
-        k68_stricmp(cmd, "IPREFS") == 0 || k68_stricmp(cmd, "CONCLIP") == 0 ||
         k68_stricmp(cmd, "SETCLOCK") == 0 || k68_stricmp(cmd, "SETDATE") == 0 ||
         k68_stricmp(cmd, "SETFONT") == 0 || k68_stricmp(cmd, "SETKEYBOARD") == 0 ||
         k68_stricmp(cmd, "SETMAP") == 0 || k68_stricmp(cmd, "INSTALL") == 0 ||

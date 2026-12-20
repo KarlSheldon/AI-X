@@ -1,0 +1,1676 @@
+#include "wb_port.h"
+#include "intuition/intuition.h"
+#include "intuition/classusr.h"
+#include "libraries/gadtools.h"
+#include "libraries/diskfont.h"
+#include "libraries/commodities.h"
+#include "libraries/keymap.h"
+#include "graphics/layers.h"
+
+/* Clean-room AmigaOS intuition.library v47.20 (OS 3.1/3.2 look & feel):
+ *  - Authentic 3D beveled windows: Close, Dragbar, Iconify (3.2), Zoom/Zip, Depth,
+ *    bottom-right Sizing gadget, H/V proportional scrollbars + arrows!
+ *  - Pull-down menu bar activated by RMB (or clicking screen bar) with submenus,
+ *    checkmarks, ghosted items, and Right-Amiga/Left-Alt keyboard shortcuts!
+ *  - Full BOOPSI object dispatcher (MakeClass/NewObjectA/SetAttrsA/GetAttr/DoMethodA)
+ *  - Software AmigaOS 3.1/3.2 arrow pointer & busy clock pointer!
+ *  - Modal EasyRequestArgs / AutoRequest dialogs! */
+
+static struct Screen *g_wb_screen = NULL;
+static struct Window *g_active_win = NULL;
+static LONG g_mx = 512, g_my = 384;
+static BOOL g_lmb = FALSE, g_rmb = FALSE, g_busy = FALSE, g_ptr_hidden = FALSE;
+static BOOL g_blanked = FALSE;
+static int  g_ptr_preset = 0;
+static int  g_mouse_speed = 1;
+static int  g_dblclick_ms = 650;
+static ULONG g_last_lmb_ms = 0, g_last_activity_ms = 0;
+static LONG g_last_lmb_x = -1, g_last_lmb_y = -1;
+static ULONG g_rmb_down_ms = 0;
+static LONG g_rmb_down_x = -1, g_rmb_down_y = -1;
+static char g_bar_right[96] = "";
+static struct TextFont *g_default_font = NULL;
+
+/* Callbacks registered by Workbench desktop */
+static void (*g_desktop_redraw_cb)(struct Screen *scr, struct RastPort *rp) = NULL;
+static void (*g_blanker_cb)(struct Screen *scr, struct RastPort *rp, BOOL active) = NULL;
+static void (*g_desktop_click_cb)(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) = NULL;
+static void (*g_desktop_drag_move_cb)(LONG mx, LONG my) = NULL;
+static void (*g_desktop_drag_up_cb)(LONG mx, LONG my) = NULL;
+static void (*g_iconify_add_cb)(struct Window *win) = NULL;
+static void (*g_iconify_rm_cb)(struct Window *win) = NULL;
+static struct Menu *g_default_menu = NULL;
+static void (*g_default_menu_cb)(UWORD code) = NULL;
+
+/* Drag / Resize / Scroll interaction state */
+enum { DRAG_NONE = 0, DRAG_WIN_MOVE, DRAG_WIN_SIZE, DRAG_VSCROLL, DRAG_HSCROLL, DRAG_DESKTOP };
+static int g_drag_mode = DRAG_NONE;
+static struct Window *g_drag_win = NULL;
+static LONG g_drag_ox = 0, g_drag_oy = 0;
+static WORD g_drag_orig_x = 0, g_drag_orig_y = 0, g_drag_orig_w = 0, g_drag_orig_h = 0;
+
+/* Pull-down menu state */
+static BOOL g_menu_open = FALSE;
+static struct Menu *g_open_menu_strip = NULL;
+static int g_sel_menu = -1, g_sel_item = -1, g_sel_sub = -1;
+
+/* Active pressed gadget */
+static struct Gadget *g_active_gad = NULL;
+static struct Window *g_active_gad_win = NULL;
+
+/* Pointer save-under buffer (20x20 pixels) */
+static ULONG g_ptr_under[24 * 24];
+static LONG g_ptr_ux = -1, g_ptr_uy = -1;
+static BOOL g_ptr_saved = FALSE;
+
+/* ==================== BOOPSI Class Registry ==================== */
+#define MAX_BOOPSI_CLASSES 24
+static struct IClass *g_classes[MAX_BOOPSI_CLASSES];
+static int g_class_cnt = 0;
+
+typedef struct boopsi_hdr {
+    struct IClass *cl;
+    ULONG value;
+    char  text[64];
+} boopsi_hdr_t;
+
+static ULONG root_dispatch(struct Hook *h, APTR obj, APTR msg) {
+    (void)h;
+    ULONG *m = (ULONG *)msg;
+    boopsi_hdr_t *bh = (boopsi_hdr_t *)obj;
+    if (!m || !bh) return 0;
+    if (m[0] == OM_SET || m[0] == OM_UPDATE) {
+        struct opSet *os = (struct opSet *)msg;
+        struct TagItem *p = os->ops_AttrList, *ti;
+        while ((ti = NextTagItem(&p)) != NULL) bh->value = ti->ti_Data;
+        return 1;
+    } else if (m[0] == OM_GET) {
+        struct opGet *og = (struct opGet *)msg;
+        if (og->opg_Storage) *og->opg_Storage = bh->value;
+        return 1;
+    }
+    return 0;
+}
+
+struct IClass *MakeClass(ClassID cid, ClassID superID, struct IClass *superPtr, ULONG instSize, ULONG flags) {
+    if (g_class_cnt >= MAX_BOOPSI_CLASSES) return NULL;
+    struct IClass *sup = superPtr;
+    if (!sup && superID) {
+        for (int i = 0; i < g_class_cnt; i++) {
+            if (g_classes[i] && g_classes[i]->cl_ID && wb_stricmp(g_classes[i]->cl_ID, superID) == 0) {
+                sup = g_classes[i]; break;
+            }
+        }
+    }
+    struct IClass *cl = (struct IClass *)wb_zalloc(sizeof(struct IClass));
+    if (!cl) return NULL;
+    cl->cl_ID = cid;
+    cl->cl_Super = sup;
+    cl->cl_InstSize = (UWORD)instSize;
+    cl->cl_Flags = flags;
+    cl->cl_Dispatcher.h_Entry = root_dispatch;
+    g_classes[g_class_cnt++] = cl;
+    return cl;
+}
+
+BOOL FreeClass(struct IClass *cl) {
+    if (!cl) return FALSE;
+    for (int i = 0; i < g_class_cnt; i++) if (g_classes[i] == cl) g_classes[i] = NULL;
+    wb_free(cl);
+    return TRUE;
+}
+void AddClass(struct IClass *cl) { (void)cl; }
+void RemoveClass(struct IClass *cl) { (void)cl; }
+
+APTR NewObjectA(struct IClass *cl, ClassID cid, const struct TagItem *tags) {
+    if (!cl && cid) {
+        for (int i = 0; i < g_class_cnt; i++) {
+            if (g_classes[i] && g_classes[i]->cl_ID && wb_stricmp(g_classes[i]->cl_ID, cid) == 0) {
+                cl = g_classes[i]; break;
+            }
+        }
+    }
+    if (!cl) return NULL;
+    ULONG sz = (ULONG)sizeof(boopsi_hdr_t) + cl->cl_InstSize;
+    boopsi_hdr_t *o = (boopsi_hdr_t *)wb_zalloc(sz);
+    if (!o) return NULL;
+    o->cl = cl;
+    cl->cl_ObjectCount++;
+    if (tags) SetAttrsA(o, tags);
+    return o;
+}
+void DisposeObject(APTR obj) {
+    if (!obj) return;
+    boopsi_hdr_t *o = (boopsi_hdr_t *)obj;
+    if (o->cl && o->cl->cl_ObjectCount > 0) o->cl->cl_ObjectCount--;
+    wb_free(o);
+}
+ULONG SetAttrsA(APTR obj, const struct TagItem *tags) {
+    struct opSet os = { OM_SET, (struct TagItem *)tags, NULL };
+    return DoMethodA(obj, (Msg)&os);
+}
+ULONG GetAttr(ULONG attrID, APTR obj, ULONG *storage) {
+    struct opGet og = { OM_GET, attrID, storage };
+    return DoMethodA(obj, (Msg)&og);
+}
+ULONG DoMethodA(APTR obj, Msg message) {
+    boopsi_hdr_t *o = (boopsi_hdr_t *)obj;
+    if (!o || !o->cl || !o->cl->cl_Dispatcher.h_Entry) return 0;
+    return o->cl->cl_Dispatcher.h_Entry(&o->cl->cl_Dispatcher, obj, message);
+}
+ULONG DoSuperMethodA(struct IClass *cl, APTR obj, Msg message) {
+    if (!cl || !cl->cl_Super || !cl->cl_Super->cl_Dispatcher.h_Entry) return 0;
+    return cl->cl_Super->cl_Dispatcher.h_Entry(&cl->cl_Super->cl_Dispatcher, obj, message);
+}
+
+/* ==================== Init & Callbacks ==================== */
+void intuition_init(void) {
+    gfx_init_compositor();
+    if (!g_default_font) g_default_font = font_builtin_topaz(8);
+    if (g_class_cnt == 0) {
+        struct IClass *rc = MakeClass(ROOTCLASS, NULL, NULL, 0, 0);
+        struct IClass *gc = MakeClass(GADGETCLASS, NULL, rc, 32, 0);
+        struct IClass *ic = MakeClass(IMAGECLASS, NULL, rc, 16, 0);
+        MakeClass(SYSICLASS, NULL, ic, 8, 0);
+        MakeClass(FRAMEICLASS, NULL, ic, 8, 0);
+        MakeClass(BUTTONGCLASS, NULL, gc, 16, 0);
+        MakeClass(STRGCLASS, NULL, gc, 64, 0);
+        MakeClass(PROPGCLASS, NULL, gc, 24, 0);
+        MakeClass(WINDOWCLASS, NULL, rc, 32, 0);
+        MakeClass(LAYOUTGADGET, NULL, gc, 32, 0);
+    }
+    g_last_activity_ms = wb_millis();
+}
+
+void intuition_set_desktop_redraw(void (*fn)(struct Screen *, struct RastPort *)) { g_desktop_redraw_cb = fn; }
+void intuition_set_blanker_hook(void (*fn)(struct Screen *, struct RastPort *, BOOL)) { g_blanker_cb = fn; }
+void intuition_set_menu_active_query(void (*cb)(LONG, LONG, UWORD, BOOL, UWORD)) { g_desktop_click_cb = cb; }
+void intuition_set_desktop_drag(void (*mv)(LONG, LONG), void (*up)(LONG, LONG)) {
+    g_desktop_drag_move_cb = mv; g_desktop_drag_up_cb = up;
+}
+void intuition_register_iconified_appicon(void (*add_cb)(struct Window *), void (*rm_cb)(struct Window *)) {
+    g_iconify_add_cb = add_cb; g_iconify_rm_cb = rm_cb;
+}
+void intuition_set_screen_bar_info(const char *s) {
+    if (s) wb_strncpy(g_bar_right, s, sizeof(g_bar_right) - 1);
+}
+void intuition_set_default_menu(struct Menu *m, void (*cb)(UWORD)) {
+    g_default_menu = m; g_default_menu_cb = cb;
+}
+void intuition_set_busy(BOOL b) { g_busy = b; }
+void intuition_set_pointer_preset(int p) { g_ptr_preset = p; }
+void intuition_set_mouse_speed(int s) { g_mouse_speed = (s < 1) ? 1 : ((s > 4) ? 4 : s); }
+void intuition_set_dblclick_ms(int ms) { g_dblclick_ms = (ms < 150) ? 150 : ((ms > 900) ? 900 : ms); }
+void intuition_set_pointer_hidden(BOOL h) { g_ptr_hidden = h; }
+void intuition_set_screen_blanked(BOOL b) { g_blanked = b; }
+BOOL intuition_is_screen_blanked(void) { return g_blanked; }
+BOOL intuition_menu_is_open(void) { return g_menu_open; }
+ULONG intuition_idle_ms(void) { return wb_millis() - g_last_activity_ms; }
+void intuition_reset_idle(void) { g_last_activity_ms = wb_millis(); g_blanked = FALSE; g_ptr_hidden = FALSE; }
+struct Screen *intuition_get_wb_screen(void) { return g_wb_screen; }
+struct Window *intuition_active_window(void) { return g_active_win; }
+void intuition_get_mouse_pos(LONG *x, LONG *y) { if (x) *x = g_mx; if (y) *y = g_my; }
+void intuition_inject_mouse_pos(LONG x, LONG y) {
+    if (!g_wb_screen) return;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= g_wb_screen->Width) x = g_wb_screen->Width - 1;
+    if (y >= g_wb_screen->Height) y = g_wb_screen->Height - 1;
+    g_mx = x; g_my = y;
+}
+
+/* ==================== Pointer Save/Restore & Classic Amiga Arrow/Busy Clock ==================== */
+static const char *const g_ptr_os31[16] = {
+    "110000000000",
+    "121000000000",
+    "122100000000",
+    "132210000000",
+    "133221000000",
+    "133322100000",
+    "133332210000",
+    "133332110000",
+    "133222100000",
+    "131221000000",
+    "110122100000",
+    "000122100000",
+    "000012210000",
+    "000012210000",
+    "000001100000",
+    "000000000000"
+};
+
+static const char *const g_ptr_busy[16] = {
+    "0000111111000000",
+    "0011222222110000",
+    "0122221122221000",
+    "0122221122221000",
+    "1222221122222100",
+    "1222221122222100",
+    "1222221122222100",
+    "1222221111222100",
+    "1222222222122100",
+    "1222222222222100",
+    "1222222222222100",
+    "0122222222221000",
+    "0122222222221000",
+    "0011222222110000",
+    "0000111111000000",
+    "0000000000000000"
+};
+
+static void restore_pointer_under(void) {
+    if (!g_ptr_saved) return;
+    struct BitMap *bm = gfx_get_screen_bm();
+    if (!bm || !bm->bm_ARGB) return;
+    for (int r = 0; r < 18; r++) {
+        LONG y = g_ptr_uy + r;
+        if (y < 0 || y >= (LONG)bm->bm_Height) continue;
+        for (int c = 0; c < 18; c++) {
+            LONG x = g_ptr_ux + c;
+            if (x < 0 || x >= (LONG)bm->bm_Width) continue;
+            bm->bm_ARGB[(ULONG)y * bm->bm_Stride + (ULONG)x] = g_ptr_under[r * 18 + c];
+        }
+    }
+    gfx_invalidate_rect(g_ptr_ux, g_ptr_uy, 18, 18);
+    g_ptr_saved = FALSE;
+}
+
+void intuition_draw_pointer(BOOL busy) {
+    if (g_ptr_hidden || g_blanked) return;
+    struct BitMap *bm = gfx_get_screen_bm();
+    if (!bm || !bm->bm_ARGB) return;
+    g_ptr_ux = g_mx; g_ptr_uy = g_my;
+    for (int r = 0; r < 18; r++) {
+        LONG y = g_ptr_uy + r;
+        if (y < 0 || y >= (LONG)bm->bm_Height) continue;
+        for (int c = 0; c < 18; c++) {
+            LONG x = g_ptr_ux + c;
+            if (x < 0 || x >= (LONG)bm->bm_Width) continue;
+            g_ptr_under[r * 18 + c] = bm->bm_ARGB[(ULONG)y * bm->bm_Stride + (ULONG)x];
+        }
+    }
+    g_ptr_saved = TRUE;
+
+    ULONG c_out = 0xFF000000U;
+    ULONG c_fill = (g_ptr_preset == 1) ? 0xFFFFFFFFU : 0xFFEE5533U; /* classic Amiga coral pointer! */
+    ULONG c_hi   = (g_ptr_preset == 2) ? 0xFFDD2222U : 0xFFFFFFFFU;
+    if (busy) { c_fill = 0xFFEEEEFFU; c_hi = 0xFFEE4444U; }
+
+    for (int r = 0; r < 16; r++) {
+        const char *row = busy ? g_ptr_busy[r] : g_ptr_os31[r];
+        LONG y = g_ptr_uy + r;
+        if (y < 0 || y >= (LONG)bm->bm_Height) continue;
+        for (int c = 0; row[c]; c++) {
+            char ch = row[c];
+            if (ch == '0') continue;
+            LONG x = g_ptr_ux + c;
+            if (x < 0 || x >= (LONG)bm->bm_Width) continue;
+            bm->bm_ARGB[(ULONG)y * bm->bm_Stride + (ULONG)x] = (ch == '1') ? c_out : ((ch == '2') ? c_hi : c_fill);
+        }
+    }
+    gfx_invalidate_rect(g_ptr_ux, g_ptr_uy, 18, 18);
+}
+
+/* ==================== System Gadgets Vector Renderer (sysiclass) ==================== */
+void intuition_draw_sys_image(struct RastPort *rp, int id, LONG x, LONG y, LONG w, LONG h, BOOL pressed) {
+    ULONG shine = 0xFFFFFFFFU, shadow = 0xFF000000U;
+    ULONG bg = gfx_pen_to_argb(rp, pressed ? 3 : 0);
+    gfx_fill_rect_argb(rp, x, y, w, h, bg);
+    gfx_draw_bevel(rp, x, y, w, h, pressed, shine, shadow);
+    LONG cx = x + w / 2, cy = y + h / 2;
+    switch (id) {
+        case SYSIA_Close:
+            gfx_fill_rect_argb(rp, cx - 2, cy - 3, 5, 7, shadow);
+            gfx_fill_rect_argb(rp, cx - 1, cy - 2, 3, 5, shine);
+            break;
+        case SYSIA_Depth:
+            /* Back square + Front white square */
+            gfx_draw_bevel(rp, x + 5, y + 4, w - 10, h - 10, FALSE, shadow, shadow);
+            gfx_fill_rect_argb(rp, x + 8, y + 7, w - 12, h - 11, shine);
+            gfx_draw_bevel(rp, x + 8, y + 7, w - 12, h - 11, FALSE, shadow, shadow);
+            break;
+        case SYSIA_Zoom:
+            /* Outer frame + inner corner box */
+            gfx_draw_bevel(rp, x + 4, y + 4, w - 8, h - 8, FALSE, shadow, shadow);
+            gfx_fill_rect_argb(rp, x + 5, y + 5, (w - 10) / 2, (h - 10) / 2, shine);
+            gfx_draw_bevel(rp, x + 5, y + 5, (w - 10) / 2 + 1, (h - 10) / 2 + 1, FALSE, shadow, shadow);
+            break;
+        case SYSIA_Iconify:
+            /* OS 3.2 Iconify square with tiny lower-left box */
+            gfx_draw_bevel(rp, x + 4, y + 4, w - 8, h - 8, FALSE, shadow, shadow);
+            gfx_fill_rect_argb(rp, x + 6, y + h - 9, 5, 3, shadow);
+            break;
+        case SYSIA_Size:
+            /* Classic Amiga diagonal resize ridges */
+            gfx_draw_line_argb(rp, x + 4, y + h - 3, x + w - 3, y + 4, shine);
+            gfx_draw_line_argb(rp, x + 5, y + h - 3, x + w - 3, y + 5, shadow);
+            gfx_draw_line_argb(rp, x + 9, y + h - 3, x + w - 3, y + 9, shine);
+            gfx_draw_line_argb(rp, x + 10, y + h - 3, x + w - 3, y + 10, shadow);
+            break;
+        case SYSIA_UpArrow:
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - i, cy - 2 + i, i * 2 + 1, 1, shadow);
+            break;
+        case SYSIA_DnArrow:
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 3 + i, cy - 2 + i, (4 - i) * 2 - 1, 1, shadow);
+            break;
+        case SYSIA_LtArrow:
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 2 + i, cy - i, 1, i * 2 + 1, shadow);
+            break;
+        case SYSIA_RtArrow:
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 2 + i, cy - 3 + i, 1, (4 - i) * 2 - 1, shadow);
+            break;
+        case SYSIA_Check:
+            gfx_draw_line_argb(rp, x + 3, y + h / 2, x + w / 2 - 1, y + h - 4, shadow);
+            gfx_draw_line_argb(rp, x + w / 2 - 1, y + h - 4, x + w - 3, y + 3, shadow);
+            gfx_draw_line_argb(rp, x + 3, y + h / 2 + 1, x + w / 2 - 1, y + h - 3, shadow);
+            break;
+        case SYSIA_Amiga:
+            gfx_fill_rect_argb(rp, x, y, w, h, 0xFFFFFFFFU);
+            gfx_draw_bevel(rp, x, y, w, h, FALSE, shine, shadow);
+            gfx_draw_text_argb(rp, x + 3, y + h - 3, "A", 1, shadow, 0, FALSE);
+            break;
+    }
+}
+
+/* ==================== Gadget Rendering (GadTools + Intuition) ==================== */
+static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct Gadget *g) {
+    if (!g) return;
+    ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
+    ULONG grey = gfx_pen_to_argb(rp, 0), blue = gfx_pen_to_argb(rp, 3);
+    LONG gx = win->LeftEdge + g->LeftEdge;
+    LONG gy = win->TopEdge + g->TopEdge;
+    LONG gw = g->Width, gh = g->Height;
+    BOOL dis = (g->Flags & GFLG_DISABLED) != 0;
+    BOOL sel = (g->Flags & GFLG_SELECTED) != 0;
+    ULONG txt_col = dis ? gfx_pen_to_argb(rp, 7) : shadow;
+
+    if (g->gt_OnDraw) { g->gt_OnDraw(win, g, rp); return; }
+
+    switch (g->gt_Kind) {
+        case CHECKBOX_KIND:
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, grey);
+            gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
+            if (g->gt_Value) intuition_draw_sys_image(rp, SYSIA_Check, gx + 1, gy + 1, gw - 2, gh - 2, FALSE);
+            if (g->GadgetText && g->GadgetText->IText) {
+                gfx_draw_text_argb(rp, gx + gw + 6, gy + gh / 2 + rp->TxBaseline / 2, g->GadgetText->IText, -1, txt_col, 0, FALSE);
+            }
+            break;
+        case STRING_KIND:
+        case INTEGER_KIND: {
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFFFFFFFFU);
+            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            gfx_draw_bevel(rp, gx + 1, gy + 1, gw - 2, gh - 2, win->ActiveStrGadget == g, blue, shadow);
+            struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
+            const char *s = (si && si->Buffer) ? si->Buffer : "";
+            LONG ty = gy + (gh + rp->TxHeight) / 2 - 2;
+            struct Rectangle old_clip = rp->ClipBounds;
+            BOOL old_hc = rp->HasClip;
+            rp->HasClip = TRUE;
+            rp->ClipBounds.MinX = (WORD)(gx + 3); rp->ClipBounds.MinY = (WORD)(gy + 2);
+            rp->ClipBounds.MaxX = (WORD)(gx + gw - 4); rp->ClipBounds.MaxY = (WORD)(gy + gh - 3);
+            gfx_draw_text_argb(rp, gx + 5, ty, s, -1, shadow, 0, FALSE);
+            if (win->ActiveStrGadget == g) {
+                WORD curw = TextLength(rp, s, (ULONG)(si ? si->BufferPos : (int)wb_strlen(s)));
+                gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, 0xFF0055AAU);
+            }
+            rp->HasClip = old_hc; rp->ClipBounds = old_clip;
+            if (g->GadgetText && g->GadgetText->IText) {
+                WORD lw = TextLength(rp, g->GadgetText->IText, (ULONG)wb_strlen(g->GadgetText->IText));
+                gfx_draw_text_argb(rp, gx - lw - 8, ty, g->GadgetText->IText, -1, txt_col, 0, FALSE);
+            }
+            break;
+        }
+        case CYCLE_KIND: {
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, sel ? blue : grey);
+            gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
+            /* Cycle glyph left box */
+            gfx_fill_rect_argb(rp, gx + 18, gy + 2, 1, gh - 4, shadow);
+            gfx_fill_rect_argb(rp, gx + 19, gy + 2, 1, gh - 4, shine);
+            gfx_draw_bevel(rp, gx + 5, gy + 5, 9, gh - 10, FALSE, shadow, shadow);
+            gfx_fill_rect_argb(rp, gx + 12, gy + gh / 2, 4, 2, shadow);
+            const char *lbl = (g->gt_Labels && g->gt_Labels[g->gt_Value]) ? g->gt_Labels[g->gt_Value] : "";
+            gfx_draw_text_argb(rp, gx + 25, gy + (gh + rp->TxHeight) / 2 - 2, lbl, -1, sel ? shine : txt_col, 0, FALSE);
+            break;
+        }
+        case SLIDER_KIND:
+        case SCROLLER_KIND: {
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFF888888U);
+            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            LONG range = (g->gt_Max > g->gt_Min) ? (g->gt_Max - g->gt_Min) : 1;
+            LONG val = g->gt_Value;
+            if (val < g->gt_Min) val = g->gt_Min;
+            if (val > g->gt_Max) val = g->gt_Max;
+            LONG kw = 16;
+            LONG kx = gx + 2 + ((val - g->gt_Min) * (gw - kw - 4)) / range;
+            gfx_fill_rect_argb(rp, kx, gy + 2, kw, gh - 4, grey);
+            gfx_draw_bevel(rp, kx, gy + 2, kw, gh - 4, FALSE, shine, shadow);
+            if (g->GadgetText && g->GadgetText->IText) {
+                char lb[64];
+                wb_snprintf(lb, sizeof(lb), "%s %ld", g->GadgetText->IText, (long)val);
+                WORD lw = TextLength(rp, lb, (ULONG)wb_strlen(lb));
+                gfx_draw_text_argb(rp, gx - lw - 8, gy + (gh + rp->TxHeight) / 2 - 2, lb, -1, txt_col, 0, FALSE);
+            }
+            break;
+        }
+        case LISTVIEW_KIND: {
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFFFFFFFFU);
+            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            int row_h = (int)(rp->TxHeight + 5);
+            if (row_h < 14) row_h = 14;
+            int vis = (int)(gh - 4) / row_h;
+            const char **items = (const char **)g->gt_ListData;
+            if (items) {
+                for (int i = 0; i < vis && g->gt_ListTop + i < g->gt_ListCount; i++) {
+                    int idx = g->gt_ListTop + i;
+                    LONG ry = gy + 2 + i * row_h;
+                    BOOL is_sel = (idx == (int)g->gt_Value);
+                    if (is_sel) gfx_fill_rect_argb(rp, gx + 2, ry, gw - 16, row_h, blue);
+                    gfx_draw_text_argb(rp, gx + 6, ry + row_h - 4, items[idx], -1, is_sel ? shine : shadow, 0, FALSE);
+                }
+            }
+            /* Mini right scrollbar track */
+            gfx_fill_rect_argb(rp, gx + gw - 14, gy + 1, 13, gh - 2, 0xFF888888U);
+            gfx_draw_bevel(rp, gx + gw - 14, gy + 1, 13, gh - 2, TRUE, shine, shadow);
+            if (g->gt_ListCount > 0 && vis > 0) {
+                int kh = (g->gt_ListCount <= vis) ? (gh - 6) : ((vis * (gh - 6)) / g->gt_ListCount);
+                if (kh < 12) kh = 12;
+                int max_top = g->gt_ListCount - vis;
+                int ky = (max_top > 0) ? (gy + 3 + (g->gt_ListTop * (gh - 6 - kh)) / max_top) : (gy + 3);
+                gfx_fill_rect_argb(rp, gx + gw - 12, ky, 9, kh, grey);
+                gfx_draw_bevel(rp, gx + gw - 12, ky, 9, kh, FALSE, shine, shadow);
+            }
+            break;
+        }
+        case PALETTE_KIND: {
+            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            int cols = 4, rows = 2;
+            LONG cw = (gw - 4) / cols, ch = (gh - 4) / rows;
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int pen = r * cols + c;
+                    LONG bx = gx + 2 + c * cw, by = gy + 2 + r * ch;
+                    gfx_fill_rect_argb(rp, bx, by, cw, ch, gfx_pen_to_argb(rp, (ULONG)pen));
+                    if (pen == (int)g->gt_Value) {
+                        gfx_draw_bevel(rp, bx, by, cw, ch, FALSE, 0xFFFFFFFFU, 0xFF000000U);
+                        gfx_draw_bevel(rp, bx + 1, by + 1, cw - 2, ch - 2, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+                    }
+                }
+            }
+            break;
+        }
+        case TEXT_KIND:
+        case NUMBER_KIND: {
+            if (g->gt_Recessed) {
+                gfx_fill_rect_argb(rp, gx, gy, gw, gh, grey);
+                gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            }
+            char buf[64];
+            const char *s = "";
+            if (g->gt_Kind == NUMBER_KIND) { wb_snprintf(buf, sizeof(buf), "%ld", (long)g->gt_Value); s = buf; }
+            else if (g->GadgetText && g->GadgetText->IText) s = g->GadgetText->IText;
+            gfx_draw_text_argb(rp, gx + 4, gy + (gh + rp->TxHeight) / 2 - 2, s, -1, txt_col, 0, FALSE);
+            break;
+        }
+        default: { /* BUTTON_KIND / generic boolean gadget */
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, sel ? blue : grey);
+            gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
+            if (g->GadgetText && g->GadgetText->IText) {
+                WORD lw = TextLength(rp, g->GadgetText->IText, (ULONG)wb_strlen(g->GadgetText->IText));
+                gfx_draw_text_argb(rp, gx + (gw - lw) / 2, gy + (gh + rp->TxHeight) / 2 - 2,
+                                   g->GadgetText->IText, -1, sel ? shine : txt_col, 0, FALSE);
+            }
+            break;
+        }
+    }
+}
+
+/* ==================== Screen Bar & Pull-Down Menu Drawing ==================== */
+static void draw_screen_bar(struct Screen *scr) {
+    struct RastPort *rp = &scr->RastPort;
+    rp->HasClip = FALSE; rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0;
+    SetFont(rp, scr->Font ? scr->Font : g_default_font);
+    ULONG bar_bg = g_menu_open ? gfx_pen_to_argb(rp, 2) : gfx_pen_to_argb(rp, 2);
+    ULONG bar_fg = gfx_pen_to_argb(rp, 1);
+    LONG bh = scr->BarHeight ? scr->BarHeight : 20;
+    gfx_fill_rect_argb(rp, 0, 0, scr->Width, bh, bar_bg);
+    gfx_fill_rect_argb(rp, 0, bh - 1, scr->Width, 1, bar_fg);
+
+    if (g_menu_open && g_open_menu_strip) {
+        LONG mx = 10;
+        int mi = 0;
+        for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
+            WORD tw = TextLength(rp, m->MenuName, (ULONG)wb_strlen(m->MenuName));
+            m->LeftEdge = (WORD)mx; m->TopEdge = 0; m->Width = (WORD)(tw + 16); m->Height = (WORD)bh;
+            BOOL hi = (mi == g_sel_menu);
+            if (hi) gfx_fill_rect_argb(rp, mx, 0, tw + 16, bh - 1, bar_fg);
+            gfx_draw_text_argb(rp, mx + 8, bh - 5, m->MenuName, -1, hi ? bar_bg : bar_fg, 0, FALSE);
+            mx += tw + 18;
+        }
+    } else {
+        const char *title = (g_active_win && g_active_win->ScreenTitle) ? g_active_win->ScreenTitle :
+                            (scr->Title ? scr->Title : "Amiga Workbench 3.2");
+        gfx_draw_text_argb(rp, 10, bh - 5, title, -1, bar_fg, 0, FALSE);
+        if (g_bar_right[0]) {
+            WORD rw = TextLength(rp, g_bar_right, (ULONG)wb_strlen(g_bar_right));
+            gfx_draw_text_argb(rp, scr->Width - 28 - rw, bh - 5, g_bar_right, -1, bar_fg, 0, FALSE);
+        }
+        /* Screen depth gadget at top-right */
+        intuition_draw_sys_image(rp, SYSIA_Depth, scr->Width - 22, 1, 20, bh - 2, FALSE);
+    }
+}
+
+static void draw_open_menus(struct Screen *scr) {
+    if (!g_menu_open || !g_open_menu_strip || g_sel_menu < 0) return;
+    struct RastPort *rp = &scr->RastPort;
+    rp->HasClip = FALSE; rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0;
+    SetFont(rp, scr->Font ? scr->Font : g_default_font);
+    ULONG bg = gfx_pen_to_argb(rp, 2), fg = gfx_pen_to_argb(rp, 1), dis = gfx_pen_to_argb(rp, 7);
+    struct Menu *m = g_open_menu_strip;
+    for (int i = 0; i < g_sel_menu && m; i++) m = m->NextMenu;
+    if (!m) return;
+
+    LONG bh = scr->BarHeight ? scr->BarHeight : 20;
+    LONG maxw = 140, totalh = 4;
+    for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem) {
+        const char *lbl = it->mi_Label ? it->mi_Label : "";
+        if (lbl == NM_BARLABEL) { totalh += 7; continue; }
+        WORD tw = TextLength(rp, lbl, (ULONG)wb_strlen(lbl));
+        if (tw + 58 > maxw) maxw = tw + 58;
+        totalh += 18;
+    }
+    LONG mx = m->LeftEdge;
+    if (mx + maxw > scr->Width - 2) mx = scr->Width - maxw - 2;
+    /* Drop shadow + 3D menu box */
+    gfx_fill_rect_argb(rp, mx + 2, bh + 2, maxw, totalh, 0xFF333333U);
+    gfx_fill_rect_argb(rp, mx, bh, maxw, totalh, bg);
+    gfx_draw_bevel(rp, mx, bh, maxw, totalh, FALSE, fg, fg);
+
+    LONG y = bh + 2;
+    int ii = 0;
+    for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem, ii++) {
+        const char *lbl = it->mi_Label ? it->mi_Label : "";
+        if (lbl == NM_BARLABEL) {
+            gfx_fill_rect_argb(rp, mx + 6, y + 3, maxw - 12, 1, dis);
+            y += 7;
+            continue;
+        }
+        BOOL hi = (ii == g_sel_item);
+        BOOL en = (it->Flags & ITEMENABLED) != 0;
+        if (hi && en) gfx_fill_rect_argb(rp, mx + 2, y, maxw - 4, 18, fg);
+        ULONG tc = !en ? dis : (hi ? bg : fg);
+        if (it->Flags & CHECKED) {
+            gfx_draw_line_argb(rp, mx + 6, y + 9, mx + 9, y + 13, tc);
+            gfx_draw_line_argb(rp, mx + 9, y + 13, mx + 14, y + 5, tc);
+        }
+        gfx_draw_text_argb(rp, mx + 18, y + 13, lbl, -1, tc, 0, FALSE);
+        if (it->SubItem) {
+            gfx_draw_text_argb(rp, mx + maxw - 14, y + 13, ">", 1, tc, 0, FALSE);
+            if (hi) {
+                LONG smx = mx + maxw - 2, smy = y, smw = 132, smh = 4;
+                for (struct MenuItem *si = it->SubItem; si; si = si->NextItem) smh += 18;
+                if (smx + smw > scr->Width) smx = mx - smw + 2;
+                gfx_fill_rect_argb(rp, smx, smy, smw, smh, bg);
+                gfx_draw_bevel(rp, smx, smy, smw, smh, FALSE, fg, fg);
+                LONG sy = smy + 2;
+                int sidx = 0;
+                for (struct MenuItem *si = it->SubItem; si; si = si->NextItem, sidx++) {
+                    BOOL shi = (sidx == g_sel_sub);
+                    if (shi) gfx_fill_rect_argb(rp, smx + 2, sy, smw - 4, 18, fg);
+                    ULONG stc = shi ? bg : fg;
+                    if (si->Flags & CHECKED) {
+                        gfx_draw_line_argb(rp, smx + 6, sy + 9, smx + 9, sy + 13, stc);
+                        gfx_draw_line_argb(rp, smx + 9, sy + 13, smx + 14, sy + 5, stc);
+                    }
+                    gfx_draw_text_argb(rp, smx + 18, sy + 13, si->mi_Label ? si->mi_Label : "", -1, stc, 0, FALSE);
+                    sy += 18;
+                }
+            }
+        } else if (it->Command) {
+            char ks[4] = { 'A', '-', (char)it->Command, 0 };
+            gfx_draw_text_argb(rp, mx + maxw - 30, y + 13, ks, 3, tc, 0, FALSE);
+        }
+        y += 18;
+    }
+    gfx_invalidate_rect(0, 0, scr->Width, scr->Height);
+}
+
+/* ==================== Window Frame & Compositor ==================== */
+static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
+    ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
+    ULONG grey = gfx_pen_to_argb(rp, 0), track = 0xFF888888U;
+    LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
+    if (win->Flags & WFLG_VSCROLL) {
+        LONG bx = x + w - win->BorderRight;
+        LONG by = y + win->BorderTop;
+        LONG bw = win->BorderRight - 1;
+        LONG bh = h - win->BorderTop - win->BorderBottom;
+        if (bh > 32) {
+            intuition_draw_sys_image(rp, SYSIA_UpArrow, bx, by + bh - 28, bw, 14, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_DnArrow, bx, by + bh - 14, bw, 14, FALSE);
+            LONG th = bh - 28;
+            gfx_fill_rect_argb(rp, bx, by, bw, th, track);
+            gfx_draw_bevel(rp, bx, by, bw, th, TRUE, shine, shadow);
+            ULONG body = win->VScrollInfo.VertBody ? win->VScrollInfo.VertBody : MAXBODY;
+            LONG kh = (LONG)((ULONG)(th - 4) * body / MAXBODY);
+            if (kh < 14) kh = 14;
+            if (kh > th - 4) kh = th - 4;
+            LONG ky = by + 2 + (LONG)((ULONG)(th - 4 - kh) * win->VScrollInfo.VertPot / MAXPOT);
+            gfx_fill_rect_argb(rp, bx + 2, ky, bw - 4, kh, grey);
+            gfx_draw_bevel(rp, bx + 2, ky, bw - 4, kh, FALSE, shine, shadow);
+        }
+    }
+    if (win->Flags & WFLG_HSCROLL) {
+        LONG bx = x + win->BorderLeft;
+        LONG by = y + h - win->BorderBottom;
+        LONG bw = w - win->BorderLeft - win->BorderRight;
+        LONG bh = win->BorderBottom - 1;
+        if (bw > 32) {
+            intuition_draw_sys_image(rp, SYSIA_LtArrow, bx + bw - 28, by, 14, bh, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_RtArrow, bx + bw - 14, by, 14, bh, FALSE);
+            LONG tw = bw - 28;
+            gfx_fill_rect_argb(rp, bx, by, tw, bh, track);
+            gfx_draw_bevel(rp, bx, by, tw, bh, TRUE, shine, shadow);
+            ULONG body = win->HScrollInfo.HorizBody ? win->HScrollInfo.HorizBody : MAXBODY;
+            LONG kw = (LONG)((ULONG)(tw - 4) * body / MAXBODY);
+            if (kw < 14) kw = 14;
+            if (kw > tw - 4) kw = tw - 4;
+            LONG kx = bx + 2 + (LONG)((ULONG)(tw - 4 - kw) * win->HScrollInfo.HorizPot / MAXPOT);
+            gfx_fill_rect_argb(rp, kx, by + 2, kw, bh - 4, grey);
+            gfx_draw_bevel(rp, kx, by + 2, kw, bh - 4, FALSE, shine, shadow);
+        }
+    }
+}
+
+void intuition_redraw_window(struct Window *win) {
+    if (!win || !win->WScreen || win->IsIconified) return;
+    struct Screen *scr = win->WScreen;
+    struct RastPort *rp = &scr->RastPort;
+    rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0; rp->HasClip = FALSE;
+    SetFont(rp, scr->Font ? scr->Font : g_default_font);
+
+    BOOL act = (win == g_active_win);
+    ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
+    ULONG fill = gfx_pen_to_argb(rp, act ? 3 : 0);
+    ULONG body = gfx_pen_to_argb(rp, 0);
+    LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
+
+    /* Interior fill */
+    gfx_fill_rect_argb(rp, x, y, w, h, body);
+
+    if (!(win->Flags & WFLG_BORDERLESS)) {
+        /* 3D window frame */
+        gfx_draw_bevel(rp, x, y, w, h, FALSE, shine, shadow);
+        /* Titlebar */
+        LONG th = win->BorderTop ? win->BorderTop : 20;
+        gfx_fill_rect_argb(rp, x + 1, y + 1, w - 2, th - 1, fill);
+        gfx_fill_rect_argb(rp, x, y + th - 1, w, 1, shadow);
+        /* Side/bottom active borders */
+        gfx_fill_rect_argb(rp, x + 1, y + th, win->BorderLeft - 1, h - th - 1, fill);
+        gfx_fill_rect_argb(rp, x + w - win->BorderRight, y + th, win->BorderRight - 1, h - th - 1, fill);
+        gfx_fill_rect_argb(rp, x + 1, y + h - win->BorderBottom, w - 2, win->BorderBottom - 1, fill);
+
+        LONG tx0 = x + 6;
+        if (win->Flags & WFLG_CLOSEGADGET) {
+            intuition_draw_sys_image(rp, SYSIA_Close, x + 1, y + 1, 20, th - 2, FALSE);
+            tx0 = x + 26;
+        }
+        LONG rx = x + w - 21;
+        if (win->Flags & WFLG_DEPTHGADGET) {
+            intuition_draw_sys_image(rp, SYSIA_Depth, rx, y + 1, 20, th - 2, FALSE);
+            rx -= 20;
+        }
+        if (win->Flags & WFLG_HASZOOM) {
+            intuition_draw_sys_image(rp, SYSIA_Zoom, rx, y + 1, 20, th - 2, FALSE);
+            rx -= 20;
+        }
+        if (win->Flags & WFLG_ICONIFY) {
+            intuition_draw_sys_image(rp, SYSIA_Iconify, rx, y + 1, 20, th - 2, FALSE);
+            rx -= 20;
+        }
+        if (win->Title) {
+            struct Rectangle oc = rp->ClipBounds;
+            rp->HasClip = TRUE;
+            rp->ClipBounds.MinX = (WORD)tx0; rp->ClipBounds.MinY = (WORD)(y + 1);
+            rp->ClipBounds.MaxX = (WORD)(rx + 18); rp->ClipBounds.MaxY = (WORD)(y + th - 2);
+            gfx_draw_text_argb(rp, tx0, y + th - 5, win->Title, -1, act ? shine : shadow, 0, FALSE);
+            rp->HasClip = FALSE; rp->ClipBounds = oc;
+        }
+        draw_window_scrollbars(win, rp);
+        if (win->Flags & WFLG_SIZEGADGET) {
+            intuition_draw_sys_image(rp, SYSIA_Size, x + w - win->BorderRight, y + h - win->BorderBottom,
+                                     win->BorderRight - 1, win->BorderBottom - 1, FALSE);
+        }
+    }
+
+    /* Window inner clip for custom OnRedraw callback */
+    LONG ix0 = x + win->BorderLeft;
+    LONG iy0 = y + win->BorderTop;
+    LONG ix1 = x + w - win->BorderRight - 1;
+    LONG iy1 = y + h - win->BorderBottom - 1;
+    if (win->OnRedraw && ix1 >= ix0 && iy1 >= iy0) {
+        struct RastPort wrp = *rp;
+        wrp.OriginX = (WORD)ix0;
+        wrp.OriginY = (WORD)iy0;
+        wrp.HasClip = TRUE;
+        wrp.ClipBounds.MinX = (WORD)ix0; wrp.ClipBounds.MinY = (WORD)iy0;
+        wrp.ClipBounds.MaxX = (WORD)ix1; wrp.ClipBounds.MaxY = (WORD)iy1;
+        wrp.Layer = NULL;
+        SetFont(&wrp, scr->Font ? scr->Font : g_default_font);
+        win->OnRedraw(win, &wrp);
+    }
+
+    /* Draw attached gadgets */
+    rp->OriginX = 0; rp->OriginY = 0; rp->HasClip = TRUE;
+    rp->ClipBounds.MinX = (WORD)(x + 1); rp->ClipBounds.MinY = (WORD)(y + 1);
+    rp->ClipBounds.MaxX = (WORD)(x + w - 2); rp->ClipBounds.MaxY = (WORD)(y + h - 2);
+    SetFont(rp, scr->Font ? scr->Font : g_default_font);
+    for (struct Gadget *g = win->FirstGadget; g; g = g->NextGadget) {
+        draw_single_gadget(win, rp, g);
+    }
+    rp->HasClip = FALSE;
+    win->NeedsRedraw = FALSE;
+    gfx_invalidate_rect(x, y, w, h);
+}
+
+void intuition_redraw_all(void) {
+    if (!g_wb_screen) return;
+    g_ptr_saved = FALSE;
+    struct Screen *scr = g_wb_screen;
+    if (g_blanked && g_blanker_cb) {
+        g_blanker_cb(scr, &scr->RastPort, TRUE);
+        gfx_present_full();
+        return;
+    }
+    /* 1. Desktop background + icons */
+    if (g_desktop_redraw_cb) {
+        g_desktop_redraw_cb(scr, &scr->RastPort);
+    } else {
+        gfx_draw_pattern_rect(&scr->RastPort, 0, 0, scr->Width, scr->Height,
+                              scr->WBPatternID, scr->WBPatternC0, scr->WBPatternC1);
+    }
+    /* 2. Windows back-to-front (FirstWindow is frontmost, walk recursively/array) */
+    struct Window *order[64];
+    int n = 0;
+    for (struct Window *w = scr->FirstWindow; w && n < 64; w = w->NextWindow) order[n++] = w;
+    for (int i = n - 1; i >= 0; i--) {
+        if (!order[i]->IsIconified) intuition_redraw_window(order[i]);
+    }
+    /* 3. Screen bar + open dropdown menus */
+    draw_screen_bar(scr);
+    draw_open_menus(scr);
+    /* 4. Software pointer */
+    intuition_draw_pointer(g_busy);
+    gfx_present_full();
+}
+
+/* ==================== Screen & Window Management ==================== */
+struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagItem *tags) {
+    intuition_init();
+    struct Screen *s = (struct Screen *)wb_zalloc(sizeof(struct Screen));
+    if (!s) return NULL;
+    struct BitMap *bm = gfx_get_screen_bm();
+    s->Width = (WORD)GetTagData(SA_Width, ns ? ns->Width : (ULONG)bm->bm_Width, tags);
+    s->Height = (WORD)GetTagData(SA_Height, ns ? ns->Height : (ULONG)bm->bm_Height, tags);
+    s->BarHeight = 20;
+    s->Title = (STRPTR)GetTagData(SA_Title, (ULONG)(uintptr_t)(ns && ns->DefaultTitle ? ns->DefaultTitle : "Amiga Workbench 3.2"), tags);
+    s->DefaultTitle = s->Title;
+    s->BitMap = bm;
+    s->LayerInfo = NewLayerInfo();
+    InitRastPort(&s->RastPort);
+    s->RastPort.BitMap = bm;
+    s->ViewPort.ColorMap = s->RastPort.ColorMap;
+    s->ViewPort.DWidth = s->Width; s->ViewPort.DHeight = s->Height;
+    s->Font = g_default_font;
+    s->WBPatternID = 1;
+    s->WBPatternC0 = 0xFFAAAAAAU;
+    s->WBPatternC1 = 0xFF969696U;
+    s->TitleVisible = TRUE;
+    s->OpaqueDrag = TRUE;
+    if (!g_wb_screen) g_wb_screen = s;
+    return s;
+}
+BOOL CloseScreen(struct Screen *s) { if (!s) return FALSE; if (s->LayerInfo) DisposeLayerInfo(s->LayerInfo); if (s == g_wb_screen) g_wb_screen = NULL; wb_free(s); return TRUE; }
+void ScreenToFront(struct Screen *s) { (void)s; intuition_redraw_all(); }
+void ShowTitle(struct Screen *s, BOOL sh) { if (s) s->TitleVisible = sh; }
+void DisplayBeep(struct Screen *s) { (void)s; }
+
+struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagItem *tags) {
+    if (!g_wb_screen) OpenScreenTagList(NULL, NULL);
+    struct Screen *scr = (struct Screen *)GetTagData(WA_CustomScreen, (ULONG)(uintptr_t)g_wb_screen, tags);
+    struct Window *w = (struct Window *)wb_zalloc(sizeof(struct Window));
+    if (!w) return NULL;
+    w->WScreen = scr;
+    w->LeftEdge = (WORD)GetTagData(WA_Left, nw ? (ULONG)nw->LeftEdge : 60, tags);
+    w->TopEdge  = (WORD)GetTagData(WA_Top,  nw ? (ULONG)nw->TopEdge  : 40, tags);
+    w->Width    = (WORD)GetTagData(WA_Width, nw ? (ULONG)nw->Width : 360, tags);
+    w->Height   = (WORD)GetTagData(WA_Height, nw ? (ULONG)nw->Height : 220, tags);
+    w->MinWidth = (WORD)GetTagData(WA_MinWidth, 120, tags);
+    w->MinHeight= (WORD)GetTagData(WA_MinHeight, 64, tags);
+    w->MaxWidth = (UWORD)GetTagData(WA_MaxWidth, (ULONG)scr->Width, tags);
+    w->MaxHeight= (UWORD)GetTagData(WA_MaxHeight, (ULONG)scr->Height, tags);
+    w->Flags    = GetTagData(WA_Flags, nw ? nw->Flags : (WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE), tags);
+    if (GetTagData(WA_SizeGadget, 0, tags))   w->Flags |= WFLG_SIZEGADGET;
+    if (GetTagData(WA_DragBar, 0, tags))      w->Flags |= WFLG_DRAGBAR;
+    if (GetTagData(WA_DepthGadget, 0, tags))  w->Flags |= WFLG_DEPTHGADGET;
+    if (GetTagData(WA_CloseGadget, 0, tags))  w->Flags |= WFLG_CLOSEGADGET;
+    if (GetTagData(WA_IconifyGadget, 0, tags))w->Flags |= WFLG_ICONIFY;
+    if (GetTagData(WA_VScroll, 0, tags))      w->Flags |= WFLG_VSCROLL;
+    if (GetTagData(WA_HScroll, 0, tags))      w->Flags |= WFLG_HSCROLL;
+    if (GetTagData(WA_Borderless, 0, tags))   w->Flags |= WFLG_BORDERLESS;
+    w->IDCMPFlags = GetTagData(WA_IDCMP, nw ? nw->IDCMPFlags : 0, tags);
+    const char *ttl = (const char *)GetTagData(WA_Title, (ULONG)(uintptr_t)(nw ? nw->Title : ""), tags);
+    if (ttl) {
+        char *tc = (char *)wb_malloc(wb_strlen(ttl) + 1);
+        wb_strcpy(tc, ttl); w->Title = tc;
+    }
+    w->FirstGadget = (struct Gadget *)GetTagData(WA_Gadgets, (ULONG)(uintptr_t)(nw ? nw->FirstGadget : NULL), tags);
+    w->UserData = (APTR)GetTagData(WA_UserData, 0, tags);
+    if (w->Flags & WFLG_BORDERLESS) {
+        w->BorderLeft = w->BorderTop = w->BorderRight = w->BorderBottom = 0;
+    } else {
+        w->BorderLeft = 4;
+        w->BorderTop = 20;
+        w->BorderRight = (BYTE)((w->Flags & (WFLG_SIZEGADGET | WFLG_VSCROLL)) ? 18 : 4);
+        w->BorderBottom = (BYTE)((w->Flags & (WFLG_SIZEGADGET | WFLG_HSCROLL)) ? 16 : 4);
+    }
+    w->VScrollInfo.VertBody = MAXBODY; w->HScrollInfo.HorizBody = MAXBODY;
+    w->RPort = (struct RastPort *)wb_zalloc(sizeof(struct RastPort));
+    InitRastPort(w->RPort);
+    w->RPort->BitMap = scr->BitMap;
+    w->WLayer = CreateUpfrontLayer(scr->LayerInfo, scr->BitMap, w->LeftEdge, w->TopEdge,
+                                   w->LeftEdge + w->Width - 1, w->TopEdge + w->Height - 1, LAYERSMART, NULL);
+    w->RPort->Layer = w->WLayer;
+    if (w->TopEdge < scr->BarHeight) w->TopEdge = scr->BarHeight;
+    if (w->LeftEdge + w->Width > scr->Width) w->LeftEdge = (WORD)(scr->Width - w->Width);
+    if (w->LeftEdge < 0) w->LeftEdge = 0;
+    w->NextWindow = scr->FirstWindow;
+    scr->FirstWindow = w;
+    w->NeedsRedraw = TRUE;
+    if (w->Flags & WFLG_ACTIVATE) ActivateWindow(w);
+    return w;
+}
+
+void CloseWindow(struct Window *w) {
+    if (!w || !w->WScreen) return;
+    struct Screen *scr = w->WScreen;
+    if (g_iconify_rm_cb && w->IsIconified) g_iconify_rm_cb(w);
+    if (scr->FirstWindow == w) scr->FirstWindow = w->NextWindow;
+    else {
+        for (struct Window *p = scr->FirstWindow; p; p = p->NextWindow) {
+            if (p->NextWindow == w) { p->NextWindow = w->NextWindow; break; }
+        }
+    }
+    if (g_active_win == w) g_active_win = scr->FirstWindow;
+    if (g_drag_win == w) { g_drag_win = NULL; g_drag_mode = DRAG_NONE; }
+    if (w->WLayer) DeleteLayer(0, w->WLayer);
+    if (w->RPort) wb_free(w->RPort);
+    if (w->Title) wb_free(w->Title);
+    wb_free(w);
+    intuition_redraw_all();
+}
+
+void ActivateWindow(struct Window *w) {
+    if (!w) return;
+    if (g_active_win != w) {
+        if (g_active_win) g_active_win->Flags &= ~WFLG_WINDOWACTIVE;
+        g_active_win = w;
+        w->Flags |= WFLG_WINDOWACTIVE;
+        WindowToFront(w);
+    }
+}
+
+void WindowToFront(struct Window *w) {
+    if (!w || !w->WScreen) return;
+    struct Screen *scr = w->WScreen;
+    if (scr->FirstWindow != w) {
+        for (struct Window *p = scr->FirstWindow; p; p = p->NextWindow) {
+            if (p->NextWindow == w) { p->NextWindow = w->NextWindow; break; }
+        }
+        w->NextWindow = scr->FirstWindow;
+        scr->FirstWindow = w;
+    }
+    if (w->WLayer) UpfrontLayer(0, w->WLayer);
+}
+
+void WindowToBack(struct Window *w) {
+    if (!w || !w->WScreen || !w->NextWindow) return;
+    struct Screen *scr = w->WScreen;
+    if (scr->FirstWindow == w) scr->FirstWindow = w->NextWindow;
+    else {
+        for (struct Window *p = scr->FirstWindow; p; p = p->NextWindow) {
+            if (p->NextWindow == w) { p->NextWindow = w->NextWindow; break; }
+        }
+    }
+    struct Window *tail = scr->FirstWindow;
+    while (tail->NextWindow) tail = tail->NextWindow;
+    tail->NextWindow = w; w->NextWindow = NULL;
+    if (w->WLayer) BehindLayer(0, w->WLayer);
+    if (g_active_win == w) g_active_win = scr->FirstWindow;
+}
+
+void MoveWindow(struct Window *w, LONG dx, LONG dy) {
+    if (!w || !w->WScreen) return;
+    LONG nx = w->LeftEdge + dx, ny = w->TopEdge + dy;
+    LONG miny = w->WScreen->BarHeight;
+    if (ny < miny) ny = miny;
+    if (ny > w->WScreen->Height - 24) ny = w->WScreen->Height - 24;
+    if (nx < -w->Width + 60) nx = -w->Width + 60;
+    if (nx > w->WScreen->Width - 40) nx = w->WScreen->Width - 40;
+    if (w->WLayer) MoveLayer(0, w->WLayer, nx - w->LeftEdge, ny - w->TopEdge);
+    w->LeftEdge = (WORD)nx; w->TopEdge = (WORD)ny;
+}
+
+void SizeWindow(struct Window *w, LONG dx, LONG dy) {
+    if (!w || !w->WScreen) return;
+    LONG nw = w->Width + dx, nh = w->Height + dy;
+    if (nw < w->MinWidth) nw = w->MinWidth;
+    if (nh < w->MinHeight) nh = w->MinHeight;
+    if (w->MaxWidth && nw > w->MaxWidth) nw = w->MaxWidth;
+    if (w->MaxHeight && nh > w->MaxHeight) nh = w->MaxHeight;
+    if (w->LeftEdge + nw > w->WScreen->Width) nw = w->WScreen->Width - w->LeftEdge;
+    if (w->TopEdge + nh > w->WScreen->Height) nh = w->WScreen->Height - w->TopEdge;
+    if (w->WLayer) SizeLayer(0, w->WLayer, nw - w->Width, nh - w->Height);
+    w->Width = (WORD)nw; w->Height = (WORD)nh;
+}
+
+void ChangeWindowBox(struct Window *w, LONG l, LONG t, LONG wi, LONG h) {
+    if (!w) return;
+    MoveWindow(w, l - w->LeftEdge, t - w->TopEdge);
+    SizeWindow(w, wi - w->Width, h - w->Height);
+}
+
+void ZipWindow(struct Window *w) {
+    if (!w || !w->WScreen) return;
+    if (!w->HasZoomBox) {
+        w->ZoomBox[0] = w->LeftEdge; w->ZoomBox[1] = w->TopEdge;
+        w->ZoomBox[2] = w->Width; w->ZoomBox[3] = w->Height;
+        w->HasZoomBox = TRUE;
+        ChangeWindowBox(w, 8, w->WScreen->BarHeight + 2, w->WScreen->Width - 16, w->WScreen->Height - w->WScreen->BarHeight - 8);
+        w->Flags |= WFLG_ZOOMED;
+    } else {
+        WORD ox = w->LeftEdge, oy = w->TopEdge, ow = w->Width, oh = w->Height;
+        ChangeWindowBox(w, w->ZoomBox[0], w->ZoomBox[1], w->ZoomBox[2], w->ZoomBox[3]);
+        w->ZoomBox[0] = ox; w->ZoomBox[1] = oy; w->ZoomBox[2] = ow; w->ZoomBox[3] = oh;
+        w->Flags ^= WFLG_ZOOMED;
+    }
+    intuition_post_msg(w, IDCMP_NEWSIZE, 0, 0, NULL);
+}
+
+void IconifyWindow(struct Window *w) {
+    if (!w || w->IsIconified) return;
+    w->IsIconified = TRUE;
+    w->Flags |= WFLG_ICONIFIED;
+    if (g_active_win == w) g_active_win = w->NextWindow;
+    if (g_iconify_add_cb) g_iconify_add_cb(w);
+    if (w->OnIconify) w->OnIconify(w);
+    intuition_redraw_all();
+}
+
+void UniconifyWindow(struct Window *w) {
+    if (!w || !w->IsIconified) return;
+    w->IsIconified = FALSE;
+    w->Flags &= ~WFLG_ICONIFIED;
+    if (g_iconify_rm_cb) g_iconify_rm_cb(w);
+    ActivateWindow(w);
+    intuition_redraw_all();
+}
+
+void SetWindowTitles(struct Window *w, STRPTR wt, STRPTR st) {
+    if (!w) return;
+    if (wt && wt != (STRPTR)-1) {
+        if (w->Title) wb_free(w->Title);
+        char *tc = (char *)wb_malloc(wb_strlen(wt) + 1);
+        wb_strcpy(tc, wt); w->Title = tc;
+    }
+    if (st && st != (STRPTR)-1) w->ScreenTitle = st;
+}
+void RefreshWindowFrame(struct Window *w) { intuition_redraw_window(w); }
+void RefreshGList(struct Gadget *g, struct Window *w, APTR r, LONG n) { (void)g; (void)r; (void)n; intuition_redraw_window(w); }
+void BeginRefresh(struct Window *w) { (void)w; }
+void EndRefresh(struct Window *w, BOOL c) { (void)w; (void)c; }
+
+BOOL SetMenuStrip(struct Window *w, struct Menu *m) { if (!w) return FALSE; w->MenuStrip = m; return TRUE; }
+void ClearMenuStrip(struct Window *w) { if (w) w->MenuStrip = NULL; }
+struct MenuItem *ItemAddress(struct Menu *strip, ULONG mn) {
+    if (!strip || mn == MENUNULL) return NULL;
+    int m = (int)MENUNUM(mn), it = (int)ITEMNUM(mn), sb = (int)SUBNUM(mn);
+    struct Menu *cm = strip;
+    for (int i = 0; i < m && cm; i++) cm = cm->NextMenu;
+    if (!cm) return NULL;
+    struct MenuItem *ci = cm->FirstItem;
+    for (int i = 0; i < it && ci; i++) ci = ci->NextItem;
+    if (!ci || sb == NOSUB) return ci;
+    struct MenuItem *cs = ci->SubItem;
+    for (int i = 0; i < sb && cs; i++) cs = cs->NextItem;
+    return cs;
+}
+void OnMenu(struct Window *w, ULONG mn) {
+    struct MenuItem *it = w ? ItemAddress(w->MenuStrip, mn) : NULL;
+    if (it) it->Flags |= ITEMENABLED;
+}
+void OffMenu(struct Window *w, ULONG mn) {
+    struct MenuItem *it = w ? ItemAddress(w->MenuStrip, mn) : NULL;
+    if (it) it->Flags &= ~ITEMENABLED;
+}
+
+/* ==================== Messages & Modal Requesters ==================== */
+void intuition_post_msg(struct Window *win, ULONG cls, UWORD code, UWORD qual, APTR iaddr) {
+    if (!win) return;
+    struct IntuiMessage msg;
+    wb_memset(&msg, 0, sizeof(msg));
+    msg.Class = cls; msg.Code = code; msg.Qualifier = qual; msg.IAddress = iaddr;
+    msg.MouseX = (WORD)(g_mx - win->LeftEdge);
+    msg.MouseY = (WORD)(g_my - win->TopEdge);
+    msg.IDCMPWindow = win;
+    msg.Seconds = wb_unix_time();
+    if (win->OnEvent) win->OnEvent(win, &msg);
+}
+struct IntuiMessage *intuition_get_imsg(struct MsgPort *mp) { (void)mp; return NULL; }
+void intuition_reply_imsg(struct IntuiMessage *msg) { (void)msg; }
+
+typedef struct req_state { BOOL done; LONG result; const char *body; char btns[4][24]; int nbtns; } req_state_t;
+static void req_draw(struct Window *w, struct RastPort *rp) {
+    req_state_t *rs = (req_state_t *)w->UserData;
+    if (!rs) return;
+    LONG y = 18;
+    const char *p = rs->body ? rs->body : "";
+    while (*p) {
+        const char *nl = wb_strchr(p, '\n');
+        int len = nl ? (int)(nl - p) : (int)wb_strlen(p);
+        gfx_draw_text_argb(rp, 12, y, p, len, 0xFF000000U, 0, FALSE);
+        y += rp->TxHeight + 5;
+        if (!nl) break;
+        p = nl + 1;
+    }
+}
+static void req_ev(struct Window *w, struct IntuiMessage *m) {
+    req_state_t *rs = (req_state_t *)w->UserData;
+    if (!rs) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { rs->result = 0; rs->done = TRUE; }
+    else if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (g) { rs->result = (LONG)g->GadgetID; rs->done = TRUE; }
+    } else if (m->Class == IDCMP_VANILLAKEY) {
+        if (m->Code == '\n' || m->Code == '\r') { rs->result = (rs->nbtns > 0) ? 1 : 0; rs->done = TRUE; }
+        else if (m->Code == 0x1B) { rs->result = 0; rs->done = TRUE; }
+    }
+}
+static void req_close(struct Window *w) { req_state_t *rs = (req_state_t *)w->UserData; if (rs) { rs->result = 0; rs->done = TRUE; } }
+
+void intuition_run_modal_window(struct Window *win) {
+    struct Window *prev_act = g_active_win;
+    ActivateWindow(win);
+    intuition_redraw_all();
+    while (win->WScreen) {
+        BOOL alive = FALSE;
+        for (struct Window *c = win->WScreen->FirstWindow; c; c = c->NextWindow) if (c == win) { alive = TRUE; break; }
+        if (!alive) break;
+        intuition_poll_input();
+        intuition_process_tick();
+    }
+    if (prev_act && g_wb_screen) {
+        for (struct Window *c = g_wb_screen->FirstWindow; c; c = c->NextWindow) {
+            if (c == prev_act) { ActivateWindow(prev_act); break; }
+        }
+    }
+    intuition_redraw_all();
+}
+
+LONG EasyRequestArgs(struct Window *parent, const struct EasyStruct *es, ULONG *idcmpPtr, const APTR args) {
+    (void)parent; (void)idcmpPtr; (void)args;
+    if (!es || !g_wb_screen) return 0;
+    req_state_t rs; wb_memset(&rs, 0, sizeof(rs));
+    rs.body = es->es_TextFormat ? es->es_TextFormat : "";
+    const char *gf = es->es_GadgetFormat ? es->es_GadgetFormat : "OK";
+    while (*gf && rs.nbtns < 4) {
+        const char *bar = wb_strchr(gf, '|');
+        size_t l = bar ? (size_t)(bar - gf) : wb_strlen(gf);
+        if (l > 23) l = 23;
+        wb_memcpy(rs.btns[rs.nbtns], gf, l);
+        rs.btns[rs.nbtns][l] = 0;
+        rs.nbtns++;
+        if (!bar) break;
+        gf = bar + 1;
+    }
+    int lines = 1;
+    for (const char *p = rs.body; *p; p++) if (*p == '\n') lines++;
+    WORD w = 360, h = (WORD)(68 + lines * 14);
+    if (h < 108) h = 108;
+    struct Gadget gads[4]; struct IntuiText gtxt[4];
+    wb_memset(gads, 0, sizeof(gads)); wb_memset(gtxt, 0, sizeof(gtxt));
+    for (int i = 0; i < rs.nbtns; i++) {
+        gtxt[i].IText = rs.btns[i];
+        gads[i].LeftEdge = (WORD)(16 + i * ((w - 32) / rs.nbtns));
+        gads[i].TopEdge = (WORD)(h - 32);
+        gads[i].Width = (WORD)(((w - 32) / rs.nbtns) - 10);
+        gads[i].Height = 20;
+        gads[i].GadgetText = &gtxt[i];
+        gads[i].gt_Kind = BUTTON_KIND;
+        gads[i].GadgetID = (UWORD)((i == rs.nbtns - 1 && rs.nbtns > 1) ? 0 : (i + 1));
+        if (i + 1 < rs.nbtns) gads[i].NextGadget = &gads[i + 1];
+    }
+    struct TagItem tags[] = {
+        { WA_Left, (ULONG)((g_wb_screen->Width - w) / 2) },
+        { WA_Top,  (ULONG)((g_wb_screen->Height - h) / 2) },
+        { WA_Width, (ULONG)w }, { WA_Height, (ULONG)h },
+        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "Workbench Request") },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)(rs.nbtns ? &gads[0] : NULL) },
+        { WA_UserData, (ULONG)(uintptr_t)&rs },
+        { TAG_DONE, 0 }
+    };
+    struct Window *rw = OpenWindowTagList(NULL, tags);
+    if (!rw) return 0;
+    rw->OnRedraw = req_draw; rw->OnEvent = req_ev; rw->OnClose = req_close;
+    ActivateWindow(rw);
+    intuition_redraw_all();
+    while (!rs.done) intuition_poll_input();
+    CloseWindow(rw);
+    return rs.result;
+}
+
+BOOL AutoRequest(struct Window *win, struct IntuiText *body, struct IntuiText *pos, struct IntuiText *neg, ULONG pf, ULONG nf, UWORD w, UWORD h) {
+    (void)pf; (void)nf; (void)w; (void)h;
+    char gf[64];
+    wb_snprintf(gf, sizeof(gf), "%s|%s", (pos && pos->IText) ? pos->IText : "OK", (neg && neg->IText) ? neg->IText : "Cancel");
+    struct EasyStruct es = { sizeof(struct EasyStruct), 0, "System Request", (body && body->IText) ? body->IText : "", gf };
+    return EasyRequestArgs(win, &es, NULL, NULL) == 1;
+}
+
+/* ==================== Input Hit-Testing & Event Dispatch ==================== */
+static void update_menu_hover(struct Screen *scr, LONG mx, LONG my) {
+    if (!g_menu_open || !g_open_menu_strip) return;
+    LONG bh = scr->BarHeight ? scr->BarHeight : 20;
+    int old_m = g_sel_menu, old_i = g_sel_item, old_s = g_sel_sub;
+    if (my < bh) {
+        int mi = 0;
+        for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
+            if (mx >= m->LeftEdge && mx < m->LeftEdge + m->Width) {
+                g_sel_menu = mi; g_sel_item = -1; g_sel_sub = -1;
+                break;
+            }
+        }
+    } else if (g_sel_menu >= 0) {
+        struct Menu *m = g_open_menu_strip;
+        for (int i = 0; i < g_sel_menu && m; i++) m = m->NextMenu;
+        if (m) {
+            LONG maxw = 140;
+            struct RastPort *rp = &scr->RastPort;
+            for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem) {
+                if (it->mi_Label && it->mi_Label != NM_BARLABEL) {
+                    WORD tw = TextLength(rp, it->mi_Label, (ULONG)wb_strlen(it->mi_Label));
+                    if (tw + 58 > maxw) maxw = tw + 58;
+                }
+            }
+            LONG dx = m->LeftEdge;
+            if (dx + maxw > scr->Width - 2) dx = scr->Width - maxw - 2;
+            LONG y = bh + 2;
+            int ii = 0, hit_item = -1, hit_sub = -1;
+            for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem, ii++) {
+                LONG h = (it->mi_Label == NM_BARLABEL) ? 7 : 18;
+                if (it->SubItem && ii == g_sel_item) {
+                    LONG smx = dx + maxw - 2, smy = y, smw = 132;
+                    if (smx + smw > scr->Width) smx = dx - smw + 2;
+                    if (mx >= smx && mx < smx + smw && my >= smy) {
+                        int si = (int)((my - smy - 2) / 18);
+                        if (si >= 0) { hit_item = ii; hit_sub = si; break; }
+                    }
+                }
+                if (mx >= dx && mx < dx + maxw && my >= y && my < y + h && it->mi_Label != NM_BARLABEL) {
+                    hit_item = ii; hit_sub = -1; break;
+                }
+                y += h;
+            }
+            g_sel_item = hit_item; g_sel_sub = hit_sub;
+        }
+    }
+    if (old_m != g_sel_menu || old_i != g_sel_item || old_s != g_sel_sub) {
+        intuition_redraw_all();
+    }
+}
+
+static void finish_menu_pick(void) {
+    UWORD code = MENUNULL;
+    struct Menu *picked_strip = g_open_menu_strip;
+    if (g_sel_menu >= 0 && g_sel_item >= 0) {
+        code = FULLMENUNUM(g_sel_menu, g_sel_item, g_sel_sub >= 0 ? g_sel_sub : NOSUB);
+        struct MenuItem *it = ItemAddress(picked_strip, code);
+        if (!it || !(it->Flags & ITEMENABLED)) code = MENUNULL;
+    }
+    g_menu_open = FALSE; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
+    intuition_redraw_all();
+    if (code != MENUNULL) {
+        if (g_active_win && g_active_win->MenuStrip == picked_strip) {
+            intuition_post_msg(g_active_win, IDCMP_MENUPICK, code, 0, NULL);
+        } else if (g_default_menu_cb) {
+            g_default_menu_cb(code);
+        }
+    }
+}
+
+static BOOL hit_gadget(struct Window *win, LONG mx, LONG my) {
+    for (struct Gadget *g = win->FirstGadget; g; g = g->NextGadget) {
+        if (g->Flags & GFLG_DISABLED) continue;
+        LONG gx = win->LeftEdge + g->LeftEdge, gy = win->TopEdge + g->TopEdge;
+        if (mx >= gx && mx < gx + g->Width && my >= gy && my < gy + g->Height) {
+            g_active_gad = g; g_active_gad_win = win;
+            if (g->gt_Kind == CHECKBOX_KIND) {
+                g->gt_Value = !g->gt_Value;
+                intuition_redraw_window(win);
+                intuition_post_msg(win, IDCMP_GADGETUP, g->GadgetID, 0, g);
+            } else if (g->gt_Kind == CYCLE_KIND && g->gt_Labels) {
+                int cnt = 0; while (g->gt_Labels[cnt]) cnt++;
+                if (cnt > 0) g->gt_Value = (g->gt_Value + 1) % cnt;
+                intuition_redraw_window(win);
+                intuition_post_msg(win, IDCMP_GADGETUP, g->GadgetID, 0, g);
+            } else if (g->gt_Kind == STRING_KIND || g->gt_Kind == INTEGER_KIND) {
+                win->ActiveStrGadget = g;
+                intuition_redraw_window(win);
+            } else if (g->gt_Kind == SLIDER_KIND || g->gt_Kind == SCROLLER_KIND) {
+                LONG range = (g->gt_Max > g->gt_Min) ? (g->gt_Max - g->gt_Min) : 1;
+                LONG rel = mx - gx;
+                if (rel < 0) rel = 0;
+                if (rel > g->Width) rel = g->Width;
+                g->gt_Value = g->gt_Min + (rel * range) / (g->Width ? g->Width : 1);
+                intuition_redraw_window(win);
+                intuition_post_msg(win, IDCMP_GADGETUP, g->GadgetID, 0, g);
+            } else if (g->gt_Kind == LISTVIEW_KIND) {
+                int row_h = (int)((win->WScreen->Font ? win->WScreen->Font->tf_YSize : 8) + 5);
+                if (row_h < 14) row_h = 14;
+                int idx = g->gt_ListTop + (int)((my - gy - 2) / row_h);
+                if (idx >= 0 && idx < g->gt_ListCount) {
+                    g->gt_Value = idx;
+                    intuition_redraw_window(win);
+                    intuition_post_msg(win, IDCMP_GADGETUP, g->GadgetID, (UWORD)idx, g);
+                }
+            } else if (g->gt_Kind == PALETTE_KIND) {
+                int cols = 4, rows = 2;
+                int c = (int)((mx - gx - 2) * cols / (g->Width - 4));
+                int r = (int)((my - gy - 2) * rows / (g->Height - 4));
+                if (c >= 0 && c < cols && r >= 0 && r < rows) {
+                    g->gt_Value = r * cols + c;
+                    intuition_redraw_window(win);
+                    intuition_post_msg(win, IDCMP_GADGETUP, g->GadgetID, (UWORD)g->gt_Value, g);
+                }
+            } else {
+                g->Flags |= GFLG_SELECTED;
+                intuition_redraw_window(win);
+                gfx_present();
+                intuition_post_msg(win, IDCMP_GADGETDOWN, g->GadgetID, 0, g);
+            }
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
+    struct Screen *scr = g_wb_screen;
+    if (!scr) return;
+    if (g_blanked) { intuition_reset_idle(); intuition_redraw_all(); g_lmb = new_lmb; g_rmb = new_rmb; return; }
+    intuition_reset_idle();
+
+    /* Right mouse button toggles pull-down menu bar */
+    if (new_rmb && !g_rmb) {
+        g_rmb_down_ms = wb_millis();
+        g_rmb_down_x = g_mx;
+        g_rmb_down_y = g_my;
+        struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
+        if (strip) {
+            g_menu_open = TRUE;
+            g_open_menu_strip = strip;
+            g_sel_menu = 0; g_sel_item = -1; g_sel_sub = -1;
+            update_menu_hover(scr, g_mx, g_my);
+            intuition_redraw_all();
+        }
+        g_rmb = new_rmb; g_lmb = new_lmb;
+        return;
+    }
+    if (!new_rmb && g_rmb && g_menu_open) {
+        if (g_sel_item >= 0) {
+            finish_menu_pick();
+        } else {
+            ULONG held = wb_millis() - g_rmb_down_ms;
+            LONG dx = g_mx - g_rmb_down_x, dy = g_my - g_rmb_down_y;
+            if (dx < 0) dx = -dx;
+            if (dy < 0) dy = -dy;
+            if (held >= 500U || dx >= 8 || dy >= 8) {
+                finish_menu_pick();
+            }
+        }
+        g_rmb = new_rmb; g_lmb = new_lmb;
+        return;
+    }
+
+    /* Left mouse button click */
+    if (new_lmb && !g_lmb) {
+        if (g_menu_open) {
+            update_menu_hover(scr, g_mx, g_my);
+            finish_menu_pick();
+            g_lmb = new_lmb; return;
+        }
+        /* Screen bar click */
+        if (g_my < scr->BarHeight) {
+            struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
+            if (g_mx >= scr->Width - 24) {
+                /* Screen depth cycle */
+                if (scr->FirstWindow) { WindowToBack(scr->FirstWindow); intuition_redraw_all(); }
+            } else if (strip) {
+                g_menu_open = TRUE;
+                g_open_menu_strip = strip;
+                g_sel_menu = 0; g_sel_item = -1; g_sel_sub = -1;
+                update_menu_hover(scr, g_mx, g_my);
+                intuition_redraw_all();
+            }
+            g_lmb = new_lmb; return;
+        }
+
+        ULONG now = wb_millis();
+        BOOL dbl = ((now - g_last_lmb_ms) <= (ULONG)g_dblclick_ms &&
+                    (g_mx - g_last_lmb_x) > -8 && (g_mx - g_last_lmb_x) < 8 &&
+                    (g_my - g_last_lmb_y) > -8 && (g_my - g_last_lmb_y) < 8);
+        LONG click_x = g_mx, click_y = g_my;
+
+        /* Hit-test windows front-to-back */
+        struct Window *hit = NULL;
+        for (struct Window *w = scr->FirstWindow; w; w = w->NextWindow) {
+            if (w->IsIconified) continue;
+            if (g_mx >= w->LeftEdge && g_mx < w->LeftEdge + w->Width &&
+                g_my >= w->TopEdge  && g_my < w->TopEdge  + w->Height) { hit = w; break; }
+        }
+        if (hit) {
+            BOOL was_active = (hit == g_active_win);
+            if (!was_active) { ActivateWindow(hit); }
+            LONG lx = g_mx - hit->LeftEdge, ly = g_my - hit->TopEdge;
+            LONG th = hit->BorderTop ? hit->BorderTop : 20;
+
+            if (!(hit->Flags & WFLG_BORDERLESS) && ly < th) {
+                LONG rx = hit->Width - 21;
+                if ((hit->Flags & WFLG_CLOSEGADGET) && lx < 22) {
+                    if (hit->OnClose) hit->OnClose(hit);
+                    else intuition_post_msg(hit, IDCMP_CLOSEWINDOW, 0, qual, NULL);
+                    g_lmb = new_lmb; return;
+                }
+                if (hit->Flags & WFLG_DEPTHGADGET) {
+                    if (lx >= rx && lx < rx + 20) {
+                        if (was_active && hit->NextWindow) WindowToBack(hit);
+                        else WindowToFront(hit);
+                        intuition_redraw_all();
+                        g_lmb = new_lmb; return;
+                    }
+                    rx -= 20;
+                }
+                if (hit->Flags & WFLG_HASZOOM) {
+                    if (lx >= rx && lx < rx + 20) {
+                        ZipWindow(hit);
+                        intuition_redraw_all();
+                        g_lmb = new_lmb; return;
+                    }
+                    rx -= 20;
+                }
+                if (hit->Flags & WFLG_ICONIFY) {
+                    if (lx >= rx && lx < rx + 20) {
+                        IconifyWindow(hit);
+                        g_lmb = new_lmb; return;
+                    }
+                }
+                /* Titlebar drag! */
+                if (hit->Flags & WFLG_DRAGBAR) {
+                    g_drag_mode = DRAG_WIN_MOVE;
+                    g_drag_win = hit;
+                    g_drag_ox = g_mx; g_drag_oy = g_my;
+                    g_drag_orig_x = hit->LeftEdge; g_drag_orig_y = hit->TopEdge;
+                    intuition_redraw_all();
+                    g_lmb = new_lmb; return;
+                }
+            }
+            /* Bottom-right size gadget */
+            if (!(hit->Flags & WFLG_BORDERLESS) && (hit->Flags & WFLG_SIZEGADGET) &&
+                lx >= hit->Width - hit->BorderRight && ly >= hit->Height - hit->BorderBottom) {
+                g_drag_mode = DRAG_WIN_SIZE;
+                g_drag_win = hit;
+                g_drag_ox = g_mx; g_drag_oy = g_my;
+                g_drag_orig_w = hit->Width; g_drag_orig_h = hit->Height;
+                intuition_redraw_all();
+                g_lmb = new_lmb; return;
+            }
+            /* VScroll bar */
+            if (!(hit->Flags & WFLG_BORDERLESS) && (hit->Flags & WFLG_VSCROLL) &&
+                lx >= hit->Width - hit->BorderRight && ly >= th && ly < hit->Height - hit->BorderBottom) {
+                LONG bh = hit->Height - th - hit->BorderBottom;
+                LONG rel = ly - th;
+                if (rel >= bh - 28 && rel < bh - 14) {
+                    int p = (int)hit->VScrollInfo.VertPot - 8192;
+                    hit->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : p);
+                } else if (rel >= bh - 14) {
+                    int p = (int)hit->VScrollInfo.VertPot + 8192;
+                    hit->VScrollInfo.VertPot = (UWORD)(p > MAXPOT ? MAXPOT : p);
+                } else if (bh > 32) {
+                    int p = (int)(rel * MAXPOT / (bh - 28));
+                    hit->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : (p > MAXPOT ? MAXPOT : p));
+                }
+                intuition_post_msg(hit, IDCMP_MOUSEMOVE, 0, qual, NULL);
+                intuition_redraw_all();
+                g_lmb = new_lmb; return;
+            }
+            /* HScroll bar */
+            if (!(hit->Flags & WFLG_BORDERLESS) && (hit->Flags & WFLG_HSCROLL) &&
+                ly >= hit->Height - hit->BorderBottom && lx >= hit->BorderLeft && lx < hit->Width - hit->BorderRight) {
+                LONG bw = hit->Width - hit->BorderLeft - hit->BorderRight;
+                LONG rel = lx - hit->BorderLeft;
+                if (rel >= bw - 28 && rel < bw - 14) {
+                    int p = (int)hit->HScrollInfo.HorizPot - 8192;
+                    hit->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : p);
+                } else if (rel >= bw - 14) {
+                    int p = (int)hit->HScrollInfo.HorizPot + 8192;
+                    hit->HScrollInfo.HorizPot = (UWORD)(p > MAXPOT ? MAXPOT : p);
+                } else if (bw > 32) {
+                    int p = (int)(rel * MAXPOT / (bw - 28));
+                    hit->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : (p > MAXPOT ? MAXPOT : p));
+                }
+                intuition_post_msg(hit, IDCMP_MOUSEMOVE, 0, qual, NULL);
+                intuition_redraw_all();
+                g_lmb = new_lmb; return;
+            }
+
+            if (hit_gadget(hit, g_mx, g_my)) { g_lmb = new_lmb; return; }
+            hit->ActiveStrGadget = NULL;
+            UWORD code = dbl ? (UWORD)(SELECTDOWN | 0x8000U) : SELECTDOWN;
+            intuition_post_msg(hit, IDCMP_MOUSEBUTTONS, code, qual, NULL);
+            if (!was_active) intuition_redraw_all();
+        } else if (g_desktop_click_cb) {
+            g_desktop_click_cb(g_mx, g_my, SELECTDOWN, dbl, qual);
+            g_drag_mode = DRAG_DESKTOP;
+        }
+        g_last_lmb_ms = dbl ? 0 : wb_millis();
+        g_last_lmb_x = click_x;
+        g_last_lmb_y = click_y;
+    }
+
+    /* Left mouse button released */
+    if (!new_lmb && g_lmb) {
+        if (g_active_gad && g_active_gad_win) {
+            struct Gadget *ag = g_active_gad; struct Window *aw = g_active_gad_win;
+            g_active_gad = NULL; g_active_gad_win = NULL;
+            ag->Flags &= ~GFLG_SELECTED;
+            intuition_redraw_window(aw);
+            gfx_present();
+            intuition_post_msg(aw, IDCMP_GADGETUP, ag->GadgetID, 0, ag);
+        } else if (g_drag_mode == DRAG_WIN_MOVE && g_drag_win) {
+            intuition_post_msg(g_drag_win, IDCMP_CHANGEWINDOW, 0, qual, NULL);
+            intuition_redraw_all();
+        } else if (g_drag_mode == DRAG_WIN_SIZE && g_drag_win) {
+            intuition_post_msg(g_drag_win, IDCMP_NEWSIZE, 0, qual, NULL);
+            intuition_redraw_all();
+        } else if (g_drag_mode == DRAG_DESKTOP && g_desktop_drag_up_cb) {
+            g_desktop_drag_up_cb(g_mx, g_my);
+        } else if (g_active_win) {
+            intuition_post_msg(g_active_win, IDCMP_MOUSEBUTTONS, SELECTUP, qual, NULL);
+        }
+        g_drag_mode = DRAG_NONE;
+        g_drag_win = NULL;
+    }
+    g_lmb = new_lmb; g_rmb = new_rmb;
+}
+
+static void handle_key_event(UWORD rawkey, UBYTE ascii, UBYTE mod, BOOL is_up) {
+    if (is_up) return;
+    if (g_blanked) { intuition_reset_idle(); intuition_redraw_all(); return; }
+    intuition_reset_idle();
+
+    /* Right-Amiga (0x80) or Left-Alt (0x04) menu shortcut! */
+    struct Menu *kstrip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
+    if ((mod & 0x84) && ascii && kstrip) {
+        UBYTE uc = (ascii >= 'a' && ascii <= 'z') ? (UBYTE)(ascii - 32) : ascii;
+        int mi = 0;
+        for (struct Menu *m = kstrip; m; m = m->NextMenu, mi++) {
+            int ii = 0;
+            for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem, ii++) {
+                if ((it->Flags & COMMSEQ) && (it->Flags & ITEMENABLED) && it->Command) {
+                    UBYTE ic = (it->Command >= 'a' && it->Command <= 'z') ? (UBYTE)(it->Command - 32) : it->Command;
+                    if (ic == uc) {
+                        UWORD code = FULLMENUNUM(mi, ii, NOSUB);
+                        if (g_active_win && g_active_win->MenuStrip == kstrip) {
+                            intuition_post_msg(g_active_win, IDCMP_MENUPICK, code, mod, NULL);
+                        } else if (g_default_menu_cb) {
+                            g_default_menu_cb(code);
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!g_active_win) return;
+    /* Active string/integer gadget editing */
+    struct Gadget *sg = g_active_win->ActiveStrGadget;
+    if (sg && (sg->gt_Kind == STRING_KIND || sg->gt_Kind == INTEGER_KIND)) {
+        struct StringInfo *si = (struct StringInfo *)sg->SpecialInfo;
+        if (si && si->Buffer) {
+            int len = (int)wb_strlen(si->Buffer);
+            if (ascii == '\b' || ascii == 127 || rawkey == 0x41) {
+                if (len > 0) { si->Buffer[--len] = 0; si->BufferPos = (WORD)len; si->NumChars = (WORD)len; }
+            } else if (ascii == '\n' || ascii == '\r' || rawkey == 0x44) {
+                g_active_win->ActiveStrGadget = NULL;
+                intuition_redraw_window(g_active_win);
+                intuition_post_msg(g_active_win, IDCMP_GADGETUP, sg->GadgetID, 0, sg);
+                return;
+            } else if (ascii >= 32 && ascii < 127 && len < si->MaxChars - 1) {
+                if (sg->gt_Kind == INTEGER_KIND && !((ascii >= '0' && ascii <= '9') || ascii == '-')) return;
+                si->Buffer[len++] = (char)ascii; si->Buffer[len] = 0;
+                si->BufferPos = (WORD)len; si->NumChars = (WORD)len;
+            }
+            intuition_redraw_window(g_active_win);
+            return;
+        }
+    }
+    if (ascii) intuition_post_msg(g_active_win, IDCMP_VANILLAKEY, ascii, mod, NULL);
+    else intuition_post_msg(g_active_win, IDCMP_RAWKEY, rawkey, mod, NULL);
+}
+
+void intuition_poll_input(void) {
+#ifdef PFS3_FREESTANDING
+    struct Screen *scr = g_wb_screen;
+    if (!scr) return;
+    BOOL moved = FALSE;
+    int events = 0;
+    while (events < 32 && pv_r32(KPV_HID_BASE + 0x00) != 0) {
+        events++;
+        ULONG type = pv_r32(KPV_HID_BASE + 0x04);
+        ULONG key  = pv_r32(KPV_HID_BASE + 0x08);
+        ULONG mxy  = pv_r32(KPV_HID_BASE + 0x0C);
+        ULONG btns = pv_r32(KPV_HID_BASE + 0x10);
+        if (type == 3) { /* MOUSE_MOVE */
+            WORD dx = (WORD)(mxy & 0xFFFFU);
+            WORD dy = (WORD)(mxy >> 16);
+            struct InputEvent ie; wb_memset(&ie, 0, sizeof(ie));
+            ie.ie_Class = IECLASS_RAWMOUSE;
+            ie.ie_X = dx; ie.ie_Y = dy;
+            ie.ie_Code = (btns & 1) ? SELECTDOWN : ((btns & 2) ? MENUDOWN : 0);
+            ie.ie_Qualifier = (UWORD)(((btns & 1) ? IEQUALIFIER_LEFTBUTTON : 0) | ((btns & 2) ? IEQUALIFIER_RBUTTON : 0));
+            ie.ie_TimeMs = wb_millis();
+            if (!cx_process_input(&ie)) {
+                if (dx || dy) {
+                    intuition_reset_idle();
+                    LONG nx = g_mx + (LONG)dx * g_mouse_speed;
+                    LONG ny = g_my + (LONG)dy * g_mouse_speed;
+                    if (nx < 0) nx = 0;
+                    if (ny < 0) ny = 0;
+                    if (nx >= scr->Width) nx = scr->Width - 1;
+                    if (ny >= scr->Height) ny = scr->Height - 1;
+                    g_mx = nx; g_my = ny;
+                    moved = TRUE;
+                }
+                BOOL nl = (btns & 1U) != 0, nr = (btns & 2U) != 0;
+                if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
+            }
+        } else if (type == 1 || type == 2) { /* KEY_DOWN / KEY_UP */
+            UBYTE rk = (UBYTE)(key & 0xFFU);
+            UBYTE asc = (UBYTE)((key >> 8) & 0xFFU);
+            UBYTE mod = (UBYTE)((key >> 16) & 0xFFU);
+            struct InputEvent ie; wb_memset(&ie, 0, sizeof(ie));
+            ie.ie_Class = IECLASS_RAWKEY;
+            ie.ie_Code = (UWORD)(rk | (type == 2 ? 0x80U : 0));
+            ie.ie_Qualifier = mod;
+            ie.ie_TimeMs = wb_millis();
+            if (!cx_process_input(&ie)) {
+                handle_key_event(rk, asc, mod, type == 2);
+            }
+        }
+    }
+    if (moved) {
+        if (g_menu_open) {
+            update_menu_hover(scr, g_mx, g_my);
+        } else if (g_drag_mode == DRAG_WIN_MOVE && g_drag_win) {
+            LONG nx = g_drag_orig_x + (g_mx - g_drag_ox);
+            LONG ny = g_drag_orig_y + (g_my - g_drag_oy);
+            MoveWindow(g_drag_win, nx - g_drag_win->LeftEdge, ny - g_drag_win->TopEdge);
+            intuition_redraw_all();
+        } else if (g_drag_mode == DRAG_WIN_SIZE && g_drag_win) {
+            LONG nw = g_drag_orig_w + (g_mx - g_drag_ox);
+            LONG nh = g_drag_orig_h + (g_my - g_drag_oy);
+            SizeWindow(g_drag_win, nw - g_drag_win->Width, nh - g_drag_win->Height);
+            intuition_redraw_all();
+        } else if (g_drag_mode == DRAG_DESKTOP && g_desktop_drag_move_cb) {
+            g_desktop_drag_move_cb(g_mx, g_my);
+        } else {
+            restore_pointer_under();
+            intuition_draw_pointer(g_busy);
+            gfx_present();
+        }
+    }
+#endif
+}
+
+static ULONG g_last_tick_ms = 0;
+void intuition_process_tick(void) {
+    if (g_menu_open || !g_wb_screen) return;
+    ULONG now = wb_millis();
+    if (now - g_last_tick_ms < 500U) return;
+    BOOL need = FALSE;
+    for (struct Window *w = g_wb_screen->FirstWindow; w; w = w->NextWindow) {
+        if (!w->IsIconified && w->OnTick) { w->OnTick(w); }
+        if (w->NeedsRedraw) need = TRUE;
+    }
+    if (need) {
+        restore_pointer_under();
+        for (struct Window *w = g_wb_screen->FirstWindow; w; w = w->NextWindow) {
+            if (!w->IsIconified && w->NeedsRedraw) intuition_redraw_window(w);
+        }
+        intuition_draw_pointer(g_busy);
+        gfx_present();
+    } else {
+        /* Update clock/RAM bar every second */
+        static ULONG last_sec = 0;
+        ULONG cur_sec = wb_unix_time();
+        if (cur_sec != last_sec) {
+            last_sec = cur_sec;
+            restore_pointer_under();
+            draw_screen_bar(g_wb_screen);
+            intuition_draw_pointer(g_busy);
+            gfx_present();
+        }
+    }
+    g_last_tick_ms = wb_millis();
+}

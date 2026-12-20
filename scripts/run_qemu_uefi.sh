@@ -16,8 +16,10 @@ USB_IMG   = os.path.join(BUILD_DIR, "AmigaOS68k-AmigaDOS-USB.img")
 NVME_IMG  = os.path.join(BUILD_DIR, "test_target_nvme.img")
 MON_SOCK  = "/tmp/qemu_amiga_mon.sock"
 ART_DIR   = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d8bd53ff-e5ed-4be8-92d2-afbf225f6b5d"
-SHOT_PPM  = "/tmp/amigados_shell.ppm"
-SHOT_PNG  = os.path.join(ART_DIR, "amigados_glibc_gcc_boot.png")
+SHOT_PPM      = "/tmp/workbench31_desktop.ppm"
+SHOT_PNG      = os.path.join(ART_DIR, "workbench31_desktop_boot.png")
+SHOT_APPS_PPM = "/tmp/workbench31_apps_fonts.ppm"
+SHOT_APPS_PNG = os.path.join(ART_DIR, "workbench31_apps_fonts.png")
 
 def mon_cmd(cmd):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -92,10 +94,14 @@ def main():
         f.truncate(nvme_mb * 1024 * 1024)
     print(f"[QEMU] USB={usb_mb} MiB, NVMe target={nvme_mb} MiB, RAM=1024 MiB")
 
-    print("\n================ PHASE A: USB BOOT -> AMIGADOS 3.1 + GLIBC + GCC ================")
+    print("\n================ PHASE A: USB BOOT -> WORKBENCH 3.2 + GLIBC + GCC ================")
     p = launch_qemu(USB_IMG, NVME_IMG, os.path.join(BUILD_DIR, "OVMF_VARS_USB.fd"))
     try:
-        log, ok = read_until(p, "1.SYS:>", 90)
+        log, ok = read_until(p, "Amiga Workbench 3.2 (v47.10) active!", 120)
+        if not ok:
+            print("\nERROR: Did not see Workbench 3.2 startup message!")
+            sys.exit(1)
+        log, ok = read_until(p, "1.SYS:>", 45, acc=log)
         if not ok:
             print("\nERROR: Did not reach 1.SYS:> prompt!")
             sys.exit(1)
@@ -104,7 +110,9 @@ def main():
             ("Version",                  "Kickstart version 40.68", 20),
             ("Info",                     "AmigaSys (PFS3)", 20),
             ("Dir SYS:",                 "Plugins", 20),
+            ("Libs",                     "workbench.library", 20),
             ("SYS:Tests/hunk_lvo_test",  "[HUNK-LVO] PASS", 20),
+            ("SYS:Tests/wb_lvo_test",    "[WB-LVO] PASS", 30),
             ("SYS:Tests/posix_test.elf", "[POSIX-ELF] PASS", 30),
             ("SYS:Tests/glibc_compliance_test_dyn", "0 failed", 60),
             ("/bin/bash -c \"uname -a\"", "m68k", 60),
@@ -125,14 +133,58 @@ def main():
             if expect != "1.SYS:>":
                 read_until(p, "1.SYS:>", 20)
 
-        # Capture live GOP framebuffer screenshot!
-        time.sleep(0.5)
+        # Capture live GOP desktop framebuffer screenshot!
+        time.sleep(0.6)
         mon_cmd(f"screendump {SHOT_PPM}")
         time.sleep(0.5)
         if os.path.exists(SHOT_PPM):
             im = Image.open(SHOT_PPM)
             im.save(SHOT_PNG)
-            print(f"\n[SCREENSHOT] Saved live GOP framebuffer -> {SHOT_PNG} ({im.size})")
+            print(f"\n[SCREENSHOT] Saved live Workbench desktop -> {SHOT_PNG} ({im.size})")
+
+        if not all_ok:
+            sys.exit(1)
+
+        print("\n================ PHASE A2: GUI APPS, FONTS, DATATYPES & LIVE MENU ================")
+        gui_cmds = [
+            "FontViewer",
+            "Clock",
+            "Calculator",
+            "MultiView SYS:Samples/boing.ilbm",
+            "Exchange",
+        ]
+        for gc in gui_cmds:
+            send_line(p, gc)
+            _, hit = read_until(p, "1.SYS:>", 30)
+            if not hit:
+                print(f"\n!!! GUI COMMAND TIMEOUT: '{gc}' !!!")
+                all_ok = False
+                break
+            time.sleep(0.4)
+
+        # Exercise live QEMU USB mouse to open the Workbench pull-down menu bar
+        for _ in range(8):
+            mon_cmd("mouse_move -120 -120")
+            time.sleep(0.1)
+        mon_cmd("mouse_move 40 10")
+        time.sleep(0.2)
+        mon_cmd("mouse_button 2")
+        time.sleep(0.25)
+        mon_cmd("mouse_button 0")
+        time.sleep(0.6)
+        mon_cmd(f"screendump {SHOT_APPS_PPM}")
+        time.sleep(0.5)
+        if os.path.exists(SHOT_APPS_PPM):
+            im2 = Image.open(SHOT_APPS_PPM)
+            im2.save(SHOT_APPS_PNG)
+            print(f"\n[SCREENSHOT] Saved live Workbench apps/fonts/menu -> {SHOT_APPS_PNG} ({im2.size})")
+        # Dismiss open menu before HDInstall
+        mon_cmd("mouse_move 120 120")
+        time.sleep(0.15)
+        mon_cmd("mouse_button 1")
+        time.sleep(0.15)
+        mon_cmd("mouse_button 0")
+        time.sleep(0.2)
 
         if not all_ok:
             sys.exit(1)
@@ -152,7 +204,11 @@ def main():
     print("\n================ PHASE C: INDEPENDENT NVMe HDD REBOOT (NO USB!) ================")
     p2 = launch_qemu(None, NVME_IMG, os.path.join(BUILD_DIR, "OVMF_VARS_HDD.fd"), with_mon=False)
     try:
-        log2, ok2 = read_until(p2, "1.SYS:>", 90)
+        log2, ok2 = read_until(p2, "Amiga Workbench 3.2 (v47.10) active!", 120)
+        if not ok2:
+            print("\nERROR: Independent NVMe HDD boot did not reach Workbench 3.2!")
+            sys.exit(1)
+        log2, ok2 = read_until(p2, "1.SYS:>", 45, acc=log2)
         if not ok2:
             print("\nERROR: Independent NVMe HDD boot did not reach 1.SYS:>!")
             sys.exit(1)
@@ -168,7 +224,7 @@ def main():
         if p2.poll() is None: p2.kill()
 
     print("\n=====================================================================")
-    print("  ALL END-TO-END ACCEPTANCE CHECKS PASSED! (USB + TOOLS + NVMe BOOT)")
+    print("  ALL END-TO-END ACCEPTANCE CHECKS PASSED! (WORKBENCH 3.2 + NVMe)")
     print("=====================================================================")
 
 if __name__ == "__main__":

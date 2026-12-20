@@ -19,7 +19,7 @@ typedef struct {
     uint32_t ram_size;
 
     uint32_t sys_arg0, sys_arg1, sys_res;
-    uint32_t fb_x, fb_y, fb_w, fb_h, fb_fg, fb_bg, fb_data;
+    uint32_t fb_x, fb_y, fb_w, fb_h, fb_fg, fb_bg, fb_data, fb_stride;
     uk_hid_event_t last_hid;
 
     uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
@@ -158,14 +158,21 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             case PV_FB_H:    s->fb_h = val; break;
             case PV_FB_FG:   s->fb_fg = val; break;
             case PV_FB_BG:   s->fb_bg = val; break;
-            case PV_FB_DATA: s->fb_data = val; break;
+            case PV_FB_DATA:   s->fb_data = val; break;
+            case PV_FB_STRIDE: s->fb_stride = val; break;
             case PV_FB_CMD:
                 if (val == 1) fb_clear(s->fb_bg);
                 else if (val == 2) fb_fill_rect(s->fb_x, s->fb_y, s->fb_w, s->fb_h, s->fb_fg);
                 else if (val == 3) fb_draw_char(s->fb_x, s->fb_y, (char)(s->fb_data & 0xFF), s->fb_fg, s->fb_bg);
-                else if (val == 4 && s->fb_data < s->ram_size) {
-                    fb_blit_rgb32(s->fb_x, s->fb_y, s->fb_w, s->fb_h,
-                                  (const uint32_t *)(s->ram + s->fb_data), s->fb_w);
+                else if (val == 4 && s->fb_w > 0 && s->fb_h > 0 && s->fb_data < s->ram_size) {
+                    uint32_t stride = s->fb_stride ? s->fb_stride : s->fb_w;
+                    uint64_t end = (uint64_t)s->fb_data +
+                                   (uint64_t)(s->fb_h - 1U) * (uint64_t)stride * 4ULL +
+                                   (uint64_t)s->fb_w * 4ULL;
+                    if (end <= (uint64_t)s->ram_size) {
+                        fb_blit_rgb32_be(s->fb_x, s->fb_y, s->fb_w, s->fb_h,
+                                         s->ram + s->fb_data, stride);
+                    }
                 } else if (val == 5) {
                     fb_console_set_colors(s->fb_fg ? s->fb_fg : 0xFFFFFFFFU,
                                           s->fb_bg ? s->fb_bg : 0xFF0055AAU);

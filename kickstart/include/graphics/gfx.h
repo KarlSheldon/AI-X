@@ -1,0 +1,54 @@
+#ifndef GRAPHICS_GFX_H
+#define GRAPHICS_GFX_H
+#include "exec/types.h"
+
+struct Rectangle {
+    WORD MinX, MinY;
+    WORD MaxX, MaxY;
+};
+
+struct Rect32 {
+    LONG MinX, MinY;
+    LONG MaxX, MaxY;
+};
+
+struct tPoint {
+    WORD x, y;
+};
+
+struct BitMap {
+    UWORD  BytesPerRow;
+    UWORD  Rows;
+    UBYTE  Flags;
+    UBYTE  Depth;
+    UWORD  pad;
+    UBYTE *Planes[8];
+    /* Clean-room RTG extension: direct big-endian ARGB32 pixel buffer */
+    ULONG  bm_Width;
+    ULONG  bm_Height;
+    ULONG  bm_Stride;
+    ULONG *bm_ARGB;
+    BOOL   bm_OwnsARGB;
+};
+
+#define BMF_CLEAR       0x01U
+#define BMF_DISPLAYABLE 0x02U
+#define BMF_INTERLEAVED 0x04U
+#define BMF_STANDARD    0x08U
+#define BMF_RTG_ARGB32  0x80U
+
+struct RegionRectangle {
+    struct RegionRectangle *Next;
+    struct RegionRectangle *Prev;
+    struct Rectangle bounds;
+};
+
+struct Region {
+    struct Rectangle bounds;
+    struct RegionRectangle *RegionRectangle;
+};
+
+struct BitMap *AllocBitMap(ULONG sizex, ULONG sizey, ULONG depth, ULONG flags, struct BitMap *friend_bm);
+void FreeBitMap(struct BitMap *bm);
+
+#endif

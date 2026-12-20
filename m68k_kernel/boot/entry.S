@@ -237,6 +237,283 @@ lvo_dos_puts:
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
 
+/* Stage 2 Clean-Room Library LVO Trampolines (m68k register ABI -> C ABI) */
+.global lvo_util_stricmp
+lvo_util_stricmp:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     Util_Stricmp
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_gfx_openfont
+lvo_gfx_openfont:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     OpenFont
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_gfx_closefont
+lvo_gfx_closefont:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    jsr     CloseFont
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_gfx_setapen
+lvo_gfx_setapen:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d0, -(%sp)
+    move.l  %a1, -(%sp)
+    jsr     SetAPen
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_gfx_rectfill
+lvo_gfx_rectfill:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d3, -(%sp)
+    move.l  %d2, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    move.l  %a1, -(%sp)
+    jsr     RectFill
+    lea     20(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_layers_newinfo
+lvo_layers_newinfo:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     NewLayerInfo
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_int_openwin
+lvo_int_openwin:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     OpenWindowTagList
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_int_closewin
+lvo_int_closewin:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     CloseWindow
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_int_openscr
+lvo_int_openscr:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     OpenScreenTagList
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_int_closescr
+lvo_int_closescr:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     CloseScreen
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_gt_getvi
+lvo_gt_getvi:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     GetVisualInfoA
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_gt_createctx
+lvo_gt_createctx:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     CreateContext
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_asl_alloc
+lvo_asl_alloc:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     AllocAslRequest
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_asl_free
+lvo_asl_free:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     FreeAslRequest
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_df_open
+lvo_df_open:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     OpenDiskFont
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_df_avail
+lvo_df_avail:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     AvailFonts
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bullet_open
+lvo_bullet_open:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     OpenEngine
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_bullet_close
+lvo_bullet_close:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     CloseEngine
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_icon_getdef
+lvo_icon_getdef:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     GetDefDiskObject
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_icon_free
+lvo_icon_free:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     FreeDiskObject
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_iff_alloc
+lvo_iff_alloc:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     AllocIFF
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_iff_free
+lvo_iff_free:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     FreeIFF
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_dt_obtain
+lvo_dt_obtain:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     ObtainDataTypeA
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_cx_parseix
+lvo_cx_parseix:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     ParseIX
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_km_default
+lvo_km_default:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     AskKeyMapDefault
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_loc_open
+lvo_loc_open:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     OpenLocale
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_loc_close
+lvo_loc_close:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     CloseLocale
+    addq.l  #4, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_wb_addicon
+lvo_wb_addicon:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a4, -(%sp)
+    move.l  %a3, -(%sp)
+    move.l  %a2, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     AddAppIconA
+    lea     28(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo_cw_hsb
+lvo_cw_hsb:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %a1, -(%sp)
+    move.l  %a0, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     ConvertRGBToHSB
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
 /* Switch to user mode to invoke an ELF/Hunk entry safely in supervisor or user */
 .global k68_call_with_stack
 k68_call_with_stack:

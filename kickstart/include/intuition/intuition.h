@@ -1,0 +1,458 @@
+#ifndef INTUITION_INTUITION_H
+#define INTUITION_INTUITION_H
+#include "exec/types.h"
+#include "graphics/gfx.h"
+#include "graphics/rastport.h"
+#include "graphics/text.h"
+#include "graphics/view.h"
+#include "graphics/clip.h"
+#include "utility/tagitem.h"
+#include "intuition/classusr.h"
+
+/* Screen Flags */
+#define CUSTOMSCREEN   0x000FU
+#define WBENCHSCREEN   0x0001U
+#define PUBLICSCREEN   0x0002U
+
+/* Window Flags (WFLG_*) */
+#define WFLG_SIZEGADGET     0x00000001U
+#define WFLG_DRAGBAR        0x00000002U
+#define WFLG_DEPTHGADGET    0x00000004U
+#define WFLG_CLOSEGADGET    0x00000008U
+#define WFLG_SIZEBRIGHT     0x00000010U
+#define WFLG_SIZEBBOTTOM    0x00000020U
+#define WFLG_SIMPLE_REFRESH 0x00000040U
+#define WFLG_SMART_REFRESH  0x00000000U
+#define WFLG_BACKDROP       0x00000100U
+#define WFLG_REPORTMOUSE    0x00000200U
+#define WFLG_GIMMEZEROZERO  0x00000400U
+#define WFLG_BORDERLESS     0x00000800U
+#define WFLG_ACTIVATE       0x00001000U
+#define WFLG_WINDOWACTIVE   0x00002000U
+#define WFLG_HASZOOM        0x20000000U
+#define WFLG_ZOOMED         0x40000000U
+#define WFLG_ICONIFY        0x00010000U /* AmigaOS 3.2 */
+#define WFLG_ICONIFIED      0x00020000U /* AmigaOS 3.2 */
+#define WFLG_VSCROLL        0x00040000U
+#define WFLG_HSCROLL        0x00080000U
+
+/* IDCMP Flags */
+#define IDCMP_SIZEVERIFY     0x00000001U
+#define IDCMP_NEWSIZE        0x00000002U
+#define IDCMP_REFRESHWINDOW  0x00000004U
+#define IDCMP_MOUSEBUTTONS   0x00000008U
+#define IDCMP_MOUSEMOVE      0x00000010U
+#define IDCMP_GADGETDOWN     0x00000020U
+#define IDCMP_GADGETUP       0x00000040U
+#define IDCMP_MENUPICK       0x00000100U
+#define IDCMP_CLOSEWINDOW    0x00000200U
+#define IDCMP_RAWKEY         0x00000400U
+#define IDCMP_ACTIVEWINDOW   0x00040000U
+#define IDCMP_INACTIVEWINDOW 0x00080000U
+#define IDCMP_INTUITICKS     0x00400000U
+#define IDCMP_VANILLAKEY     0x00200000U
+#define IDCMP_CHANGEWINDOW   0x02000000U
+#define IDCMP_MENUHELP       0x01000000U
+#define IDCMP_ICONIFY        0x04000000U /* OS 3.2 */
+
+/* Mouse Codes & Qualifiers */
+#define SELECTDOWN  0x0068U
+#define SELECTUP    0x00E8U
+#define MENUDOWN    0x0069U
+#define MENUUP      0x00E9U
+#define MIDDLEDOWN  0x006AU
+#define MIDDLEUP    0x00EAU
+
+#define IEQUALIFIER_LSHIFT    0x0001U
+#define IEQUALIFIER_RSHIFT    0x0002U
+#define IEQUALIFIER_CAPSLOCK  0x0004U
+#define IEQUALIFIER_CONTROL   0x0008U
+#define IEQUALIFIER_LALT      0x0010U
+#define IEQUALIFIER_RALT      0x0020U
+#define IEQUALIFIER_LCOMMAND  0x0040U
+#define IEQUALIFIER_RCOMMAND  0x0080U
+#define IEQUALIFIER_LEFTBUTTON 0x4000U
+#define IEQUALIFIER_RBUTTON   0x2000U
+
+/* Menu Macros */
+#define MENUNULL   0xFFFFU
+#define MENUNUM(n) ((n) & 0x1FU)
+#define ITEMNUM(n) (((n) >> 5) & 0x3FU)
+#define SUBNUM(n)  (((n) >> 11) & 0x1FU)
+#define FULLMENUNUM(m,i,s) ((UWORD)(((s) << 11) | ((i) << 5) | (m)))
+#define NOITEM 0x3FU
+#define NOSUB  0x1FU
+
+#define MENUENABLED  0x0001U
+#define ITEMTEXT     0x0002U
+#define COMMSEQ      0x0004U
+#define MENUTOGGLE   0x0008U
+#define ITEMENABLED  0x0010U
+#define HIGHCOMP     0x0040U
+#define CHECKIT      0x0001U
+#define CHECKED      0x0100U
+#define NM_BARLABEL  ((STRPTR)-1)
+
+/* Gadget Flags & Types */
+#define GFLG_DISABLED   0x0100U
+#define GFLG_SELECTED   0x0080U
+#define GFLG_GADGIMAGE  0x0004U
+#define GFLG_STRINGEXTEND 0x2000U
+
+#define GACT_RELVERIFY  0x0001U
+#define GACT_IMMEDIATE  0x0002U
+#define GACT_TOGGLESELECT 0x0100U
+
+#define GTYP_BOOLGADGET 0x0001U
+#define GTYP_PROPGADGET 0x0003U
+#define GTYP_STRGADGET  0x0004U
+#define GTYP_SYSGADGET  0x8000U
+#define GTYP_SIZING     0x0010U
+#define GTYP_WDRAGGING  0x0020U
+#define GTYP_WUPFRONT   0x0040U
+#define GTYP_CLOSE      0x0080U
+#define GTYP_WZOOM      0x0090U
+#define GTYP_WICONIFY   0x00A0U
+
+/* Window Tag IDs */
+#define WA_Dummy         (TAG_USER + 0x63000U)
+#define WA_Left          (WA_Dummy + 0x01U)
+#define WA_Top           (WA_Dummy + 0x02U)
+#define WA_Width         (WA_Dummy + 0x03U)
+#define WA_Height        (WA_Dummy + 0x04U)
+#define WA_DetailPen     (WA_Dummy + 0x05U)
+#define WA_BlockPen      (WA_Dummy + 0x06U)
+#define WA_IDCMP         (WA_Dummy + 0x07U)
+#define WA_Flags         (WA_Dummy + 0x08U)
+#define WA_Gadgets       (WA_Dummy + 0x09U)
+#define WA_Title         (WA_Dummy + 0x0BU)
+#define WA_ScreenTitle   (WA_Dummy + 0x0CU)
+#define WA_CustomScreen  (WA_Dummy + 0x0DU)
+#define WA_MinWidth      (WA_Dummy + 0x0FU)
+#define WA_MinHeight     (WA_Dummy + 0x10U)
+#define WA_MaxWidth      (WA_Dummy + 0x11U)
+#define WA_MaxHeight     (WA_Dummy + 0x12U)
+#define WA_InnerWidth    (WA_Dummy + 0x13U)
+#define WA_InnerHeight   (WA_Dummy + 0x14U)
+#define WA_SizeGadget    (WA_Dummy + 0x18U)
+#define WA_DragBar       (WA_Dummy + 0x19U)
+#define WA_DepthGadget   (WA_Dummy + 0x1AU)
+#define WA_CloseGadget   (WA_Dummy + 0x1BU)
+#define WA_Backdrop      (WA_Dummy + 0x1CU)
+#define WA_Borderless    (WA_Dummy + 0x1EU)
+#define WA_Activate      (WA_Dummy + 0x1FU)
+#define WA_SmartRefresh  (WA_Dummy + 0x20U)
+#define WA_SimpleRefresh (WA_Dummy + 0x21U)
+#define WA_GimmeZeroZero (WA_Dummy + 0x22U)
+#define WA_NewLookMenus  (WA_Dummy + 0x30U)
+#define WA_Zoom          (WA_Dummy + 0x29U)
+#define WA_IconifyGadget (WA_Dummy + 0x45U) /* OS 3.2 */
+#define WA_VScroll       (WA_Dummy + 0x46U)
+#define WA_HScroll       (WA_Dummy + 0x47U)
+#define WA_UserData      (WA_Dummy + 0x48U)
+
+/* Screen Tag IDs */
+#define SA_Dummy         (TAG_USER + 0x60000U)
+#define SA_Left          (SA_Dummy + 0x01U)
+#define SA_Top           (SA_Dummy + 0x02U)
+#define SA_Width         (SA_Dummy + 0x03U)
+#define SA_Height        (SA_Dummy + 0x04U)
+#define SA_Depth         (SA_Dummy + 0x05U)
+#define SA_Title         (SA_Dummy + 0x08U)
+#define SA_Font          (SA_Dummy + 0x0AU)
+#define SA_Type          (SA_Dummy + 0x0DU)
+#define SA_DisplayID     (SA_Dummy + 0x12U)
+
+/* System Image IDs (sysiclass) */
+#define SYSIA_Close   1
+#define SYSIA_Depth   2
+#define SYSIA_Zoom    3
+#define SYSIA_Iconify 4
+#define SYSIA_Size    5
+#define SYSIA_UpArrow 6
+#define SYSIA_DnArrow 7
+#define SYSIA_LtArrow 8
+#define SYSIA_RtArrow 9
+#define SYSIA_Check   10
+#define SYSIA_Amiga   11
+
+struct IntuiText {
+    UBYTE FrontPen, BackPen;
+    UBYTE DrawMode;
+    WORD  LeftEdge, TopEdge;
+    struct TextAttr *ITextFont;
+    STRPTR IText;
+    struct IntuiText *NextText;
+};
+
+struct Image {
+    WORD LeftEdge, TopEdge;
+    WORD Width, Height, Depth;
+    UWORD *ImageData;
+    UBYTE PlanePick, PlaneOnOff;
+    struct Image *NextImage;
+    /* Clean-room RTG ARGB32 direct image extension */
+    ULONG *im_ARGB;
+};
+
+struct Border {
+    WORD LeftEdge, TopEdge;
+    UBYTE FrontPen, BackPen, DrawMode;
+    BYTE Count;
+    WORD *XY;
+    struct Border *NextBorder;
+};
+
+struct PropInfo {
+    UWORD Flags;
+    UWORD HorizPot, VertPot;
+    UWORD HorizBody, VertBody;
+    UWORD CWidth, CHeight;
+    UWORD HPotRes, VPotRes;
+    UWORD LeftBorder, TopBorder;
+};
+#define FREEHORIZ   0x0002U
+#define FREEVERT    0x0004U
+#define AUTOKNOB    0x0001U
+#define PROPNEWLOOK 0x0010U
+#define MAXPOT      0xFFFFU
+#define MAXBODY     0xFFFFU
+
+struct StringInfo {
+    STRPTR Buffer;
+    STRPTR UndoBuffer;
+    WORD   BufferPos;
+    WORD   MaxChars;
+    WORD   DispPos;
+    WORD   NumChars;
+    LONG   LongInt;
+};
+
+struct Window;
+struct Gadget {
+    struct Gadget *NextGadget;
+    WORD  LeftEdge, TopEdge;
+    WORD  Width, Height;
+    UWORD Flags;
+    UWORD Activation;
+    UWORD GadgetType;
+    APTR  GadgetRender;
+    APTR  SelectRender;
+    struct IntuiText *GadgetText;
+    ULONG MutualExclude;
+    APTR  SpecialInfo;
+    UWORD GadgetID;
+    APTR  UserData;
+    /* Clean-room GadTools / BOOPSI extension */
+    UWORD gt_Kind;
+    LONG  gt_Value;
+    LONG  gt_Min, gt_Max;
+    const char **gt_Labels;
+    ULONG gt_Color;
+    BOOL  gt_Recessed;
+    APTR  gt_ListData;
+    int   gt_ListCount;
+    int   gt_ListTop;
+    void (*gt_OnDraw)(struct Window *win, struct Gadget *g, struct RastPort *rp);
+};
+
+struct MenuItem {
+    struct MenuItem *NextItem;
+    WORD  LeftEdge, TopEdge, Width, Height;
+    UWORD Flags;
+    ULONG MutualExclude;
+    APTR  ItemFill;
+    APTR  SelectFill;
+    UBYTE Command;
+    struct MenuItem *SubItem;
+    UWORD NextSelect;
+    /* Clean-room cached label */
+    const char *mi_Label;
+};
+
+struct Menu {
+    struct Menu *NextMenu;
+    WORD  LeftEdge, TopEdge, Width, Height;
+    UWORD Flags;
+    STRPTR MenuName;
+    struct MenuItem *FirstItem;
+};
+
+struct IntuiMessage {
+    struct Message ExecMessage;
+    ULONG Class;
+    UWORD Code;
+    UWORD Qualifier;
+    APTR  IAddress;
+    WORD  MouseX, MouseY;
+    ULONG Seconds, Micros;
+    struct Window *IDCMPWindow;
+    struct IntuiMessage *SpecialLink;
+};
+
+struct EasyStruct {
+    ULONG es_StructSize;
+    ULONG es_Flags;
+    STRPTR es_Title;
+    STRPTR es_TextFormat;
+    STRPTR es_GadgetFormat;
+};
+
+struct DrawInfo {
+    UWORD dri_Version;
+    UWORD dri_NumPens;
+    UWORD *dri_Pens;
+    struct TextFont *dri_Font;
+    UWORD dri_Depth;
+};
+
+struct Screen {
+    struct Screen *NextScreen;
+    struct Window *FirstWindow;
+    WORD   LeftEdge, TopEdge, Width, Height;
+    WORD   MouseY, MouseX;
+    UWORD  Flags;
+    STRPTR Title;
+    STRPTR DefaultTitle;
+    BYTE   BarHeight;
+    struct ViewPort ViewPort;
+    struct RastPort RastPort;
+    struct BitMap  *BitMap;
+    struct TextFont *Font;
+    struct Layer_Info *LayerInfo;
+    struct DrawInfo DrawInfo;
+    int    WBPatternID;
+    ULONG  WBPatternC0, WBPatternC1;
+    int    WinPatternID;
+    BOOL   TitleVisible;
+    BOOL   OpaqueDrag;
+};
+
+struct Window {
+    struct Window *NextWindow;
+    WORD   LeftEdge, TopEdge, Width, Height;
+    WORD   MouseY, MouseX;
+    WORD   MinWidth, MinHeight;
+    UWORD  MaxWidth, MaxHeight;
+    ULONG  Flags;
+    struct Menu *MenuStrip;
+    STRPTR Title;
+    struct Screen *WScreen;
+    struct RastPort *RPort;
+    BYTE   BorderLeft, BorderTop, BorderRight, BorderBottom;
+    struct Gadget *FirstGadget;
+    struct MsgPort *UserPort;
+    struct IntuiMessage *MessageKey;
+    ULONG  IDCMPFlags;
+    STRPTR ScreenTitle;
+    WORD   GZZWidth, GZZHeight;
+    APTR   UserData;
+    struct Layer *WLayer;
+    /* Clean-room Workbench/GUI state */
+    WORD   ZoomBox[4]; /* x, y, w, h */
+    BOOL   HasZoomBox;
+    struct PropInfo VScrollInfo;
+    struct PropInfo HScrollInfo;
+    void (*OnRedraw)(struct Window *win, struct RastPort *rp);
+    void (*OnEvent)(struct Window *win, struct IntuiMessage *msg);
+    void (*OnClose)(struct Window *win);
+    void (*OnTick)(struct Window *win);
+    void (*OnIconify)(struct Window *win);
+    BOOL   IsIconified;
+    struct Gadget *ActiveStrGadget;
+    BOOL   NeedsRedraw;
+};
+
+struct NewWindow {
+    WORD LeftEdge, TopEdge, Width, Height;
+    UBYTE DetailPen, BlockPen;
+    ULONG IDCMPFlags;
+    ULONG Flags;
+    struct Gadget *FirstGadget;
+    struct Image  *CheckMark;
+    STRPTR Title;
+    struct Screen *Screen;
+    struct BitMap *BitMap;
+    WORD MinWidth, MinHeight;
+    UWORD MaxWidth, MaxHeight;
+    UWORD Type;
+};
+
+struct NewScreen {
+    WORD LeftEdge, TopEdge, Width, Height, Depth;
+    UBYTE DetailPen, BlockPen;
+    UWORD ViewModes, Type;
+    struct TextAttr *Font;
+    STRPTR DefaultTitle;
+    struct Gadget *Gadgets;
+    struct BitMap *CustomBitMap;
+};
+
+/* Core Intuition API */
+void intuition_init(void);
+struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagItem *tags);
+BOOL CloseScreen(struct Screen *scr);
+void ScreenToFront(struct Screen *scr);
+void ShowTitle(struct Screen *scr, BOOL showIt);
+void DisplayBeep(struct Screen *scr);
+
+struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagItem *tags);
+void CloseWindow(struct Window *win);
+void ActivateWindow(struct Window *win);
+void WindowToFront(struct Window *win);
+void WindowToBack(struct Window *win);
+void MoveWindow(struct Window *win, LONG dx, LONG dy);
+void SizeWindow(struct Window *win, LONG dx, LONG dy);
+void ChangeWindowBox(struct Window *win, LONG left, LONG top, LONG width, LONG height);
+void ZipWindow(struct Window *win);
+void IconifyWindow(struct Window *win);
+void UniconifyWindow(struct Window *win);
+void SetWindowTitles(struct Window *win, STRPTR winTitle, STRPTR screenTitle);
+void RefreshWindowFrame(struct Window *win);
+void RefreshGList(struct Gadget *gad, struct Window *win, APTR req, LONG numGad);
+void BeginRefresh(struct Window *win);
+void EndRefresh(struct Window *win, BOOL complete);
+
+BOOL SetMenuStrip(struct Window *win, struct Menu *menu);
+void ClearMenuStrip(struct Window *win);
+struct MenuItem *ItemAddress(struct Menu *menuStrip, ULONG menuNumber);
+void OnMenu(struct Window *win, ULONG menuNumber);
+void OffMenu(struct Window *win, ULONG menuNumber);
+
+LONG EasyRequestArgs(struct Window *win, const struct EasyStruct *es, ULONG *idcmpPtr, const APTR args);
+BOOL AutoRequest(struct Window *win, struct IntuiText *body, struct IntuiText *pos, struct IntuiText *neg, ULONG pFlag, ULONG nFlag, UWORD w, UWORD h);
+
+/* Clean-room compositor / event loop helpers */
+struct Screen *intuition_get_wb_screen(void);
+struct Window *intuition_active_window(void);
+void intuition_redraw_all(void);
+void intuition_redraw_window(struct Window *win);
+void intuition_draw_sys_image(struct RastPort *rp, int id, LONG x, LONG y, LONG w, LONG h, BOOL pressed);
+void intuition_draw_pointer(BOOL busy);
+void intuition_set_busy(BOOL busy);
+void intuition_set_pointer_preset(int preset);
+void intuition_set_mouse_speed(int speed);
+void intuition_set_dblclick_ms(int ms);
+void intuition_poll_input(void);
+void intuition_inject_mouse_pos(LONG x, LONG y);
+void intuition_get_mouse_pos(LONG *x, LONG *y);
+void intuition_set_desktop_redraw(void (*fn)(struct Screen *scr, struct RastPort *rp));
+void intuition_set_blanker_hook(void (*fn)(struct Screen *scr, struct RastPort *rp, BOOL active));
+void intuition_post_msg(struct Window *win, ULONG cls, UWORD code, UWORD qual, APTR iaddr);
+struct IntuiMessage *intuition_get_imsg(struct MsgPort *mp);
+void intuition_reply_imsg(struct IntuiMessage *msg);
+void intuition_process_tick(void);
+void intuition_register_iconified_appicon(void (*cb)(struct Window *win), void (*rm)(struct Window *win));
+void intuition_set_menu_active_query(void (*on_desktop_click)(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual));
+void intuition_set_desktop_drag(void (*on_move)(LONG mx, LONG my), void (*on_up)(LONG mx, LONG my));
+void intuition_set_screen_bar_info(const char *right_text);
+void intuition_set_default_menu(struct Menu *menu, void (*on_pick)(UWORD code));
+BOOL intuition_menu_is_open(void);
+void intuition_set_screen_blanked(BOOL blanked);
+BOOL intuition_is_screen_blanked(void);
+void intuition_set_pointer_hidden(BOOL hidden);
+ULONG intuition_idle_ms(void);
+void intuition_reset_idle(void);
+void intuition_run_modal_window(struct Window *win);
+
+#endif

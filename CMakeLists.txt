@@ -49,6 +49,28 @@ if(BUILD_HOST_TESTS)
         target_include_directories(fs_host_tool PRIVATE filesystems/include)
         target_compile_definitions(fs_host_tool PRIVATE _FILE_OFFSET_BITS=64)
         add_test(NAME multifs_and_partitions COMMAND fs_host_tool selftest)
+
+        add_executable(test_workbench_subsystems
+            kickstart/libs/utility_lib.c
+            kickstart/libs/keymap_locale_lib.c
+            kickstart/libs/iffparse_lib.c
+            kickstart/libs/icon_lib.c
+            kickstart/libs/font_amiga_bullet.c
+            kickstart/libs/font_ttf_otf.c
+            kickstart/libs/graphics_layers.c
+            kickstart/libs/datatypes_lib.c
+            kickstart/libs/commodities_lib.c
+            kickstart/libs/amigaguide_lib.c
+            tests/workbench/test_workbench_subsystems.c
+        )
+        target_include_directories(test_workbench_subsystems PRIVATE
+            kickstart/include workbench/include)
+        find_program(HOST_PY3 python3 REQUIRED)
+        add_custom_target(wb_assets_gen ALL
+            COMMAND ${HOST_PY3} ${CMAKE_SOURCE_DIR}/image/build_wb_assets.py ${CMAKE_BINARY_DIR}/wb_assets
+            DEPENDS image/build_wb_assets.py
+        )
+        add_test(NAME workbench_subsystems COMMAND test_workbench_subsystems ${CMAKE_BINARY_DIR}/wb_assets)
     endif()
 endif()
 
@@ -146,6 +168,24 @@ if(BUILD_M68K_OS)
         m68k_kernel/sched/exec_core.c
         m68k_kernel/vfs/console_blk_vfs.c
         m68k_kernel/posix/posix_loaders.c
+        kickstart/libs/utility_lib.c
+        kickstart/libs/keymap_locale_lib.c
+        kickstart/libs/iffparse_lib.c
+        kickstart/libs/icon_lib.c
+        kickstart/libs/font_amiga_bullet.c
+        kickstart/libs/font_ttf_otf.c
+        kickstart/libs/graphics_layers.c
+        kickstart/libs/intuition_lib.c
+        kickstart/libs/gadtools_asl.c
+        kickstart/libs/datatypes_lib.c
+        kickstart/libs/commodities_lib.c
+        kickstart/libs/amigaguide_lib.c
+        kickstart/libs/workbench_lib.c
+        workbench/desktop/workbench_desktop.c
+        workbench/utilities/wb_utilities.c
+        workbench/utilities/wb_tools.c
+        workbench/utilities/wb_commodities.c
+        workbench/prefs/wb_prefs.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
@@ -175,6 +215,7 @@ if(BUILD_M68K_OS)
             COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-stack-protector
                     -fno-builtin -Wall -DPFS3_FREESTANDING
                     -I${CMAKE_SOURCE_DIR}/kickstart/include
+                    -I${CMAKE_SOURCE_DIR}/workbench/include
                     -I${CMAKE_SOURCE_DIR}/m68k_kernel/include
                     -I${CMAKE_SOURCE_DIR}/filesystems/include
                     -c ${CMAKE_SOURCE_DIR}/${src} -o ${obj}
@@ -190,8 +231,8 @@ if(BUILD_M68K_OS)
         OUTPUT ${KS_ROM} ${KS_EXT}
         COMMAND ${M68K_GCC} -m68060 -nostdlib -Wl,--build-id=none -T ${CMAKE_SOURCE_DIR}/m68k_kernel/kickstart31.ld
                 ${KS_OBJS} -lgcc -o ${KS_ELF}
-        COMMAND ${M68K_OBJCOPY} -O binary --pad-to=0x01000000 --gap-fill=0xFF ${KS_ELF} ${KS_ROM}
-        COMMAND ${PYTHON3_EXE} -c "open('${KS_EXT}','wb').write(bytes([0x4E,0x71])*262144)"
+        COMMAND ${M68K_OBJCOPY} -O binary -j .vectors -j .text -j .data --pad-to=0x01000000 --gap-fill=0xFF ${KS_ELF} ${KS_ROM}
+        COMMAND ${M68K_OBJCOPY} -O binary -j .extrom --pad-to=0x00E80000 --gap-fill=0xFF ${KS_ELF} ${KS_EXT}
         DEPENDS ${KS_OBJS} m68k_kernel/kickstart31.ld
         VERBATIM
     )
@@ -212,7 +253,13 @@ if(BUILD_M68K_OS)
                 ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/posix_test.c -o ${POSIX_ELF}
         DEPENDS tests/amigados_arexx/posix_test.c tests/amigados_arexx/posix_test.ld
     )
-    add_custom_target(guest_tests ALL DEPENDS ${HUNK_TEST} ${POSIX_ELF})
+    set(WB_LVO_TEST ${CMAKE_BINARY_DIR}/wb_lvo_test)
+    add_custom_command(
+        OUTPUT ${WB_LVO_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_wb_lvo_test.py ${WB_LVO_TEST}
+        DEPENDS tests/amigados_arexx/mk_wb_lvo_test.py
+    )
+    add_custom_target(guest_tests ALL DEPENDS ${HUNK_TEST} ${WB_LVO_TEST} ${POSIX_ELF})
 endif()
 
 # 4. Bootable GPT UEFI USB Image
@@ -225,7 +272,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 endif()

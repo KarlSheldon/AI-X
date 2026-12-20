@@ -170,6 +170,38 @@ void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_
     }
 }
 
+void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride) {
+    if (!src_be || x >= g_w || y >= g_h || w == 0 || h == 0) return;
+    if (src_stride == 0) src_stride = w;
+    if (x + w > g_w) w = g_w - x;
+    if (y + h > g_h) h = g_h - y;
+    if (g_gpu_ops && g_gpu_ops->blit_argb) {
+        uint32_t rowbuf[2048];
+        for (uint32_t r = 0; r < h; r++) {
+            const uint8_t *p = src_be + (size_t)r * src_stride * 4U;
+            uint32_t cw = (w > 2048U) ? 2048U : w;
+            for (uint32_t c = 0; c < cw; c++) {
+                rowbuf[c] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+                            ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+                p += 4;
+            }
+            g_gpu_ops->blit_argb(x, y + r, cw, 1, rowbuf, cw);
+        }
+        return;
+    }
+    if (!g_fb) return;
+    for (uint32_t r = 0; r < h; r++) {
+        uint32_t *dst = g_fb + (size_t)(y + r) * g_pitch + x;
+        const uint8_t *p = src_be + (size_t)r * src_stride * 4U;
+        for (uint32_t c = 0; c < w; c++) {
+            uint32_t argb = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+                            ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+            dst[c] = pack_px(argb);
+            p += 4;
+        }
+    }
+}
+
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg) {
     if (!g_fb || x + 8 > g_w || y + 16 > g_h) return;
     int idx = (int)(uint8_t)ch - 32;

@@ -87,6 +87,11 @@ void kcon_clear(void);
 int  kcon_getc(void);          /* blocking: polls USB HID + Serial RX */
 int  kcon_try_getc(void);      /* non-blocking */
 int  kcon_readline(char *buf, int max_len);
+void kcon_set_gui_sink(void (*putc_fn)(char), void (*clear_fn)(void), int (*try_getc_fn)(void));
+int  kcon_gui_active(void);
+uint32_t k68_pv_buf_to_pa(const void *ptr);
+void kcon_serial_putc_raw(char c);
+int  kcon_serial_try_getc(void);
 
 /* Exec Core Lists, Ports, Messages, Libraries, Devices */
 void exec_init(void);

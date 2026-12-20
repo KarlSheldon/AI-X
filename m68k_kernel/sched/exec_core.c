@@ -178,12 +178,88 @@ void exec_init(void) {
     *(volatile uint32_t *)abs_exec = (uint32_t)(uintptr_t)g_sysbase;
 }
 
+extern void lvo_util_stricmp(void);
+extern void lvo_gfx_openfont(void);
+extern void lvo_gfx_closefont(void);
+extern void lvo_gfx_setapen(void);
+extern void lvo_gfx_rectfill(void);
+extern void lvo_layers_newinfo(void);
+extern void lvo_int_openwin(void);
+extern void lvo_int_closewin(void);
+extern void lvo_int_openscr(void);
+extern void lvo_int_closescr(void);
+extern void lvo_gt_getvi(void);
+extern void lvo_gt_createctx(void);
+extern void lvo_asl_alloc(void);
+extern void lvo_asl_free(void);
+extern void lvo_df_open(void);
+extern void lvo_df_avail(void);
+extern void lvo_bullet_open(void);
+extern void lvo_bullet_close(void);
+extern void lvo_icon_getdef(void);
+extern void lvo_icon_free(void);
+extern void lvo_iff_alloc(void);
+extern void lvo_iff_free(void);
+extern void lvo_dt_obtain(void);
+extern void lvo_cx_parseix(void);
+extern void lvo_km_default(void);
+extern void lvo_loc_open(void);
+extern void lvo_loc_close(void);
+extern void lvo_wb_addicon(void);
+extern void lvo_cw_hsb(void);
+
 void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *id, APTR lvo_table, UWORD neg_sz) {
     (void)lvo_table;
     struct Library *lib = alloc_lib_with_lvos(name, ver, rev, id, neg_sz ? neg_sz : 360, NT_LIBRARY);
     if (!lib) return;
+    uint8_t *b = (uint8_t *)lib;
     if (k68_stricmp(name, "dos.library") == 0) {
-        set_lvo((uint8_t *)lib, 948, (APTR)lvo_dos_puts); /* -948 PutStr */
+        set_lvo(b, 948, (APTR)lvo_dos_puts);
+    } else if (k68_stricmp(name, "utility.library") == 0) {
+        set_lvo(b, 162, (APTR)lvo_util_stricmp);
+    } else if (k68_stricmp(name, "graphics.library") == 0) {
+        set_lvo(b, 72,  (APTR)lvo_gfx_openfont);
+        set_lvo(b, 78,  (APTR)lvo_gfx_closefont);
+        set_lvo(b, 306, (APTR)lvo_gfx_rectfill);
+        set_lvo(b, 342, (APTR)lvo_gfx_setapen);
+    } else if (k68_stricmp(name, "layers.library") == 0) {
+        set_lvo(b, 144, (APTR)lvo_layers_newinfo);
+    } else if (k68_stricmp(name, "intuition.library") == 0) {
+        set_lvo(b, 66,  (APTR)lvo_int_closescr);
+        set_lvo(b, 72,  (APTR)lvo_int_closewin);
+        set_lvo(b, 606, (APTR)lvo_int_openwin);
+        set_lvo(b, 612, (APTR)lvo_int_openscr);
+    } else if (k68_stricmp(name, "gadtools.library") == 0) {
+        set_lvo(b, 114, (APTR)lvo_gt_createctx);
+        set_lvo(b, 126, (APTR)lvo_gt_getvi);
+    } else if (k68_stricmp(name, "asl.library") == 0) {
+        set_lvo(b, 48,  (APTR)lvo_asl_alloc);
+        set_lvo(b, 54,  (APTR)lvo_asl_free);
+    } else if (k68_stricmp(name, "diskfont.library") == 0) {
+        set_lvo(b, 30,  (APTR)lvo_df_open);
+        set_lvo(b, 36,  (APTR)lvo_df_avail);
+    } else if (k68_stricmp(name, "bullet.library") == 0) {
+        set_lvo(b, 30,  (APTR)lvo_bullet_open);
+        set_lvo(b, 36,  (APTR)lvo_bullet_close);
+    } else if (k68_stricmp(name, "icon.library") == 0) {
+        set_lvo(b, 90,  (APTR)lvo_icon_free);
+        set_lvo(b, 120, (APTR)lvo_icon_getdef);
+    } else if (k68_stricmp(name, "iffparse.library") == 0) {
+        set_lvo(b, 30,  (APTR)lvo_iff_alloc);
+        set_lvo(b, 54,  (APTR)lvo_iff_free);
+    } else if (k68_stricmp(name, "datatypes.library") == 0) {
+        set_lvo(b, 36,  (APTR)lvo_dt_obtain);
+    } else if (k68_stricmp(name, "commodities.library") == 0) {
+        set_lvo(b, 132, (APTR)lvo_cx_parseix);
+    } else if (k68_stricmp(name, "keymap.library") == 0) {
+        set_lvo(b, 36,  (APTR)lvo_km_default);
+    } else if (k68_stricmp(name, "locale.library") == 0) {
+        set_lvo(b, 42,  (APTR)lvo_loc_close);
+        set_lvo(b, 156, (APTR)lvo_loc_open);
+    } else if (k68_stricmp(name, "workbench.library") == 0) {
+        set_lvo(b, 60,  (APTR)lvo_wb_addicon);
+    } else if (k68_stricmp(name, "colorwheel.library") == 0) {
+        set_lvo(b, 36,  (APTR)lvo_cw_hsb);
     }
     exec_add_tail(&g_sysbase->LibList, &lib->lib_Node);
 }
@@ -212,9 +288,9 @@ void exec_close_library(struct Library *lib) {
     if (lib && lib->lib_OpenCnt > 0) lib->lib_OpenCnt--;
 }
 
-/* Register ALL Kickstart 3.1 (v40+) Libraries, Devices, and Resources */
+/* Register ALL Kickstart 3.1 / 3.2 (v40-v47) Libraries, Devices, and Resources */
 void kickstart_register_all_modules(void) {
-    /* Core & Stage-1 Operational Libraries */
+    /* Core & DOS Libraries */
     exec_register_library("dos.library",               40, 3,  "dos 40.3",               NULL, 1020);
     exec_register_library("utility.library",           40, 1,  "utility 40.1",           NULL, 300);
     exec_register_library("expansion.library",         40, 2,  "expansion 40.2",         NULL, 240);
@@ -230,22 +306,22 @@ void kickstart_register_all_modules(void) {
     exec_register_library("locale.library",            40, 4,  "locale 40.4",            NULL, 240);
     exec_register_library("keymap.library",            40, 4,  "keymap 40.4",            NULL, 120);
     exec_register_library("iffparse.library",          40, 2,  "iffparse 40.2",          NULL, 240);
-    exec_register_library("diskfont.library",          40, 1,  "diskfont 40.1",          NULL, 120);
-    exec_register_library("icon.library",              40, 1,  "icon 40.1",              NULL, 180);
-    exec_register_library("version.library",           40, 42, "version 40.42",          NULL, 60);
+    exec_register_library("diskfont.library",          47, 3,  "diskfont 47.3 (Bmp/CG/TTF/OTF)", NULL, 180);
+    exec_register_library("icon.library",              46, 5,  "icon 46.5 (Planar/Glow)", NULL, 240);
+    exec_register_library("version.library",           47, 3,  "version 47.3",           NULL, 60);
     exec_register_library("realtime.library",          40, 2,  "realtime 40.2",          NULL, 120);
     exec_register_library("translator.library",        43, 1,  "translator 43.1",        NULL, 60);
-    /* Stage-2 UI Libraries (full v40 LVO jump tables present & openable in Stage 1!) */
-    exec_register_library("graphics.library",          40, 24, "graphics 40.24",         NULL, 1020);
+    /* Full Stage-2 UI, Graphics, Font, Datatype & Workbench Libraries! */
+    exec_register_library("graphics.library",          40, 24, "graphics 40.24 (RTG32)", NULL, 1020);
     exec_register_library("layers.library",            40, 1,  "layers 40.1",            NULL, 240);
-    exec_register_library("intuition.library",         40, 85, "intuition 40.85 (Stg1)", NULL, 840);
-    exec_register_library("workbench.library",         40, 5,  "workbench 40.5 (Stg1)",  NULL, 180);
+    exec_register_library("intuition.library",         47, 20, "intuition 47.20 (OS3.2)",NULL, 840);
+    exec_register_library("workbench.library",         47, 10, "workbench 47.10 (OS3.2)",NULL, 180);
     exec_register_library("gadtools.library",          40, 4,  "gadtools 40.4",          NULL, 180);
-    exec_register_library("asl.library",               40, 1,  "asl 40.1",               NULL, 120);
+    exec_register_library("asl.library",               45, 0,  "asl 45.0",               NULL, 120);
     exec_register_library("commodities.library",       40, 1,  "commodities 40.1",       NULL, 180);
-    exec_register_library("datatypes.library",         40, 6,  "datatypes 40.6",         NULL, 180);
+    exec_register_library("datatypes.library",         45, 4,  "datatypes 45.4 (ILBM/PNG/BMP/JPG/8SVX/WAV/ANIM)", NULL, 180);
     exec_register_library("amigaguide.library",        40, 1,  "amigaguide 40.1",        NULL, 120);
-    exec_register_library("bullet.library",            40, 1,  "bullet 40.1",            NULL, 120);
+    exec_register_library("bullet.library",            40, 1,  "bullet 40.1 (Intellifont)", NULL, 120);
     exec_register_library("colorwheel.library",        40, 1,  "colorwheel 40.1",        NULL, 60);
 
     /* Exec Devices (v40+) */

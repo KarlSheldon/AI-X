@@ -5,6 +5,34 @@
 static uint32_t g_con_fg = 0xFFFFFFFFU;
 static uint32_t g_con_bg = 0xFF0055AAU; /* Classic Amiga Workbench Blue! */
 
+static void (*g_gui_putc)(char) = NULL;
+static void (*g_gui_clear)(void) = NULL;
+static int  (*g_gui_try_getc)(void) = NULL;
+
+void kcon_set_gui_sink(void (*putc_fn)(char), void (*clear_fn)(void), int (*try_getc_fn)(void)) {
+    g_gui_putc = putc_fn;
+    g_gui_clear = clear_fn;
+    g_gui_try_getc = try_getc_fn;
+}
+
+int kcon_gui_active(void) {
+    return g_gui_putc != NULL;
+}
+
+void kcon_serial_putc_raw(char c) {
+    if (c == '\n') pv_w32(KPV_SER_BASE + 0x00, '\r');
+    pv_w32(KPV_SER_BASE + 0x00, (uint8_t)c);
+}
+
+int kcon_serial_try_getc(void) {
+    uint32_t s = pv_r32(KPV_SER_BASE + 0x04);
+    if (s != 0xFFFFFFFFU) {
+        if (s == '\r') return '\n';
+        return (int)(s & 0xFF);
+    }
+    return -1;
+}
+
 void kcon_init(void) {
     kcon_set_colors(0xFFFFFFFFU, 0xFF0055AAU);
     kcon_clear();
@@ -17,13 +45,17 @@ void kcon_set_colors(uint32_t fg, uint32_t bg) {
 }
 
 void kcon_clear(void) {
+    if (g_gui_clear) { g_gui_clear(); return; }
     pv_w32(KPV_FB_BASE + 0x24, g_con_bg);
     pv_w32(KPV_FB_BASE + 0x0C, 1); /* clear */
 }
 
 void kcon_putc(char c) {
-    if (c == '\n') pv_w32(KPV_SER_BASE + 0x00, '\r');
-    pv_w32(KPV_SER_BASE + 0x00, (uint8_t)c);
+    kcon_serial_putc_raw(c);
+    if (g_gui_putc) {
+        g_gui_putc(c);
+        return;
+    }
     /* Mirror to GOP framebuffer console */
     pv_w32(KPV_FB_BASE + 0x20, g_con_fg);
     pv_w32(KPV_FB_BASE + 0x24, g_con_bg);
@@ -45,12 +77,10 @@ void kcon_printf(const char *fmt, ...) {
 }
 
 int kcon_try_getc(void) {
+    if (g_gui_try_getc) return g_gui_try_getc();
     /* 1. Poll serial RX (QEMU automated stdin / serial console) */
-    uint32_t s = pv_r32(KPV_SER_BASE + 0x04);
-    if (s != 0xFFFFFFFFU) {
-        if (s == '\r') return '\n';
-        return (int)(s & 0xFF);
-    }
+    int sc = kcon_serial_try_getc();
+    if (sc >= 0) return sc;
     /* 2. Poll USB HID keyboard (xHCI usb_hid.kmod!) */
     if (pv_r32(KPV_HID_BASE + 0x00) != 0) {
         uint32_t type = pv_r32(KPV_HID_BASE + 0x04);
@@ -96,7 +126,7 @@ int kcon_readline(char *buf, int max_len) {
 static k68_disk_t g_disks[K68_MAX_BLKDEVS];
 static int g_disk_count = 0;
 
-static inline uint32_t pv_buf_to_pa(const void *ptr) {
+uint32_t k68_pv_buf_to_pa(const void *ptr) {
     uint32_t va = (uint32_t)(uintptr_t)ptr;
     if (va >= K68_SHARED_EXEC_VA && va < K68_SHARED_EXEC_VA + K68_SHARED_EXEC_SZ) {
         return K68_SHARED_EXEC_PA + (va - K68_SHARED_EXEC_VA);
@@ -105,6 +135,10 @@ static inline uint32_t pv_buf_to_pa(const void *ptr) {
         return va - K68_PHYS_WIN_VA;
     }
     return va;
+}
+
+static inline uint32_t pv_buf_to_pa(const void *ptr) {
+    return k68_pv_buf_to_pa(ptr);
 }
 
 static int pv_bdev_read(fs_bdev_t *bd, uint64_t lba, uint32_t count, void *buf) {

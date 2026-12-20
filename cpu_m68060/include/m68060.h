@@ -246,6 +246,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_FB_FG           0x20
 #define PV_FB_BG           0x24
 #define PV_FB_DATA         0x28 /* char or 68060 guest phys addr for blit */
+#define PV_FB_STRIDE       0x2C /* RW: source pixel stride for CMD=4 blit (0 = fb_w) */
 
 /* PV_HID registers */
 #define PV_HID_POLL        0x00 /* RO: 1 if event popped */

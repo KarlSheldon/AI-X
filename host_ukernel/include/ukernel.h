@@ -218,6 +218,7 @@ void fb_clear(uint32_t argb);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch);
+void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride);
 void fb_console_putc(char c);
 void fb_console_puts(const char *s);
 void fb_console_set_colors(uint32_t fg, uint32_t bg);

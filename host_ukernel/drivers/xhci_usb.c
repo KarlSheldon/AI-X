@@ -236,6 +236,31 @@ static const char g_hid_ascii_hi[128] = {
     '!','@','#','$','%','^','&','*','(',')','\n',0x1B,'\b','\t',' ','_','+','{','}','|','~',':','"','~','<','>','?'
 };
 
+/* USB HID Usage ID -> Amiga Rawkey translation table (clean-room) */
+static const uint8_t g_hid_to_amiga_rawkey[128] = {
+    /* 0x00..0x03 */ 0x00, 0x00, 0x00, 0x00,
+    /* 0x04..0x09 a..f */ 0x20, 0x35, 0x33, 0x22, 0x12, 0x23,
+    /* 0x0A..0x0F g..l */ 0x24, 0x25, 0x17, 0x26, 0x27, 0x28,
+    /* 0x10..0x15 m..r */ 0x37, 0x36, 0x18, 0x19, 0x10, 0x13,
+    /* 0x16..0x1B s..x */ 0x21, 0x14, 0x16, 0x34, 0x11, 0x32,
+    /* 0x1C..0x1D y..z */ 0x15, 0x31,
+    /* 0x1E..0x27 1..0 */ 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A,
+    /* 0x28 Enter, 0x29 Esc, 0x2A BS, 0x2B Tab, 0x2C Space */ 0x44, 0x45, 0x41, 0x42, 0x40,
+    /* 0x2D - 0x2E = 0x2F [ 0x30 ] 0x31 \ 0x32 # */ 0x0B, 0x0C, 0x1A, 0x1B, 0x0D, 0x2B,
+    /* 0x33 ; 0x34 ' 0x35 ` 0x36 , 0x37 . 0x38 / 0x39 Caps */ 0x29, 0x2A, 0x00, 0x38, 0x39, 0x3A, 0x62,
+    /* 0x3A..0x43 F1..F10 */ 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59,
+    /* 0x44 F11, 0x45 F12, 0x46 PrtSc, 0x47 ScrLk, 0x48 Pause */ 0x5A, 0x5B, 0x5D, 0x5E, 0x5F,
+    /* 0x49 Ins(Help), 0x4A Home, 0x4B PgUp, 0x4C Del, 0x4D End, 0x4E PgDn */ 0x5F, 0x4C, 0x4C, 0x46, 0x4D, 0x4D,
+    /* 0x4F Right, 0x50 Left, 0x51 Down, 0x52 Up */ 0x4E, 0x4F, 0x4D, 0x4C,
+    /* 0x53 NumLk, 0x54..0x58 KP / * - + Enter */ 0x5A, 0x5C, 0x5D, 0x4A, 0x5E, 0x43,
+    /* 0x59..0x62 KP 1..0, 0x63 KP . */ 0x1D, 0x1E, 0x1F, 0x2D, 0x2E, 0x2F, 0x3D, 0x3E, 0x3F, 0x0F, 0x3C,
+    /* 0x64..0x7F */ 0x30, 0x5F
+};
+
+static uint8_t hid_to_amiga_rawkey(uint8_t usage) {
+    return (usage < 128) ? g_hid_to_amiga_rawkey[usage] : 0;
+}
+
 static void usb_hid_poll_all(void) {
     for (int i = 0; i < g_hid_count; i++) {
         uk_usb_iface_t *u = &g_hid_ifaces[i];
@@ -245,6 +270,23 @@ static void usb_hid_poll_all(void) {
             if (xhci_intr_poll(u, rep, 8, &act) == 0 && act >= 3) {
                 uint8_t mod = rep[0];
                 int shift = (mod & 0x22) != 0;
+                /* Emit KEY_UP for released keys */
+                for (int p = 0; p < 6; p++) {
+                    uint8_t prev = g_prev_keys[i][p];
+                    if (prev == 0) continue;
+                    int still = 0;
+                    for (int k = 0; k < 6; k++) if (rep[2 + k] == prev) still = 1;
+                    if (!still) {
+                        uk_hid_event_t ev;
+                        kmemset(&ev, 0, sizeof(ev));
+                        ev.type = UK_HID_KEY_UP;
+                        ev.amiga_rawkey = hid_to_amiga_rawkey(prev);
+                        ev.modifiers = mod;
+                        if (prev < 128) ev.ascii = (uint8_t)(shift ? g_hid_ascii_hi[prev] : g_hid_ascii_lo[prev]);
+                        hid_push_event(&ev);
+                    }
+                }
+                /* Emit KEY_DOWN for newly pressed keys */
                 for (int k = 0; k < 6; k++) {
                     uint8_t code = rep[2 + k];
                     if (code == 0) continue;
@@ -254,7 +296,7 @@ static void usb_hid_poll_all(void) {
                         uk_hid_event_t ev;
                         kmemset(&ev, 0, sizeof(ev));
                         ev.type = UK_HID_KEY_DOWN;
-                        ev.amiga_rawkey = code;
+                        ev.amiga_rawkey = hid_to_amiga_rawkey(code);
                         ev.modifiers = mod;
                         if (code < 128) ev.ascii = (uint8_t)(shift ? g_hid_ascii_hi[code] : g_hid_ascii_lo[code]);
                         hid_push_event(&ev);
