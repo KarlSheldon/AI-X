@@ -118,14 +118,33 @@ if(BUILD_UEFI_TARGET)
     add_custom_target(bootx64_efi ALL DEPENDS ${BOOTX64_EFI})
 
     set(SAMPLE_KMOD ${CMAKE_BINARY_DIR}/sample_drv.kmod)
+    set(GFX_KMOD ${CMAKE_BINARY_DIR}/gfx_rtg.kmod)
+    set(AC97_KMOD ${CMAKE_BINARY_DIR}/audio_ac97.kmod)
+    set(PRN_KMOD ${CMAKE_BINARY_DIR}/printer_spool.kmod)
+    set(KMOD_FLAGS --target=x86_64-unknown-elf -ffreestanding -mno-red-zone
+                   -mno-sse -mno-sse2 -mno-mmx -mgeneral-regs-only -fno-pic
+                   -fno-stack-protector -O2 -Wall -I${CMAKE_SOURCE_DIR}/host_ukernel/include)
     add_custom_command(
         OUTPUT ${SAMPLE_KMOD}
-        COMMAND ${CLANG_EXE} --target=x86_64-unknown-elf -ffreestanding -mno-red-zone
-                -mno-sse -mno-sse2 -mno-mmx -mgeneral-regs-only -fno-pic -fno-stack-protector -O2 -Wall
-                -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/sample_kmod.c -o ${SAMPLE_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/sample_kmod.c -o ${SAMPLE_KMOD}
         DEPENDS host_ukernel/drivers/sample_kmod.c
     )
-    add_custom_target(sample_kmod ALL DEPENDS ${SAMPLE_KMOD})
+    add_custom_command(
+        OUTPUT ${GFX_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/gfx_rtg_kmod.c -o ${GFX_KMOD}
+        DEPENDS host_ukernel/drivers/kmods/gfx_rtg_kmod.c host_ukernel/include/ukernel.h
+    )
+    add_custom_command(
+        OUTPUT ${AC97_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/audio_ac97_kmod.c -o ${AC97_KMOD}
+        DEPENDS host_ukernel/drivers/kmods/audio_ac97_kmod.c host_ukernel/include/ukernel.h
+    )
+    add_custom_command(
+        OUTPUT ${PRN_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/printer_spool_kmod.c -o ${PRN_KMOD}
+        DEPENDS host_ukernel/drivers/kmods/printer_spool_kmod.c host_ukernel/include/ukernel.h
+    )
+    add_custom_target(sample_kmod ALL DEPENDS ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD})
 
     set(UK_SRCS
         host_ukernel/arch/x86_64/entry.S
@@ -306,7 +325,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

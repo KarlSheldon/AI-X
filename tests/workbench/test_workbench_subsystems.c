@@ -245,6 +245,28 @@ int main(int argc, char **argv) {
     CHECK(cx_match_ix(&ix, &ie) == TRUE, "cx_match_ix");
     DeleteCxObjAll(br);
 
+    /* 9. iffparse.library FORM PREF / PRNT printer prefs round-trip */
+    {
+        UBYTE prnt_in[4] = { 1, 1, 0, 1 }; /* PostScript, US Letter, Portrait, Letter */
+        UBYTE prnt_out[4] = { 0, 0, 0, 0 };
+        const char *pf = "/tmp/test_printer.prefs";
+        struct IFFHandle *iw = AllocIFF();
+        CHECK(iw && InitIFFasFile(iw, pf, TRUE) && OpenIFF(iw, IFFF_WRITE) == 0, "IFF PRNT open write");
+        CHECK(PushChunk(iw, MAKE_ID('P','R','E','F'), ID_FORM, IFFSIZE_UNKNOWN) == 0 &&
+              PushChunk(iw, 0, MAKE_ID('P','R','N','T'), 4) == 0 &&
+              WriteChunkBytes(iw, prnt_in, 4) == 4 &&
+              PopChunk(iw) == 0 && PopChunk(iw) == 0, "IFF PRNT write chunk");
+        CloseIFF(iw); FreeIFF(iw);
+
+        struct IFFHandle *ir = AllocIFF();
+        CHECK(ir && InitIFFasFile(ir, pf, FALSE) && OpenIFF(ir, IFFF_READ) == 0 &&
+              StopChunk(ir, MAKE_ID('P','R','E','F'), MAKE_ID('P','R','N','T')) == 0 &&
+              ParseIFF(ir, IFFPARSE_SCAN) == 0 &&
+              ReadChunkBytes(ir, prnt_out, 4) == 4 &&
+              memcmp(prnt_in, prnt_out, 4) == 0, "IFF PRNT round-trip verify");
+        if (ir) { CloseIFF(ir); FreeIFF(ir); }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

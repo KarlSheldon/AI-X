@@ -334,9 +334,32 @@ static void info_tool_req(const char *ttl, const char *msg) {
     struct EasyStruct es = { sizeof(es), 0, (STRPTR)ttl, (STRPTR)msg, (STRPTR)"OK" };
     EasyRequestArgs(NULL, &es, NULL, NULL);
 }
-void wb_app_printfiles(const char *p) { (void)p; info_tool_req("PrintFiles", "Sent job to printer.device (USB/Spooler ready)."); }
-void wb_app_cmd(void)         { info_tool_req("CMD", "Printer output redirection monitor active."); }
-void wb_app_graphicdump(void) { info_tool_req("GraphicDump", "GOP framebuffer dump ready via printer.device."); }
-void wb_app_initprinter(void) { info_tool_req("InitPrinter", "Printer reset sequence transmitted."); }
+void wb_app_printfiles(const char *p) {
+    const char *path = (p && p[0]) ? p : "SYS:Samples/readme.txt";
+    char msg[192];
+    prn_write_job(path, NULL, 0, msg, sizeof(msg));
+    info_tool_req("PrintFiles", msg);
+}
+void wb_app_cmd(void) {
+    bool redir = prn_toggle_cmd_redirect();
+    uint32_t tb = 0, jb = 0;
+    prn_get_stats(&tb, &jb, NULL);
+    char msg[160];
+    wb_snprintf(msg, sizeof(msg), "Redirection: %s (jobs=%u, kmod bytes=%u)",
+                redir ? "Capture-to-file ONLY" : "Spooler + PV_PRN", jb, tb);
+    info_tool_req("CMD", msg);
+}
+void wb_app_graphicdump(void) {
+    ULONG w = 0, h = 0;
+    const ULONG *px = gfx_get_screen_pixels(&w, &h);
+    char msg[192];
+    prn_graphic_dump((const uint32_t *)px, (uint32_t)w, (uint32_t)h, msg, sizeof(msg));
+    info_tool_req("GraphicDump", msg);
+}
+void wb_app_initprinter(void) {
+    char msg[160];
+    prn_reset(msg, sizeof(msg));
+    info_tool_req("InitPrinter", msg);
+}
 void wb_app_prepcard(void)    { info_tool_req("PrepCard", "No removable PCMCIA cards present."); }
 void wb_app_lacer(void)       { info_tool_req("Lacer", "RTG progressive output enabled (1024x768 32-bit)."); }

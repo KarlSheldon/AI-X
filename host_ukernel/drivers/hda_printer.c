@@ -3,6 +3,8 @@
 /* Clean-room Intel HDA Audio + USB/Spooler Printer drivers */
 static uint8_t g_prn_spool[4096];
 static uint32_t g_prn_spool_len = 0;
+static uint32_t g_prn_total = 0;
+static uint32_t g_prn_jobs = 0;
 
 static int spool_write(const void *data, uint32_t len) {
     const uint8_t *p = (const uint8_t *)data;
@@ -11,15 +13,24 @@ static int spool_write(const void *data, uint32_t len) {
             g_prn_spool[g_prn_spool_len++] = p[i];
         }
     }
-    kprintf("[PRN] Spooled %u byte(s) (total %u)\n", len, g_prn_spool_len);
+    g_prn_total += len;
+    kprintf("[PRN] Spooled %u byte(s) (total %u)\n", len, g_prn_total);
     return (int)len;
 }
 static int spool_status(void) { return 0; /* ready/online */ }
+static int spool_reset(void) { g_prn_spool_len = 0; return 0; }
+static int spool_flush(void) { g_prn_jobs++; return 0; }
+static uint32_t spool_total(void) { return g_prn_total; }
+static uint32_t spool_jobs(void) { return g_prn_jobs; }
 
 static const uk_printer_ops_t g_default_prn = {
     .name = "spooler_prt",
     .write_bytes = spool_write,
     .get_status = spool_status,
+    .reset = spool_reset,
+    .flush_job = spool_flush,
+    .total_bytes = spool_total,
+    .job_count = spool_jobs,
 };
 
 static uint32_t g_hda_samples = 0;

@@ -156,6 +156,13 @@ struct BitMap *gfx_get_screen_bm(void) {
     return &g_scr_bm;
 }
 
+const ULONG *gfx_get_screen_pixels(ULONG *out_w, ULONG *out_h) {
+    if (!g_scr_bm.bm_ARGB) gfx_init_compositor();
+    if (out_w) *out_w = g_scr_w;
+    if (out_h) *out_h = g_scr_h;
+    return g_scr_bm.bm_ARGB;
+}
+
 void gfx_invalidate_rect(LONG x, LONG y, LONG w, LONG h) {
     if (w <= 0 || h <= 0) return;
     LONG x0 = x < 0 ? 0 : x;

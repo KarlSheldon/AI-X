@@ -288,6 +288,12 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 
 #define PV_PRN_DATA        0x00 /* WO byte */
 #define PV_PRN_STATUS      0x04 /* RO */
+#define PV_PRN_BUF_PA      0x08 /* RW: guest phys buffer */
+#define PV_PRN_LEN         0x0C /* RW: byte length (max 65536) */
+#define PV_PRN_CMD         0x10 /* WO: 1=WRITE_BUF, 2=RESET/INIT, 3=FLUSH_JOB */
+#define PV_PRN_TOTAL_BYTES 0x14 /* RO: total bytes spooled/sent */
+#define PV_PRN_JOBS        0x18 /* RO: completed print jobs */
+#define PV_PRN_RES         0x1C /* RO: last command result */
 
 #define PV_RTC_EPOCH_LO    0x00
 #define PV_RTC_EPOCH_HI    0x04

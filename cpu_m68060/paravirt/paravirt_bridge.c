@@ -24,6 +24,7 @@ typedef struct {
 
     uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
     uint32_t aud_rate, aud_fmt, aud_buf_pa, aud_len, aud_status;
+    uint32_t prn_buf_pa, prn_len, prn_res;
     uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
 
     uint32_t tmr_period_ms;
@@ -111,6 +112,9 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
     } else if (page == PV_PRN_BASE) {
         const uk_printer_ops_t *p = uk_printer_get();
         if (off == PV_PRN_STATUS) return p ? (uint32_t)p->get_status() : 1U;
+        if (off == PV_PRN_TOTAL_BYTES) return (p && p->total_bytes) ? p->total_bytes() : 0U;
+        if (off == PV_PRN_JOBS) return (p && p->job_count) ? p->job_count() : 0U;
+        if (off == PV_PRN_RES) return s->prn_res;
     } else if (page == PV_RTC_BASE) {
         uint64_t ms = timer_ms();
         uint64_t ep = s->boot_epoch + (ms / 1000ULL);
@@ -276,6 +280,26 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         if (off == PV_PRN_DATA && p) {
             uint8_t b = (uint8_t)(val & 0xFF);
             p->write_bytes(&b, 1);
+        } else if (off == PV_PRN_BUF_PA) {
+            s->prn_buf_pa = val;
+        } else if (off == PV_PRN_LEN) {
+            s->prn_len = val;
+        } else if (off == PV_PRN_CMD) {
+            if (!p) { s->prn_res = 1; return; }
+            if (val == 1) {
+                if (s->prn_len > 65536U || (uint64_t)s->prn_buf_pa + s->prn_len > s->ram_size) {
+                    s->prn_res = 2;
+                } else {
+                    int rc = p->write_bytes(s->ram + s->prn_buf_pa, s->prn_len);
+                    s->prn_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                }
+            } else if (val == 2) {
+                s->prn_res = (uint32_t)(p->reset ? p->reset() : 0);
+            } else if (val == 3) {
+                s->prn_res = (uint32_t)(p->flush_job ? p->flush_job() : 0);
+            } else {
+                s->prn_res = 1;
+            }
         }
     } else if (page == PV_TIMER_BASE) {
         if (off == PV_TMR_PERIOD_MS) { s->tmr_period_ms = val; s->tmr_last_ms = timer_ms(); }

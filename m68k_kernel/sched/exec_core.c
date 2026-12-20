@@ -397,3 +397,228 @@ void kickstart_register_all_modules(void) {
     exec_register_resource("filesysres.resource", 40, 1, "filesysres 40.1");
     exec_register_resource("card.resource",       40, 1, "card 40.1");
 }
+
+/* ==================== Clean-Room printer.device Spooler ==================== */
+static k68_prn_prefs_t g_prn_prefs = { 0, 0, 0, 1 };
+static bool     g_prn_redirect_file = false;
+static uint32_t g_prn_job_seq = 0;
+
+void prn_get_prefs(k68_prn_prefs_t *out) {
+    if (out) *out = g_prn_prefs;
+}
+
+void prn_set_prefs(const k68_prn_prefs_t *in) {
+    if (!in) return;
+    g_prn_prefs.driver_mode = (in->driver_mode <= 2) ? in->driver_mode : 0;
+    g_prn_prefs.paper_size  = (in->paper_size <= 2) ? in->paper_size : 0;
+    g_prn_prefs.orientation = (in->orientation <= 1) ? in->orientation : 0;
+    g_prn_prefs.quality     = (in->quality <= 1) ? in->quality : 1;
+}
+
+bool prn_toggle_cmd_redirect(void) {
+    g_prn_redirect_file = !g_prn_redirect_file;
+    return g_prn_redirect_file;
+}
+
+void prn_get_stats(uint32_t *out_bytes, uint32_t *out_jobs, bool *out_redirect) {
+    if (out_bytes) *out_bytes = pv_r32(KPV_PRN_BASE + 0x14);
+    if (out_jobs)  *out_jobs  = pv_r32(KPV_PRN_BASE + 0x18);
+    if (out_redirect) *out_redirect = g_prn_redirect_file;
+}
+
+static void prn_send_buf(const uint8_t *data, uint32_t len) {
+    if (g_prn_redirect_file || !data || len == 0) return;
+    static uint8_t tx_chunk[4096];
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t ch = len - done;
+        if (ch > sizeof(tx_chunk)) ch = sizeof(tx_chunk);
+        k68_memcpy(tx_chunk, data + done, ch);
+        pv_w32(KPV_PRN_BASE + 0x08, (uint32_t)(uintptr_t)tx_chunk);
+        pv_w32(KPV_PRN_BASE + 0x0C, ch);
+        pv_w32(KPV_PRN_BASE + 0x10, 1); /* WRITE_BUF */
+        done += ch;
+    }
+}
+
+static void prn_ensure_spool_dir(char *dir_out, size_t dir_sz) {
+    fs_stat_t st;
+    if (vfs_stat("/tmp/PrintSpool", &st) == 0 || vfs_mkdir("/tmp/PrintSpool") == 0) {
+        k68_strncpy(dir_out, "/tmp/PrintSpool", dir_sz - 1);
+        dir_out[dir_sz - 1] = '\0';
+        return;
+    }
+    if (vfs_stat("T:PrintSpool", &st) != 0) (void)vfs_mkdir("T:PrintSpool");
+    k68_strncpy(dir_out, "T:PrintSpool", dir_sz - 1);
+    dir_out[dir_sz - 1] = '\0';
+}
+
+int prn_reset(char *status_out, size_t status_sz) {
+    pv_w32(KPV_PRN_BASE + 0x10, 2); /* RESET/INIT */
+    uint32_t st = pv_r32(KPV_PRN_BASE + 0x04);
+    uint32_t tb = pv_r32(KPV_PRN_BASE + 0x14);
+    uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
+    if (status_out && status_sz > 0) {
+        k68_snprintf(status_out, status_sz,
+                     "printer.device reset (ESC @): status=%s jobs=%u total=%u B",
+                     st == 0 ? "ONLINE" : "OFFLINE", jb, tb);
+    }
+    return (st == 0) ? 0 : -1;
+}
+
+int prn_write_job(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
+                  char *summary_out, size_t summary_sz) {
+    uint8_t *owned = NULL;
+    const uint8_t *data = raw_data;
+    uint32_t len = raw_len;
+    if (!data && src_path && src_path[0]) {
+        fs_stat_t st;
+        if (vfs_stat(src_path, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
+            if (summary_out && summary_sz) k68_snprintf(summary_out, summary_sz, "PrintFiles: file not found: %s", src_path);
+            return -1;
+        }
+        len = (st.size > 32768ULL) ? 32768U : (uint32_t)st.size;
+        owned = (uint8_t *)k68_malloc(len + 1U);
+        if (!owned) return -1;
+        uint32_t rd = 0;
+        if (vfs_read_at(src_path, 0, owned, len, &rd) != 0) { k68_free(owned); return -1; }
+        len = rd;
+        data = owned;
+    }
+    if (!data) return -1;
+
+    uint32_t job_id = ++g_prn_job_seq;
+    char dir[48], out_path[96];
+    prn_ensure_spool_dir(dir, sizeof(dir));
+    const char *ext = (g_prn_prefs.driver_mode == 1) ? "ps" :
+                      (g_prn_prefs.driver_mode == 0) ? "escp" : "txt";
+    k68_snprintf(out_path, sizeof(out_path), "%s/job_%04u.%s", dir, job_id, ext);
+
+    uint32_t cap = len + 256U;
+    uint8_t *fmt = (uint8_t *)k68_malloc(cap);
+    if (!fmt) { if (owned) k68_free(owned); return -1; }
+    uint32_t flen = 0;
+
+    if (g_prn_prefs.driver_mode == 0) {
+        /* Generic ESC/P2 */
+        fmt[flen++] = 0x1B; fmt[flen++] = '@';
+        fmt[flen++] = 0x1B; fmt[flen++] = 'x'; fmt[flen++] = (uint8_t)(g_prn_prefs.quality ? 1 : 0);
+        k68_memcpy(fmt + flen, data, len); flen += len;
+        fmt[flen++] = '\r'; fmt[flen++] = '\n'; fmt[flen++] = '\f';
+    } else if (g_prn_prefs.driver_mode == 1) {
+        /* PostScript Level 2 wrapper */
+        const char *hdr = "%!PS-Adobe-2.0\n%%Creator: AmigaOS68k printer.device 40.2\n/Courier findfont 10 scalefont setfont\n72 720 moveto\n(";
+        uint32_t hl = (uint32_t)k68_strlen(hdr);
+        k68_memcpy(fmt, hdr, hl); flen = hl;
+        for (uint32_t i = 0; i < len && flen + 64U < cap; i++) {
+            uint8_t c = data[i];
+            if (c == '(' || c == ')' || c == '\\') { fmt[flen++] = '\\'; fmt[flen++] = c; }
+            else if (c == '\n') {
+                const char *nl = ") show\n0 -12 rmoveto\n(";
+                uint32_t nl_l = (uint32_t)k68_strlen(nl);
+                if (flen + nl_l + 32U >= cap) break;
+                k68_memcpy(fmt + flen, nl, nl_l); flen += nl_l;
+            } else if (c >= 32 && c < 127) fmt[flen++] = c;
+        }
+        const char *ftr = ") show\nshowpage\n%%EOF\n";
+        uint32_t ftr_l = (uint32_t)k68_strlen(ftr);
+        if (flen + ftr_l < cap) { k68_memcpy(fmt + flen, ftr, ftr_l); flen += ftr_l; }
+    } else {
+        k68_memcpy(fmt, data, len); flen = len;
+    }
+
+    (void)vfs_write_all(out_path, fmt, flen);
+    prn_send_buf(fmt, flen);
+    if (!g_prn_redirect_file) pv_w32(KPV_PRN_BASE + 0x10, 3); /* FLUSH_JOB */
+
+    uint32_t tb = pv_r32(KPV_PRN_BASE + 0x14);
+    uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
+    if (summary_out && summary_sz) {
+        const char *mode_s = (g_prn_prefs.driver_mode == 1) ? "PostScript" :
+                             (g_prn_prefs.driver_mode == 0) ? "ESC/P2" : "RawText";
+        k68_snprintf(summary_out, summary_sz,
+                     "Job #%u [%s] %u B -> %s (kmod jobs=%u total=%u B)",
+                     job_id, mode_s, flen, out_path, jb, tb);
+    }
+    k68_free(fmt);
+    if (owned) k68_free(owned);
+    return 0;
+}
+
+int prn_graphic_dump(const uint32_t *argb, uint32_t w, uint32_t h,
+                     char *summary_out, size_t summary_sz) {
+    if (!argb || w == 0 || h == 0) return -1;
+    char dir[48], out_path[96];
+    prn_ensure_spool_dir(dir, sizeof(dir));
+    k68_snprintf(out_path, sizeof(out_path), "%s/graphic_dump.ppm", dir);
+
+    char hdr[64];
+    k68_snprintf(hdr, sizeof(hdr), "P6\n%u %u\n255\n", w, h);
+    uint32_t hl = (uint32_t)k68_strlen(hdr);
+    uint32_t row_bytes = w * 3U;
+    uint32_t tot_bytes = hl + row_bytes * h;
+
+    /* Write PPM in chunks to avoid huge contiguous kernel heap allocation */
+    uint32_t wr = 0;
+    if (vfs_write_at(out_path, 0, hdr, hl, &wr) != 0) {
+        if (summary_out && summary_sz) k68_snprintf(summary_out, summary_sz, "GraphicDump: write failed (%s)", out_path);
+        return -1;
+    }
+    uint8_t *row = (uint8_t *)k68_malloc(row_bytes);
+    if (!row) return -1;
+    uint64_t off = hl;
+    for (uint32_t y = 0; y < h; y++) {
+        const uint32_t *sp = argb + (size_t)y * w;
+        uint8_t *dp = row;
+        for (uint32_t x = 0; x < w; x++) {
+            uint32_t px = sp[x];
+            *dp++ = (uint8_t)((px >> 16) & 0xFFU);
+            *dp++ = (uint8_t)((px >> 8) & 0xFFU);
+            *dp++ = (uint8_t)(px & 0xFFU);
+        }
+        if (vfs_write_at(out_path, off, row, row_bytes, &wr) != 0 || wr != row_bytes) break;
+        off += row_bytes;
+    }
+    k68_free(row);
+
+    /* Send PPM header + summary tag to PV_PRN expansion driver */
+    prn_send_buf((const uint8_t *)hdr, hl);
+    if (!g_prn_redirect_file) pv_w32(KPV_PRN_BASE + 0x10, 3); /* FLUSH_JOB */
+    uint32_t tb = pv_r32(KPV_PRN_BASE + 0x14);
+    uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
+    if (summary_out && summary_sz) {
+        k68_snprintf(summary_out, summary_sz,
+                     "GraphicDump: %ux%u PPM (%u B) -> %s (kmod jobs=%u total=%u B)",
+                     w, h, tot_bytes, out_path, jb, tb);
+    }
+    return 0;
+}
+
+int cmd_initprinter(const char *args) {
+    (void)args;
+    char msg[128];
+    int rc = prn_reset(msg, sizeof(msg));
+    kcon_printf("%s\n", msg);
+    return rc == 0 ? 0 : 10;
+}
+
+int cmd_printfiles(const char *args) {
+    const char *p = args ? args : "";
+    while (*p == ' ' || *p == '\t') p++;
+    const char *path = (*p) ? p : "SYS:Samples/readme.txt";
+    char msg[192];
+    int rc = prn_write_job(path, NULL, 0, msg, sizeof(msg));
+    kcon_printf("%s\n", msg);
+    return rc == 0 ? 0 : 10;
+}
+
+int cmd_graphicdump(const char *args) {
+    (void)args;
+    extern const unsigned long *gfx_get_screen_pixels(unsigned long *out_w, unsigned long *out_h);
+    unsigned long w = 0, h = 0;
+    const unsigned long *px = gfx_get_screen_pixels(&w, &h);
+    char msg[192];
+    int rc = prn_graphic_dump((const uint32_t *)px, (uint32_t)w, (uint32_t)h, msg, sizeof(msg));
+    kcon_printf("%s\n", msg);
+    return rc == 0 ? 0 : 10;
+}

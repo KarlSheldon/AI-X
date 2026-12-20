@@ -135,6 +135,7 @@ uint32_t fb_width(void) { return g_w; }
 uint32_t fb_height(void) { return g_h; }
 uint32_t fb_pitch(void) { return g_pitch; }
 uint32_t *fb_ptr(void) { return g_fb; }
+uint32_t fb_format(void) { return g_fmt; }
 
 void fb_clear(uint32_t argb) {
     if (g_gpu_ops && g_gpu_ops->clear) { g_gpu_ops->clear(argb); return; }

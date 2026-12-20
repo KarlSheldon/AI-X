@@ -265,6 +265,27 @@ int cmd_kmodctl(const char *args);
 int cmd_pluginctl(const char *args);
 int cmd_posixsh(const char *args);
 
+/* Clean-room printer.device spooler & Prefs/Printer API */
+typedef struct {
+    uint8_t driver_mode;   /* 0=Generic ESC/P2, 1=PostScript Level 2, 2=Raw Text/USB */
+    uint8_t paper_size;    /* 0=A4, 1=US Letter, 2=Fanfold */
+    uint8_t orientation;   /* 0=Portrait, 1=Landscape */
+    uint8_t quality;       /* 0=Draft, 1=Letter */
+} k68_prn_prefs_t;
+
+void prn_get_prefs(k68_prn_prefs_t *out);
+void prn_set_prefs(const k68_prn_prefs_t *in);
+int  prn_reset(char *status_out, size_t status_sz);
+int  prn_write_job(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
+                   char *summary_out, size_t summary_sz);
+int  prn_graphic_dump(const uint32_t *argb, uint32_t w, uint32_t h,
+                      char *summary_out, size_t summary_sz);
+bool prn_toggle_cmd_redirect(void);
+void prn_get_stats(uint32_t *out_bytes, uint32_t *out_jobs, bool *out_redirect);
+int  cmd_printfiles(const char *args);
+int  cmd_graphicdump(const char *args);
+int  cmd_initprinter(const char *args);
+
 /* Kickstart 3.1 ROM Builder Table Initializer */
 void kickstart_register_all_modules(void);
 

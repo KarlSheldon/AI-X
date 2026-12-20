@@ -214,6 +214,7 @@ uint32_t fb_width(void);
 uint32_t fb_height(void);
 uint32_t fb_pitch(void);
 uint32_t *fb_ptr(void);
+uint32_t fb_format(void);
 void fb_clear(uint32_t argb);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
@@ -297,9 +298,20 @@ typedef struct {
     const char *name;
     int (*write_bytes)(const void *data, uint32_t len);
     int (*get_status)(void);
+    int (*reset)(void);
+    int (*flush_job)(void);
+    uint32_t (*total_bytes)(void);
+    uint32_t (*job_count)(void);
 } uk_printer_ops_t;
 void uk_printer_register(const uk_printer_ops_t *ops);
 const uk_printer_ops_t *uk_printer_get(void);
+
+uint8_t  uk_inb(uint16_t port);
+void     uk_outb(uint16_t port, uint8_t val);
+uint16_t uk_inw(uint16_t port);
+void     uk_outw(uint16_t port, uint16_t val);
+uint32_t uk_inl(uint16_t port);
+void     uk_outl(uint16_t port, uint32_t val);
 
 /* Loadable .kmod ELF64 Driver Manager */
 #define KMOD_MAX_LOADED 32

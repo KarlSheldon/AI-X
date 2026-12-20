@@ -86,6 +86,7 @@ void gfx_draw_pattern_rect(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, 
 
 /* Host GOP compositor backbuffer management */
 struct BitMap *gfx_get_screen_bm(void);
+const ULONG *gfx_get_screen_pixels(ULONG *out_w, ULONG *out_h);
 void gfx_init_compositor(void);
 void gfx_set_palette_preset(int preset_id);
 void gfx_invalidate_rect(LONG x, LONG y, LONG w, LONG h);

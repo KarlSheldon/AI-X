@@ -184,3 +184,11 @@ void uk_audio_register(const uk_audio_ops_t *ops) { g_audio_ops = ops; }
 const uk_audio_ops_t *uk_audio_get(void) { return g_audio_ops; }
 void uk_printer_register(const uk_printer_ops_t *ops) { g_printer_ops = ops; }
 const uk_printer_ops_t *uk_printer_get(void) { return g_printer_ops; }
+
+/* Non-inline port I/O wrappers exported to loadable .kmod drivers */
+uint8_t  uk_inb(uint16_t port) { return inb(port); }
+void     uk_outb(uint16_t port, uint8_t val) { outb(port, val); }
+uint16_t uk_inw(uint16_t port) { return inw(port); }
+void     uk_outw(uint16_t port, uint16_t val) { outw(port, val); }
+uint32_t uk_inl(uint16_t port) { return inl(port); }
+void     uk_outl(uint16_t port, uint32_t val) { outl(port, val); }

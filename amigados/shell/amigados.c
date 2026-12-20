@@ -531,6 +531,10 @@ int dos_run_command_line(const char *raw_line) {
     if (k68_stricmp(cmd, "PING") == 0)        { extern int cmd_ping(const char *);     return cmd_ping(args); }
     if (k68_stricmp(cmd, "NETSTAT") == 0)     { extern int cmd_netstat(const char *);  return cmd_netstat(args); }
     if (k68_stricmp(cmd, "WGET") == 0)        { extern int cmd_wget(const char *);     return cmd_wget(args); }
+    /* Printer Spooler Commands (printer.device v40.2) */
+    if (k68_stricmp(cmd, "INITPRINTER") == 0) return cmd_initprinter(args);
+    if (k68_stricmp(cmd, "PRINTFILES") == 0)  return cmd_printfiles(args);
+    if (k68_stricmp(cmd, "GRAPHICDUMP") == 0) return cmd_graphicdump(args);
     /* ARexx / REXX Commands */
     if (k68_stricmp(cmd, "RX") == 0 || k68_stricmp(cmd, "RXC") == 0) return rx_cli_rx(args);
     if (k68_stricmp(cmd, "RXLIB") == 0)       return rx_cli_rxlib(args);

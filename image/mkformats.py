@@ -116,9 +116,12 @@ def build_hybrid_iso(build_dir, usb_img, out_iso):
             ("ukernel.elf",         "::/boot/ukernel.elf"),
             ("kickstart31.rom",     "::/boot/kickstart31.rom"),
             ("kickstart31_ext.rom", "::/boot/kickstart31_ext.rom"),
-            ("sample_drv.kmod",     "::/boot/kmods/sample_drv.kmod"),
         ]:
             subprocess.check_call(["mcopy", "-i", esp_img, os.path.join(build_dir, src), dst])
+        for km in ["sample_drv.kmod", "gfx_rtg.kmod", "audio_ac97.kmod", "printer_spool.kmod"]:
+            kmp = os.path.join(build_dir, km)
+            if os.path.isfile(kmp):
+                subprocess.check_call(["mcopy", "-i", esp_img, kmp, f"::/boot/kmods/{km}"])
         nsh = os.path.join(td, "startup.nsh")
         with open(nsh, "wb") as nf:
             nf.write(b"\\EFI\\BOOT\\BOOTX64.EFI\r\n")

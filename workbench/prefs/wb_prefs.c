@@ -1,4 +1,5 @@
 #include "wb_port.h"
+#include "k68_kernel.h"
 #include "workbench_apps.h"
 #include "libraries/asl.h"
 #include "libraries/gadtools.h"
@@ -12,10 +13,23 @@
  *   IControl, Printer, Overscan, Sound, Serial */
 
 void wb_prefs_apply_all(void) {
-    /* Load palette/font prefs from ENVARC:Sys/ if present */
+    /* Load palette/font/printer prefs from ENVARC:Sys/ if present */
     struct IFFHandle *iff = AllocIFF();
     if (iff && InitIFFasFile(iff, "ENVARC:Sys/palette.prefs", FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
         if (ParseIFF(iff, IFFPARSE_SCAN) == 0) { /* defaults remain if empty */ }
+        CloseIFF(iff);
+    }
+    if (iff) FreeIFF(iff);
+
+    iff = AllocIFF();
+    if (iff && InitIFFasFile(iff, "ENVARC:Sys/printer.prefs", FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
+        if (StopChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('P','R','N','T')) == 0 &&
+            ParseIFF(iff, IFFPARSE_SCAN) == 0) {
+            k68_prn_prefs_t pp;
+            if (ReadChunkBytes(iff, &pp, (LONG)sizeof(pp)) == (LONG)sizeof(pp)) {
+                prn_set_prefs(&pp);
+            }
+        }
         CloseIFF(iff);
     }
     if (iff) FreeIFF(iff);
@@ -188,7 +202,65 @@ void wb_app_prefs_time(void) {
 void wb_app_prefs_input(void)    { pref_msg("Input", "USB HID Keyboard + Mouse active (speed=1x, dblclick=400ms)."); }
 void wb_app_prefs_locale(void)   { locale_set_default(g_wb_prefs.locale_name); pref_msg("Locale", "Default locale: english_USA (UTF-8 / ISO-8859-1)."); }
 void wb_app_prefs_icontrol(void) { g_wb_prefs.opaque_drag = !g_wb_prefs.opaque_drag; pref_msg("IControl", "Opaque window drag toggled."); }
-void wb_app_prefs_printer(void)  { pref_msg("Printer", "Generic USB/Spooler printer.device ready."); }
+static const char *const g_prn_drivers[4] = { "Generic ESC/P2", "PostScript PS", "Raw Text / USB", NULL };
+static const char *const g_prn_papers[4]  = { "A4 (210x297mm)", "US Letter", "Fanfold", NULL };
+static const char *const g_prn_orients[3] = { "Portrait", "Landscape", NULL };
+static const char *const g_prn_quals[3]   = { "Draft", "Letter", NULL };
+static k68_prn_prefs_t g_prn_edit;
+
+static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) g_prn_edit.driver_mode = (uint8_t)g->gt_Value;
+        else if (g->GadgetID == 2) g_prn_edit.paper_size = (uint8_t)g->gt_Value;
+        else if (g->GadgetID == 3) g_prn_edit.orientation = (uint8_t)g->gt_Value;
+        else if (g->GadgetID == 4) g_prn_edit.quality = (uint8_t)g->gt_Value;
+        else if (g->GadgetID == 5) {
+            prn_set_prefs(&g_prn_edit);
+            save_pref_iff("ENVARC:Sys/printer.prefs", MAKE_ID('P','R','N','T'), &g_prn_edit, sizeof(g_prn_edit));
+            CloseWindow(w);
+        } else if (g->GadgetID == 6) {
+            prn_set_prefs(&g_prn_edit);
+            CloseWindow(w);
+        } else if (g->GadgetID == 7) {
+            CloseWindow(w);
+        }
+    }
+}
+
+void wb_app_prefs_printer(void) {
+    prn_get_prefs(&g_prn_edit);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 112, 24, 175, 22, (STRPTR)"Driver:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_drivers }, { GTCY_Active, g_prn_edit.driver_mode }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 112, 52, 175, 22, (STRPTR)"Paper:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_papers }, { GTCY_Active, g_prn_edit.paper_size }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 112, 80, 175, 22, (STRPTR)"Orient:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_orients }, { GTCY_Active, g_prn_edit.orientation }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 112, 108, 175, 22, (STRPTR)"Quality:", NULL, 4, 0, NULL, NULL };
+    struct TagItem t4[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_quals }, { GTCY_Active, g_prn_edit.quality }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 20, 146, 80, 22, (STRPTR)"Save", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 114, 146, 80, 22, (STRPTR)"Use", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    struct NewGadget n7 = { 208, 146, 80, 22, (STRPTR)"Cancel", NULL, 7, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
+    struct TagItem wt[] = {
+        { WA_Left, 290 }, { WA_Top, 180 }, { WA_Width, 308 }, { WA_Height, 182 },
+        { WA_Title, (ULONG)(uintptr_t)"Printer Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) w->OnEvent = prn_pref_ev;
+    intuition_redraw_all();
+}
 void wb_app_prefs_overscan(void) { pref_msg("Overscan", "RTG Fullscreen 1024x768 (zero overscan clipping)."); }
 void wb_app_prefs_sound(void)    { pref_msg("Sound", "Intel HDA audio.device configured (44.1 kHz)."); }
 void wb_app_prefs_serial(void)   { pref_msg("Serial", "COM1 115200 8N1 serial.device active."); }
