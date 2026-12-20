@@ -82,6 +82,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/datatypes_lib.c
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c
+        kickstart/libs/math_libs.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
@@ -240,6 +241,10 @@ if(BUILD_M68K_OS)
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c
         kickstart/libs/workbench_lib.c
+        kickstart/libs/dos_lib.c
+        kickstart/libs/math_libs.c
+        kickstart/libs/sys_libs_devices.c
+        kickstart/libs/lvo_trampolines.S
         workbench/desktop/workbench_desktop.c
         workbench/utilities/wb_utilities.c
         workbench/utilities/wb_tools.c
@@ -324,7 +329,13 @@ if(BUILD_M68K_OS)
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_bsdsocket_test.py ${BSD_LVO_TEST}
         DEPENDS tests/amigados_arexx/mk_bsdsocket_test.py
     )
-    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF})
+    set(AMIGA32_LVO_TEST ${CMAKE_BINARY_DIR}/amiga32_lvo_test)
+    add_custom_command(
+        OUTPUT ${AMIGA32_LVO_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_amiga32_lvo_test.py ${AMIGA32_LVO_TEST}
+        DEPENDS tests/amigados_arexx/mk_amiga32_lvo_test.py
+    )
+    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${POSIX_ELF})
     set(GLIBC_TEST_DEPS "")
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
         set(GLT_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glibc_compliance_test.c)
@@ -376,7 +387,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

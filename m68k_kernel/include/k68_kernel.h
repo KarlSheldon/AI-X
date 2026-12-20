@@ -108,11 +108,51 @@ struct Message *exec_get_msg(struct MsgPort *mp);
 struct Message *exec_wait_port(struct MsgPort *mp);
 void exec_reply_msg(struct Message *msg);
 struct Library *exec_open_library(const char *name, ULONG ver);
+struct Library *exec_old_open_library(const char *name);
 void exec_close_library(struct Library *lib);
 void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *id, APTR lvo_table, UWORD neg_sz);
 void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id);
 void exec_register_resource(const char *name, UWORD ver, UWORD rev, const char *id);
+struct Resident *exec_find_resident(const char *name);
+APTR exec_init_resident(struct Resident *res, ULONG segList);
+void exec_register_resident(const char *name, const char *id, UBYTE ver, UBYTE type, BYTE pri);
+APTR exec_create_pool(ULONG memFlags, ULONG puddleSize, ULONG threshSize);
+void exec_delete_pool(APTR poolHeader);
+APTR exec_alloc_pooled(APTR poolHeader, ULONG memSize);
+void exec_free_pooled(APTR poolHeader, APTR mem, ULONG memSize);
+LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior, ULONG flags);
+void exec_close_device(struct IORequest *ior);
+LONG exec_do_io(struct IORequest *ior);
+void exec_send_io(struct IORequest *ior);
+struct IORequest *exec_check_io(struct IORequest *ior);
+LONG exec_wait_io(struct IORequest *ior);
+LONG exec_abort_io(struct IORequest *ior);
+APTR exec_open_resource(const char *resName);
+void exec_init_semaphore(struct SignalSemaphore *ss);
+void exec_obtain_semaphore(struct SignalSemaphore *ss);
+void exec_release_semaphore(struct SignalSemaphore *ss);
+LONG exec_attempt_semaphore(struct SignalSemaphore *ss);
+struct SignalSemaphore *exec_find_semaphore(const char *name);
+void exec_add_semaphore(struct SignalSemaphore *ss);
+void exec_rem_semaphore(struct SignalSemaphore *ss);
+APTR exec_set_function(struct Library *lib, LONG lvo, APTR newFn);
+ULONG exec_sum_library(struct Library *lib);
+APTR exec_raw_do_fmt(const char *fmt, APTR dataStream, APTR putChProc, APTR putChData);
 extern struct ExecBase *g_sysbase;
+extern void k68_pflusha_asm(void);
+
+/* dos.library v47.3 reusable pattern & ReadArgs engines (reused by Phase 5 shell) */
+void dos_lib_init(void);
+LONG dos_parse_pattern(const char *pat, char *buf, LONG buflen, BOOL nocase);
+BOOL dos_match_pattern(const char *parsed, const char *str, BOOL nocase);
+APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline);
+void dos_free_args(APTR rdargs);
+void dos_set_ioerr(LONG err);
+LONG dos_ioerr(void);
+
+/* Device/Resource dispatch hooks implemented in sys_libs_devices.c */
+LONG sys_dev_dispatch(const char *devName, struct IORequest *ior);
+void sys_libs_register_all(void);
 
 /* 68060 MMU & Physical Frame Allocator (POSIX Isolation + COW fork!) */
 void     mmu68_init(void);

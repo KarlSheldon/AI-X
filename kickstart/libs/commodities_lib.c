@@ -188,3 +188,22 @@ int cx_broker_command(const char *name, LONG cmd) {
     }
     return -1;
 }
+
+ULONG CxObjType(const struct CxObj *co) { return co ? (ULONG)co->cx_Type : 0U; }
+LONG  CxObjError(const struct CxObj *co) { (void)co; return 0; }
+void  ClearCxObjError(struct CxObj *co) { (void)co; }
+LONG  SetCxObjPri(struct CxObj *co, LONG pri) {
+    if (!co) return 0;
+    LONG old = co->cx_Node.ln_Pri;
+    co->cx_Node.ln_Pri = (BYTE)pri;
+    return old;
+}
+void EnqueueCxObj(struct CxObj *headObj, struct CxObj *co) { AttachCxObj(headObj, co); }
+void InsertCxObj(struct CxObj *headObj, struct CxObj *co, struct CxObj *pred) {
+    if (!headObj || !co) return;
+    if (!pred) { co->cx_Next = headObj->cx_Children; headObj->cx_Children = co; return; }
+    co->cx_Next = pred->cx_Next;
+    pred->cx_Next = co;
+}
+BOOL MatchIX(const struct InputEvent *ie, const struct IX *ix) { return cx_match_ix(ix, ie); }
+

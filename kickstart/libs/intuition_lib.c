@@ -1718,3 +1718,49 @@ void intuition_process_tick(void) {
     }
     g_last_tick_ms = wb_millis();
 }
+
+struct Screen *LockPubScreen(const char *name) {
+    (void)name;
+    return g_wb_screen;
+}
+
+void UnlockPubScreen(const char *name, struct Screen *scr) {
+    (void)name; (void)scr;
+}
+
+APTR GetScreenDrawInfo(struct Screen *scr) {
+    if (!scr) return NULL;
+    ULONG *di = (ULONG *)wb_zalloc(32);
+    if (di) {
+        di[0] = 2; /* DRI_VERSION */
+        di[1] = 12;
+        di[4] = 8; /* depth */
+    }
+    return di;
+}
+
+void FreeScreenDrawInfo(struct Screen *scr, APTR dri) {
+    (void)scr;
+    if (dri) wb_free(dri);
+}
+
+ULONG SetGadgetAttrsA(struct Gadget *gad, struct Window *win, APTR req, const struct TagItem *tags) {
+    (void)win; (void)req;
+    if (!gad || !tags) return 0;
+    return SetAttrsA((APTR)gad, tags);
+}
+
+BOOL ModifyIDCMP(struct Window *win, ULONG flags) {
+    if (!win) return FALSE;
+    win->IDCMPFlags = flags;
+    return TRUE;
+}
+
+struct Screen *OpenScreen(const struct NewScreen *ns) {
+    return OpenScreenTagList(ns, NULL);
+}
+
+struct Window *OpenWindow(const struct NewWindow *nw) {
+    return OpenWindowTagList(nw, NULL);
+}
+

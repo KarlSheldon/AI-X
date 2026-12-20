@@ -93,10 +93,6 @@ struct IORequest {
     UWORD          io_Command;
     UBYTE          io_Flags;
     BYTE           io_Error;
-    ULONG          io_Actual;
-    ULONG          io_Length;
-    APTR           io_Data;
-    ULONG          io_Offset;
 };
 
 struct Library {
@@ -189,6 +185,143 @@ struct TagItem {
 #define TAG_END  0U
 #define TAG_IGNORE 1U
 #define TAG_MORE 2U
+
+struct MinList {
+    struct MinNode *mlh_Head;
+    struct MinNode *mlh_Tail;
+    struct MinNode *mlh_TailPred;
+};
+
+struct SemaphoreRequest {
+    struct MinNode sr_Link;
+    struct Task   *sr_Waiter;
+};
+
+struct SignalSemaphore {
+    struct Node             ss_Link;
+    WORD                    ss_NestCount;
+    struct MinList          ss_WaitQueue;
+    struct SemaphoreRequest ss_MultipleLink;
+    struct Task            *ss_Owner;
+    WORD                    ss_QueueCount;
+};
+
+struct MemChunk {
+    struct MemChunk *mc_Next;
+    ULONG            mc_Bytes;
+};
+
+struct MemHeader {
+    struct Node      mh_Node;
+    UWORD            mh_Attributes;
+    struct MemChunk *mh_First;
+    APTR             mh_Lower;
+    APTR             mh_Upper;
+    ULONG            mh_Free;
+};
+
+struct IOStdReq {
+    struct Message io_Message;
+    struct Device *io_Device;
+    struct Unit   *io_Unit;
+    UWORD          io_Command;
+    UBYTE          io_Flags;
+    BYTE           io_Error;
+    ULONG          io_Actual;
+    ULONG          io_Length;
+    APTR           io_Data;
+    ULONG          io_Offset;
+};
+
+struct IOClipReq {
+    struct Message io_Message;
+    struct Device *io_Device;
+    struct Unit   *io_Unit;
+    UWORD          io_Command;
+    UBYTE          io_Flags;
+    BYTE           io_Error;
+    ULONG          io_Actual;
+    ULONG          io_Length;
+    STRPTR         io_Data;
+    ULONG          io_Offset;
+    LONG           io_ClipID;
+};
+
+struct k68_timeval {
+    ULONG tv_secs;
+    ULONG tv_micro;
+};
+
+struct timerequest {
+    struct IORequest   tr_node;
+    struct k68_timeval tr_time;
+};
+
+struct EClockVal {
+    ULONG ev_hi;
+    ULONG ev_lo;
+};
+
+struct FileSysResource {
+    struct Node fsr_Node;
+    char       *fsr_Creator;
+    struct List fsr_FileSysEntries;
+};
+
+struct FileSysEntry {
+    struct Node fse_Node;
+    ULONG       fse_DosType;
+    ULONG       fse_Version;
+    ULONG       fse_PatchFlags;
+    ULONG       fse_Type;
+    ULONG       fse_Task;
+    BPTR        fse_Lock;
+    ULONG       fse_Handler;
+    ULONG       fse_StackSize;
+    LONG        fse_Priority;
+    ULONG       fse_Startup;
+    BPTR        fse_SegList;
+    ULONG       fse_GlobalVec;
+};
+
+struct ColorWheelHSB {
+    ULONG cw_Hue;
+    ULONG cw_Saturation;
+    ULONG cw_Brightness;
+};
+
+struct ColorWheelRGB {
+    ULONG cw_Red;
+    ULONG cw_Green;
+    ULONG cw_Blue;
+};
+
+/* Standard Exec device commands */
+#define CMD_INVALID   0U
+#define CMD_RESET     1U
+#define CMD_READ      2U
+#define CMD_WRITE     3U
+#define CMD_UPDATE    4U
+#define CMD_CLEAR     5U
+#define CMD_STOP      6U
+#define CMD_START     7U
+#define CMD_FLUSH     8U
+#define CMD_NONSTD    9U
+#define TR_ADDREQUEST 9U
+#define TR_GETSYSTIME 10U
+#define TR_SETSYSTIME 11U
+#define CBD_POST      9U
+#define CBD_CURRENTREADID  10U
+#define CBD_CURRENTWRITEID 11U
+#define TD_GETNUMTRACKS    19U
+#define TD_GETGEOMETRY     22U
+#define TD_READ64          24U
+#define TD_WRITE64         25U
+#define NSCMD_DEVICEQUERY  0x4000U
+#define PRD_RAWWRITE       9U
+#define PRD_PRTCOMMAND     10U
+#define PRD_DUMPRPORT      11U
+#define IOF_QUICK          0x01U
 
 /* Shared Exec SysBase fixed address */
 #define ABS_EXEC_BASE_ADDR 0x00000004U

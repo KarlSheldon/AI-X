@@ -19,7 +19,146 @@
 #include "libraries/locale.h"
 #include "libraries/printer_pdf.h"
 
-/* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems! */
+/* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
+
+/* Phase 4 Math Library exports (integer-register ABI) */
+extern LONG     ffp_SPFix(uint32_t a);
+extern uint32_t ffp_SPFlt(LONG a);
+extern LONG     ffp_SPCmp(uint32_t a, uint32_t b);
+extern LONG     ffp_SPTst(uint32_t a);
+extern uint32_t ffp_SPAbs(uint32_t a);
+extern uint32_t ffp_SPNeg(uint32_t a);
+extern uint32_t ffp_SPAdd(uint32_t a, uint32_t b);
+extern uint32_t ffp_SPSub(uint32_t a, uint32_t b);
+extern uint32_t ffp_SPMul(uint32_t a, uint32_t b);
+extern uint32_t ffp_SPDiv(uint32_t a, uint32_t b);
+extern uint32_t ffp_SPFloor(uint32_t a);
+extern uint32_t ffp_SPCeil(uint32_t a);
+extern uint32_t mt_SPAtan(uint32_t a);
+extern uint32_t mt_SPSin(uint32_t a);
+extern uint32_t mt_SPCos(uint32_t a);
+extern uint32_t mt_SPTan(uint32_t a);
+extern uint32_t mt_SPSincos(uint32_t *cos_p, uint32_t a);
+extern uint32_t mt_SPSinh(uint32_t a);
+extern uint32_t mt_SPCosh(uint32_t a);
+extern uint32_t mt_SPTanh(uint32_t a);
+extern uint32_t mt_SPExp(uint32_t a);
+extern uint32_t mt_SPLog(uint32_t a);
+extern uint32_t mt_SPPow(uint32_t exp_arg, uint32_t base_arg);
+extern uint32_t mt_SPSqrt(uint32_t a);
+extern uint32_t mt_SPTieee(uint32_t a);
+extern uint32_t mt_SPFieee(uint32_t a);
+extern uint32_t mt_SPAsin(uint32_t a);
+extern uint32_t mt_SPAcos(uint32_t a);
+extern uint32_t mt_SPLog10(uint32_t a);
+
+extern LONG     isb_IEEESPFix(uint32_t a);
+extern uint32_t isb_IEEESPFlt(LONG a);
+extern LONG     isb_IEEESPCmp(uint32_t a, uint32_t b);
+extern LONG     isb_IEEESPTst(uint32_t a);
+extern uint32_t isb_IEEESPAbs(uint32_t a);
+extern uint32_t isb_IEEESPNeg(uint32_t a);
+extern uint32_t isb_IEEESPAdd(uint32_t a, uint32_t b);
+extern uint32_t isb_IEEESPSub(uint32_t a, uint32_t b);
+extern uint32_t isb_IEEESPMul(uint32_t a, uint32_t b);
+extern uint32_t isb_IEEESPDiv(uint32_t a, uint32_t b);
+extern uint32_t isb_IEEESPFloor(uint32_t a);
+extern uint32_t isb_IEEESPCeil(uint32_t a);
+extern uint32_t ist_IEEESPAtan(uint32_t a);
+extern uint32_t ist_IEEESPSin(uint32_t a);
+extern uint32_t ist_IEEESPCos(uint32_t a);
+extern uint32_t ist_IEEESPTan(uint32_t a);
+extern uint32_t ist_IEEESPSincos(uint32_t *cos_p, uint32_t a);
+extern uint32_t ist_IEEESPSinh(uint32_t a);
+extern uint32_t ist_IEEESPCosh(uint32_t a);
+extern uint32_t ist_IEEESPTanh(uint32_t a);
+extern uint32_t ist_IEEESPExp(uint32_t a);
+extern uint32_t ist_IEEESPLog(uint32_t a);
+extern uint32_t ist_IEEESPPow(uint32_t exp_arg, uint32_t base_arg);
+extern uint32_t ist_IEEESPSqrt(uint32_t a);
+extern uint32_t ist_IEEESPAsin(uint32_t a);
+extern uint32_t ist_IEEESPAcos(uint32_t a);
+extern uint32_t ist_IEEESPLog10(uint32_t a);
+
+extern LONG     idb_IEEEDPFix(uint32_t hi, uint32_t lo);
+extern uint64_t idb_IEEEDPFlt(LONG a);
+extern LONG     idb_IEEEDPCmp(uint32_t ah, uint32_t al, uint32_t bh, uint32_t bl);
+extern LONG     idb_IEEEDPTst(uint32_t hi, uint32_t lo);
+extern uint64_t idb_IEEEDPAbs(uint32_t hi, uint32_t lo);
+extern uint64_t idb_IEEEDPNeg(uint32_t hi, uint32_t lo);
+extern uint64_t idb_IEEEDPAdd(uint32_t ah, uint32_t al, uint32_t bh, uint32_t bl);
+extern uint64_t idb_IEEEDPSub(uint32_t ah, uint32_t al, uint32_t bh, uint32_t bl);
+extern uint64_t idb_IEEEDPMul(uint32_t ah, uint32_t al, uint32_t bh, uint32_t bl);
+extern uint64_t idb_IEEEDPDiv(uint32_t ah, uint32_t al, uint32_t bh, uint32_t bl);
+extern uint64_t idb_IEEEDPFloor(uint32_t hi, uint32_t lo);
+extern uint64_t idb_IEEEDPCeil(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPAtan(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPSin(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPCos(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPTan(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPSincos(uint64_t *cos_p, uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPSinh(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPCosh(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPTanh(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPExp(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPLog(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPPow(uint32_t eh, uint32_t el, uint32_t bh, uint32_t bl);
+extern uint64_t idt_IEEEDPSqrt(uint32_t hi, uint32_t lo);
+extern uint32_t idt_IEEEDPTieee(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPFieee(uint32_t single_bits);
+extern uint64_t idt_IEEEDPAsin(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPAcos(uint32_t hi, uint32_t lo);
+extern uint64_t idt_IEEEDPLog10(uint32_t hi, uint32_t lo);
+
+/* Phase 4 utility, iffparse, locale, commodities, icon extras */
+struct NamedObject;
+extern ULONG    PackBoolTags(ULONG initialFlags, const struct TagItem *tagList, const struct TagItem *boolMap);
+extern void     FilterTagChanges(struct TagItem *changeList, struct TagItem *originalList, ULONG apply);
+extern void     MapTags(struct TagItem *tagList, const struct TagItem *mapList, ULONG mapType);
+extern void     RefreshTagItemClones(struct TagItem *clone, const struct TagItem *original);
+extern void     ApplyTagChanges(struct TagItem *list, const struct TagItem *changeList);
+extern uint64_t Util_SMult64(LONG a, LONG b);
+extern uint64_t Util_UMult64(ULONG a, ULONG b);
+extern ULONG    Util_GetUniqueID(void);
+extern struct NamedObject *AllocNamedObjectA(const char *name, const struct TagItem *tags);
+extern void     FreeNamedObject(struct NamedObject *no);
+extern BOOL     AddNamedObject(struct NamedObject *ns, struct NamedObject *obj);
+extern struct NamedObject *FindNamedObject(struct NamedObject *ns, const char *name, struct NamedObject *last);
+extern void     ReleaseNamedObject(struct NamedObject *obj);
+extern void     RemNamedObject(struct NamedObject *obj, struct Message *msg);
+extern STRPTR   NamedObjectName(struct NamedObject *obj);
+extern BOOL     GoodID(LONG id);
+extern BOOL     GoodType(LONG type);
+extern ULONG    ConvToLower(const struct Locale *loc, ULONG ch);
+extern ULONG    ConvToUpper(const struct Locale *loc, ULONG ch);
+extern BOOL     Loc_IsCntrl(const struct Locale *loc, ULONG c);
+extern BOOL     Loc_IsGraph(const struct Locale *loc, ULONG c);
+extern BOOL     Loc_IsLower(const struct Locale *loc, ULONG c);
+extern BOOL     Loc_IsPrint(const struct Locale *loc, ULONG c);
+extern BOOL     Loc_IsPunct(const struct Locale *loc, ULONG c);
+extern BOOL     Loc_IsUpper(const struct Locale *loc, ULONG c);
+extern BOOL     Loc_IsXDigit(const struct Locale *loc, ULONG c);
+extern LONG     Loc_StrnCmp(const struct Locale *loc, const char *s1, const char *s2, LONG len, ULONG type);
+extern STRPTR   GetLocaleStr(const struct Locale *loc, ULONG strNum);
+extern APTR     OpenCatalogA(const struct Locale *loc, const char *name, const struct TagItem *tags);
+extern void     CloseCatalog(APTR catalog);
+extern STRPTR   GetCatalogStr(APTR catalog, LONG strNum, const char *defaultStr);
+extern ULONG    CxObjType(const struct CxObj *co);
+extern LONG     CxObjError(const struct CxObj *co);
+extern void     ClearCxObjError(struct CxObj *co);
+extern LONG     SetCxObjPri(struct CxObj *co, LONG pri);
+extern BOOL     MatchIX(const struct InputEvent *ie, const struct IX *ix);
+extern struct DiskObject *NewDiskObject(LONG type);
+extern struct DiskObject *DupDiskObjectA(const struct DiskObject *diskObject, const struct TagItem *tags);
+
+static uint32_t tf32_bits(float f)  { uint32_t u; memcpy(&u, &f, 4); return u; }
+static float    tbits_f32(uint32_t u){ float f; memcpy(&f, &u, 4); return f; }
+static uint64_t tf64_bits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+static double   tbits_f64(uint64_t u){ double d; memcpy(&d, &u, 8); return d; }
+static double   tdabs(double x) { return x < 0.0 ? -x : x; }
+#define HI32(x) ((uint32_t)((x) >> 32))
+#define LO32(x) ((uint32_t)((x) & 0xFFFFFFFFU))
+#define NEAR(a, b, eps) (tdabs((double)(a) - (double)(b)) < (eps))
 
 static int g_passed = 0;
 #define CHECK(cond, msg) do { \
@@ -448,6 +587,182 @@ int main(int argc, char **argv) {
         snprintf(op, sizeof(op), "%s/testpage_mono.pdf", pdf_dir);
         CHECK(prn_pdf_print_testpage(op, &opts, &res) == 0 && res.is_mono == 1 && res.pages == 1, "PDF testpage mono");
         if (!dump_dir) remove(op);
+    }
+
+    /* 12. Phase 4: All 6 Amiga Math Libraries + utility/iffparse/locale/commodities/icon extras */
+    {
+        /* 12a. mathffp + mathtrans */
+        uint32_t f2 = ffp_SPFlt(2), f3 = ffp_SPFlt(3), f_neg = ffp_SPNeg(f3);
+        CHECK(ffp_SPFix(ffp_SPAdd(f2, f3)) == 5, "mathffp SPAdd");
+        CHECK(ffp_SPFix(ffp_SPSub(f3, f2)) == 1, "mathffp SPSub");
+        CHECK(ffp_SPFix(ffp_SPMul(f2, f3)) == 6, "mathffp SPMul");
+        CHECK(ffp_SPFix(ffp_SPDiv(ffp_SPFlt(12), f3)) == 4, "mathffp SPDiv");
+        CHECK(ffp_SPCmp(f2, f3) == -1 && ffp_SPCmp(f3, f2) == 1 && ffp_SPCmp(f2, f2) == 0, "mathffp SPCmp");
+        CHECK(ffp_SPTst(f_neg) == -1 && ffp_SPTst(ffp_SPAbs(f_neg)) == 1 && ffp_SPTst(ffp_SPFlt(0)) == 0, "mathffp SPTst/SPAbs");
+        uint32_t f_half = ffp_SPDiv(ffp_SPFlt(7), f2); /* 3.5 */
+        CHECK(ffp_SPFix(ffp_SPFloor(f_half)) == 3 && ffp_SPFix(ffp_SPCeil(f_half)) == 4, "mathffp Floor/Ceil");
+        CHECK(NEAR(tbits_f32(mt_SPTieee(f_half)), 3.5f, 1e-4) &&
+              ffp_SPFix(mt_SPFieee(tf32_bits(9.0f))) == 9, "mathtrans Tieee/Fieee");
+        CHECK(ffp_SPFix(mt_SPSqrt(ffp_SPFlt(9))) == 3, "mathtrans SPSqrt");
+        CHECK(ffp_SPFix(mt_SPPow(f2, f3)) == 9 && ffp_SPFix(mt_SPPow(f3, f2)) == 8, "mathtrans SPPow(exp,base)");
+        uint32_t f_cos = 0, f_sin = mt_SPSincos(&f_cos, mt_SPFieee(tf32_bits(0.5f)));
+        CHECK(NEAR(tbits_f32(mt_SPTieee(mt_SPSin(ffp_SPFlt(0)))), 0.0, 1e-4) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPCos(ffp_SPFlt(0)))), 1.0, 1e-4) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPTan(ffp_SPFlt(0)))), 0.0, 1e-4) &&
+              NEAR(tbits_f32(mt_SPTieee(f_sin)), tbits_f32(mt_SPTieee(mt_SPSin(mt_SPFieee(tf32_bits(0.5f))))), 1e-4) &&
+              NEAR(tbits_f32(mt_SPTieee(f_cos)), tbits_f32(mt_SPTieee(mt_SPCos(mt_SPFieee(tf32_bits(0.5f))))), 1e-4), "mathtrans trig/sincos");
+        CHECK(NEAR(tbits_f32(mt_SPTieee(mt_SPExp(ffp_SPFlt(1)))), 2.7182818, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPLog(mt_SPFieee(tf32_bits(2.7182818f))))), 1.0, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPLog10(ffp_SPFlt(100)))), 2.0, 1e-3), "mathtrans exp/log/log10");
+        CHECK(NEAR(tbits_f32(mt_SPTieee(mt_SPAtan(ffp_SPFlt(1)))), 0.785398, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPAsin(ffp_SPFlt(1)))), 1.570796, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPAcos(ffp_SPFlt(1)))), 0.0, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPSinh(ffp_SPFlt(0)))), 0.0, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPCosh(ffp_SPFlt(0)))), 1.0, 1e-3) &&
+              NEAR(tbits_f32(mt_SPTieee(mt_SPTanh(ffp_SPFlt(0)))), 0.0, 1e-3), "mathtrans inv/hyp");
+
+        /* 12b. mathieeesingbas + mathieeesingtrans */
+        uint32_t s2 = isb_IEEESPFlt(2), s3 = isb_IEEESPFlt(3), s_half = tf32_bits(3.5f);
+        CHECK(isb_IEEESPFix(isb_IEEESPAdd(s2, s3)) == 5 &&
+              isb_IEEESPFix(isb_IEEESPSub(s3, s2)) == 1 &&
+              isb_IEEESPFix(isb_IEEESPMul(s2, s3)) == 6 &&
+              isb_IEEESPFix(isb_IEEESPDiv(isb_IEEESPFlt(12), s3)) == 4 &&
+              isb_IEEESPCmp(s2, s3) == -1 && isb_IEEESPTst(isb_IEEESPNeg(s2)) == -1 &&
+              isb_IEEESPFix(isb_IEEESPAbs(isb_IEEESPNeg(s3))) == 3 &&
+              isb_IEEESPFix(isb_IEEESPFloor(s_half)) == 3 &&
+              isb_IEEESPFix(isb_IEEESPCeil(s_half)) == 4, "mathieeesingbas ops");
+        uint32_t scos = 0, ssin = ist_IEEESPSincos(&scos, tf32_bits(0.5f));
+        CHECK(isb_IEEESPFix(ist_IEEESPSqrt(isb_IEEESPFlt(16))) == 4 &&
+              isb_IEEESPFix(ist_IEEESPPow(s3, s2)) == 8 &&
+              isb_IEEESPFix(ist_IEEESPPow(s2, s3)) == 9 &&
+              NEAR(tbits_f32(ist_IEEESPSin(tf32_bits(0.5f))), tbits_f32(ssin), 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPCos(tf32_bits(0.5f))), tbits_f32(scos), 1e-5) &&
+              NEAR(tbits_f32(ssin) * tbits_f32(ssin) + tbits_f32(scos) * tbits_f32(scos), 1.0, 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPTan(tf32_bits(0.5f))), tbits_f32(ssin) / tbits_f32(scos), 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPExp(isb_IEEESPFlt(1))), 2.7182818, 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPLog(tf32_bits(2.7182818f))), 1.0, 1e-4) &&
+              NEAR(tbits_f32(ist_IEEESPLog10(isb_IEEESPFlt(1000))), 3.0, 1e-4) &&
+              NEAR(tbits_f32(ist_IEEESPAtan(isb_IEEESPFlt(1))), 0.78539816, 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPAsin(tf32_bits(0.5f))), 0.52359877, 1e-4) &&
+              NEAR(tbits_f32(ist_IEEESPAcos(tf32_bits(0.5f))), 1.04719755, 1e-4) &&
+              NEAR(tbits_f32(ist_IEEESPSinh(isb_IEEESPFlt(0))), 0.0, 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPCosh(isb_IEEESPFlt(0))), 1.0, 1e-5) &&
+              NEAR(tbits_f32(ist_IEEESPTanh(isb_IEEESPFlt(0))), 0.0, 1e-5), "mathieeesingtrans ops");
+
+        /* 12c. mathieeedoubbas + mathieeedoubtrans */
+        uint64_t d2 = idb_IEEEDPFlt(2), d3 = idb_IEEEDPFlt(3), d12 = idb_IEEEDPFlt(12), d_half = tf64_bits(3.5);
+        uint64_t d_add = idb_IEEEDPAdd(HI32(d2), LO32(d2), HI32(d3), LO32(d3));
+        uint64_t d_sub = idb_IEEEDPSub(HI32(d3), LO32(d3), HI32(d2), LO32(d2));
+        uint64_t d_mul = idb_IEEEDPMul(HI32(d2), LO32(d2), HI32(d3), LO32(d3));
+        uint64_t d_div = idb_IEEEDPDiv(HI32(d12), LO32(d12), HI32(d3), LO32(d3));
+        uint64_t d_neg = idb_IEEEDPNeg(HI32(d3), LO32(d3));
+        uint64_t d_abs = idb_IEEEDPAbs(HI32(d_neg), LO32(d_neg));
+        CHECK(idb_IEEEDPFix(HI32(d_add), LO32(d_add)) == 5 &&
+              idb_IEEEDPFix(HI32(d_sub), LO32(d_sub)) == 1 &&
+              idb_IEEEDPFix(HI32(d_mul), LO32(d_mul)) == 6 &&
+              idb_IEEEDPFix(HI32(d_div), LO32(d_div)) == 4 &&
+              idb_IEEEDPCmp(HI32(d2), LO32(d2), HI32(d3), LO32(d3)) == -1 &&
+              idb_IEEEDPTst(HI32(d_neg), LO32(d_neg)) == -1 &&
+              idb_IEEEDPFix(HI32(d_abs), LO32(d_abs)) == 3 &&
+              idb_IEEEDPFix(HI32(idb_IEEEDPFloor(HI32(d_half), LO32(d_half))), LO32(idb_IEEEDPFloor(HI32(d_half), LO32(d_half)))) == 3 &&
+              idb_IEEEDPFix(HI32(idb_IEEEDPCeil(HI32(d_half), LO32(d_half))), LO32(idb_IEEEDPCeil(HI32(d_half), LO32(d_half)))) == 4,
+              "mathieeedoubbas ops");
+        uint64_t d1 = idb_IEEEDPFlt(1), d16 = idb_IEEEDPFlt(16), d1000 = idb_IEEEDPFlt(1000);
+        uint64_t d_p23 = idt_IEEEDPPow(HI32(d3), LO32(d3), HI32(d2), LO32(d2));
+        uint64_t d_p32 = idt_IEEEDPPow(HI32(d2), LO32(d2), HI32(d3), LO32(d3));
+        uint64_t d_sq  = idt_IEEEDPSqrt(HI32(d16), LO32(d16));
+        uint64_t d_cos = 0, d_arg = tf64_bits(0.7);
+        uint64_t d_sin = idt_IEEEDPSincos(&d_cos, HI32(d_arg), LO32(d_arg));
+        uint64_t d_exp = idt_IEEEDPExp(HI32(d1), LO32(d1));
+        uint64_t d_log = idt_IEEEDPLog(HI32(d_exp), LO32(d_exp));
+        uint64_t d_l10 = idt_IEEEDPLog10(HI32(d1000), LO32(d1000));
+        uint64_t d_atn = idt_IEEEDPAtan(HI32(d1), LO32(d1));
+        uint64_t d_asn = idt_IEEEDPAsin(HI32(tf64_bits(0.5)), LO32(tf64_bits(0.5)));
+        uint64_t d_acs = idt_IEEEDPAcos(HI32(tf64_bits(0.5)), LO32(tf64_bits(0.5)));
+        uint64_t d_sh  = idt_IEEEDPSinh(HI32(d1), LO32(d1));
+        uint64_t d_ch  = idt_IEEEDPCosh(HI32(d1), LO32(d1));
+        uint64_t d_th  = idt_IEEEDPTanh(HI32(d1), LO32(d1));
+        CHECK(idb_IEEEDPFix(HI32(d_p23), LO32(d_p23)) == 8 &&
+              idb_IEEEDPFix(HI32(d_p32), LO32(d_p32)) == 9 &&
+              idb_IEEEDPFix(HI32(d_sq), LO32(d_sq)) == 4 &&
+              NEAR(tbits_f64(d_sin) * tbits_f64(d_sin) + tbits_f64(d_cos) * tbits_f64(d_cos), 1.0, 1e-11) &&
+              NEAR(tbits_f64(idt_IEEEDPTan(HI32(d_arg), LO32(d_arg))), tbits_f64(d_sin) / tbits_f64(d_cos), 1e-10) &&
+              NEAR(tbits_f64(d_exp), 2.718281828459, 1e-9) &&
+              NEAR(tbits_f64(d_log), 1.0, 1e-9) &&
+              NEAR(tbits_f64(d_l10), 3.0, 1e-9) &&
+              NEAR(tbits_f64(d_atn), 0.785398163397, 1e-9) &&
+              NEAR(tbits_f64(d_asn) + tbits_f64(d_acs), 1.570796326795, 1e-9) &&
+              NEAR(tbits_f64(d_ch) * tbits_f64(d_ch) - tbits_f64(d_sh) * tbits_f64(d_sh), 1.0, 1e-9) &&
+              NEAR(tbits_f64(d_th), tbits_f64(d_sh) / tbits_f64(d_ch), 1e-9) &&
+              NEAR(tbits_f32(idt_IEEEDPTieee(HI32(d_half), LO32(d_half))), 3.5, 1e-6) &&
+              NEAR(tbits_f64(idt_IEEEDPFieee(tf32_bits(2.25f))), 2.25, 1e-6),
+              "mathieeedoubtrans ops");
+
+        /* 12d. utility.library extras */
+        struct TagItem bmap[] = { { 10, 0x01U }, { 11, 0x02U }, { 12, 0x04U }, { TAG_DONE, 0 } };
+        struct TagItem btags[] = { { 10, 1 }, { 11, 0 }, { 12, 1 }, { TAG_DONE, 0 } };
+        CHECK(PackBoolTags(0x02U, btags, bmap) == 0x05U, "utility PackBoolTags");
+        struct TagItem orig[] = { { 0x80000001U, 10 }, { 0x80000002U, 20 }, { TAG_DONE, 0 } };
+        struct TagItem chg[]  = { { 0x80000001U, 10 }, { 0x80000002U, 99 }, { TAG_DONE, 0 } };
+        FilterTagChanges(chg, orig, 1);
+        CHECK(chg[0].ti_Tag == TAG_IGNORE && orig[1].ti_Data == 99, "utility FilterTagChanges");
+        struct TagItem clone[] = { { 0x80000001U, 0 }, { 0x80000002U, 0 }, { TAG_DONE, 0 } };
+        RefreshTagItemClones(clone, orig);
+        CHECK(clone[1].ti_Data == 99, "utility RefreshTagItemClones");
+        struct TagItem chg2[] = { { 0x80000001U, 42 }, { TAG_DONE, 0 } };
+        ApplyTagChanges(orig, chg2);
+        CHECK(orig[0].ti_Data == 42, "utility ApplyTagChanges");
+        struct TagItem mapl[] = { { 0x80000001U, 0x80000101U }, { TAG_DONE, 0 } };
+        struct TagItem mtgt[] = { { 0x80000001U, 77 }, { 0x80000002U, 88 }, { TAG_DONE, 0 } };
+        MapTags(mtgt, mapl, 1);
+        CHECK(mtgt[0].ti_Tag == 0x80000101U && mtgt[1].ti_Tag == 0x80000002U, "utility MapTags");
+        CHECK((int64_t)Util_SMult64(-100000, 100000) == -10000000000LL &&
+              Util_UMult64(100000U, 100000U) == 10000000000ULL, "utility SMult64/UMult64");
+        ULONG id1 = Util_GetUniqueID(), id2 = Util_GetUniqueID();
+        CHECK(id2 == id1 + 1U, "utility GetUniqueID");
+        struct NamedObject *no = AllocNamedObjectA("Phase4Obj", NULL);
+        CHECK(no && strcmp(NamedObjectName(no), "Phase4Obj") == 0 && AddNamedObject(NULL, no), "utility AddNamedObject");
+        struct NamedObject *nf = FindNamedObject(NULL, "Phase4Obj", NULL);
+        CHECK(nf == no, "utility FindNamedObject");
+        ReleaseNamedObject(nf); RemNamedObject(no, NULL); FreeNamedObject(no);
+        CHECK(FindNamedObject(NULL, "Phase4Obj", NULL) == NULL, "utility RemNamedObject");
+
+        /* 12e. iffparse GoodID / GoodType */
+        CHECK(GoodID(MAKE_ID('I','L','B','M')) && GoodType(MAKE_ID('P','R','E','F')) &&
+              !GoodID(0x00010203), "iffparse GoodID/GoodType");
+
+        /* 12f. locale extras */
+        CHECK(ConvToLower(NULL, 'Z') == 'z' && ConvToUpper(NULL, 'a') == 'A', "locale ConvToLower/Upper");
+        CHECK(Loc_IsCntrl(NULL, 0x0A) && !Loc_IsCntrl(NULL, 'A') &&
+              Loc_IsGraph(NULL, '!') && !Loc_IsGraph(NULL, ' ') &&
+              Loc_IsLower(NULL, 'm') && Loc_IsUpper(NULL, 'M') &&
+              Loc_IsPrint(NULL, ' ') && Loc_IsPunct(NULL, '.') &&
+              Loc_IsXDigit(NULL, 'F') && !Loc_IsXDigit(NULL, 'G'), "locale Is* family");
+        CHECK(Loc_StrnCmp(NULL, "abC", "ABc", 3, 1) == 0 && Loc_StrnCmp(NULL, "a", "b", 1, 0) < 0, "locale StrnCmp");
+        CHECK(GetLocaleStr(NULL, 1) != NULL, "locale GetLocaleStr");
+        APTR cat = OpenCatalogA(NULL, "test.catalog", NULL);
+        CHECK(strcmp(GetCatalogStr(cat, 1, "Fallback"), "Fallback") == 0, "locale Catalog");
+        CloseCatalog(cat);
+
+        /* 12g. commodities extras */
+        struct CxObj *co = CreateCxObj(CX_FILTER, 0, 0);
+        if (co) SetFilter(co, "rawkey a");
+        CHECK(co && CxObjType(co) == CX_FILTER && CxObjError(co) == 0, "cx CxObjType/Error");
+        ClearCxObjError(co);
+        CHECK(SetCxObjPri(co, 5) == 0, "cx SetCxObjPri");
+        struct IX ix;
+        CHECK(ParseIX("rawkey lshift a", &ix) == 0, "cx ParseIX");
+        struct InputEvent ie; memset(&ie, 0, sizeof(ie));
+        ie.ie_Class = ix.ix_Class; ie.ie_Code = ix.ix_Code; ie.ie_Qualifier = ix.ix_Qualifier;
+        CHECK(MatchIX(&ie, &ix), "cx MatchIX");
+        DeleteCxObj(co);
+
+        /* 12h. icon NewDiskObject / DupDiskObjectA */
+        struct DiskObject *ndo = NewDiskObject(2);
+        struct DiskObject *ddo = DupDiskObjectA(ndo, NULL);
+        CHECK(ndo && ddo && ndo->do_Type == 2 && ddo->do_Type == 2, "icon NewDiskObject/DupDiskObjectA");
+        if (ddo) FreeDiskObject(ddo);
+        if (ndo) FreeDiskObject(ndo);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

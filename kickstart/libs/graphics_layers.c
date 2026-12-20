@@ -920,3 +920,65 @@ struct Region *InstallClipRegion(struct Layer *l, struct Region *r) {
     l->ClipRegion = r;
     return old;
 }
+
+ULONG GetBitMapAttr(const struct BitMap *bm, ULONG attrnum) {
+    if (!bm) return 0;
+    switch (attrnum) {
+        case 0: return bm->bm_Height ? bm->bm_Height : (ULONG)bm->Rows; /* BMA_HEIGHT */
+        case 4: return bm->bm_Width ? bm->bm_Width : (ULONG)(bm->BytesPerRow * 8U); /* BMA_WIDTH */
+        case 8: return (ULONG)bm->Depth; /* BMA_DEPTH */
+        case 12: return (ULONG)bm->Flags; /* BMA_FLAGS */
+        default: return 0;
+    }
+}
+
+void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height) {
+    if (!bm) return;
+    wb_memset(bm, 0, sizeof(*bm));
+    bm->BytesPerRow = (UWORD)((width + 15) / 16 * 2);
+    bm->Rows = (UWORD)height;
+    bm->Depth = (UBYTE)depth;
+    bm->bm_Width = (ULONG)width;
+    bm->bm_Height = (ULONG)height;
+}
+
+void SetRGB4(struct ViewPort *vp, LONG n, ULONG r, ULONG g, ULONG b) {
+    SetRGB32(vp, (ULONG)n, (r & 0xFU) * 0x11111111U, (g & 0xFU) * 0x11111111U, (b & 0xFU) * 0x11111111U);
+}
+
+LONG GetRGB4(const struct ColorMap *cm, LONG entry) {
+    if (!cm || entry < 0 || entry >= cm->Count) return -1;
+    ULONG c = cm->ColorTable[entry];
+    return (LONG)((((c >> 20) & 0xFU) << 8) | (((c >> 12) & 0xFU) << 4) | ((c >> 4) & 0xFU));
+}
+
+void LoadRGB4(struct ViewPort *vp, const UWORD *colors, LONG count) {
+    if (!vp || !colors) return;
+    for (LONG i = 0; i < count; i++) {
+        UWORD c = colors[i];
+        SetRGB4(vp, i, (c >> 8) & 0xFU, (c >> 4) & 0xFU, c & 0xFU);
+    }
+}
+
+void WriteChunkyPixels(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG xstop, ULONG ystop,
+                       const UBYTE *array, LONG bytesperrow) {
+    if (!rp || !rp->BitMap || !rp->BitMap->bm_ARGB || !array || bytesperrow <= 0) return;
+    struct ColorMap *cm = g_global_cm;
+    for (ULONG y = ystart; y <= ystop && y < rp->BitMap->bm_Height; y++) {
+        const UBYTE *row = array + (y - ystart) * (ULONG)bytesperrow;
+        for (ULONG x = xstart; x <= xstop && x < rp->BitMap->bm_Width; x++) {
+            UBYTE pen = row[x - xstart];
+            ULONG col = (cm && pen < cm->Count) ? cm->ColorTable[pen] : g_preset_os31[pen & 7U];
+            rp->BitMap->bm_ARGB[y * rp->BitMap->bm_Stride + x] = col;
+        }
+    }
+}
+
+ULONG BestModeIDA(const struct TagItem *tags) {
+    (void)tags;
+    return 0x00021000U; /* RTG 1024x768 default mode ID */
+}
+
+void LockLayerInfo(struct Layer_Info *li)   { (void)li; }
+void UnlockLayerInfo(struct Layer_Info *li) { (void)li; }
+

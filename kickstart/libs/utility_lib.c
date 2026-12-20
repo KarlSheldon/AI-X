@@ -171,3 +171,111 @@ ULONG Date2Amiga(const struct ClockData *d) {
     if (d->mday > 0) days += (ULONG)(d->mday - 1U);
     return days * 86400U + (ULONG)d->hour * 3600U + (ULONG)d->min * 60U + (ULONG)d->sec;
 }
+
+ULONG PackBoolTags(ULONG initialFlags, const struct TagItem *tagList, const struct TagItem *boolMap) {
+    ULONG flags = initialFlags;
+    struct TagItem *p = (struct TagItem *)tagList, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        struct TagItem *m = FindTagItem(ti->ti_Tag, boolMap);
+        if (m) {
+            if (ti->ti_Data) flags |= m->ti_Data;
+            else flags &= ~m->ti_Data;
+        }
+    }
+    return flags;
+}
+
+void FilterTagChanges(struct TagItem *changeList, struct TagItem *originalList, ULONG apply) {
+    struct TagItem *p = changeList, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        struct TagItem *orig = FindTagItem(ti->ti_Tag, originalList);
+        if (!orig) continue;
+        if (orig->ti_Data == ti->ti_Data) ti->ti_Tag = TAG_IGNORE;
+        else if (apply) orig->ti_Data = ti->ti_Data;
+    }
+}
+
+void MapTags(struct TagItem *tagList, const struct TagItem *mapList, ULONG mapType) {
+    struct TagItem *p = tagList, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        struct TagItem *m = FindTagItem(ti->ti_Tag, mapList);
+        if (m) ti->ti_Tag = m->ti_Data;
+        else if (mapType == 0) ti->ti_Tag = TAG_IGNORE; /* MAP_REMOVE_NOT_FOUND */
+    }
+}
+
+void RefreshTagItemClones(struct TagItem *clone, const struct TagItem *original) {
+    if (!clone || !original) return;
+    struct TagItem *p = (struct TagItem *)original, *ti;
+    int i = 0;
+    while ((ti = NextTagItem(&p)) != NULL) clone[i++] = *ti;
+    clone[i].ti_Tag = TAG_DONE;
+    clone[i].ti_Data = 0;
+}
+
+void ApplyTagChanges(struct TagItem *list, const struct TagItem *changeList) {
+    struct TagItem *p = (struct TagItem *)changeList, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        struct TagItem *dst = FindTagItem(ti->ti_Tag, list);
+        if (dst) dst->ti_Data = ti->ti_Data;
+    }
+}
+
+uint64_t Util_SMult64(LONG a, LONG b)   { return (uint64_t)((int64_t)a * (int64_t)b); }
+uint64_t Util_UMult64(ULONG a, ULONG b) { return (uint64_t)a * (uint64_t)b; }
+
+static ULONG g_unique_id = 1;
+ULONG Util_GetUniqueID(void) { return g_unique_id++; }
+
+struct NamedObject {
+    struct Node no_Node;
+    APTR        no_Object;
+    ULONG       no_SpaceSize;
+    struct NamedObject *no_Next;
+};
+static struct NamedObject *g_named_objs = NULL;
+
+struct NamedObject *AllocNamedObjectA(const char *name, const struct TagItem *tags) {
+    (void)tags;
+    if (!name) return NULL;
+    struct NamedObject *no = (struct NamedObject *)wb_zalloc(sizeof(*no));
+    if (!no) return NULL;
+    size_t nl = wb_strlen(name);
+    char *nc = (char *)wb_malloc(nl + 1);
+    if (!nc) { wb_free(no); return NULL; }
+    wb_strcpy(nc, name);
+    no->no_Node.ln_Name = nc;
+    return no;
+}
+void FreeNamedObject(struct NamedObject *no) {
+    if (!no) return;
+    if (no->no_Node.ln_Name) wb_free(no->no_Node.ln_Name);
+    wb_free(no);
+}
+BOOL AddNamedObject(struct NamedObject *ns, struct NamedObject *obj) {
+    (void)ns;
+    if (!obj) return FALSE;
+    obj->no_Next = g_named_objs;
+    g_named_objs = obj;
+    return TRUE;
+}
+struct NamedObject *FindNamedObject(struct NamedObject *ns, const char *name, struct NamedObject *last) {
+    (void)ns;
+    struct NamedObject *cur = last ? last->no_Next : g_named_objs;
+    while (cur) {
+        if (!name || (cur->no_Node.ln_Name && Util_Stricmp(cur->no_Node.ln_Name, name) == 0)) return cur;
+        cur = cur->no_Next;
+    }
+    return NULL;
+}
+void ReleaseNamedObject(struct NamedObject *obj) { (void)obj; }
+void RemNamedObject(struct NamedObject *obj, struct Message *msg) {
+    (void)msg;
+    struct NamedObject **pp = &g_named_objs;
+    while (*pp) {
+        if (*pp == obj) { *pp = obj->no_Next; obj->no_Next = NULL; return; }
+        pp = &(*pp)->no_Next;
+    }
+}
+STRPTR NamedObjectName(struct NamedObject *obj) { return obj ? obj->no_Node.ln_Name : NULL; }
+

@@ -161,3 +161,49 @@ void ConvertRGBToHSB(ULONG rgb, ULONG *out_h, ULONG *out_s, ULONG *out_b) {
     if (out_s) *out_s = mx ? (ULONG)(delta * 255 / mx) : 0;
     if (out_b) *out_b = (ULONG)mx;
 }
+
+/* Additional locale.library v40 functions */
+ULONG ConvToLower(const struct Locale *loc, ULONG ch) { (void)loc; return (ch >= 'A' && ch <= 'Z') ? (ch + 32U) : ch; }
+ULONG ConvToUpper(const struct Locale *loc, ULONG ch) { (void)loc; return (ch >= 'a' && ch <= 'z') ? (ch - 32U) : ch; }
+BOOL Loc_IsCntrl(const struct Locale *loc, ULONG c) { (void)loc; return (c < 0x20U || c == 0x7FU); }
+BOOL Loc_IsGraph(const struct Locale *loc, ULONG c) { (void)loc; return (c > 0x20U && c < 0x7FU); }
+BOOL Loc_IsLower(const struct Locale *loc, ULONG c) { (void)loc; return (c >= 'a' && c <= 'z'); }
+BOOL Loc_IsPrint(const struct Locale *loc, ULONG c) { (void)loc; return (c >= 0x20U && c < 0x7FU); }
+BOOL Loc_IsPunct(const struct Locale *loc, ULONG c) { (void)loc; return Loc_IsGraph(loc, c) && !Loc_IsAlNum((UBYTE)c); }
+BOOL Loc_IsUpper(const struct Locale *loc, ULONG c) { (void)loc; return (c >= 'A' && c <= 'Z'); }
+BOOL Loc_IsXDigit(const struct Locale *loc, ULONG c) { (void)loc; return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+LONG Loc_StrnCmp(const struct Locale *loc, const char *s1, const char *s2, LONG len, ULONG type) {
+    (void)loc;
+    if (!s1) s1 = "";
+    if (!s2) s2 = "";
+    for (LONG i = 0; i < len || len < 0; i++) {
+        UBYTE a = (UBYTE)s1[i], b = (UBYTE)s2[i];
+        if (type != 0) { a = (UBYTE)ConvToLower(loc, a); b = (UBYTE)ConvToLower(loc, b); }
+        if (a != b) return (LONG)a - (LONG)b;
+        if (a == 0) return 0;
+    }
+    return 0;
+}
+
+STRPTR GetLocaleStr(const struct Locale *loc, ULONG strNum) {
+    (void)loc;
+    static const char *const days[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
+    if (strNum >= 1 && strNum <= 7) return (STRPTR)days[strNum - 1];
+    return (STRPTR)"";
+}
+
+void FormatDate(const struct Locale *loc, const char *fmt, const ULONG *ds, APTR putCharFunc) {
+    (void)loc; (void)fmt; (void)ds; (void)putCharFunc;
+}
+
+APTR OpenCatalogA(const struct Locale *loc, const char *name, const struct TagItem *tags) {
+    (void)loc; (void)name; (void)tags;
+    return NULL;
+}
+void CloseCatalog(APTR catalog) { (void)catalog; }
+STRPTR GetCatalogStr(APTR catalog, LONG strNum, const char *defaultStr) {
+    (void)catalog; (void)strNum;
+    return (STRPTR)(defaultStr ? defaultStr : "");
+}
+

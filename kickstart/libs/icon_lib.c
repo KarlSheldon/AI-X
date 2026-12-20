@@ -573,3 +573,18 @@ BOOL IconControlA(struct DiskObject *icon, const struct TagItem *tags) {
     (void)icon; (void)tags;
     return TRUE;
 }
+
+struct DiskObject *NewDiskObject(LONG type) {
+    return GetDefDiskObject(type);
+}
+
+struct DiskObject *DupDiskObjectA(const struct DiskObject *diskObject, const struct TagItem *tags) {
+    (void)tags;
+    if (!diskObject) return NULL;
+    UBYTE *buf = NULL; ULONG len = 0;
+    if (!icon_write_info_buf(diskObject, &buf, &len)) return NULL;
+    struct DiskObject *copy = icon_read_info_buf(buf, len);
+    wb_free(buf);
+    return copy;
+}
+

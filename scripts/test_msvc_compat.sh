@@ -57,6 +57,7 @@ WB_SRCS=(
   kickstart/libs/datatypes_lib.c
   kickstart/libs/commodities_lib.c
   kickstart/libs/amigaguide_lib.c
+  kickstart/libs/math_libs.c
   tests/workbench/test_workbench_subsystems.c
 )
 NET_SRCS=(
@@ -138,6 +139,7 @@ host_files = [
     "kickstart/libs/datatypes_lib.c",
     "kickstart/libs/commodities_lib.c",
     "kickstart/libs/amigaguide_lib.c",
+    "kickstart/libs/math_libs.c",
     "tests/workbench/test_workbench_subsystems.c",
     "m68k_kernel/net/tcpip_stack.c",
     "tests/net/test_tcpip_stack.c",

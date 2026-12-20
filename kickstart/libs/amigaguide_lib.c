@@ -165,3 +165,16 @@ BOOL ag_click(ag_doc_t *doc, LONG mx, LONG my) {
     }
     return FALSE;
 }
+
+static LONG g_ag_lock = 0;
+LONG LockAmigaGuideBase(APTR handle) { (void)handle; return ++g_ag_lock; }
+void UnlockAmigaGuideBase(LONG key)  { (void)key; if (g_ag_lock > 0) g_ag_lock--; }
+APTR OpenAmigaGuideA(APTR nag, const struct TagItem *tags) { (void)nag; (void)tags; return NULL; }
+void CloseAmigaGuide(APTR cl) { if (cl) ag_free((ag_doc_t *)cl); }
+LONG GetAmigaGuideAttr(Tag tag, APTR handle, ULONG *storage) {
+    (void)tag; (void)handle;
+    if (storage) *storage = 0;
+    return 0;
+}
+STRPTR GetAmigaGuideString(LONG id) { (void)id; return (STRPTR)""; }
+

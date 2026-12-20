@@ -1862,3 +1862,26 @@ int cmd_httpserve(const char *args) {
     return 0;
 #endif
 }
+
+int bsd_wait_select(int nfds, void *rfds, void *wfds, void *efds, void *timeout, uint32_t *sigmask) {
+    (void)nfds; (void)rfds; (void)wfds; (void)efds; (void)timeout; (void)sigmask;
+    return 0;
+}
+
+void bsd_set_socket_signals(uint32_t intmask, uint32_t iomask, uint32_t urgmask) {
+    (void)intmask; (void)iomask; (void)urgmask;
+}
+
+int bsd_getdtablesize(void) {
+    return 64;
+}
+
+void bsd_set_errno_ptr(int *errno_p, int size) {
+    if (errno_p && size >= 4) *errno_p = g_bsd_errno;
+}
+
+int bsd_socket_base_tag_list(void *tags) {
+    (void)tags;
+    return 0;
+}
+

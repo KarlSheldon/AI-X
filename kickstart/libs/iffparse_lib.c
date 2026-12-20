@@ -358,3 +358,72 @@ LONG ParseIFF(struct IFFHandle *iff, LONG control) {
         }
     }
 }
+
+BOOL GoodID(LONG id) {
+    for (int i = 0; i < 4; i++) {
+        UBYTE c = (UBYTE)((id >> (24 - i * 8)) & 0xFFU);
+        if (c < 0x20 || c > 0x7E) return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL GoodType(LONG type) {
+    if (!GoodID(type)) return FALSE;
+    for (int i = 0; i < 4; i++) {
+        UBYTE c = (UBYTE)((type >> (24 - i * 8)) & 0xFFU);
+        if (c == ' ' && i < 3) return FALSE;
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ')) return FALSE;
+    }
+    return TRUE;
+}
+
+LONG StopOnExit(struct IFFHandle *iff, LONG type, LONG id) {
+    return StopChunk(iff, type, id);
+}
+
+LONG PropChunks(struct IFFHandle *iff, const LONG *propArray, LONG numPairs) {
+    for (LONG i = 0; i < numPairs; i++) {
+        LONG rc = PropChunk(iff, propArray[i * 2], propArray[i * 2 + 1]);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+LONG StopChunks(struct IFFHandle *iff, const LONG *propArray, LONG numPairs) {
+    for (LONG i = 0; i < numPairs; i++) {
+        LONG rc = StopChunk(iff, propArray[i * 2], propArray[i * 2 + 1]);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+LONG CollectionChunks(struct IFFHandle *iff, const LONG *propArray, LONG numPairs) {
+    for (LONG i = 0; i < numPairs; i++) {
+        LONG rc = CollectionChunk(iff, propArray[i * 2], propArray[i * 2 + 1]);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+void InitIFF(struct IFFHandle *iff, LONG flags, APTR streamHook) {
+    (void)streamHook;
+    if (iff) iff->iff_Flags = (ULONG)flags;
+}
+
+void InitIFFasDOS(struct IFFHandle *iff) {
+    if (iff) iff->iff_IsFile = TRUE;
+}
+
+void InitIFFasClip(struct IFFHandle *iff) {
+    if (iff) iff->iff_Flags |= 0x02U;
+}
+
+APTR OpenClipboard(LONG unitNumber) {
+    (void)unitNumber;
+    return (APTR)(uintptr_t)(unitNumber + 1);
+}
+
+void CloseClipboard(APTR clipHandle) {
+    (void)clipHandle;
+}
+
