@@ -33,6 +33,10 @@ static const uk_printer_ops_t g_default_prn = {
     .job_count = spool_jobs,
 };
 
+#define HDA_PCM_CAP       (1024U * 1024U)
+#define HDA_SILENCE_BYTES (128U * 1024U)
+
+static spinlock_t g_hda_lock = {0};
 static uint32_t g_hda_samples = 0;
 static volatile uint8_t *g_hda_base = NULL;
 static uint8_t  g_hda_iss = 0;
@@ -46,8 +50,18 @@ static uint8_t  g_aud_ch = 2;
 static uint8_t  g_aud_bits = 16;
 static uint8_t *g_hda_pcm = NULL;
 static uint64_t g_hda_pcm_phys = 0;
+static uint32_t g_hda_pcm_cap = 0;
+static uint8_t *g_hda_silence = NULL;
+static uint64_t g_hda_silence_phys = 0;
 static uint32_t *g_hda_bdl = NULL;
 static uint64_t g_hda_bdl_phys = 0;
+static volatile bool g_hda_playing = false;
+static bool     g_hda_tail_seen = false;
+static uint32_t g_hda_sound_bytes = 0;
+static uint32_t g_hda_last_lpib = 0;
+static uint64_t g_hda_start_ms = 0;
+static uint64_t g_hda_dur_ms = 0;
+static uint64_t g_hda_tail_ms = 0;
 
 static inline uint8_t  hda_r8(uint32_t off)  { return *(volatile uint8_t  *)(g_hda_base + off); }
 static inline void     hda_w8(uint32_t off, uint8_t v)   { *(volatile uint8_t  *)(g_hda_base + off) = v; }
@@ -119,6 +133,20 @@ static void hda_setup_codec(int cad) {
     }
 }
 
+/* Stop and reset Output Stream 0 DMA (caller holds g_hda_lock) */
+static void hda_stop_hw(void) {
+    uint32_t sd = 0x80U + (uint32_t)g_hda_iss * 0x20U;
+    hda_w8(sd + 0x00, 0x00U); /* RUN = 0 */
+    for (int t = 0; t < 20000 && (hda_r8(sd + 0x00) & 0x02U); t++) cpu_pause();
+    hda_w8(sd + 0x02, 0x00U); /* clear stream tag */
+    hda_w8(sd + 0x03, 0x1CU); /* clear SD_STS */
+    hda_w8(sd + 0x00, 0x01U); /* SRST = 1 */
+    for (int t = 0; t < 20000 && !(hda_r8(sd + 0x00) & 0x01U); t++) cpu_pause();
+    hda_w8(sd + 0x00, 0x00U); /* SRST = 0 */
+    for (int t = 0; t < 20000 && (hda_r8(sd + 0x00) & 0x01U); t++) cpu_pause();
+    hda_w8(sd + 0x03, 0x1CU); /* clear SD_STS */
+}
+
 static int hda_open(uint32_t rate, uint8_t ch, uint8_t bits) {
     g_aud_rate = (rate >= 4000U && rate <= 48000U) ? rate : 11025U;
     g_aud_ch   = (ch == 2) ? 2 : 1;
@@ -130,44 +158,65 @@ static int hda_open(uint32_t rate, uint8_t ch, uint8_t bits) {
 static int hda_write_pcm(const void *samples, uint32_t bytes) {
     if (!samples || bytes == 0) return 0;
     g_hda_samples += bytes;
-    if (!g_hda_base || g_hda_oss == 0 || !g_hda_pcm || !g_hda_bdl) return (int)bytes;
+    if (!g_hda_base || g_hda_oss == 0 || !g_hda_pcm || !g_hda_silence || !g_hda_bdl || g_hda_pcm_cap < 256U)
+        return (int)bytes;
 
     uint32_t frame_bytes = (uint32_t)g_aud_ch * (uint32_t)(g_aud_bits / 8U);
     if (frame_bytes == 0) frame_bytes = 1;
     uint32_t in_frames = bytes / frame_bytes;
     if (in_frames == 0) return (int)bytes;
 
-    /* Resample to 48 kHz 16-bit signed stereo LE (max 16384 stereo frames = 65536 bytes) */
+    /* Resample to 48 kHz 16-bit signed stereo LE (up to g_hda_pcm_cap) */
+    uint32_t max_frames = g_hda_pcm_cap / 4U;
     uint32_t out_frames = (uint32_t)(((uint64_t)in_frames * 48000ULL) / (uint64_t)g_aud_rate);
-    if (out_frames > 16384U) out_frames = 16384U;
+    if (out_frames > max_frames) out_frames = max_frames;
     if (out_frames < 64U) out_frames = 64U;
-    uint32_t cbl = (out_frames * 4U + 127U) & ~127U;
-    if (cbl > 65536U) cbl = 65536U;
-    uint32_t active_frames = cbl / 4U;
+    uint32_t sound_cbl = (out_frames * 4U + 127U) & ~127U;
+    if (sound_cbl < 256U) sound_cbl = 256U;
+    if (sound_cbl > g_hda_pcm_cap) sound_cbl = g_hda_pcm_cap;
+
+    uint64_t fl = spin_lock_irqsave(&g_hda_lock);
+    hda_stop_hw();
+    g_hda_playing = false;
+    g_hda_tail_seen = false;
 
     const uint8_t *in8 = (const uint8_t *)samples;
     int16_t *out16 = (int16_t *)g_hda_pcm;
-    kmemset(g_hda_pcm, 0, cbl);
-    for (uint32_t i = 0; i < out_frames && i < active_frames; i++) {
-        uint32_t si = (uint32_t)(((uint64_t)i * (uint64_t)g_aud_rate) / 48000ULL);
-        if (si >= in_frames) si = in_frames - 1U;
-        const uint8_t *fp = in8 + si * frame_bytes;
-        int16_t l = 0, r = 0;
+    kmemset(g_hda_pcm, 0, sound_cbl);
+    for (uint32_t i = 0; i < out_frames; i++) {
+        uint64_t pos = ((uint64_t)i * (uint64_t)g_aud_rate * 256ULL) / 48000ULL;
+        uint32_t si = (uint32_t)(pos >> 8);
+        uint32_t frac = (uint32_t)(pos & 0xFFU);
+        if (si >= in_frames) { si = in_frames - 1U; frac = 0; }
+        uint32_t si2 = (si + 1U < in_frames) ? (si + 1U) : si;
+        const uint8_t *fp0 = in8 + si * frame_bytes;
+        const uint8_t *fp1 = in8 + si2 * frame_bytes;
+        int32_t l0 = 0, r0 = 0, l1 = 0, r1 = 0;
         if (g_aud_bits == 16) {
-            l = (int16_t)((uint16_t)fp[0] | ((uint16_t)fp[1] << 8));
-            r = (g_aud_ch == 2) ? (int16_t)((uint16_t)fp[2] | ((uint16_t)fp[3] << 8)) : l;
+            l0 = (int16_t)((uint16_t)fp0[0] | ((uint16_t)fp0[1] << 8));
+            r0 = (g_aud_ch == 2) ? (int16_t)((uint16_t)fp0[2] | ((uint16_t)fp0[3] << 8)) : l0;
+            l1 = (int16_t)((uint16_t)fp1[0] | ((uint16_t)fp1[1] << 8));
+            r1 = (g_aud_ch == 2) ? (int16_t)((uint16_t)fp1[2] | ((uint16_t)fp1[3] << 8)) : l1;
         } else {
-            l = (int16_t)(((int)fp[0] - 128) * 256);
-            r = (g_aud_ch == 2) ? (int16_t)(((int)fp[1] - 128) * 256) : l;
+            l0 = ((int32_t)fp0[0] - 128) * 256;
+            r0 = (g_aud_ch == 2) ? (((int32_t)fp0[1] - 128) * 256) : l0;
+            l1 = ((int32_t)fp1[0] - 128) * 256;
+            r1 = (g_aud_ch == 2) ? (((int32_t)fp1[1] - 128) * 256) : l1;
         }
-        out16[i * 2]     = l;
-        out16[i * 2 + 1] = r;
+        int32_t l = l0 + (((l1 - l0) * (int32_t)frac) >> 8);
+        int32_t r = r0 + (((r1 - r0) * (int32_t)frac) >> 8);
+        if (l < -32768) l = -32768;
+        if (l > 32767) l = 32767;
+        if (r < -32768) r = -32768;
+        if (r > 32767) r = 32767;
+        out16[i * 2]     = (int16_t)l;
+        out16[i * 2 + 1] = (int16_t)r;
     }
 
-    /* Split CBL across 2 BDL entries (required by HDA LVI >= 1) */
-    uint32_t half = (cbl / 2U) & ~127U;
+    /* 3-entry BDL: sound split across entries 0 & 1 (IOC=1 on entry 1), plus 128 KiB silent tail */
+    uint32_t half = (sound_cbl / 2U) & ~127U;
     if (half < 128U) half = 128U;
-    uint32_t rem = cbl - half;
+    uint32_t rem = sound_cbl - half;
     g_hda_bdl[0] = (uint32_t)g_hda_pcm_phys;
     g_hda_bdl[1] = (uint32_t)(g_hda_pcm_phys >> 32);
     g_hda_bdl[2] = half;
@@ -176,37 +225,124 @@ static int hda_write_pcm(const void *samples, uint32_t bytes) {
     g_hda_bdl[4] = (uint32_t)p2;
     g_hda_bdl[5] = (uint32_t)(p2 >> 32);
     g_hda_bdl[6] = rem;
-    g_hda_bdl[7] = 0;
+    g_hda_bdl[7] = 1U; /* IOC=1: sets SD_STS.BCIS right when sound ends */
+    g_hda_bdl[8] = (uint32_t)g_hda_silence_phys;
+    g_hda_bdl[9] = (uint32_t)(g_hda_silence_phys >> 32);
+    g_hda_bdl[10] = HDA_SILENCE_BYTES;
+    g_hda_bdl[11] = 0;
 
-    /* Reset Output Stream 0 and start DMA (non-blocking) */
+    uint32_t total_cbl = sound_cbl + HDA_SILENCE_BYTES;
     uint32_t sd = 0x80U + (uint32_t)g_hda_iss * 0x20U;
-    hda_w8(sd + 0x00, 0x00); /* RUN=0 */
-    for (int t = 0; t < 10000 && (hda_r8(sd + 0x00) & 0x02U); t++) cpu_pause();
-    hda_w8(sd + 0x00, 0x01); /* SRST=1 */
-    for (int t = 0; t < 10000 && !(hda_r8(sd + 0x00) & 0x01U); t++) cpu_pause();
-    hda_w8(sd + 0x00, 0x00); /* SRST=0 */
-    for (int t = 0; t < 10000 && (hda_r8(sd + 0x00) & 0x01U); t++) cpu_pause();
-
-    hda_w8(sd + 0x03, 0x1CU); /* clear SD_STS */
-    hda_w32(sd + 0x08, cbl);  /* SD_CBL */
-    hda_w16(sd + 0x0C, 1U);   /* SD_LVI = 1 (2 BDL entries) */
-    hda_w16(sd + 0x12, 0x0011U); /* SD_FMT = 48 kHz, 16-bit, stereo */
+    hda_w8(sd + 0x03, 0x1CU);      /* clear SD_STS */
+    hda_w32(sd + 0x08, total_cbl); /* SD_CBL */
+    hda_w16(sd + 0x0C, 2U);        /* SD_LVI = 2 (3 BDL entries) */
+    hda_w16(sd + 0x12, 0x0011U);   /* SD_FMT = 48 kHz, 16-bit, stereo */
     hda_w32(sd + 0x18, (uint32_t)g_hda_bdl_phys);
     hda_w32(sd + 0x1C, (uint32_t)(g_hda_bdl_phys >> 32));
-    hda_w8(sd + 0x02, 0x10U); /* Stream tag 1 */
-    hda_w8(sd + 0x00, 0x02U); /* RUN = 1 */
+    hda_w8(sd + 0x02, 0x10U);      /* Stream tag 1 */
+    __asm__ volatile("mfence" ::: "memory");
+    hda_w8(sd + 0x00, 0x02U);      /* RUN = 1 */
 
-    kprintf("[HDA] DMA playback active: %u B input (%u Hz %uch %u-bit) -> %u B 48kHz S16LE stereo (dac=%u)\n",
-            bytes, g_aud_rate, g_aud_ch, g_aud_bits, cbl, (unsigned)g_hda_dac);
+    uint64_t dur_ms = ((uint64_t)sound_cbl * 1000ULL + 191999ULL) / 192000ULL;
+    g_hda_sound_bytes = sound_cbl;
+    g_hda_last_lpib = 0;
+    g_hda_start_ms = timer_ms();
+    g_hda_dur_ms = dur_ms;
+    g_hda_tail_seen = false;
+    g_hda_tail_ms = 0;
+    g_hda_playing = true;
+    spin_unlock_irqrestore(&g_hda_lock, fl);
+
+    kprintf("[HDA] DMA playback active: %u B input (%u Hz %uch %u-bit) -> %u B + %u B silence 48kHz S16LE stereo (~%lu ms, dac=%u)\n",
+            bytes, g_aud_rate, g_aud_ch, g_aud_bits, sound_cbl, (unsigned)HDA_SILENCE_BYTES,
+            (unsigned long)dur_ms, (unsigned)g_hda_dac);
     return (int)bytes;
 }
-static void hda_close(void) { /* Leave Output Stream 0 DMA running so short sounds finish cleanly */ }
+
+/* Leave Output Stream 0 running on close so non-blocking one-shot sounds finish;
+ * hda_poll() halts DMA at end of playback and hda_stop() cancels immediately. */
+static void hda_close(void) {}
+
+static void hda_stop(void) {
+    uint64_t fl = spin_lock_irqsave(&g_hda_lock);
+    bool was = g_hda_playing;
+    if (g_hda_pcm && g_hda_sound_bytes > 0) {
+        kmemset(g_hda_pcm, 0, g_hda_sound_bytes);
+        __asm__ volatile("mfence" ::: "memory");
+    }
+    if (g_hda_base && g_hda_oss > 0) {
+        hda_stop_hw();
+    }
+    g_hda_playing = false;
+    g_hda_tail_seen = false;
+    g_hda_sound_bytes = 0;
+    g_hda_last_lpib = 0;
+    spin_unlock_irqrestore(&g_hda_lock, fl);
+    if (was) {
+        kprintf("[HDA] DMA playback stopped by caller\n");
+    }
+}
+
+static void hda_poll(void) {
+    if (!g_hda_playing) return;
+    uint64_t fl = spin_lock_irqsave(&g_hda_lock);
+    if (!g_hda_playing || !g_hda_base || g_hda_oss == 0) {
+        spin_unlock_irqrestore(&g_hda_lock, fl);
+        return;
+    }
+    uint32_t sd = 0x80U + (uint32_t)g_hda_iss * 0x20U;
+    uint8_t sts = hda_r8(sd + 0x03);
+    uint32_t lpib = hda_r32(sd + 0x04);
+    uint64_t now = timer_ms();
+
+    if (!g_hda_tail_seen) {
+        if ((sts & 0x04U) || (lpib >= g_hda_sound_bytes) ||
+            (g_hda_last_lpib >= (g_hda_sound_bytes / 2U) && lpib < g_hda_last_lpib)) {
+            hda_w8(sd + 0x03, 0x04U); /* clear BCIS */
+            if (g_hda_pcm && g_hda_sound_bytes > 0) {
+                kmemset(g_hda_pcm, 0, g_hda_sound_bytes);
+                __asm__ volatile("mfence" ::: "memory");
+            }
+            g_hda_tail_seen = true;
+            g_hda_tail_ms = now;
+        } else if ((now - g_hda_start_ms) >= (g_hda_dur_ms + 500ULL) &&
+                   (lpib == 0 || (now - g_hda_start_ms) >= (g_hda_dur_ms * 2ULL + 500ULL))) {
+            if (g_hda_pcm && g_hda_sound_bytes > 0) {
+                kmemset(g_hda_pcm, 0, g_hda_sound_bytes);
+                __asm__ volatile("mfence" ::: "memory");
+            }
+            hda_stop_hw();
+            g_hda_playing = false;
+            g_hda_sound_bytes = 0;
+            g_hda_last_lpib = 0;
+            spin_unlock_irqrestore(&g_hda_lock, fl);
+            kprintf("[HDA] DMA playback finished (timer fallback)\n");
+            return;
+        }
+        g_hda_last_lpib = lpib;
+    }
+    if (g_hda_tail_seen) {
+        if ((now - g_hda_tail_ms) >= 50ULL || lpib >= (g_hda_sound_bytes + 8192U) || lpib < g_hda_sound_bytes) {
+            hda_stop_hw();
+            g_hda_playing = false;
+            g_hda_tail_seen = false;
+            g_hda_sound_bytes = 0;
+            g_hda_last_lpib = 0;
+            spin_unlock_irqrestore(&g_hda_lock, fl);
+            kprintf("[HDA] DMA playback finished (one-shot complete)\n");
+            return;
+        }
+    }
+    spin_unlock_irqrestore(&g_hda_lock, fl);
+}
 
 static const uk_audio_ops_t g_hda_ops = {
     .name = "intel_hda",
     .open = hda_open,
     .write_pcm = hda_write_pcm,
     .close = hda_close,
+    .stop = hda_stop,
+    .poll = hda_poll,
 };
 
 int hda_driver_init(void) {
@@ -234,12 +370,20 @@ int hda_driver_init(void) {
                     for (int cad = 0; cad < 15; cad++) {
                         if (statests & (1U << cad)) { hda_setup_codec(cad); break; }
                     }
-                    g_hda_pcm = (uint8_t *)dma_alloc_coherent(65536, &g_hda_pcm_phys);
+                    g_hda_pcm = (uint8_t *)dma_alloc_coherent(HDA_PCM_CAP, &g_hda_pcm_phys);
+                    if (g_hda_pcm) {
+                        g_hda_pcm_cap = HDA_PCM_CAP;
+                    } else {
+                        g_hda_pcm = (uint8_t *)dma_alloc_coherent(262144U, &g_hda_pcm_phys);
+                        g_hda_pcm_cap = g_hda_pcm ? 262144U : 0;
+                    }
+                    g_hda_silence = (uint8_t *)dma_alloc_coherent(HDA_SILENCE_BYTES, &g_hda_silence_phys);
                     g_hda_bdl = (uint32_t *)dma_alloc_coherent(4096, &g_hda_bdl_phys);
-                    kprintf("[HDA] Intel HD Audio %02x:%02x.%u ven=%04x dev=%04x STATESTS=0x%x codec=%d afg=%u dac=%u pin=%u iss=%u oss=%u\n",
+                    kprintf("[HDA] Intel HD Audio %02x:%02x.%u ven=%04x dev=%04x STATESTS=0x%x codec=%d afg=%u dac=%u pin=%u iss=%u oss=%u pcm=%uK\n",
                             d->bus, d->dev, d->func, d->vendor_id, d->device_id,
                             statests, g_hda_codec, (unsigned)g_hda_afg, (unsigned)g_hda_dac,
-                            (unsigned)g_hda_pin, (unsigned)g_hda_iss, (unsigned)g_hda_oss);
+                            (unsigned)g_hda_pin, (unsigned)g_hda_iss, (unsigned)g_hda_oss,
+                            (unsigned)(g_hda_pcm_cap / 1024U));
                 } else {
                     kprintf("[AUDIO] Legacy/AC97 audio controller %02x:%02x.%u\n", d->bus, d->dev, d->func);
                 }

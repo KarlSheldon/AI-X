@@ -280,7 +280,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_BLK_STATUS      0x28 /* RO: 0=ok, else error */
 
 /* PV_AUDIO / PV_PRN / PV_RTC / PV_TIMER */
-#define PV_AUD_CMD         0x00 /* 1=open, 2=write, 3=close */
+#define PV_AUD_CMD         0x00 /* 1=open, 2=write, 3=close, 4=stop */
 #define PV_AUD_RATE        0x04
 #define PV_AUD_FMT         0x08
 #define PV_AUD_BUF_PA      0x0C

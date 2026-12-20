@@ -274,6 +274,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             else if (val == 2 && s->aud_buf_pa + s->aud_len <= s->ram_size)
                 s->aud_status = (uint32_t)a->write_pcm(s->ram + s->aud_buf_pa, s->aud_len);
             else if (val == 3) { a->close(); s->aud_status = 0; }
+            else if (val == 4) { if (a->stop) a->stop(); s->aud_status = 0; }
         }
     } else if (page == PV_PRN_BASE) {
         const uk_printer_ops_t *p = uk_printer_get();
@@ -431,6 +432,7 @@ void m68060_boot_and_run(const BootInfo *bi) {
     /* Main execution loop with cooperative timer IRQ delivery */
     while (!g_cpu.halted) {
         m68060_run(&g_cpu, 25000);
+        uk_audio_poll();
         if (g_pv.tmr_period_ms > 0) {
             uint64_t now = timer_ms();
             if ((now - g_pv.tmr_last_ms) >= g_pv.tmr_period_ms) {

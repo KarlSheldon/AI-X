@@ -290,9 +290,12 @@ typedef struct {
     int (*open)(uint32_t rate, uint8_t channels, uint8_t bits);
     int (*write_pcm)(const void *samples, uint32_t bytes);
     void (*close)(void);
+    void (*stop)(void);
+    void (*poll)(void);
 } uk_audio_ops_t;
 void uk_audio_register(const uk_audio_ops_t *ops);
 const uk_audio_ops_t *uk_audio_get(void);
+void uk_audio_poll(void);
 
 typedef struct {
     const char *name;

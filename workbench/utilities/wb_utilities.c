@@ -24,6 +24,7 @@ typedef struct mv_state {
 
 static void mv_free(mv_state_t *ms) {
     if (!ms) return;
+    if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_stop_sound();
     if (ms->dto) DisposeDTObject(ms->dto);
     if (ms->ag) ag_free(ms->ag);
     wb_free(ms);
@@ -59,10 +60,16 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
         }
     } else if (ms->dto->dt_GroupID == GID_SOUND) {
         char si[96];
-        wb_snprintf(si, sizeof(si), "Audio: %u Hz, %u-bit, %u samples",
+        wb_snprintf(si, sizeof(si), "%u Hz, %u-bit, %u smp",
                     (unsigned)ms->dto->pcm_rate, (unsigned)ms->dto->pcm_bits, (unsigned)ms->dto->pcm_len);
-        gfx_draw_text_argb(rp, 10, 36, si, -1, 0xFF000000U, 0, FALSE);
-        LONG wy = 50, wh = ih - 64, ww = iw - 24;
+        gfx_draw_text_argb(rp, 10, 35, si, -1, 0xFF000000U, 0, FALSE);
+        gfx_fill_rect_argb(rp, iw - 118, 22, 50, 18, 0xFFCCCCCCU);
+        gfx_draw_bevel(rp, iw - 118, 22, 50, 18, FALSE, 0xFFFFFFFFU, 0xFF000000U);
+        gfx_draw_text_argb(rp, iw - 109, 35, "Play", -1, 0xFF000000U, 0, FALSE);
+        gfx_fill_rect_argb(rp, iw - 62, 22, 50, 18, 0xFFCCCCCCU);
+        gfx_draw_bevel(rp, iw - 62, 22, 50, 18, FALSE, 0xFFFFFFFFU, 0xFF000000U);
+        gfx_draw_text_argb(rp, iw - 53, 35, "Stop", -1, 0xFF000000U, 0, FALSE);
+        LONG wy = 48, wh = ih - 62, ww = iw - 24;
         if (wh > 20 && ww > 20 && ms->dto->pcm_samples) {
             gfx_fill_rect_argb(rp, 12, wy, ww, wh, 0xFF0E1B2AU);
             gfx_draw_line_argb(rp, 12, wy + wh / 2, 12 + ww, wy + wh / 2, 0xFF225544U);
@@ -100,19 +107,42 @@ static void mv_tick(struct Window *w) {
 static void mv_event(struct Window *w, struct IntuiMessage *m) {
     mv_state_t *ms = (mv_state_t *)w->UserData;
     if (!ms) return;
-    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); mv_free(ms); return; }
+    if (m->Class == IDCMP_CLOSEWINDOW) {
+        w->UserData = NULL;
+        if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_stop_sound();
+        CloseWindow(w);
+        mv_free(ms);
+        return;
+    }
     if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
-        if (ms->ag && ag_click(ms->ag, m->MouseX - w->BorderLeft, m->MouseY - w->BorderTop)) {
+        LONG ix = m->MouseX - w->BorderLeft;
+        LONG iy = m->MouseY - w->BorderTop;
+        LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+        if (ms->ag && ag_click(ms->ag, ix, iy)) {
             intuition_redraw_window(w);
         } else if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) {
-            dt_play_sound(ms->dto);
+            if (ix >= iw - 62 && ix < iw - 12 && iy >= 22 && iy < 40) {
+                dt_stop_sound();
+            } else if ((ix >= iw - 118 && ix < iw - 68 && iy >= 22 && iy < 40) || iy >= 48) {
+                dt_play_sound(ms->dto);
+            }
+        }
+    } else if (m->Class == IDCMP_RAWKEY) {
+        if ((m->Code & 0xFFU) == 0x45U && ms->dto && ms->dto->dt_GroupID == GID_SOUND) {
+            dt_stop_sound();
         }
     } else if (m->Class == IDCMP_MOUSEMOVE) {
         ms->scroll_y = (int)((w->VScrollInfo.VertPot * 300U) / MAXPOT);
         intuition_redraw_window(w);
     }
 }
-static void mv_close(struct Window *w) { mv_state_t *ms = (mv_state_t *)w->UserData; CloseWindow(w); mv_free(ms); }
+static void mv_close(struct Window *w) {
+    mv_state_t *ms = (mv_state_t *)w->UserData;
+    w->UserData = NULL;
+    if (ms && ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_stop_sound();
+    CloseWindow(w);
+    mv_free(ms);
+}
 
 void wb_app_multiview(const char *path) {
     char chosen[160] = "";
@@ -133,7 +163,6 @@ void wb_app_multiview(const char *path) {
     if (ms->dto && ms->dto->is_amigaguide && ms->dto->text_buf) {
         ms->ag = ag_load_memory(chosen, ms->dto->text_buf, (int)ms->dto->text_len);
     }
-    if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_play_sound(ms->dto);
 
     char ttl[180]; wb_snprintf(ttl, sizeof(ttl), "MultiView - %s", chosen);
     struct TagItem wt[] = {
@@ -146,6 +175,7 @@ void wb_app_multiview(const char *path) {
     if (ms->win) {
         ms->win->OnRedraw = mv_draw; ms->win->OnEvent = mv_event;
         ms->win->OnClose = mv_close; ms->win->OnTick = mv_tick;
+        if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_play_sound(ms->dto);
     } else mv_free(ms);
     intuition_redraw_all();
 }

@@ -70,11 +70,21 @@ static int ac97_write_pcm(const void *samples, uint32_t bytes) {
 
 static void ac97_close(void) {}
 
+static void ac97_stop(void) {
+    if (g_active && g_nabm) {
+        uk_outb((uint16_t)(g_nabm + AC97_NABM_POCTRL), 0x00U);
+        uk_outb((uint16_t)(g_nabm + AC97_NABM_POCTRL), 0x02U);
+    }
+    if (g_pcm) kmemset(g_pcm, 0, 65536);
+}
+
 static const uk_audio_ops_t g_ac97_ops = {
     .name = "intel_ac97",
     .open = ac97_open,
     .write_pcm = ac97_write_pcm,
     .close = ac97_close,
+    .stop = ac97_stop,
+    .poll = NULL,
 };
 
 int kmod_init(void) {

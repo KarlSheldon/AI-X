@@ -833,3 +833,9 @@ void dt_play_sound(const dt_object_t *dto) {
     (void)dto;
 #endif
 }
+
+void dt_stop_sound(void) {
+#ifdef PFS3_FREESTANDING
+    pv_w32(KPV_AUD_BASE + 0x00, 4); /* stop / abort active DMA immediately */
+#endif
+}

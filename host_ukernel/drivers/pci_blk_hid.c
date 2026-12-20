@@ -182,6 +182,9 @@ static const uk_audio_ops_t *g_audio_ops = NULL;
 static const uk_printer_ops_t *g_printer_ops = NULL;
 void uk_audio_register(const uk_audio_ops_t *ops) { g_audio_ops = ops; }
 const uk_audio_ops_t *uk_audio_get(void) { return g_audio_ops; }
+void uk_audio_poll(void) {
+    if (g_audio_ops && g_audio_ops->poll) g_audio_ops->poll();
+}
 void uk_printer_register(const uk_printer_ops_t *ops) { g_printer_ops = ops; }
 const uk_printer_ops_t *uk_printer_get(void) { return g_printer_ops; }
 

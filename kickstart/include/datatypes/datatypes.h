@@ -78,6 +78,7 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len);
 void DisposeDTObject(dt_object_t *dto);
 ULONG GetDTAttrsA(dt_object_t *dto, struct TagItem *attrs);
 void dt_play_sound(const dt_object_t *dto);
+void dt_stop_sound(void);
 
 /* Individual clean-room decoders (also directly testable) */
 int dt_decode_ilbm(const UBYTE *data, ULONG len, dt_object_t *out);
