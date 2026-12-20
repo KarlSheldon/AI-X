@@ -13,7 +13,12 @@
 #define k68_memcmp  memcmp
 #define k68_strlen  strlen
 #define k68_strcmp  strcmp
+#if defined(_MSC_VER) || defined(_WIN32)
+#define k68_stricmp _stricmp
+#else
+#include <strings.h>
 #define k68_stricmp strcasecmp
+#endif
 #define k68_strcpy  strcpy
 #define k68_strncpy strncpy
 #define k68_malloc  malloc

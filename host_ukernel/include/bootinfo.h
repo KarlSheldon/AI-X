@@ -28,7 +28,18 @@
 #define BI_FB_FMT_BGRX8888    0U
 #define BI_FB_FMT_RGBX8888    1U
 
-typedef struct __attribute__((packed)) {
+#if defined(_MSC_VER) && !defined(__clang__)
+#define PACKED_STRUCT_BEGIN __pragma(pack(push, 1))
+#define PACKED_STRUCT_END   __pragma(pack(pop))
+#define PACKED_ATTR
+#else
+#define PACKED_STRUCT_BEGIN
+#define PACKED_STRUCT_END
+#define PACKED_ATTR __attribute__((packed))
+#endif
+
+PACKED_STRUCT_BEGIN
+typedef struct PACKED_ATTR {
     uint32_t type;
     uint32_t pad;
     uint64_t phys_start;
@@ -36,14 +47,18 @@ typedef struct __attribute__((packed)) {
     uint64_t num_pages;
     uint64_t attribute;
 } BootMemEntry;
+PACKED_STRUCT_END
 
-typedef struct __attribute__((packed)) {
+PACKED_STRUCT_BEGIN
+typedef struct PACKED_ATTR {
     char     name[32];
     uint64_t phys_addr;
     uint64_t size;
 } BootModule;
+PACKED_STRUCT_END
 
-typedef struct __attribute__((packed)) {
+PACKED_STRUCT_BEGIN
+typedef struct PACKED_ATTR {
     uint64_t fb_phys;
     uint64_t fb_size;
     uint32_t width;
@@ -51,8 +66,10 @@ typedef struct __attribute__((packed)) {
     uint32_t pitch;          /* pixels per scanline */
     uint32_t format;         /* BI_FB_FMT_* */
 } BootFramebuffer;
+PACKED_STRUCT_END
 
-typedef struct __attribute__((packed)) {
+PACKED_STRUCT_BEGIN
+typedef struct PACKED_ATTR {
     uint64_t magic;
     uint32_t version;
     uint32_t size;
@@ -81,5 +98,6 @@ typedef struct __attribute__((packed)) {
     uint32_t flags;
     uint32_t pad2;
 } BootInfo;
+PACKED_STRUCT_END
 
 #endif /* AMIGAOS68K_BOOTINFO_H */

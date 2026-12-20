@@ -3,8 +3,30 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <time.h>
 #include "m68060.h"
+
+static int host_fseek(FILE *fp, uint64_t off, int whence) {
+#if defined(_WIN32)
+    return _fseeki64(fp, (__int64)off, whence);
+#else
+    return fseeko(fp, (off_t)off, whence);
+#endif
+}
+
+static uint64_t host_ftell(FILE *fp) {
+#if defined(_WIN32)
+    return (uint64_t)_ftelli64(fp);
+#else
+    return (uint64_t)ftello(fp);
+#endif
+}
 
 /* Fast native host MC68060 runner booting kickstart31.rom + disk image(s)
  * directly on cpu_m68060 (no QEMU TCG overhead) with in-memory 1024x768 GOP FB,
@@ -93,9 +115,17 @@ static hrun_t g_hr;
 static m68060_cpu_t g_cpu;
 
 static uint64_t now_ms(void) {
+#if defined(_WIN32)
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER cnt;
+    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&cnt);
+    return (uint64_t)((double)cnt.QuadPart * 1000.0 / (double)freq.QuadPart);
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
+#endif
 }
 
 static void save_ppm(const char *path, const uint32_t *px, uint32_t w, uint32_t h) {
@@ -463,7 +493,7 @@ static void hr_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 uint64_t lba = ((uint64_t)s->blk_lba_hi << 32) | s->blk_lba_lo;
                 uint64_t bytes = (uint64_t)s->blk_nsec * 512ULL;
                 if (val == 1 && (uint64_t)s->blk_buf_pa + bytes <= s->ram_size) {
-                    if (fseeko(d->fp, (off_t)(lba * 512ULL), SEEK_SET) == 0 &&
+                    if (host_fseek(d->fp, lba * 512ULL, SEEK_SET) == 0 &&
                         fread(s->ram + s->blk_buf_pa, 512, s->blk_nsec, d->fp) == s->blk_nsec) {
                         s->blk_status = 0;
                         if (bytes > 0 && g_cpu.jit) {
@@ -477,7 +507,7 @@ static void hr_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         }
                     }
                 } else if (val == 2 && (uint64_t)s->blk_buf_pa + bytes <= s->ram_size) {
-                    if (fseeko(d->fp, (off_t)(lba * 512ULL), SEEK_SET) == 0 &&
+                    if (host_fseek(d->fp, lba * 512ULL, SEEK_SET) == 0 &&
                         fwrite(s->ram + s->blk_buf_pa, 512, s->blk_nsec, d->fp) == s->blk_nsec) {
                         s->blk_status = 0;
                     }
@@ -544,8 +574,8 @@ int main(int argc, char **argv) {
             const char *dp = argv[++i];
             FILE *fp = fopen(dp, "r+b");
             if (!fp) { perror(dp); return 1; }
-            fseeko(fp, 0, SEEK_END);
-            uint64_t fsz = (uint64_t)ftello(fp);
+            host_fseek(fp, 0, SEEK_END);
+            uint64_t fsz = host_ftell(fp);
             host_disk_t *d = &g_hr.disks[g_hr.disk_count];
             d->fp = fp;
             snprintf(d->name, sizeof(d->name), g_hr.disk_count == 0 ? "usb0" : "nvme0n%d", g_hr.disk_count);

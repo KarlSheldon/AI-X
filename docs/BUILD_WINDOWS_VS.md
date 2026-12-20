@@ -16,10 +16,11 @@
 1. Download and extract `AmigaDev-src-amigados-checkin.tar.gz` from Google Drive `AmigaDev/src/`.
 2. In Visual Studio: **File -> Open -> Folder...** and select `AmigaDev`.
 3. Choose a configure preset:
-   - `vs2022-msvc-host` — builds host tools & unit tests (`cpu_m68060`, `filesystems`, `partition`) with MSVC.
+   - `vs2022-msvc-host` — builds all 6 native MSVC x64 host binaries (`test_m68060`, `test_m68060_jit`, `run_68060_host`, `fs_host_tool`, `test_workbench_subsystems`, `test_tcpip_stack`) and enables all 5 `ctest` suites (`mc68060_cpu_fpu_mmu`, `mc68060_jit_equiv_and_bench`, `multifs_and_partitions`, `workbench_subsystems`, `tcpip_bsdsocket_stack`) natively on Windows 11 with zero WSL required. Includes the Win64 ABI MC68060 dynamic recompiler (`VirtualAlloc`, `FlushInstructionCache`, native x87 80-bit FPU lowering, direct block chaining).
    - `vs2022-clang-uefi` — builds `BOOTX64.EFI` and `ukernel.elf` natively on Windows with Clang/LLD.
    - `vs2022-wsl-full` — builds the full OS, `AmigaOS68k-AmigaDOS-USB.img`, and the VirtualBox `vbox_vm` outputs (`AmigaOS68k-Workbench32.ova`, `AmigaOS68k-Workbench32-VBoxVM.zip`, `AmigaOS68k-Workbench32.vdi`) inside WSL2.
-4. Build via **Build -> Build All** and run tests via **Test -> Run All Tests**.
+4. Build via **Build -> Build All** and run tests via **Test -> Run All Tests** (or `ctest --preset vs2022-msvc-host`).
+   On Linux, MSVC C11/VLA/portability checks can be run anytime with `./scripts/test_msvc_compat.sh`.
 
 ## Option B: Generate a Native `.sln` Solution
 Run from PowerShell:

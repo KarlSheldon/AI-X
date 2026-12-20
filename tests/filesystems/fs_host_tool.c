@@ -2,8 +2,59 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <io.h>
+#else
 #include <unistd.h>
+#include <dirent.h>
+#endif
+#include <sys/stat.h>
 #include "vfs_fs.h"
+
+static int host_fseek(FILE *fp, uint64_t off, int whence) {
+#if defined(_WIN32)
+    return _fseeki64(fp, (__int64)off, whence);
+#else
+    return fseeko(fp, (off_t)off, whence);
+#endif
+}
+
+static uint64_t host_ftell(FILE *fp) {
+#if defined(_WIN32)
+    return (uint64_t)_ftelli64(fp);
+#else
+    return (uint64_t)ftello(fp);
+#endif
+}
+
+static int host_truncate(FILE *fp, uint64_t sz) {
+#if defined(_WIN32)
+    return _chsize_s(_fileno(fp), (__int64)sz);
+#else
+    return ftruncate(fileno(fp), (off_t)sz);
+#endif
+}
+
+static int host_unlink(const char *p) {
+#if defined(_WIN32)
+    return _unlink(p);
+#else
+    return unlink(p);
+#endif
+}
+
+static const char *host_tmp_dir(void) {
+#if defined(_WIN32)
+    const char *t = getenv("TEMP");
+    return (t && t[0]) ? t : ".";
+#else
+    return "/tmp";
+#endif
+}
 
 /* Host CLI & verification harness compiled with exact same filesystems/ sources
  * used inside the 68060 OS!
@@ -18,12 +69,12 @@ typedef struct { FILE *fp; } file_bdev_ctx_t;
 
 static int fb_read(fs_bdev_t *bd, uint64_t lba, uint32_t count, void *buf) {
     FILE *fp = ((file_bdev_ctx_t *)bd->ctx)->fp;
-    if (fseeko(fp, (off_t)(lba * 512ULL), SEEK_SET) != 0) return -1;
+    if (host_fseek(fp, lba * 512ULL, SEEK_SET) != 0) return -1;
     return fread(buf, 512, count, fp) == count ? 0 : -1;
 }
 static int fb_write(fs_bdev_t *bd, uint64_t lba, uint32_t count, const void *buf) {
     FILE *fp = ((file_bdev_ctx_t *)bd->ctx)->fp;
-    if (fseeko(fp, (off_t)(lba * 512ULL), SEEK_SET) != 0) return -1;
+    if (host_fseek(fp, lba * 512ULL, SEEK_SET) != 0) return -1;
     int rc = fwrite(buf, 512, count, fp) == count ? 0 : -1;
     fflush(fp);
     return rc;
@@ -33,8 +84,8 @@ static int fb_flush(fs_bdev_t *bd) { fflush(((file_bdev_ctx_t *)bd->ctx)->fp); r
 static void open_bdev(const char *path, uint64_t part_lba, uint64_t nsec, fs_bdev_t *bd, file_bdev_ctx_t *ctx) {
     FILE *fp = fopen(path, "r+b");
     if (!fp) { perror(path); exit(1); }
-    fseeko(fp, 0, SEEK_END);
-    uint64_t fsz = (uint64_t)ftello(fp);
+    host_fseek(fp, 0, SEEK_END);
+    uint64_t fsz = host_ftell(fp);
     ctx->fp = fp;
     memset(bd, 0, sizeof(*bd));
     bd->sector_size = 512;
@@ -46,10 +97,53 @@ static void open_bdev(const char *path, uint64_t part_lba, uint64_t nsec, fs_bde
     bd->flush = fb_flush;
 }
 
-#include <dirent.h>
-#include <sys/stat.h>
+static void copy_host_file_to_vfs(fs_mount_t *m, const char *hp, const char *vp, uint32_t mode) {
+    FILE *fp = fopen(hp, "rb");
+    if (!fp) return;
+    if (m->drv->create(m, vp, mode) == 0) {
+        static uint8_t chunk[262144];
+        uint64_t off = 0;
+        for (;;) {
+            size_t got = fread(chunk, 1, sizeof(chunk), fp);
+            if (got == 0) break;
+            uint32_t wr = 0;
+            if (m->drv->write_file(m, vp, off, chunk, (uint32_t)got, &wr) != 0 || wr != (uint32_t)got) {
+                fprintf(stderr, "error: write failed %s at offset %llu\n", vp, (unsigned long long)off);
+                break;
+            }
+            off += got;
+        }
+        if (m->drv->chmod) m->drv->chmod(m, vp, mode);
+    } else {
+        fprintf(stderr, "error: create failed %s\n", vp);
+    }
+    fclose(fp);
+}
 
 static void import_dir_rec(fs_mount_t *m, const char *host_dir, const char *vfs_dir) {
+#if defined(_WIN32)
+    char pattern[2048];
+    snprintf(pattern, sizeof(pattern), "%s\\*", host_dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        char hp[2048], vp[1024];
+        snprintf(hp, sizeof(hp), "%s\\%s", host_dir, fd.cFileName);
+        if (strcmp(vfs_dir, "/") == 0) snprintf(vp, sizeof(vp), "/%s", fd.cFileName);
+        else snprintf(vp, sizeof(vp), "%s/%s", vfs_dir, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            m->drv->mkdir(m, vp, 0755U);
+            if (m->drv->chmod) m->drv->chmod(m, vp, 0755U);
+            import_dir_rec(m, hp, vp);
+        } else {
+            copy_host_file_to_vfs(m, hp, vp, 0644U);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
     DIR *d = opendir(host_dir);
     if (!d) return;
     struct dirent *de;
@@ -76,40 +170,22 @@ static void import_dir_rec(fs_mount_t *m, const char *host_dir, const char *vfs_
             if (m->drv->chmod) m->drv->chmod(m, vp, mode);
             import_dir_rec(m, hp, vp);
         } else if (S_ISREG(st.st_mode)) {
-            FILE *fp = fopen(hp, "rb");
-            if (!fp) continue;
-            uint32_t mode = (uint32_t)(st.st_mode & 07777U);
-            if (m->drv->create(m, vp, mode) == 0) {
-                static uint8_t chunk[262144];
-                uint64_t off = 0;
-                for (;;) {
-                    size_t got = fread(chunk, 1, sizeof(chunk), fp);
-                    if (got == 0) break;
-                    uint32_t wr = 0;
-                    if (m->drv->write_file(m, vp, off, chunk, (uint32_t)got, &wr) != 0 || wr != (uint32_t)got) {
-                        fprintf(stderr, "error: write failed %s at offset %llu\n", vp, (unsigned long long)off);
-                        break;
-                    }
-                    off += got;
-                }
-                if (m->drv->chmod) m->drv->chmod(m, vp, mode);
-            } else {
-                fprintf(stderr, "error: create failed %s\n", vp);
-            }
-            fclose(fp);
+            copy_host_file_to_vfs(m, hp, vp, (uint32_t)(st.st_mode & 07777U));
         }
     }
     closedir(d);
+#endif
 }
 
 static int run_part_selftest(void) {
     const char *schemes[] = { "GPT", "MBR", "RDB" };
+    const char *tdir = host_tmp_dir();
     int vals[] = { PART_SCHEME_GPT, PART_SCHEME_MBR, PART_SCHEME_RDB };
     for (int i = 0; i < 3; i++) {
-        char path[64];
-        snprintf(path, sizeof(path), "/tmp/test_part_%s.img", schemes[i]);
+        char path[256];
+        snprintf(path, sizeof(path), "%s/test_part_%s.img", tdir, schemes[i]);
         FILE *fp = fopen(path, "w+b");
-        if (ftruncate(fileno(fp), 16 * 1024 * 1024) != 0) { fclose(fp); return 1; }
+        if (!fp || host_truncate(fp, 16ULL * 1024ULL * 1024ULL) != 0) { if (fp) fclose(fp); return 1; }
         fclose(fp);
         fs_bdev_t bd; file_bdev_ctx_t ctx;
         open_bdev(path, 0, 0, &bd, &ctx);
@@ -127,17 +203,21 @@ static int run_part_selftest(void) {
         pt.entries[1].dos_type = 0x50465303U;
         if (part_write(&bd, &pt) != 0 || part_read(&bd, &rt) != 0 || rt.scheme != vals[i] || rt.count != 2) {
             fprintf(stderr, "FAIL partition round-trip %s\n", schemes[i]);
+            fclose(ctx.fp);
+            host_unlink(path);
             return 1;
         }
         fclose(ctx.fp);
+        host_unlink(path);
         printf("PASS partition scheme %s (%d entries)\n", schemes[i], rt.count);
     }
 
     /* APFS unencrypted R/W + persistence + encrypted RO enforcement */
     {
-        const char *ap = "/tmp/test_apfs_rw.img";
+        char ap[256];
+        snprintf(ap, sizeof(ap), "%s/test_apfs_rw.img", tdir);
         FILE *fp = fopen(ap, "w+b");
-        if (!fp || ftruncate(fileno(fp), 8 * 1024 * 1024) != 0) { if (fp) fclose(fp); return 1; }
+        if (!fp || host_truncate(fp, 8ULL * 1024ULL * 1024ULL) != 0) { if (fp) fclose(fp); return 1; }
         fclose(fp);
         fs_bdev_t bd; file_bdev_ctx_t ctx;
         open_bdev(ap, 0, 0, &bd, &ctx);
@@ -187,7 +267,7 @@ static int run_part_selftest(void) {
         }
         g_apfs_driver.unmount(m);
         fclose(ctx.fp);
-        unlink(ap);
+        host_unlink(ap);
         printf("PASS APFS unencrypted R/W + encrypted RO enforcement\n");
     }
     return 0;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AmigaOS68k C ASM)
+project(AmigaOS68k C)
 
 option(BUILD_HOST_TESTS "Build host unit tests (cpu_m68060, filesystems)" ON)
 option(BUILD_UEFI_TARGET "Build BOOTX64.EFI, ukernel.elf, and .kmod drivers" ON)
@@ -8,7 +8,7 @@ option(BUILD_USB_IMAGE "Assemble GPT UEFI USB boot image" ON)
 
 set(CMAKE_C_STANDARD 11)
 
-# 1. Host unit tests & fs_host_tool (works with MSVC on Windows 11 AND Clang/GCC on Linux!)
+# 1. Host unit tests & tools (works natively with MSVC on Windows 11 AND Clang/GCC on Linux!)
 if(BUILD_HOST_TESTS)
     enable_testing()
     add_executable(test_m68060
@@ -39,62 +39,72 @@ if(BUILD_HOST_TESTS)
     endif()
     add_test(NAME mc68060_jit_equiv_and_bench COMMAND test_m68060_jit)
 
+    add_executable(run_68060_host
+        cpu_m68060/core/cpu_060.c
+        cpu_m68060/fpu/fpu_soft80.c
+        cpu_m68060/fpu/fline_060.c
+        cpu_m68060/mmu/mmu_060.c
+        cpu_m68060/jit/jit_x86_64.c
+        tests/cpu_m68060/run_68060_host.c
+    )
+    target_include_directories(run_68060_host PRIVATE cpu_m68060/include)
     if(UNIX)
-        add_executable(run_68060_host
-            cpu_m68060/core/cpu_060.c
-            cpu_m68060/fpu/fpu_soft80.c
-            cpu_m68060/fpu/fline_060.c
-            cpu_m68060/mmu/mmu_060.c
-            cpu_m68060/jit/jit_x86_64.c
-            tests/cpu_m68060/run_68060_host.c
-        )
-        target_include_directories(run_68060_host PRIVATE cpu_m68060/include)
         target_compile_definitions(run_68060_host PRIVATE _FILE_OFFSET_BITS=64)
-        add_executable(fs_host_tool
-            filesystems/partition/part_engine.c
-            filesystems/pfs3/pfs3_fs.c
-            filesystems/amigafs/amigafs.c
-            filesystems/modules/fat_fs.c
-            filesystems/modules/ext_fs.c
-            filesystems/modules/exfat_fs.c
-            filesystems/modules/ntfs_fs.c
-            filesystems/modules/hfsplus_fs.c
-            filesystems/modules/other_fs.c
-            tests/filesystems/fs_host_tool.c
-        )
-        target_include_directories(fs_host_tool PRIVATE filesystems/include)
+    endif()
+
+    add_executable(fs_host_tool
+        filesystems/partition/part_engine.c
+        filesystems/pfs3/pfs3_fs.c
+        filesystems/amigafs/amigafs.c
+        filesystems/modules/fat_fs.c
+        filesystems/modules/ext_fs.c
+        filesystems/modules/exfat_fs.c
+        filesystems/modules/ntfs_fs.c
+        filesystems/modules/hfsplus_fs.c
+        filesystems/modules/other_fs.c
+        tests/filesystems/fs_host_tool.c
+    )
+    target_include_directories(fs_host_tool PRIVATE filesystems/include)
+    if(UNIX)
         target_compile_definitions(fs_host_tool PRIVATE _FILE_OFFSET_BITS=64)
-        add_test(NAME multifs_and_partitions COMMAND fs_host_tool selftest)
+    endif()
+    add_test(NAME multifs_and_partitions COMMAND fs_host_tool selftest)
 
-        add_executable(test_workbench_subsystems
-            kickstart/libs/utility_lib.c
-            kickstart/libs/keymap_locale_lib.c
-            kickstart/libs/iffparse_lib.c
-            kickstart/libs/icon_lib.c
-            kickstart/libs/font_amiga_bullet.c
-            kickstart/libs/font_ttf_otf.c
-            kickstart/libs/graphics_layers.c
-            kickstart/libs/datatypes_lib.c
-            kickstart/libs/commodities_lib.c
-            kickstart/libs/amigaguide_lib.c
-            tests/workbench/test_workbench_subsystems.c
-        )
-        target_include_directories(test_workbench_subsystems PRIVATE
-            kickstart/include workbench/include)
-        find_program(HOST_PY3 python3 REQUIRED)
-        add_custom_target(wb_assets_gen ALL
-            COMMAND ${HOST_PY3} ${CMAKE_SOURCE_DIR}/image/build_wb_assets.py ${CMAKE_BINARY_DIR}/wb_assets
-            DEPENDS image/build_wb_assets.py
-        )
-        add_test(NAME workbench_subsystems COMMAND test_workbench_subsystems ${CMAKE_BINARY_DIR}/wb_assets)
+    add_executable(test_workbench_subsystems
+        kickstart/libs/utility_lib.c
+        kickstart/libs/keymap_locale_lib.c
+        kickstart/libs/iffparse_lib.c
+        kickstart/libs/icon_lib.c
+        kickstart/libs/font_amiga_bullet.c
+        kickstart/libs/font_ttf_otf.c
+        kickstart/libs/graphics_layers.c
+        kickstart/libs/datatypes_lib.c
+        kickstart/libs/commodities_lib.c
+        kickstart/libs/amigaguide_lib.c
+        tests/workbench/test_workbench_subsystems.c
+    )
+    target_include_directories(test_workbench_subsystems PRIVATE
+        kickstart/include workbench/include)
+    find_program(HOST_PY3 NAMES python3 python REQUIRED)
+    add_custom_target(wb_assets_gen ALL
+        COMMAND ${HOST_PY3} ${CMAKE_SOURCE_DIR}/image/build_wb_assets.py ${CMAKE_BINARY_DIR}/wb_assets
+        DEPENDS image/build_wb_assets.py
+    )
+    add_test(NAME workbench_subsystems COMMAND test_workbench_subsystems ${CMAKE_BINARY_DIR}/wb_assets)
 
-        add_executable(test_tcpip_stack
-            m68k_kernel/net/tcpip_stack.c
-            tests/net/test_tcpip_stack.c
-        )
-        target_include_directories(test_tcpip_stack PRIVATE m68k_kernel/include)
-        target_compile_definitions(test_tcpip_stack PRIVATE K68_NET_HOST_TEST)
-        add_test(NAME tcpip_bsdsocket_stack COMMAND test_tcpip_stack)
+    add_executable(test_tcpip_stack
+        m68k_kernel/net/tcpip_stack.c
+        tests/net/test_tcpip_stack.c
+    )
+    target_include_directories(test_tcpip_stack PRIVATE m68k_kernel/include)
+    target_compile_definitions(test_tcpip_stack PRIVATE K68_NET_HOST_TEST)
+    add_test(NAME tcpip_bsdsocket_stack COMMAND test_tcpip_stack)
+
+    if(MSVC)
+        foreach(_t test_m68060 test_m68060_jit run_68060_host fs_host_tool test_workbench_subsystems test_tcpip_stack)
+            target_compile_definitions(${_t} PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+            target_compile_options(${_t} PRIVATE /W3 /wd4244 /wd4267)
+        endforeach()
     endif()
 endif()
 

@@ -3,7 +3,14 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 #include "m68060.h"
 
 #define RAM_SZ (4U * 1024U * 1024U)
@@ -19,7 +26,11 @@ static int g_tests = 0, g_fails = 0;
 
 static double mono_sec(void) {
 #if defined(_WIN32)
-    return (double)clock() / (double)CLOCKS_PER_SEC;
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER cnt;
+    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&cnt);
+    return (double)cnt.QuadPart / (double)freq.QuadPart;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
