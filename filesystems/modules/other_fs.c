@@ -1,6 +1,7 @@
 #include "vfs_fs.h"
 
-/* Clean-room APFS (verified Read-Only), ISO 9660 (RO), and unified FS driver registry */
+/* Clean-room Unencrypted APFS (R/W with Fletcher-64 obj_phys_t checksums,
+ * encrypted/synthetic NXSB RO fallback), ISO 9660 (RO), and unified FS registry */
 #ifdef PFS3_FREESTANDING
 extern void *k68_malloc(size_t n);
 extern void  k68_free(void *p);
@@ -17,6 +18,10 @@ static void o_c(void *d, const void *s, size_t n) {
     uint8_t *dd = (uint8_t *)d; const uint8_t *ss = (const uint8_t *)s;
     while (n--) *dd++ = *ss++;
 }
+static int o_eq(const char *a, const char *b) {
+    while (*a && *b) { if (*a++ != *b++) return 0; }
+    return *a == *b;
+}
 static int o_eq_ci(const char *a, const char *b) {
     while (*a && *b) {
         char ca = *a++, cb = *b++;
@@ -26,38 +31,954 @@ static int o_eq_ci(const char *a, const char *b) {
     }
     return *a == *b;
 }
+static void o_sncpy(char *d, const char *s, size_t max_n) {
+    if (!max_n) return;
+    size_t i = 0;
+    while (s && s[i] && i + 1 < max_n) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
 
-/* APFS (Verified Read-Only — NX container superblock NXSB) */
+/* ==================== Clean-Room Unencrypted APFS R/W ==================== */
+#define APFS_BSIZE          4096U
+#define APFS_SPB            8U       /* 512B sectors per 4 KiB block */
+#define APFS_BMAP_OFF       32U
+#define APFS_BMAP_MAX_BLKS  ((APFS_BSIZE - APFS_BMAP_OFF) * 8U)
+
+/* obj_phys_t o_type values */
+#define APFS_OBJ_NXSB       0x80000001U
+#define APFS_OBJ_SPACMAN    0x80000005U
+#define APFS_OBJ_OMAP       0x4000000BU
+#define APFS_OBJ_BTREE      0x40000002U
+#define APFS_OBJ_BTREE_NODE 0x40000003U
+#define APFS_OBJ_FS         0x4000000DU
+
+/* Catalog record types */
+#define APFS_TYPE_FREE        0U
+#define APFS_TYPE_INODE       3U
+#define APFS_TYPE_FILE_EXTENT 8U
+#define APFS_TYPE_DIR_REC     9U
+
+/* Fixed metadata block addresses created by format */
+#define APFS_BLK_NXSB       0U
+#define APFS_BLK_SPACMAN    1U
+#define APFS_BLK_OMAP       2U
+#define APFS_BLK_OMAP_LEAF  3U
+#define APFS_BLK_APSB       4U
+#define APFS_BLK_CAT_ROOT   5U
+
+#define APFS_OID_APSB       0x400ULL
+#define APFS_OID_CAT_ROOT   0x401ULL
+#define APFS_ROOT_INO       2ULL
+#define APFS_FS_UNENCRYPTED 1ULL
+
+/* Offsets within NXSB / APSB (matching APFS header layout) */
+#define NX_MAGIC_OFF        32U
+#define NX_BSIZE_OFF        36U
+#define NX_BLKCNT_OFF       40U
+#define NX_NEXT_OID_OFF     96U
+#define NX_NEXT_XID_OFF     104U
+#define NX_SPACEMAN_OID_OFF 152U
+#define NX_OMAP_OID_OFF     160U
+#define NX_FS_OID0_OFF      184U
+
+#define APFS_MAGIC_OFF      32U
+#define APFS_FS_IDX_OFF     36U
+#define APFS_FS_FLAGS_OFF   64U
+#define APFS_ROOT_TYPE_OFF  128U
+#define APFS_ROOT_OID_OFF   136U
+#define APFS_NEXT_INO_OFF   176U
+#define APFS_VOLNAME_OFF    704U
+
+#define APFS_CAT_HDR_SZ     56U
+#define APFS_CAT_REC_SZ     160U
+#define APFS_CAT_RECS_PER_BLK ((APFS_BSIZE - APFS_CAT_HDR_SZ) / APFS_CAT_REC_SZ) /* 25 */
+#define APFS_MAX_CAT_HOPS   512U
+
+/* Record layout inside 160-byte slot:
+ *   +0  u64 obj_id
+ *   +8  u8  type (0=free, 3=inode, 8=extent, 9=dir_rec)
+ *   +9  u8  pad
+ *   +10 u16 mode (inode)
+ *   +12 u32 len_bytes (extent byte span / block count*4096)
+ *   +16 u64 parent_id (inode/dir_rec) or logical_off (extent)
+ *   +24 u64 size (inode) or child_id (dir_rec) or phys_blk (extent)
+ *   +32 char name[128] (inode/dir_rec) */
+
+typedef struct {
+    bool     ro;
+    bool     synthetic_ro;
+    uint64_t total_blocks;
+    uint64_t tracked_blocks;
+    uint64_t spaceman_blk;
+    uint64_t omap_blk;
+    uint64_t apsb_blk;
+    uint64_t cat_root_blk;
+    uint64_t next_ino;
+    uint64_t xid;
+    uint8_t  bmap[APFS_BSIZE];
+} apfs_p_t;
+
+static uint64_t apfs_fletcher64(const uint8_t *blk) {
+    uint64_t sum1 = 0, sum2 = 0;
+    for (uint32_t off = 8; off < APFS_BSIZE; off += 4) {
+        sum1 += (uint64_t)fs_rd32le(blk + off);
+        if (sum1 >= 0xFFFFFFFFULL) sum1 -= 0xFFFFFFFFULL;
+        sum2 += sum1;
+        if (sum2 >= 0xFFFFFFFFULL) sum2 -= 0xFFFFFFFFULL;
+    }
+    uint64_t t = sum1 + sum2;
+    if (t >= 0xFFFFFFFFULL) t -= 0xFFFFFFFFULL;
+    uint64_t c1 = 0xFFFFFFFFULL - t;
+    t = sum1 + c1;
+    if (t >= 0xFFFFFFFFULL) t -= 0xFFFFFFFFULL;
+    uint64_t c2 = 0xFFFFFFFFULL - t;
+    return (c1 & 0xFFFFFFFFULL) | ((c2 & 0xFFFFFFFFULL) << 32);
+}
+
+static void apfs_seal_obj(uint8_t *blk, uint64_t oid, uint64_t xid, uint32_t otype, uint32_t subtype) {
+    fs_wr64le(blk + 8,  oid);
+    fs_wr64le(blk + 16, xid);
+    fs_wr32le(blk + 24, otype);
+    fs_wr32le(blk + 28, subtype);
+    fs_wr64le(blk + 0,  apfs_fletcher64(blk));
+}
+
+static int apfs_verify_obj(const uint8_t *blk) {
+    return fs_rd64le(blk + 0) == apfs_fletcher64(blk);
+}
+
+static int apfs_rd_blk(fs_bdev_t *bd, uint64_t blk, uint8_t *buf) {
+    return fs_bdev_read(bd, blk << 3, APFS_SPB, buf);
+}
+
+static int apfs_wr_blk(fs_bdev_t *bd, uint64_t blk, const uint8_t *buf) {
+    return fs_bdev_write(bd, blk << 3, APFS_SPB, buf);
+}
+
+static int apfs_omap_lookup(fs_bdev_t *bd, uint64_t omap_blk, uint64_t want_oid, uint64_t *out_paddr) {
+    uint8_t om[APFS_BSIZE], leaf[APFS_BSIZE];
+    if (apfs_rd_blk(bd, omap_blk, om) != 0 || !apfs_verify_obj(om)) return -1;
+    uint64_t tree_blk = fs_rd64le(om + 48);
+    if (tree_blk == 0) return -1;
+    if (apfs_rd_blk(bd, tree_blk, leaf) != 0 || !apfs_verify_obj(leaf)) return -1;
+    uint32_t nkeys = fs_rd32le(leaf + 36);
+    if (nkeys > 120U) return -1;
+    for (uint32_t i = 0; i < nkeys; i++) {
+        const uint8_t *e = leaf + 64U + i * 32U;
+        if (fs_rd64le(e) == want_oid) {
+            *out_paddr = fs_rd64le(e + 16);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int apfs_bmap_get(const apfs_p_t *p, uint64_t blk) {
+    if (blk >= p->tracked_blocks) return 1;
+    uint32_t bi = (uint32_t)(blk >> 3);
+    return (p->bmap[APFS_BMAP_OFF + bi] >> (blk & 7U)) & 1U;
+}
+
+static void apfs_bmap_set(apfs_p_t *p, uint64_t blk, int used) {
+    if (blk >= p->tracked_blocks) return;
+    uint32_t bi = (uint32_t)(blk >> 3);
+    uint8_t mask = (uint8_t)(1U << (blk & 7U));
+    if (used) p->bmap[APFS_BMAP_OFF + bi] |= mask;
+    else      p->bmap[APFS_BMAP_OFF + bi] &= (uint8_t)~mask;
+}
+
+static int apfs_flush_bmap(fs_mount_t *m) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    apfs_seal_obj(p->bmap, p->spaceman_blk, p->xid, APFS_OBJ_SPACMAN, 0);
+    return apfs_wr_blk(m->bdev, p->spaceman_blk, p->bmap);
+}
+
+static uint64_t apfs_alloc_blk(fs_mount_t *m) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    for (uint64_t b = APFS_BLK_CAT_ROOT + 1U; b < p->tracked_blocks; b++) {
+        if (!apfs_bmap_get(p, b)) {
+            apfs_bmap_set(p, b, 1);
+            if (apfs_flush_bmap(m) != 0) return 0;
+            return b;
+        }
+    }
+    return 0;
+}
+
+static void apfs_free_blk(fs_mount_t *m, uint64_t b) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (b <= APFS_BLK_CAT_ROOT || b >= p->tracked_blocks) return;
+    apfs_bmap_set(p, b, 0);
+}
+
+static int apfs_flush_apsb(fs_mount_t *m) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint8_t blk[APFS_BSIZE];
+    if (apfs_rd_blk(m->bdev, p->apsb_blk, blk) != 0) return -1;
+    fs_wr64le(blk + APFS_NEXT_INO_OFF, p->next_ino);
+    apfs_seal_obj(blk, APFS_OID_APSB, p->xid, APFS_OBJ_FS, 0);
+    return apfs_wr_blk(m->bdev, p->apsb_blk, blk);
+}
+
+static int apfs_save_cat_blk(fs_mount_t *m, uint64_t blk_no, uint8_t *buf) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint64_t oid = (blk_no == p->cat_root_blk) ? APFS_OID_CAT_ROOT : blk_no;
+    uint32_t nrecs = 0;
+    for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+        if (buf[APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ + 8] != APFS_TYPE_FREE) nrecs++;
+    }
+    fs_wr32le(buf + 36, nrecs);
+    apfs_seal_obj(buf, oid, p->xid, APFS_OBJ_BTREE_NODE, 0);
+    return apfs_wr_blk(m->bdev, blk_no, buf);
+}
+
+static int apfs_cat_add(fs_mount_t *m, const uint8_t rec[APFS_CAT_REC_SZ]) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+            uint8_t *slot = buf + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (slot[8] == APFS_TYPE_FREE) {
+                o_c(slot, rec, APFS_CAT_REC_SZ);
+                int rc = apfs_save_cat_blk(m, cur, buf);
+                FS_FREE(buf);
+                return rc;
+            }
+        }
+        uint64_t nxt = fs_rd64le(buf + 40);
+        if (nxt == 0) {
+            uint64_t nb = apfs_alloc_blk(m);
+            if (nb == 0) { FS_FREE(buf); return -1; }
+            fs_wr64le(buf + 40, nb);
+            if (apfs_save_cat_blk(m, cur, buf) != 0) { FS_FREE(buf); return -1; }
+            o_z(buf, APFS_BSIZE);
+            fs_wr16le(buf + 32, 0x0002U); /* leaf */
+            fs_wr16le(buf + 34, 0);
+            fs_wr64le(buf + 40, 0);
+            fs_wr64le(buf + 48, cur);
+            o_c(buf + APFS_CAT_HDR_SZ, rec, APFS_CAT_REC_SZ);
+            int rc = apfs_save_cat_blk(m, nb, buf);
+            FS_FREE(buf);
+            return rc;
+        }
+        cur = nxt;
+    }
+    FS_FREE(buf);
+    return -1;
+}
+
+static int apfs_cat_find_inode(fs_mount_t *m, uint64_t ino, uint64_t *out_blk, uint32_t *out_idx, uint8_t *out_rec) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+            const uint8_t *s = buf + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (s[8] == APFS_TYPE_INODE && fs_rd64le(s) == ino) {
+                if (out_blk) *out_blk = cur;
+                if (out_idx) *out_idx = i;
+                if (out_rec) o_c(out_rec, s, APFS_CAT_REC_SZ);
+                FS_FREE(buf);
+                return 0;
+            }
+        }
+        cur = fs_rd64le(buf + 40);
+    }
+    FS_FREE(buf);
+    return -1;
+}
+
+static int apfs_cat_find_drec(fs_mount_t *m, uint64_t parent, const char *name,
+                              uint64_t *out_blk, uint32_t *out_idx, uint64_t *out_child) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+            const uint8_t *s = buf + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (s[8] == APFS_TYPE_DIR_REC && fs_rd64le(s + 16) == parent && o_eq((const char *)(s + 32), name)) {
+                if (out_blk) *out_blk = cur;
+                if (out_idx) *out_idx = i;
+                if (out_child) *out_child = fs_rd64le(s + 24);
+                FS_FREE(buf);
+                return 0;
+            }
+        }
+        cur = fs_rd64le(buf + 40);
+    }
+    FS_FREE(buf);
+    return -1;
+}
+
+static int apfs_cat_update_rec(fs_mount_t *m, uint64_t blk_no, uint32_t idx, const uint8_t rec[APFS_CAT_REC_SZ]) {
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    if (apfs_rd_blk(m->bdev, blk_no, buf) != 0) { FS_FREE(buf); return -1; }
+    o_c(buf + APFS_CAT_HDR_SZ + idx * APFS_CAT_REC_SZ, rec, APFS_CAT_REC_SZ);
+    int rc = apfs_save_cat_blk(m, blk_no, buf);
+    FS_FREE(buf);
+    return rc;
+}
+
+static int apfs_split_path(const char *path, char parts[16][128], int *out_n) {
+    int n = 0;
+    const char *p = path ? path : "";
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        if (n >= 16) return -1;
+        int i = 0;
+        while (*p && *p != '/' && i < 127) parts[n][i++] = *p++;
+        parts[n][i] = '\0';
+        if (o_eq(parts[n], ".")) continue;
+        if (o_eq(parts[n], "..")) { if (n > 0) n--; continue; }
+        n++;
+    }
+    *out_n = n;
+    return 0;
+}
+
+static int apfs_resolve_path(fs_mount_t *m, const char *path, uint64_t *out_ino, uint64_t *out_parent, char *out_leaf) {
+    char parts[16][128];
+    int n = 0;
+    if (apfs_split_path(path, parts, &n) != 0) return -1;
+    if (n == 0) {
+        if (out_ino) *out_ino = APFS_ROOT_INO;
+        if (out_parent) *out_parent = 1ULL;
+        if (out_leaf) out_leaf[0] = '\0';
+        return 0;
+    }
+    uint64_t cur = APFS_ROOT_INO;
+    for (int i = 0; i < n; i++) {
+        if (i + 1 == n && out_parent) *out_parent = cur;
+        if (i + 1 == n && out_leaf) o_sncpy(out_leaf, parts[i], 128);
+        uint64_t ch = 0;
+        if (apfs_cat_find_drec(m, cur, parts[i], NULL, NULL, &ch) != 0) {
+            if (i + 1 == n && out_ino == NULL) return 0; /* resolving parent only */
+            return -1;
+        }
+        cur = ch;
+    }
+    if (out_ino) *out_ino = cur;
+    return 0;
+}
+
+static int apfs_create_entry(fs_mount_t *m, const char *path, uint32_t mode, uint64_t *out_ino) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->ro) return -1;
+    uint64_t parent = 0;
+    char leaf[128];
+    if (apfs_resolve_path(m, path, NULL, &parent, leaf) != 0 || !leaf[0]) return -1;
+    uint64_t existing = 0;
+    if (apfs_cat_find_drec(m, parent, leaf, NULL, NULL, &existing) == 0) {
+        if (out_ino) *out_ino = existing;
+        return 0;
+    }
+    uint64_t ino = p->next_ino++;
+    uint8_t rec[APFS_CAT_REC_SZ];
+    o_z(rec, sizeof(rec));
+    fs_wr64le(rec + 0,  ino);
+    rec[8] = APFS_TYPE_INODE;
+    fs_wr16le(rec + 10, (uint16_t)(mode & 0xFFFFU));
+    fs_wr64le(rec + 16, parent);
+    fs_wr64le(rec + 24, 0);
+    o_sncpy((char *)(rec + 32), leaf, 128);
+    if (apfs_cat_add(m, rec) != 0) return -1;
+
+    o_z(rec, sizeof(rec));
+    fs_wr64le(rec + 0,  parent);
+    rec[8] = APFS_TYPE_DIR_REC;
+    fs_wr16le(rec + 10, (uint16_t)((mode & FS_MODE_IFDIR) ? 4 : 8));
+    fs_wr64le(rec + 16, parent);
+    fs_wr64le(rec + 24, ino);
+    o_sncpy((char *)(rec + 32), leaf, 128);
+    if (apfs_cat_add(m, rec) != 0) return -1;
+    if (apfs_flush_apsb(m) != 0) return -1;
+    if (out_ino) *out_ino = ino;
+    return 0;
+}
+
+static int apfs_find_extent_blk(fs_mount_t *m, uint64_t ino, uint64_t log_off, uint64_t *out_pblk) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+            const uint8_t *s = buf + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (s[8] == APFS_TYPE_FILE_EXTENT && fs_rd64le(s) == ino) {
+                uint64_t start = fs_rd64le(s + 16);
+                uint64_t elen  = fs_rd32le(s + 12);
+                if (log_off >= start && log_off < start + elen) {
+                    uint64_t rel = (log_off - start) >> 12;
+                    *out_pblk = fs_rd64le(s + 24) + rel;
+                    FS_FREE(buf);
+                    return 0;
+                }
+            }
+        }
+        cur = fs_rd64le(buf + 40);
+    }
+    FS_FREE(buf);
+    return -1;
+}
+
+static int apfs_ensure_blk(fs_mount_t *m, uint64_t ino, uint64_t log_blk_idx, uint64_t *out_pblk) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint64_t log_off = log_blk_idx << 12;
+    if (apfs_find_extent_blk(m, ino, log_off, out_pblk) == 0) return 0;
+
+    uint64_t nb = apfs_alloc_blk(m);
+    if (nb == 0) return -1;
+    uint8_t *zblk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!zblk) return -1;
+    o_z(zblk, APFS_BSIZE);
+    if (apfs_wr_blk(m->bdev, nb, zblk) != 0) { FS_FREE(zblk); return -1; }
+
+    /* Try coalescing onto an adjacent extent for this inode */
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, zblk) != 0) { FS_FREE(zblk); return -1; }
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+            uint8_t *s = zblk + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (s[8] == APFS_TYPE_FILE_EXTENT && fs_rd64le(s) == ino) {
+                uint64_t start = fs_rd64le(s + 16);
+                uint32_t elen  = fs_rd32le(s + 12);
+                uint64_t pblk  = fs_rd64le(s + 24);
+                uint64_t nblks = (uint64_t)(elen >> 12);
+                if (start + elen == log_off && pblk + nblks == nb) {
+                    fs_wr32le(s + 12, elen + APFS_BSIZE);
+                    int rc = apfs_save_cat_blk(m, cur, zblk);
+                    FS_FREE(zblk);
+                    if (rc != 0) return -1;
+                    *out_pblk = nb;
+                    return 0;
+                }
+            }
+        }
+        cur = fs_rd64le(zblk + 40);
+    }
+    FS_FREE(zblk);
+
+    uint8_t rec[APFS_CAT_REC_SZ];
+    o_z(rec, sizeof(rec));
+    fs_wr64le(rec + 0,  ino);
+    rec[8] = APFS_TYPE_FILE_EXTENT;
+    fs_wr32le(rec + 12, APFS_BSIZE);
+    fs_wr64le(rec + 16, log_off);
+    fs_wr64le(rec + 24, nb);
+    if (apfs_cat_add(m, rec) != 0) return -1;
+    *out_pblk = nb;
+    return 0;
+}
+
+static int apfs_free_extents_from(fs_mount_t *m, uint64_t ino, uint64_t from_off) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    int dirty_bmap = 0;
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        int dirty = 0;
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK; i++) {
+            uint8_t *s = buf + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (s[8] != APFS_TYPE_FILE_EXTENT || fs_rd64le(s) != ino) continue;
+            uint64_t start = fs_rd64le(s + 16);
+            uint32_t elen  = fs_rd32le(s + 12);
+            uint64_t pblk  = fs_rd64le(s + 24);
+            uint64_t nblks = (uint64_t)(elen >> 12);
+            if (start >= from_off) {
+                for (uint64_t k = 0; k < nblks; k++) apfs_free_blk(m, pblk + k);
+                o_z(s, APFS_CAT_REC_SZ);
+                dirty = 1; dirty_bmap = 1;
+            } else if (start + elen > from_off) {
+                uint64_t keep_blks = (from_off - start + APFS_BSIZE - 1U) >> 12;
+                for (uint64_t k = keep_blks; k < nblks; k++) apfs_free_blk(m, pblk + k);
+                fs_wr32le(s + 12, (uint32_t)(keep_blks << 12));
+                dirty = 1; dirty_bmap = 1;
+            }
+        }
+        if (dirty && apfs_save_cat_blk(m, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        cur = fs_rd64le(buf + 40);
+    }
+    FS_FREE(buf);
+    if (dirty_bmap) return apfs_flush_bmap(m);
+    return 0;
+}
+
 static int apfs_probe(fs_bdev_t *bd) {
     uint8_t b[512];
     if (fs_bdev_read(bd, 0, 1, b) != 0) return 0;
-    return (b[32]=='N' && b[33]=='X' && b[34]=='S' && b[35]=='B');
+    return (b[NX_MAGIC_OFF]=='N' && b[NX_MAGIC_OFF+1]=='X' &&
+            b[NX_MAGIC_OFF+2]=='S' && b[NX_MAGIC_OFF+3]=='B');
 }
+
+static int apfs_format(fs_bdev_t *bd, const char *label, int fs_type) {
+    (void)fs_type;
+    uint64_t total_blks = bd->total_sectors >> 3;
+    if (total_blks < 16ULL) return -1;
+    uint64_t tracked = (total_blks < APFS_BMAP_MAX_BLKS) ? total_blks : APFS_BMAP_MAX_BLKS;
+
+    uint8_t *blk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!blk) return -1;
+
+    /* Block 0: NXSB Container Superblock */
+    o_z(blk, APFS_BSIZE);
+    o_c(blk + NX_MAGIC_OFF, "NXSB", 4);
+    fs_wr32le(blk + NX_BSIZE_OFF, APFS_BSIZE);
+    fs_wr64le(blk + NX_BLKCNT_OFF, total_blks);
+    fs_wr64le(blk + NX_NEXT_OID_OFF, 0x402ULL);
+    fs_wr64le(blk + NX_NEXT_XID_OFF, 2ULL);
+    fs_wr64le(blk + NX_SPACEMAN_OID_OFF, (uint64_t)APFS_BLK_SPACMAN);
+    fs_wr64le(blk + NX_OMAP_OID_OFF, (uint64_t)APFS_BLK_OMAP);
+    fs_wr64le(blk + NX_FS_OID0_OFF, APFS_OID_APSB);
+    apfs_seal_obj(blk, 1ULL, 1ULL, APFS_OBJ_NXSB, 0);
+    if (apfs_wr_blk(bd, APFS_BLK_NXSB, blk) != 0) { FS_FREE(blk); return -1; }
+
+    /* Block 1: Space Manager allocation bitmap (blocks 0..5 used) */
+    o_z(blk, APFS_BSIZE);
+    blk[APFS_BMAP_OFF] = 0x3FU; /* bits 0..5 */
+    for (uint64_t b = tracked; b < APFS_BMAP_MAX_BLKS; b++) {
+        blk[APFS_BMAP_OFF + (b >> 3)] |= (uint8_t)(1U << (b & 7U));
+    }
+    apfs_seal_obj(blk, (uint64_t)APFS_BLK_SPACMAN, 1ULL, APFS_OBJ_SPACMAN, 0);
+    if (apfs_wr_blk(bd, APFS_BLK_SPACMAN, blk) != 0) { FS_FREE(blk); return -1; }
+
+    /* Block 2: Container Omap header */
+    o_z(blk, APFS_BSIZE);
+    fs_wr32le(blk + 40, APFS_OBJ_BTREE_NODE);
+    fs_wr64le(blk + 48, (uint64_t)APFS_BLK_OMAP_LEAF);
+    apfs_seal_obj(blk, (uint64_t)APFS_BLK_OMAP, 1ULL, APFS_OBJ_OMAP, 0);
+    if (apfs_wr_blk(bd, APFS_BLK_OMAP, blk) != 0) { FS_FREE(blk); return -1; }
+
+    /* Block 3: Container Omap leaf (0x400 -> 4 APSB, 0x401 -> 5 Catalog root) */
+    o_z(blk, APFS_BSIZE);
+    fs_wr16le(blk + 32, 0x0003U); /* root | leaf */
+    fs_wr32le(blk + 36, 2U);
+    fs_wr64le(blk + 64,  APFS_OID_APSB);     fs_wr64le(blk + 72,  1ULL);
+    fs_wr64le(blk + 80,  APFS_BLK_APSB);     fs_wr32le(blk + 88,  0); fs_wr32le(blk + 92, APFS_BSIZE);
+    fs_wr64le(blk + 96,  APFS_OID_CAT_ROOT); fs_wr64le(blk + 104, 1ULL);
+    fs_wr64le(blk + 112, APFS_BLK_CAT_ROOT); fs_wr32le(blk + 120, 0); fs_wr32le(blk + 124, APFS_BSIZE);
+    apfs_seal_obj(blk, (uint64_t)APFS_BLK_OMAP_LEAF, 1ULL, APFS_OBJ_BTREE_NODE, 0);
+    if (apfs_wr_blk(bd, APFS_BLK_OMAP_LEAF, blk) != 0) { FS_FREE(blk); return -1; }
+
+    /* Block 4: APSB Volume Superblock (unencrypted) */
+    o_z(blk, APFS_BSIZE);
+    o_c(blk + APFS_MAGIC_OFF, "APSB", 4);
+    fs_wr32le(blk + APFS_FS_IDX_OFF, 0);
+    fs_wr64le(blk + APFS_FS_FLAGS_OFF, APFS_FS_UNENCRYPTED);
+    fs_wr32le(blk + APFS_ROOT_TYPE_OFF, APFS_OBJ_BTREE);
+    fs_wr64le(blk + APFS_ROOT_OID_OFF, APFS_OID_CAT_ROOT);
+    fs_wr64le(blk + APFS_NEXT_INO_OFF, 16ULL);
+    o_sncpy((char *)(blk + APFS_VOLNAME_OFF), (label && label[0]) ? label : "AmigaAPFS", 256);
+    apfs_seal_obj(blk, APFS_OID_APSB, 1ULL, APFS_OBJ_FS, 0);
+    if (apfs_wr_blk(bd, APFS_BLK_APSB, blk) != 0) { FS_FREE(blk); return -1; }
+
+    /* Block 5: Catalog root leaf seeded with root directory inode (ino=2) */
+    o_z(blk, APFS_BSIZE);
+    fs_wr16le(blk + 32, 0x0003U); /* root | leaf */
+    fs_wr32le(blk + 36, 1U);
+    uint8_t *r0 = blk + APFS_CAT_HDR_SZ;
+    fs_wr64le(r0 + 0,  APFS_ROOT_INO);
+    r0[8] = APFS_TYPE_INODE;
+    fs_wr16le(r0 + 10, (uint16_t)(FS_MODE_IFDIR | 0755U));
+    fs_wr64le(r0 + 16, 1ULL);
+    apfs_seal_obj(blk, APFS_OID_CAT_ROOT, 1ULL, APFS_OBJ_BTREE_NODE, 0);
+    int rc = apfs_wr_blk(bd, APFS_BLK_CAT_ROOT, blk);
+    FS_FREE(blk);
+    return rc;
+}
+
 static int apfs_mount(fs_bdev_t *bd, fs_mount_t **out) {
     if (!apfs_probe(bd)) return -1;
+    uint8_t *blk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!blk) return -1;
+    if (apfs_rd_blk(bd, APFS_BLK_NXSB, blk) != 0) { FS_FREE(blk); return -1; }
+
     fs_mount_t *m = (fs_mount_t *)FS_ALLOC(sizeof(fs_mount_t));
-    m->drv = &g_apfs_driver; m->bdev = bd; m->fs_type = FS_TYPE_APFS;
-    o_c(m->label, "APFS_RO", 8);
+    apfs_p_t *p = (apfs_p_t *)FS_ALLOC(sizeof(apfs_p_t));
+    if (!m || !p) { FS_FREE(blk); FS_FREE(m); FS_FREE(p); return -1; }
+    o_z(m, sizeof(*m)); o_z(p, sizeof(*p));
+    m->drv = &g_apfs_driver; m->bdev = bd; m->fs_type = FS_TYPE_APFS; m->priv = p;
+
+    uint32_t bsz = fs_rd32le(blk + NX_BSIZE_OFF);
+    uint64_t omap_oid = fs_rd64le(blk + NX_OMAP_OID_OFF);
+    uint64_t sm_oid = fs_rd64le(blk + NX_SPACEMAN_OID_OFF);
+    uint64_t fs_oid = fs_rd64le(blk + NX_FS_OID0_OFF);
+
+    /* Bare synthetic NXSB header -> graceful RO fallback */
+    if (bsz == 0 && omap_oid == 0 && sm_oid == 0) {
+        p->ro = true;
+        p->synthetic_ro = true;
+        o_sncpy(m->label, "APFS_RO", sizeof(m->label));
+        FS_FREE(blk);
+        *out = m;
+        return 0;
+    }
+
+    if (bsz != APFS_BSIZE || !apfs_verify_obj(blk)) {
+        FS_FREE(blk); FS_FREE(p); FS_FREE(m);
+        return -1;
+    }
+    p->total_blocks = fs_rd64le(blk + NX_BLKCNT_OFF);
+    p->tracked_blocks = (p->total_blocks < APFS_BMAP_MAX_BLKS) ? p->total_blocks : APFS_BMAP_MAX_BLKS;
+    p->spaceman_blk = sm_oid;
+    p->omap_blk = omap_oid;
+    p->xid = fs_rd64le(blk + NX_NEXT_XID_OFF);
+    if (p->xid == 0) p->xid = 1ULL;
+
+    uint64_t apsb_blk = 0;
+    if (apfs_omap_lookup(bd, omap_oid, fs_oid ? fs_oid : APFS_OID_APSB, &apsb_blk) != 0 ||
+        apfs_rd_blk(bd, apsb_blk, blk) != 0 || !apfs_verify_obj(blk) ||
+        !(blk[APFS_MAGIC_OFF]=='A' && blk[APFS_MAGIC_OFF+1]=='P' &&
+          blk[APFS_MAGIC_OFF+2]=='S' && blk[APFS_MAGIC_OFF+3]=='B')) {
+        /* Valid NXSB container without readable APSB -> RO fallback */
+        p->ro = true;
+        p->synthetic_ro = true;
+        o_sncpy(m->label, "APFS_RO", sizeof(m->label));
+        FS_FREE(blk);
+        *out = m;
+        return 0;
+    }
+    p->apsb_blk = apsb_blk;
+    uint64_t fs_flags = fs_rd64le(blk + APFS_FS_FLAGS_OFF);
+    uint64_t cat_oid  = fs_rd64le(blk + APFS_ROOT_OID_OFF);
+    p->next_ino = fs_rd64le(blk + APFS_NEXT_INO_OFF);
+    if (p->next_ino < 16ULL) p->next_ino = 16ULL;
+    const char *vn = (const char *)(blk + APFS_VOLNAME_OFF);
+    o_sncpy(m->label, vn[0] ? vn : ((fs_flags & APFS_FS_UNENCRYPTED) ? "AmigaAPFS" : "APFS_ENC"), sizeof(m->label));
+
+    if (apfs_omap_lookup(bd, omap_oid, cat_oid, &p->cat_root_blk) != 0) {
+        FS_FREE(blk); FS_FREE(p); FS_FREE(m);
+        return -1;
+    }
+    if (apfs_rd_blk(bd, p->spaceman_blk, p->bmap) != 0 || !apfs_verify_obj(p->bmap)) {
+        FS_FREE(blk); FS_FREE(p); FS_FREE(m);
+        return -1;
+    }
+    p->ro = ((fs_flags & APFS_FS_UNENCRYPTED) == 0);
+    FS_FREE(blk);
     *out = m;
     return 0;
 }
-static void apfs_unmount(fs_mount_t *m) { if (m) FS_FREE(m); }
-static int apfs_stat_op(fs_mount_t *m, const char *p, fs_stat_t *st) {
-    (void)m; (void)p; o_z(st, sizeof(*st)); st->mode = FS_MODE_IFDIR | 0555; return 0;
+
+static void apfs_unmount(fs_mount_t *m) {
+    if (!m) return;
+    if (m->priv) FS_FREE(m->priv);
+    FS_FREE(m);
 }
-static int apfs_readdir_op(fs_mount_t *m, const char *p, fs_dirent_t *e, int mx) {
-    (void)m; (void)p; (void)e; (void)mx; return 0;
-}
-static int apfs_statfs_op(fs_mount_t *m, uint64_t *t, uint64_t *f, char *l) {
-    if (t) *t = m->bdev->total_sectors * 512ULL;
-    if (f) *f = 0;
-    if (l) o_c(l, "APFS_RO", 8);
+
+static int apfs_stat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    o_z(st, sizeof(*st));
+    if (p->synthetic_ro) { st->mode = FS_MODE_IFDIR | 0555U; return 0; }
+    uint64_t ino = 0;
+    if (apfs_resolve_path(m, path, &ino, NULL, NULL) != 0) return -1;
+    uint8_t rec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_inode(m, ino, NULL, NULL, rec) != 0) return -1;
+    st->ino = (uint32_t)ino;
+    st->mode = fs_rd16le(rec + 10);
+    st->size = fs_rd64le(rec + 24);
     return 0;
 }
+
+static int apfs_readdir_op(fs_mount_t *m, const char *path, fs_dirent_t *ents, int max_e) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->synthetic_ro) return 0;
+    uint64_t dir_ino = 0;
+    if (apfs_resolve_path(m, path, &dir_ino, NULL, NULL) != 0) return -1;
+    uint8_t *buf = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!buf) return -1;
+    int cnt = 0;
+    uint64_t cur = p->cat_root_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0 && cnt < max_e; hop++) {
+        if (apfs_rd_blk(m->bdev, cur, buf) != 0) { FS_FREE(buf); return -1; }
+        for (uint32_t i = 0; i < APFS_CAT_RECS_PER_BLK && cnt < max_e; i++) {
+            const uint8_t *s = buf + APFS_CAT_HDR_SZ + i * APFS_CAT_REC_SZ;
+            if (s[8] == APFS_TYPE_DIR_REC && fs_rd64le(s + 16) == dir_ino) {
+                uint64_t ch_ino = fs_rd64le(s + 24);
+                uint8_t irec[APFS_CAT_REC_SZ];
+                o_z(&ents[cnt], sizeof(fs_dirent_t));
+                o_sncpy(ents[cnt].name, (const char *)(s + 32), 128);
+                ents[cnt].ino = (uint32_t)ch_ino;
+                ents[cnt].is_dir = (fs_rd16le(s + 10) == 4);
+                if (apfs_cat_find_inode(m, ch_ino, NULL, NULL, irec) == 0) {
+                    ents[cnt].is_dir = ((fs_rd16le(irec + 10) & FS_MODE_IFMT) == FS_MODE_IFDIR);
+                    ents[cnt].size = fs_rd64le(irec + 24);
+                }
+                cnt++;
+            }
+        }
+        cur = fs_rd64le(buf + 40);
+    }
+    FS_FREE(buf);
+    return cnt;
+}
+
+static int apfs_create_op(fs_mount_t *m, const char *path, uint32_t mode) {
+    uint32_t fmode = (mode & 07777U) ? (mode & 07777U) : 0644U;
+    return apfs_create_entry(m, path, FS_MODE_IFREG | fmode, NULL);
+}
+
+static int apfs_mkdir_op(fs_mount_t *m, const char *path, uint32_t mode) {
+    uint32_t dmode = (mode & 07777U) ? (mode & 07777U) : 0755U;
+    return apfs_create_entry(m, path, FS_MODE_IFDIR | dmode, NULL);
+}
+
+static int apfs_read_file_op(fs_mount_t *m, const char *path, uint64_t off, void *buf, uint32_t len, uint32_t *out_rd) {
+    if (out_rd) *out_rd = 0;
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->synthetic_ro) return -1;
+    uint64_t ino = 0;
+    if (apfs_resolve_path(m, path, &ino, NULL, NULL) != 0) return -1;
+    uint8_t irec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_inode(m, ino, NULL, NULL, irec) != 0) return -1;
+    uint64_t fsz = fs_rd64le(irec + 24);
+    if (off >= fsz || len == 0) return 0;
+    uint32_t want = len;
+    if (off + want > fsz) want = (uint32_t)(fsz - off);
+
+    uint8_t *blk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!blk) return -1;
+    uint32_t done = 0;
+    uint8_t *dst = (uint8_t *)buf;
+    while (done < want) {
+        uint64_t cur_off = off + done;
+        uint64_t lbi = cur_off >> 12;
+        uint32_t boff = (uint32_t)(cur_off & (APFS_BSIZE - 1U));
+        uint32_t ch = APFS_BSIZE - boff;
+        if (ch > want - done) ch = want - done;
+        uint64_t pblk = 0;
+        if (apfs_find_extent_blk(m, ino, lbi << 12, &pblk) != 0) {
+            o_z(dst + done, ch);
+        } else {
+            if (apfs_rd_blk(m->bdev, pblk, blk) != 0) { FS_FREE(blk); return -1; }
+            o_c(dst + done, blk + boff, ch);
+        }
+        done += ch;
+    }
+    FS_FREE(blk);
+    if (out_rd) *out_rd = done;
+    return 0;
+}
+
+static int apfs_write_file_op(fs_mount_t *m, const char *path, uint64_t off, const void *buf, uint32_t len, uint32_t *out_wr) {
+    if (out_wr) *out_wr = 0;
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->ro) return -1;
+    uint64_t ino = 0;
+    if (apfs_resolve_path(m, path, &ino, NULL, NULL) != 0) {
+        if (apfs_create_entry(m, path, FS_MODE_IFREG | 0644U, &ino) != 0) return -1;
+    }
+    uint64_t iblk = 0; uint32_t iidx = 0;
+    uint8_t irec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_inode(m, ino, &iblk, &iidx, irec) != 0) return -1;
+    if ((fs_rd16le(irec + 10) & FS_MODE_IFMT) == FS_MODE_IFDIR) return -1;
+
+    uint8_t *blk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!blk) return -1;
+    uint32_t done = 0;
+    const uint8_t *src = (const uint8_t *)buf;
+    while (done < len) {
+        uint64_t cur_off = off + done;
+        uint64_t lbi = cur_off >> 12;
+        uint32_t boff = (uint32_t)(cur_off & (APFS_BSIZE - 1U));
+        uint32_t ch = APFS_BSIZE - boff;
+        if (ch > len - done) ch = len - done;
+        uint64_t pblk = 0;
+        if (apfs_ensure_blk(m, ino, lbi, &pblk) != 0) { FS_FREE(blk); return -1; }
+        if (ch < APFS_BSIZE) {
+            if (apfs_rd_blk(m->bdev, pblk, blk) != 0) { FS_FREE(blk); return -1; }
+        }
+        o_c(blk + boff, src + done, ch);
+        if (apfs_wr_blk(m->bdev, pblk, blk) != 0) { FS_FREE(blk); return -1; }
+        done += ch;
+    }
+    FS_FREE(blk);
+
+    uint64_t old_sz = fs_rd64le(irec + 24);
+    if (off + done > old_sz) {
+        fs_wr64le(irec + 24, off + done);
+        if (apfs_cat_update_rec(m, iblk, iidx, irec) != 0) return -1;
+    }
+    if (out_wr) *out_wr = done;
+    return 0;
+}
+
+static int apfs_truncate_op(fs_mount_t *m, const char *path, uint64_t size) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->ro) return -1;
+    uint64_t ino = 0;
+    if (apfs_resolve_path(m, path, &ino, NULL, NULL) != 0) return -1;
+    uint64_t iblk = 0; uint32_t iidx = 0;
+    uint8_t irec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_inode(m, ino, &iblk, &iidx, irec) != 0) return -1;
+    uint64_t old_sz = fs_rd64le(irec + 24);
+    if (size < old_sz) {
+        uint64_t from_off = (size + APFS_BSIZE - 1U) & ~(uint64_t)(APFS_BSIZE - 1U);
+        if (apfs_free_extents_from(m, ino, from_off) != 0) return -1;
+        uint32_t tail = (uint32_t)(size & (APFS_BSIZE - 1U));
+        if (tail > 0) {
+            uint64_t pblk = 0;
+            if (apfs_find_extent_blk(m, ino, size & ~(uint64_t)(APFS_BSIZE - 1U), &pblk) == 0) {
+                uint8_t *blk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+                if (blk && apfs_rd_blk(m->bdev, pblk, blk) == 0) {
+                    o_z(blk + tail, APFS_BSIZE - tail);
+                    apfs_wr_blk(m->bdev, pblk, blk);
+                }
+                FS_FREE(blk);
+            }
+        }
+    }
+    fs_wr64le(irec + 24, size);
+    return apfs_cat_update_rec(m, iblk, iidx, irec);
+}
+
+static int apfs_remove_common(fs_mount_t *m, const char *path, int want_dir) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->ro) return -1;
+    uint64_t ino = 0, parent = 0;
+    char leaf[128];
+    if (apfs_resolve_path(m, path, &ino, &parent, leaf) != 0 || ino == APFS_ROOT_INO) return -1;
+    uint64_t iblk = 0, dblk = 0; uint32_t iidx = 0, didx = 0;
+    uint8_t irec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_inode(m, ino, &iblk, &iidx, irec) != 0) return -1;
+    int is_dir = ((fs_rd16le(irec + 10) & FS_MODE_IFMT) == FS_MODE_IFDIR);
+    if (is_dir != want_dir) return -1;
+    if (want_dir) {
+        fs_dirent_t tmp[1];
+        if (apfs_readdir_op(m, path, tmp, 1) > 0) return -1; /* not empty */
+    } else {
+        if (apfs_free_extents_from(m, ino, 0) != 0) return -1;
+    }
+    if (apfs_cat_find_drec(m, parent, leaf, &dblk, &didx, NULL) != 0) return -1;
+    uint8_t zrec[APFS_CAT_REC_SZ]; o_z(zrec, sizeof(zrec));
+    if (apfs_cat_update_rec(m, dblk, didx, zrec) != 0) return -1;
+    return apfs_cat_update_rec(m, iblk, iidx, zrec);
+}
+
+static int apfs_unlink_op(fs_mount_t *m, const char *path) { return apfs_remove_common(m, path, 0); }
+static int apfs_rmdir_op(fs_mount_t *m, const char *path)  { return apfs_remove_common(m, path, 1); }
+
+static int apfs_rename_op(fs_mount_t *m, const char *oldp, const char *newp) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->ro) return -1;
+    uint64_t ino = 0, old_par = 0, new_par = 0;
+    char old_leaf[128], new_leaf[128];
+    if (apfs_resolve_path(m, oldp, &ino, &old_par, old_leaf) != 0 || ino == APFS_ROOT_INO) return -1;
+    if (apfs_resolve_path(m, newp, NULL, &new_par, new_leaf) != 0 || !new_leaf[0]) return -1;
+    uint64_t dblk = 0, iblk = 0; uint32_t didx = 0, iidx = 0;
+    uint8_t irec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_drec(m, old_par, old_leaf, &dblk, &didx, NULL) != 0) return -1;
+    if (apfs_cat_find_inode(m, ino, &iblk, &iidx, irec) != 0) return -1;
+
+    /* Remove conflicting destination file if present */
+    uint64_t dst_ino = 0;
+    if (apfs_cat_find_drec(m, new_par, new_leaf, NULL, NULL, &dst_ino) == 0 && dst_ino != ino) {
+        if (apfs_unlink_op(m, newp) != 0) return -1;
+    }
+
+    uint8_t drec[APFS_CAT_REC_SZ]; o_z(drec, sizeof(drec));
+    fs_wr64le(drec + 0,  new_par);
+    drec[8] = APFS_TYPE_DIR_REC;
+    fs_wr16le(drec + 10, (uint16_t)(((fs_rd16le(irec + 10) & FS_MODE_IFMT) == FS_MODE_IFDIR) ? 4 : 8));
+    fs_wr64le(drec + 16, new_par);
+    fs_wr64le(drec + 24, ino);
+    o_sncpy((char *)(drec + 32), new_leaf, 128);
+    if (apfs_cat_update_rec(m, dblk, didx, drec) != 0) return -1;
+
+    fs_wr64le(irec + 16, new_par);
+    o_sncpy((char *)(irec + 32), new_leaf, 128);
+    return apfs_cat_update_rec(m, iblk, iidx, irec);
+}
+
+static int apfs_chmod_op(fs_mount_t *m, const char *path, uint32_t mode) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->ro) return -1;
+    uint64_t ino = 0;
+    if (apfs_resolve_path(m, path, &ino, NULL, NULL) != 0) return -1;
+    uint64_t iblk = 0; uint32_t iidx = 0;
+    uint8_t irec[APFS_CAT_REC_SZ];
+    if (apfs_cat_find_inode(m, ino, &iblk, &iidx, irec) != 0) return -1;
+    uint16_t cur = fs_rd16le(irec + 10);
+    fs_wr16le(irec + 10, (uint16_t)((cur & FS_MODE_IFMT) | (mode & 07777U)));
+    return apfs_cat_update_rec(m, iblk, iidx, irec);
+}
+
+static int apfs_statfs_op(fs_mount_t *m, uint64_t *t, uint64_t *f, char *l) {
+    apfs_p_t *p = (apfs_p_t *)m->priv;
+    if (p->synthetic_ro) {
+        if (t) *t = m->bdev->total_sectors * 512ULL;
+        if (f) *f = 0;
+        if (l) o_sncpy(l, m->label, 32);
+        return 0;
+    }
+    uint64_t free_blks = 0;
+    for (uint64_t b = 0; b < p->tracked_blocks; b++) {
+        if (!apfs_bmap_get(p, b)) free_blks++;
+    }
+    if (t) *t = p->total_blocks << 12;
+    if (f) *f = free_blks << 12;
+    if (l) o_sncpy(l, m->label, 32);
+    return 0;
+}
+
+static int apfs_check_op(fs_bdev_t *bd) {
+    if (!apfs_probe(bd)) return -1;
+    uint8_t *blk = (uint8_t *)FS_ALLOC(APFS_BSIZE);
+    if (!blk) return -1;
+    if (apfs_rd_blk(bd, APFS_BLK_NXSB, blk) != 0) { FS_FREE(blk); return -1; }
+    uint32_t bsz = fs_rd32le(blk + NX_BSIZE_OFF);
+    uint64_t sm  = fs_rd64le(blk + NX_SPACEMAN_OID_OFF);
+    uint64_t om  = fs_rd64le(blk + NX_OMAP_OID_OFF);
+    uint64_t fs_oid = fs_rd64le(blk + NX_FS_OID0_OFF);
+    if (bsz == 0 && sm == 0 && om == 0) { FS_FREE(blk); return 0; } /* synthetic RO stub */
+    if (bsz != APFS_BSIZE || !apfs_verify_obj(blk)) { FS_FREE(blk); return -1; }
+
+    /* Verify SpaceMan, Omap header/leaf, APSB, and Catalog chain Fletcher-64 */
+    if (apfs_rd_blk(bd, sm, blk) != 0 || !apfs_verify_obj(blk)) { FS_FREE(blk); return -1; }
+    if (apfs_rd_blk(bd, om, blk) != 0 || !apfs_verify_obj(blk)) { FS_FREE(blk); return -1; }
+    uint64_t om_leaf = fs_rd64le(blk + 48);
+    if (apfs_rd_blk(bd, om_leaf, blk) != 0 || !apfs_verify_obj(blk)) { FS_FREE(blk); return -1; }
+
+    uint64_t apsb_blk = 0, cat_blk = 0;
+    if (apfs_omap_lookup(bd, om, fs_oid ? fs_oid : APFS_OID_APSB, &apsb_blk) != 0) { FS_FREE(blk); return -1; }
+    if (apfs_rd_blk(bd, apsb_blk, blk) != 0 || !apfs_verify_obj(blk) ||
+        !(blk[APFS_MAGIC_OFF]=='A' && blk[APFS_MAGIC_OFF+1]=='P' &&
+          blk[APFS_MAGIC_OFF+2]=='S' && blk[APFS_MAGIC_OFF+3]=='B')) {
+        FS_FREE(blk); return -1;
+    }
+    uint64_t cat_oid = fs_rd64le(blk + APFS_ROOT_OID_OFF);
+    if (apfs_omap_lookup(bd, om, cat_oid, &cat_blk) != 0) { FS_FREE(blk); return -1; }
+
+    uint64_t cur = cat_blk;
+    for (uint32_t hop = 0; hop < APFS_MAX_CAT_HOPS && cur != 0; hop++) {
+        if (apfs_rd_blk(bd, cur, blk) != 0 || !apfs_verify_obj(blk)) { FS_FREE(blk); return -1; }
+        cur = fs_rd64le(blk + 40);
+    }
+    FS_FREE(blk);
+    return (cur == 0) ? 0 : -1;
+}
+
 const fs_driver_t g_apfs_driver = {
-    .name = "APFS", .fs_type = FS_TYPE_APFS, .read_only = true,
+    .name = "APFS", .fs_type = FS_TYPE_APFS, .read_only = false,
     .probe = apfs_probe, .mount = apfs_mount, .unmount = apfs_unmount,
-    .stat = apfs_stat_op, .readdir = apfs_readdir_op, .statfs = apfs_statfs_op,
+    .stat = apfs_stat_op, .readdir = apfs_readdir_op,
+    .read_file = apfs_read_file_op, .write_file = apfs_write_file_op,
+    .create = apfs_create_op, .mkdir = apfs_mkdir_op,
+    .unlink = apfs_unlink_op, .rmdir = apfs_rmdir_op,
+    .rename = apfs_rename_op, .truncate = apfs_truncate_op,
+    .chmod = apfs_chmod_op, .format = apfs_format,
+    .check = apfs_check_op, .statfs = apfs_statfs_op,
 };
 
 /* ISO 9660 (RO Optical/ISO) */

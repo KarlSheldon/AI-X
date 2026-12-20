@@ -8,6 +8,9 @@ out/
 *.vmdk
 *.vbox
 *.zip
+*.qcow2
+*.vmx
+*.sha256
 *.ppm
 *.o
 *.a

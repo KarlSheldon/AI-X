@@ -47,11 +47,15 @@ typedef struct {
     uint8_t *fb;         uint64_t fb_phys;
     ahci_cmd_tbl_t *tbl; uint64_t tbl_phys;
     uint8_t *dma_buf;    uint64_t dma_phys;
+    bool     is_atapi;
+    uint32_t atapi_blk_sz;
     uk_blk_dev_t blk;
 } ahci_disk_t;
 
 static ahci_disk_t g_ahci_disks[8];
 static int g_ahci_count = 0;
+static int g_sd_count = 0;
+static int g_cd_count = 0;
 
 static inline uint32_t pr32(volatile uint8_t *p, uint32_t off) { return *(volatile uint32_t *)(p + off); }
 static inline void pw32(volatile uint8_t *p, uint32_t off, uint32_t v) { *(volatile uint32_t *)(p + off) = v; }
@@ -68,7 +72,7 @@ static int ahci_issue_cmd(ahci_disk_t *dk, uint8_t ata_cmd, uint64_t lba, uint16
     cfis[4] = (uint8_t)(lba & 0xFF);
     cfis[5] = (uint8_t)((lba >> 8) & 0xFF);
     cfis[6] = (uint8_t)((lba >> 16) & 0xFF);
-    cfis[7] = (ata_cmd == 0xEC) ? 0 : 0x40; /* LBA mode */
+    cfis[7] = (ata_cmd == 0xEC || ata_cmd == 0xA1) ? 0 : 0x40; /* LBA mode */
     cfis[8] = (uint8_t)((lba >> 24) & 0xFF);
     cfis[9] = (uint8_t)((lba >> 32) & 0xFF);
     cfis[10]= (uint8_t)((lba >> 40) & 0xFF);
@@ -85,11 +89,52 @@ static int ahci_issue_cmd(ahci_disk_t *dk, uint8_t ata_cmd, uint64_t lba, uint16
     dk->clb[0].prdtl = 1;
     dk->clb[0].ctba  = (uint32_t)dk->tbl_phys;
     dk->clb[0].ctbau = (uint32_t)(dk->tbl_phys >> 32);
+    __sync_synchronize();
 
     pw32(dk->port, PX_CI, 1U);
     for (int t = 0; t < 5000000; t++) {
         if ((pr32(dk->port, PX_CI) & 1U) == 0) {
             return (pr32(dk->port, PX_IS) & (1U << 30)) ? -1 : 0;
+        }
+        cpu_pause();
+    }
+    return -1;
+}
+
+static int ahci_issue_atapi(ahci_disk_t *dk, const uint8_t cdb[12], uint32_t bytes) {
+    for (int t = 0; t < 1000000 && (pr32(dk->port, PX_TFD) & 0x88); t++) cpu_pause();
+    pw32(dk->port, PX_IS, 0xFFFFFFFFU);
+
+    kmemset(dk->tbl, 0, sizeof(ahci_cmd_tbl_t));
+    uint8_t *cfis = dk->tbl->cfis;
+    cfis[0] = 0x27; /* Reg H2D */
+    cfis[1] = 0x80; /* Command bit */
+    cfis[2] = 0xA0; /* PACKET */
+    cfis[3] = (bytes > 0) ? 0x01 : 0x00; /* DMA when transferring data */
+    cfis[4] = 0x00;
+    cfis[5] = 0x20; /* byte count hint */
+    kmemcpy(dk->tbl->acmd, cdb, 12);
+
+    kmemset(&dk->clb[0], 0, sizeof(ahci_cmd_hdr_t));
+    dk->clb[0].flags = (uint16_t)(5U | (1U << 5)); /* CFL=5 dwords, ATAPI */
+    dk->clb[0].ctba  = (uint32_t)dk->tbl_phys;
+    dk->clb[0].ctbau = (uint32_t)(dk->tbl_phys >> 32);
+    if (bytes > 0) {
+        dk->tbl->prdt[0].dba  = (uint32_t)dk->dma_phys;
+        dk->tbl->prdt[0].dbau = (uint32_t)(dk->dma_phys >> 32);
+        dk->tbl->prdt[0].dbc  = (bytes - 1U);
+        dk->clb[0].prdtl = 1;
+    } else {
+        dk->clb[0].prdtl = 0;
+    }
+    __sync_synchronize();
+
+    pw32(dk->port, PX_CI, 1U);
+    for (int t = 0; t < 5000000; t++) {
+        if ((pr32(dk->port, PX_CI) & 1U) == 0) {
+            if (pr32(dk->port, PX_IS) & (1U << 30)) return -1;
+            if (pr32(dk->port, PX_TFD) & 0x01U) return -1;
+            return 0;
         }
         cpu_pause();
     }
@@ -115,6 +160,55 @@ static int ahci_read(uk_blk_dev_t *d, uint64_t l, uint32_t c, void *b) { return 
 static int ahci_write(uk_blk_dev_t *d, uint64_t l, uint32_t c, const void *b) { return ahci_rw(d, l, c, (void *)b, true); }
 static int ahci_flush(uk_blk_dev_t *d) { (void)d; return 0; }
 
+static int ahci_atapi_read(uk_blk_dev_t *dev, uint64_t lba512, uint32_t count512, void *buf) {
+    ahci_disk_t *dk = (ahci_disk_t *)dev->priv;
+    uint64_t cur = lba512;
+    uint64_t end = lba512 + count512;
+    uint8_t *dst = (uint8_t *)buf;
+    while (cur < end) {
+        uint32_t cd_lba = (uint32_t)(cur >> 2);
+        uint32_t sub = (uint32_t)(cur & 3U);
+        uint32_t rem512 = (uint32_t)(end - cur);
+        uint32_t need_cd = (sub + rem512 + 3U) >> 2;
+        if (need_cd > 32U) need_cd = 32U; /* 32 * 2048 = 64 KiB DMA buffer */
+
+        uint8_t cdb[12];
+        kmemset(cdb, 0, sizeof(cdb));
+        cdb[0] = 0x28; /* READ(10) */
+        cdb[2] = (uint8_t)(cd_lba >> 24);
+        cdb[3] = (uint8_t)(cd_lba >> 16);
+        cdb[4] = (uint8_t)(cd_lba >> 8);
+        cdb[5] = (uint8_t)(cd_lba & 0xFFU);
+        cdb[7] = (uint8_t)(need_cd >> 8);
+        cdb[8] = (uint8_t)(need_cd & 0xFFU);
+
+        if (ahci_issue_atapi(dk, cdb, need_cd * 2048U) != 0) return -1;
+
+        uint32_t off_bytes = sub * 512U;
+        uint32_t avail_bytes = need_cd * 2048U - off_bytes;
+        uint32_t take_bytes = rem512 * 512U;
+        if (take_bytes > avail_bytes) take_bytes = avail_bytes;
+        kmemcpy(dst, dk->dma_buf + off_bytes, take_bytes);
+        dst += take_bytes;
+        cur += take_bytes >> 9;
+    }
+    return 0;
+}
+
+static int ahci_atapi_write(uk_blk_dev_t *d, uint64_t l, uint32_t c, const void *b) {
+    (void)d; (void)l; (void)c; (void)b;
+    return -1; /* optical media is read-only */
+}
+
+static void ahci_extract_model(const uint16_t *id, char model[40]) {
+    for (int w = 0; w < 19; w++) {
+        model[w * 2]     = (char)(id[27 + w] >> 8);
+        model[w * 2 + 1] = (char)(id[27 + w] & 0xFF);
+    }
+    model[38] = '\0';
+    for (int k = 37; k >= 0 && model[k] == ' '; k--) model[k] = '\0';
+}
+
 static void ahci_probe_ctrl(const pci_dev_t *d) {
     uint64_t abar = d->bar[5];
     if (!abar) return;
@@ -129,7 +223,8 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         uint32_t ssts = pr32(port, PX_SSTS);
         if ((ssts & 0x0F) != 3) continue; /* device present + phy comm */
         uint32_t sig = pr32(port, PX_SIG);
-        if (sig == 0xEB140101U || sig == 0xC33C0101U || sig == 0x96690101U) continue; /* skip ATAPI/SEMB/PM */
+        if (sig == 0xC33C0101U || sig == 0x96690101U) continue; /* skip SEMB/PM */
+        bool is_atapi = (sig == 0xEB140101U);
 
         /* Stop port */
         pw32(port, PX_CMD, pr32(port, PX_CMD) & ~((1U << 0) | (1U << 4)));
@@ -138,6 +233,7 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         ahci_disk_t *dk = &g_ahci_disks[g_ahci_count];
         kmemset(dk, 0, sizeof(*dk));
         dk->port = port;
+        dk->is_atapi = is_atapi;
         dk->clb = (ahci_cmd_hdr_t *)dma_alloc_coherent(4096, &dk->clb_phys);
         dk->fb  = (uint8_t *)dma_alloc_coherent(4096, &dk->fb_phys);
         dk->tbl = (ahci_cmd_tbl_t *)dma_alloc_coherent(4096, &dk->tbl_phys);
@@ -153,20 +249,64 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 4)); /* FRE */
         pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 0)); /* ST */
 
+        if (is_atapi) {
+            char model[40];
+            kmemset(model, 0, sizeof(model));
+            if (ahci_issue_cmd(dk, 0xA1, 0, 1, false) == 0) {
+                ahci_extract_model((const uint16_t *)dk->dma_buf, model);
+            }
+            /* Clear initial UNIT ATTENTION and read media capacity */
+            uint64_t total_secs512 = 0;
+            uint32_t blk_sz = 2048U;
+            for (int tries = 0; tries < 5; tries++) {
+                uint8_t tur[12]; kmemset(tur, 0, sizeof(tur));
+                if (ahci_issue_atapi(dk, tur, 0) != 0) {
+                    uint8_t rs[12]; kmemset(rs, 0, sizeof(rs));
+                    rs[0] = 0x03; rs[4] = 18;
+                    (void)ahci_issue_atapi(dk, rs, 18);
+                    timer_sleep_ms(5);
+                }
+                uint8_t cap[12]; kmemset(cap, 0, sizeof(cap));
+                cap[0] = 0x25; /* READ CAPACITY(10) */
+                kmemset(dk->dma_buf, 0, 16);
+                if (ahci_issue_atapi(dk, cap, 8) == 0) {
+                    const uint8_t *b = dk->dma_buf;
+                    uint32_t last_lba = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                                        ((uint32_t)b[2] << 8)  |  (uint32_t)b[3];
+                    uint32_t bsz = ((uint32_t)b[4] << 24) | ((uint32_t)b[5] << 16) |
+                                   ((uint32_t)b[6] << 8)  |  (uint32_t)b[7];
+                    if (bsz >= 512U) blk_sz = bsz;
+                    total_secs512 = (uint64_t)(last_lba + 1U) * (uint64_t)(blk_sz / 512U);
+                    break;
+                }
+                timer_sleep_ms(10);
+            }
+            if (total_secs512 == 0) continue; /* no disc inserted */
+            dk->atapi_blk_sz = blk_sz;
+            ksnprintf(dk->blk.name, sizeof(dk->blk.name), "cd%d", g_cd_count++);
+            kstrncpy(dk->blk.model, model[0] ? model : "SATA CD-ROM", sizeof(dk->blk.model));
+            dk->blk.total_sectors = total_secs512;
+            dk->blk.sector_size   = 512;
+            dk->blk.read_only     = true;
+            dk->blk.removable     = true;
+            dk->blk.priv          = dk;
+            dk->blk.read          = ahci_atapi_read;
+            dk->blk.write         = ahci_atapi_write;
+            dk->blk.flush         = ahci_flush;
+            g_ahci_count++;
+            uk_blk_register(&dk->blk);
+            continue;
+        }
+
         if (ahci_issue_cmd(dk, 0xEC, 0, 1, false) != 0) continue;
         uint16_t *id = (uint16_t *)dk->dma_buf;
         uint64_t lba48 = (uint64_t)id[100] | ((uint64_t)id[101] << 16) |
                          ((uint64_t)id[102] << 32) | ((uint64_t)id[103] << 48);
         if (lba48 == 0) lba48 = (uint64_t)id[60] | ((uint64_t)id[61] << 16);
         char model[40];
-        for (int w = 0; w < 19; w++) {
-            model[w * 2]     = (char)(id[27 + w] >> 8);
-            model[w * 2 + 1] = (char)(id[27 + w] & 0xFF);
-        }
-        model[38] = '\0';
-        for (int k = 37; k >= 0 && model[k] == ' '; k--) model[k] = '\0';
+        ahci_extract_model(id, model);
 
-        ksnprintf(dk->blk.name, sizeof(dk->blk.name), "sd%c", (char)('a' + g_ahci_count));
+        ksnprintf(dk->blk.name, sizeof(dk->blk.name), "sd%c", (char)('a' + g_sd_count++));
         kstrncpy(dk->blk.model, model[0] ? model : "SATA Disk", sizeof(dk->blk.model));
         dk->blk.total_sectors = lba48;
         dk->blk.sector_size   = 512;

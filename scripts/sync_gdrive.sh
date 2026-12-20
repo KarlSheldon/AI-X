@@ -10,6 +10,9 @@ DRY_RUN=0
 USB_IMG=""
 VBOX_OVA=""
 VBOX_ZIP=""
+LIVE_ISO=""
+VMWARE_ZIP=""
+QCOW2_IMG=""
 SCREENSHOT=""
 
 while [[ $# -gt 0 ]]; do
@@ -18,6 +21,9 @@ while [[ $# -gt 0 ]]; do
     --usb-img) USB_IMG="$2"; shift 2 ;;
     --vbox-ova) VBOX_OVA="$2"; shift 2 ;;
     --vbox-zip) VBOX_ZIP="$2"; shift 2 ;;
+    --live-iso) LIVE_ISO="$2"; shift 2 ;;
+    --vmware-zip) VMWARE_ZIP="$2"; shift 2 ;;
+    --qcow2) QCOW2_IMG="$2"; shift 2 ;;
     --screenshot) SCREENSHOT="$2"; shift 2 ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
@@ -93,6 +99,7 @@ echo "releases folder ID: $REL_FOLDER_ID"
 TMP_TAR="/tmp/AmigaDev-src-amigados-checkin.tar.gz"
 tar --exclude='build' --exclude='.git' --exclude='*.img' --exclude='*.tar.gz' \
     --exclude='*.ova' --exclude='*.vdi' --exclude='*.vmdk' --exclude='*.vbox' --exclude='*.zip' \
+    --exclude='*.iso' --exclude='*.qcow2' --exclude='*.vmx' --exclude='*.sha256' \
     -czf "$TMP_TAR" -C "$(dirname "$REPO_ROOT")" "$(basename "$REPO_ROOT")"
 sha256sum "$TMP_TAR" > "${TMP_TAR}.sha256"
 
@@ -101,6 +108,9 @@ upload_or_update "$SRC_FOLDER_ID" "${TMP_TAR}.sha256"
 upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/BUILD_WINDOWS_VS.md"
 upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/INSTALL_USB_HDD.md"
 upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VIRTUALBOX_VM.md"
+if [[ -f "$REPO_ROOT/docs/VM_FORMATS.md" ]]; then
+  upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VM_FORMATS.md"
+fi
 
 if [[ -n "$USB_IMG" && -f "$USB_IMG" ]]; then
   sha256sum "$USB_IMG" > "${USB_IMG}.sha256"
@@ -118,6 +128,24 @@ if [[ -n "$VBOX_ZIP" && -f "$VBOX_ZIP" ]]; then
   sha256sum "$VBOX_ZIP" > "${VBOX_ZIP}.sha256"
   upload_or_update "$REL_FOLDER_ID" "$VBOX_ZIP"
   upload_or_update "$REL_FOLDER_ID" "${VBOX_ZIP}.sha256"
+fi
+
+if [[ -n "$LIVE_ISO" && -f "$LIVE_ISO" ]]; then
+  sha256sum "$LIVE_ISO" > "${LIVE_ISO}.sha256"
+  upload_or_update "$REL_FOLDER_ID" "$LIVE_ISO"
+  upload_or_update "$REL_FOLDER_ID" "${LIVE_ISO}.sha256"
+fi
+
+if [[ -n "$VMWARE_ZIP" && -f "$VMWARE_ZIP" ]]; then
+  sha256sum "$VMWARE_ZIP" > "${VMWARE_ZIP}.sha256"
+  upload_or_update "$REL_FOLDER_ID" "$VMWARE_ZIP"
+  upload_or_update "$REL_FOLDER_ID" "${VMWARE_ZIP}.sha256"
+fi
+
+if [[ -n "$QCOW2_IMG" && -f "$QCOW2_IMG" ]]; then
+  sha256sum "$QCOW2_IMG" > "${QCOW2_IMG}.sha256"
+  upload_or_update "$REL_FOLDER_ID" "$QCOW2_IMG"
+  upload_or_update "$REL_FOLDER_ID" "${QCOW2_IMG}.sha256"
 fi
 
 if [[ -n "$SCREENSHOT" && -f "$SCREENSHOT" ]]; then

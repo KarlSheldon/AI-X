@@ -132,16 +132,75 @@ static int run_part_selftest(void) {
         fclose(ctx.fp);
         printf("PASS partition scheme %s (%d entries)\n", schemes[i], rt.count);
     }
+
+    /* APFS unencrypted R/W + persistence + encrypted RO enforcement */
+    {
+        const char *ap = "/tmp/test_apfs_rw.img";
+        FILE *fp = fopen(ap, "w+b");
+        if (!fp || ftruncate(fileno(fp), 8 * 1024 * 1024) != 0) { if (fp) fclose(fp); return 1; }
+        fclose(fp);
+        fs_bdev_t bd; file_bdev_ctx_t ctx;
+        open_bdev(ap, 0, 0, &bd, &ctx);
+        if (g_apfs_driver.format(&bd, "AmigaAPFS", FS_TYPE_APFS) != 0) { fprintf(stderr, "FAIL APFS format\n"); return 1; }
+        fs_mount_t *m = NULL;
+        if (g_apfs_driver.mount(&bd, &m) != 0) { fprintf(stderr, "FAIL APFS mount\n"); return 1; }
+        uint32_t wr = 0, rd = 0; char buf[128]; memset(buf, 0, sizeof(buf));
+        const char *msg = "Clean-room APFS R/W OK!\n";
+        if (g_apfs_driver.mkdir(m, "/docs", 0755) != 0 ||
+            g_apfs_driver.create(m, "/docs/note.txt", 0644) != 0 ||
+            g_apfs_driver.write_file(m, "/docs/note.txt", 0, msg, (uint32_t)strlen(msg), &wr) != 0 ||
+            wr != (uint32_t)strlen(msg) ||
+            g_apfs_driver.rename(m, "/docs/note.txt", "/docs/readme.txt") != 0 ||
+            g_apfs_driver.truncate(m, "/docs/readme.txt", 10) != 0) {
+            fprintf(stderr, "FAIL APFS mutations\n"); return 1;
+        }
+        g_apfs_driver.unmount(m);
+        if (g_apfs_driver.check(&bd) != 0) { fprintf(stderr, "FAIL APFS check\n"); return 1; }
+        if (g_apfs_driver.mount(&bd, &m) != 0 ||
+            g_apfs_driver.read_file(m, "/docs/readme.txt", 0, buf, sizeof(buf), &rd) != 0 ||
+            rd != 10 || memcmp(buf, msg, 10) != 0) {
+            fprintf(stderr, "FAIL APFS remount verify\n"); return 1;
+        }
+        if (g_apfs_driver.unlink(m, "/docs/readme.txt") != 0 ||
+            g_apfs_driver.rmdir(m, "/docs") != 0) {
+            fprintf(stderr, "FAIL APFS unlink/rmdir\n"); return 1;
+        }
+        g_apfs_driver.unmount(m);
+        /* Flip APSB apfs_fs_flags=0 (encrypted) + recompute Fletcher-64 -> verify RO enforcement */
+        uint8_t ablk[4096];
+        if (fs_bdev_read(&bd, 4ULL * 8ULL, 8, ablk) != 0) return 1;
+        fs_wr64le(ablk + 64, 0ULL);
+        uint64_t s1 = 0, s2 = 0;
+        for (uint32_t o = 8; o < 4096; o += 4) {
+            s1 += fs_rd32le(ablk + o); if (s1 >= 0xFFFFFFFFULL) s1 -= 0xFFFFFFFFULL;
+            s2 += s1; if (s2 >= 0xFFFFFFFFULL) s2 -= 0xFFFFFFFFULL;
+        }
+        uint64_t t = s1 + s2; if (t >= 0xFFFFFFFFULL) t -= 0xFFFFFFFFULL;
+        uint64_t c1 = 0xFFFFFFFFULL - t;
+        t = s1 + c1; if (t >= 0xFFFFFFFFULL) t -= 0xFFFFFFFFULL;
+        uint64_t c2 = 0xFFFFFFFFULL - t;
+        fs_wr64le(ablk, (c1 & 0xFFFFFFFFULL) | ((c2 & 0xFFFFFFFFULL) << 32));
+        if (fs_bdev_write(&bd, 4ULL * 8ULL, 8, ablk) != 0) return 1;
+        if (g_apfs_driver.mount(&bd, &m) != 0) { fprintf(stderr, "FAIL encrypted APFS mount\n"); return 1; }
+        if (g_apfs_driver.write_file(m, "/blocked.txt", 0, "X", 1, &wr) == 0) {
+            fprintf(stderr, "FAIL encrypted APFS allowed write!\n"); return 1;
+        }
+        g_apfs_driver.unmount(m);
+        fclose(ctx.fp);
+        unlink(ap);
+        printf("PASS APFS unencrypted R/W + encrypted RO enforcement\n");
+    }
     return 0;
 }
 
-static int run_rw_test(const char *path, const char *fs_name, int do_format) {
+static int run_rw_test(const char *path, const char *fs_name, int mode) {
+    /* mode: 0 = R/W existing, 1 = format + R/W, -1 = read-only check (verify write rejected) */
     fs_bdev_t bd; file_bdev_ctx_t ctx;
     open_bdev(path, 0, 0, &bd, &ctx);
     int fstype = fs_type_from_name(fs_name);
     const fs_driver_t *drv = fs_find_driver_by_name(fs_name);
     if (!drv) { fprintf(stderr, "Unknown FS %s\n", fs_name); return 1; }
-    if (do_format && drv->format) {
+    if (mode == 1 && drv->format) {
         if (drv->format(&bd, "TESTVOL", fstype) != 0) {
             fprintf(stderr, "FAIL format %s\n", fs_name); return 1;
         }
@@ -149,7 +208,12 @@ static int run_rw_test(const char *path, const char *fs_name, int do_format) {
     if (!drv->probe(&bd)) { fprintf(stderr, "FAIL probe %s\n", fs_name); return 1; }
     fs_mount_t *m = NULL;
     if (drv->mount(&bd, &m) != 0) { fprintf(stderr, "FAIL mount %s\n", fs_name); return 1; }
-    if (!drv->read_only && drv->write_file) {
+    if (mode == -1) {
+        uint32_t wr = 0;
+        if (drv->write_file && drv->write_file(m, "/ro_fail.txt", 0, "X", 1, &wr) == 0) {
+            fprintf(stderr, "FAIL %s RO mode allowed write\n", fs_name); return 1;
+        }
+    } else if (!drv->read_only && drv->write_file) {
         const char *payload = "Hello from AmigaOS68k clean-room VFS on 68060!\n";
         uint32_t wr = 0, rd = 0;
         char buf[128]; memset(buf, 0, sizeof(buf));
@@ -170,7 +234,7 @@ static int run_rw_test(const char *path, const char *fs_name, int do_format) {
     }
     drv->unmount(m);
     fclose(ctx.fp);
-    printf("PASS filesystem %s (%s)\n", fs_name, drv->read_only ? "RO" : "R/W");
+    printf("PASS filesystem %s (%s)\n", fs_name, (mode == -1 || drv->read_only) ? "RO" : "R/W");
     return 0;
 }
 
@@ -178,7 +242,10 @@ int main(int argc, char **argv) {
     if (argc < 2) return 1;
     if (strcmp(argv[1], "selftest") == 0) return run_part_selftest();
     if (strcmp(argv[1], "test_rw") == 0 && argc >= 4) {
-        return run_rw_test(argv[2], argv[3], argc >= 5 && strcmp(argv[4], "fmt") == 0);
+        int mode = 0;
+        if (argc >= 5 && strcmp(argv[4], "fmt") == 0) mode = 1;
+        else if (argc >= 5 && strcmp(argv[4], "ro") == 0) mode = -1;
+        return run_rw_test(argv[2], argv[3], mode);
     }
     if (strcmp(argv[1], "mkpfs3") == 0 && argc >= 7) {
         fs_bdev_t bd; file_bdev_ctx_t ctx;

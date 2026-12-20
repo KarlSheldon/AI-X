@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-import os, subprocess, tempfile
+import os, subprocess, sys, tempfile
 
-TOOL = "/home/antigravity/AmigaDev/build/smoke/fs_host_tool"
+TOOL = sys.argv[1] if len(sys.argv) > 1 else "/home/antigravity/AmigaDev/build/linux-full/fs_host_tool"
 
 def make_img(path, size_mb):
     with open(path, "wb") as f:
@@ -71,14 +71,19 @@ def main():
         subprocess.check_call(["mkfs.hfsplus", hfsp_host], stdout=subprocess.DEVNULL)
         subprocess.check_call([TOOL, "test_rw", hfsp_host, "HFSPLUS"])
 
-        # 9. APFS synthetic NXSB container header -> verified RO probe & mount
-        apfs = os.path.join(td, "apfs.img")
-        with open(apfs, "wb") as f:
+        # 9. APFS clean-room unencrypted R/W (Fletcher-64 checksummed)
+        apfs_rw = os.path.join(td, "apfs_rw.img")
+        make_img(apfs_rw, 8)
+        subprocess.check_call([TOOL, "test_rw", apfs_rw, "APFS", "fmt"])
+
+        # 10. APFS synthetic bare NXSB container header -> verified RO fallback
+        apfs_ro = os.path.join(td, "apfs_ro.img")
+        with open(apfs_ro, "wb") as f:
             blk = bytearray(4096)
             blk[32:36] = b"NXSB"
             f.write(blk)
             f.truncate(4 * 1024 * 1024)
-        subprocess.check_call([TOOL, "test_rw", apfs, "APFS"])
+        subprocess.check_call([TOOL, "test_rw", apfs_ro, "APFS", "ro"])
 
     print("ALL MULTI-FS & PARTITION TESTS PASSED!")
 

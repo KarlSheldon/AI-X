@@ -107,7 +107,7 @@ int cmd_format(const char *args) {
     int fstype = fs_type_from_name(fs_name);
     const fs_driver_t *drv = fs_find_driver_by_name(fs_name);
     if (!drv || !drv->format) {
-        kcon_printf("Format: filesystem '%s' unsupported for formatting (supported: PFS3 OFS FFS FAT12 FAT16 FAT32 EXFAT EXT2 EXT3 EXT4 NTFS HFS HFSPLUS)\n", fs_name);
+        kcon_printf("Format: filesystem '%s' unsupported for formatting (supported: PFS3 OFS FFS FAT12 FAT16 FAT32 EXFAT EXT2 EXT3 EXT4 NTFS HFS HFSPLUS APFS)\n", fs_name);
         return 10;
     }
     if (disk[0]) {
@@ -141,7 +141,7 @@ int cmd_format(const char *args) {
             }
         }
     }
-    kcon_puts("Usage: Format DRIVE DHx: NAME Label [PFS3|OFS|FFS|FAT32|EXFAT|EXT2|EXT4|NTFS|HFSPLUS] QUICK\n");
+    kcon_puts("Usage: Format DRIVE DHx: NAME Label [PFS3|OFS|FFS|FAT32|EXFAT|EXT2|EXT4|NTFS|HFSPLUS|APFS] QUICK\n");
     kcon_puts("   or: Format DISK nvme0n1 PART 2 NAME AmigaSys FS PFS3\n");
     return 5;
 }

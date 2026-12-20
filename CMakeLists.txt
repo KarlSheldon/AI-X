@@ -324,5 +324,17 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             DEPENDS ${USB_IMG} image/mkvbox.py docs/VIRTUALBOX_VM.md
         )
         add_custom_target(vbox_vm ALL DEPENDS ${VBOX_OVA} ${VBOX_VDI} ${VBOX_ZIP})
+
+        set(LIVE_ISO "${CMAKE_BINARY_DIR}/${VBOX_NAME}.iso")
+        set(VMWARE_ZIP "${CMAKE_BINARY_DIR}/${VBOX_NAME}-VMware.zip")
+        set(QCOW2_IMG "${CMAKE_BINARY_DIR}/${VBOX_NAME}.qcow2")
+        add_custom_command(
+            OUTPUT ${LIVE_ISO} ${VMWARE_ZIP} ${QCOW2_IMG}
+            COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkformats.py ${CMAKE_BINARY_DIR} ${USB_IMG}
+                    ${CMAKE_BINARY_DIR}/${VBOX_NAME}
+                    --readme ${CMAKE_SOURCE_DIR}/docs/VM_FORMATS.md
+            DEPENDS ${USB_IMG} image/mkformats.py docs/VM_FORMATS.md
+        )
+        add_custom_target(vm_formats ALL DEPENDS ${LIVE_ISO} ${VMWARE_ZIP} ${QCOW2_IMG})
     endif()
 endif()
