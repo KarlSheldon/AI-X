@@ -174,7 +174,8 @@ void exec_init(void) {
     exec_add_tail(&g_sysbase->LibList, &g_sysbase->LibNode.lib_Node);
 
     /* Store AbsExecBase at $00000004! */
-    *(volatile uint32_t *)ABS_EXEC_BASE_ADDR = (uint32_t)(uintptr_t)g_sysbase;
+    volatile uintptr_t abs_exec = ABS_EXEC_BASE_ADDR;
+    *(volatile uint32_t *)abs_exec = (uint32_t)(uintptr_t)g_sysbase;
 }
 
 void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *id, APTR lvo_table, UWORD neg_sz) {

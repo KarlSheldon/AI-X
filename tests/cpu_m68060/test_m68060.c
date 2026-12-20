@@ -150,7 +150,8 @@ static void test_mmu_and_cow_fault(void) {
     CHECK(g_cpu.bus_error_addr == 0x5000, "Access fault records exact FA=$5000");
     CHECK((g_cpu.bus_error_fslw & FSLW_WP) != 0, "Access fault sets FSLW_WP for COW");
     CHECK(g_cpu.pc == 0x1800, "Access fault vectors to VBR+8 handler");
-    /* Verify stack frame format word = 0x4008 */
+    /* Verify stack frame format word = 0x4008 (next instruction inside handler) */
+    g_cpu.faulted = false;
     uint16_t fvo = m68k_read16(&g_cpu, g_cpu.a[7] + 6);
     CHECK(fvo == 0x4008U, "MC68060 exception stack frame is Format $4 (0x4008)");
 }
@@ -171,11 +172,95 @@ static void test_trap_posix_abi(void) {
     CHECK(g_cpu.d[0] == 123, "TRAP #0 dispatches and returns via RTE");
 }
 
+static void test_fmovem_and_split_atc(void) {
+    /* 1. FMOVEM.X FP2-FP3, -24(A6) (mode=5, reg=6) and restore */
+    setup(0x1000);
+    g_cpu.a[6] = 0x3000;
+    g_cpu.fp[2] = fp80_from_int32(12345);
+    g_cpu.fp[3] = fp80_from_int32(-6789);
+    uint32_t p = 0x1000;
+    w16(p, 0xF22E); p += 2; w16(p, 0xF030); p += 2; w16(p, (uint16_t)(int16_t)-24); p += 2;
+    m68060_run(&g_cpu, 1);
+    g_cpu.fp[2] = fp80_from_int32(0);
+    g_cpu.fp[3] = fp80_from_int32(0);
+    w16(p, 0xF22E); p += 2; w16(p, 0xD030); p += 2; w16(p, (uint16_t)(int16_t)-24); p += 2;
+    w16(p, 0x4E72); p += 2; w16(p, 0x2700); p += 2;
+    m68060_run(&g_cpu, 20);
+    CHECK(fp80_to_int32(g_cpu.fp[2], 0) == 12345 && fp80_to_int32(g_cpu.fp[3], 0) == -6789,
+          "FMOVEM.X with d16(An) saves and restores FP2/FP3");
+
+    /* 1b. FMOVEM.X FP2-FP3, -(SP) / (SP)+ matching GCC ABI (0xF227 0xE00C / 0xF21F 0xD030) */
+    setup(0x1000);
+    g_cpu.a[7] = 0x4000;
+    g_cpu.fp[2] = fp80_from_int32(11111);
+    g_cpu.fp[3] = fp80_from_int32(-22222);
+    p = 0x1000;
+    w16(p, 0xF227); p += 2; w16(p, 0xE00C); p += 2;
+    m68060_run(&g_cpu, 1);
+    g_cpu.fp[2] = fp80_from_int32(0);
+    g_cpu.fp[3] = fp80_from_int32(0);
+    w16(p, 0xF21F); p += 2; w16(p, 0xD030); p += 2;
+    w16(p, 0x4E72); p += 2; w16(p, 0x2700); p += 2;
+    m68060_run(&g_cpu, 20);
+    CHECK(g_cpu.a[7] == 0x4000 && fp80_to_int32(g_cpu.fp[2], 0) == 11111 && fp80_to_int32(g_cpu.fp[3], 0) == -22222,
+          "FMOVEM.X -(SP)/(SP)+ preserves FP2/FP3 order");
+
+    /* 2. Split User/Supervisor ATC isolation at identical VA ($04000000) */
+    setup(0x1000);
+    uint32_t srt = 0x20000, spt = 0x21000, spg = 0x22000;
+    uint32_t urt = 0x24000, upt = 0x25000, upg = 0x26000;
+    /* VA $04000000 -> ri=2, pi=0, pgi=0 */
+    w32(srt + 2 * 4, spt | 0x02U);
+    w32(spt + 0, spg | 0x02U);
+    w32(spg + 0, 0x30000 | 0x01U); /* supervisor maps VA $04000000 -> PA $30000 */
+    w32(urt + 2 * 4, upt | 0x02U);
+    w32(upt + 0, upg | 0x02U);
+    w32(upg + 0, 0x34000 | 0x01U); /* user maps VA $04000000 -> PA $34000 */
+    w32(0x30000, 0x51515151U);
+    w32(0x34000, 0xA2A2A2A2U);
+    g_cpu.srp = srt;
+    g_cpu.urp = urt;
+    g_cpu.tc = 0x8000U;
+    m68060_atc_flush_all(&g_cpu);
+
+    uint32_t pa_s = 0, pa_u = 0; uint8_t *hp = NULL; bool mm = false;
+    bool ok_s = m68060_translate(&g_cpu, 0x04000000U, false, false, true, &pa_s, &hp, &mm);
+    bool ok_u = m68060_translate(&g_cpu, 0x04000000U, false, false, false, &pa_u, &hp, &mm);
+    /* Re-translate from ATC to verify neither bank overwrote the other */
+    bool ok_s2 = m68060_translate(&g_cpu, 0x04000000U, false, false, true, &pa_s, &hp, &mm);
+    bool ok_u2 = m68060_translate(&g_cpu, 0x04000000U, false, false, false, &pa_u, &hp, &mm);
+    CHECK(ok_s && ok_u && ok_s2 && ok_u2 && pa_s == 0x30000U && pa_u == 0x34000U,
+          "Split User/Supervisor ATC isolates identical VA across URP/SRP");
+
+    /* 3. FSGLMUL, FSCALE, and multi-reg FMOVEM.L %fpcr/%fpsr, -(SP)/(SP)+ */
+    setup(0x1000);
+    g_cpu.a[7] = 0x4000;
+    g_cpu.fp[0] = fp80_from_int32(7);
+    g_cpu.fp[1] = fp80_from_int32(6);
+    g_cpu.d[0] = 3;
+    g_cpu.fpcr = 0x12340000U;
+    g_cpu.fpsr = 0x05000000U;
+    p = 0x1000;
+    w16(p, 0xF200); p += 2; w16(p, 0x0427); p += 2; /* FSGLMUL.X FP1, FP0 -> 42 */
+    w16(p, 0xF200); p += 2; w16(p, 0x4026); p += 2; /* FSCALE.L D0, FP0 -> 42*8 = 336 */
+    w16(p, 0xF227); p += 2; w16(p, 0xB800); p += 2; /* FMOVEM.L FPCR/FPSR, -(SP) */
+    m68060_run(&g_cpu, 3);
+    uint32_t saved_fpcr = g_cpu.fpcr, saved_fpsr = g_cpu.fpsr;
+    g_cpu.fpcr = 0; g_cpu.fpsr = 0;
+    w16(p, 0xF21F); p += 2; w16(p, 0x9800); p += 2; /* FMOVEM.L (SP)+, FPCR/FPSR */
+    w16(p, 0x4E72); p += 2; w16(p, 0x2700); p += 2;
+    m68060_run(&g_cpu, 10);
+    CHECK(fp80_to_int32(g_cpu.fp[0], 0) == 336, "FSGLMUL + FSCALE yield 7*6*2^3 = 336");
+    CHECK(g_cpu.a[7] == 0x4000 && g_cpu.fpcr == saved_fpcr && g_cpu.fpsr == saved_fpsr,
+          "Multi-reg FMOVEM.L FPCR/FPSR -(SP)/(SP)+ round-trips cleanly");
+}
+
 int main(void) {
     test_integer_isa();
     test_fpu_soft80();
     test_mmu_and_cow_fault();
     test_trap_posix_abi();
+    test_fmovem_and_split_atc();
     printf("MC68060 test suite: %d/%d passed (%d failed)\n", g_tests - g_fails, g_tests, g_fails);
     return g_fails ? 1 : 0;
 }

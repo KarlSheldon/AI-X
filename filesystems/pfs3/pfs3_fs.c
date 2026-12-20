@@ -41,6 +41,7 @@
 #define PFS3_TYPE_DELETED    4U   /* .deldir soft-delete */
 
 #define PFS3_EXTENT_MAX      8U
+#define PFS3_HASH_BUCKETS    8192U
 
 typedef struct {
     uint32_t generation;
@@ -54,8 +55,19 @@ typedef struct {
     uint32_t free_clusters;
     char     label[32];
     /* Cached inode table + bitmap (allocated by caller pool/heap) */
-    uint8_t *inode_buf;
-    uint8_t *bmp_buf;
+    uint8_t  *inode_buf;
+    uint8_t  *bmp_buf;
+    uint8_t  *io_buf;      /* 4 KiB heap bounce buffer (keeps m68k stack small) */
+    uint16_t *hash_head;   /* [PFS3_HASH_BUCKETS], 0 = empty */
+    uint16_t *hash_next;   /* [inode_count], 0 = end */
+    uint16_t *dir_head;    /* [inode_count], first child in dir */
+    uint16_t *dir_next;    /* [inode_count], next sibling in dir */
+    uint32_t  alloc_hint;
+    int       defer_flush;
+    int       meta_dirty;
+    uint32_t  dirty_ino_lo;
+    uint32_t  dirty_ino_hi;
+    int       bmp_dirty;
 } pfs3_priv_t;
 
 /* Portable allocator hook so PFS3 compiles in both host libc & freestanding 68k kernel */
@@ -76,6 +88,10 @@ static void p_copy(void *d, const void *s, size_t n) {
     while (n--) *dd++ = *ss++;
 }
 static size_t p_slen(const char *s) { size_t n = 0; while (s && s[n]) n++; return n; }
+static int p_scmp_exact(const char *a, const char *b) {
+    while (*a && (*a == *b)) { a++; b++; }
+    return (uint8_t)*a - (uint8_t)*b;
+}
 static int p_scmp_ci(const char *a, const char *b) {
     while (*a && *b) {
         char ca = *a++, cb = *b++;
@@ -86,13 +102,7 @@ static int p_scmp_ci(const char *a, const char *b) {
     return (uint8_t)*a - (uint8_t)*b;
 }
 
-/* Inode serialization (256 bytes big-endian):
- *  0: magic/type (u32)  4: parent (u32)  8: mode (u32)  12: uid (u32)  16: gid (u32)
- * 20: amiga_prot (u32) 24: mtime (u64)  32: size (u64)  40: extent_count (u32)
- * 44: extents[8] = { start_cluster (u32), cluster_count (u32) } (64 bytes -> 44..107)
- * 108: name[108] (108..215)   -- wait 108+108 = 216, leaves 40 bytes -> put comment in 216..255 or shrink name to 68?
- * Wait: keep full 107-char filename! Extents use 4*8 = 32 bytes (4 extents) -> 44..75,
- * name[108] at 76..183, comment[72] at 184..255! Perfect 256-byte fit! */
+/* Inode serialization (256 bytes big-endian): */
 #define INO_OFF_TYPE     0
 #define INO_OFF_PARENT   4
 #define INO_OFF_MODE     8
@@ -117,13 +127,36 @@ static uint32_t pfs3_root_checksum(const uint8_t *rb) {
     return sum;
 }
 
-static int pfs3_flush_meta(fs_mount_t *m) {
+static void pfs3_mark_ino_dirty(pfs3_priv_t *p, uint32_t ino) {
+    if (!p->meta_dirty) {
+        p->meta_dirty = 1;
+        p->dirty_ino_lo = ino;
+        p->dirty_ino_hi = ino;
+    } else {
+        if (ino < p->dirty_ino_lo) p->dirty_ino_lo = ino;
+        if (ino > p->dirty_ino_hi) p->dirty_ino_hi = ino;
+    }
+}
+
+static int pfs3_flush_meta_now(fs_mount_t *m) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    if (!p->meta_dirty && !p->bmp_dirty) return 0;
     p->generation++;
 
-    uint32_t ino_secs = (p->inode_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
-    if (fs_bdev_write(m->bdev, p->inode_table_lba, ino_secs, p->inode_buf) != 0) return -1;
-    if (fs_bdev_write(m->bdev, p->bitmap_lba, p->bitmap_secs, p->bmp_buf) != 0) return -1;
+    if (p->meta_dirty) {
+        uint32_t s_lo = p->dirty_ino_lo / PFS3_INODES_PER_SEC;
+        uint32_t s_hi = p->dirty_ino_hi / PFS3_INODES_PER_SEC;
+        uint32_t max_s = (p->inode_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
+        if (s_hi >= max_s) s_hi = max_s - 1;
+        if (s_lo <= s_hi) {
+            uint32_t cnt = s_hi - s_lo + 1;
+            if (fs_bdev_write(m->bdev, p->inode_table_lba + s_lo, cnt,
+                              p->inode_buf + (size_t)s_lo * 512U) != 0) return -1;
+        }
+    }
+    if (p->bmp_dirty) {
+        if (fs_bdev_write(m->bdev, p->bitmap_lba, p->bitmap_secs, p->bmp_buf) != 0) return -1;
+    }
 
     uint8_t rb[512];
     p_zero(rb, 512);
@@ -145,7 +178,23 @@ static int pfs3_flush_meta(fs_mount_t *m) {
     /* Atomic dual-rootblock commit: backup first, then primary */
     if (fs_bdev_write(m->bdev, 3, 1, rb) != 0) return -1;
     if (fs_bdev_write(m->bdev, 2, 1, rb) != 0) return -1;
+    p->meta_dirty = 0;
+    p->bmp_dirty = 0;
     return 0;
+}
+
+static int pfs3_flush_ino(fs_mount_t *m, uint32_t ino, int with_bmp) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    pfs3_mark_ino_dirty(p, ino);
+    if (with_bmp) p->bmp_dirty = 1;
+    if (p->defer_flush) return 0;
+    return pfs3_flush_meta_now(m);
+}
+
+static void pfs3_set_defer_flush_op(fs_mount_t *m, int defer) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    p->defer_flush = defer;
+    if (!defer) pfs3_flush_meta_now(m);
 }
 
 static int bmp_get(pfs3_priv_t *p, uint32_t cl) {
@@ -154,6 +203,7 @@ static int bmp_get(pfs3_priv_t *p, uint32_t cl) {
 static void bmp_set(pfs3_priv_t *p, uint32_t cl, int used) {
     if (used) p->bmp_buf[cl >> 3] |= (uint8_t)(1U << (cl & 7));
     else p->bmp_buf[cl >> 3] &= (uint8_t)~(1U << (cl & 7));
+    p->bmp_dirty = 1;
 }
 
 static uint32_t pfs3_alloc_clusters(pfs3_priv_t *p, uint32_t count) {
@@ -198,6 +248,7 @@ static int pfs3_format(fs_bdev_t *bd, const char *label, int fs_type) {
     if (bd->total_sectors < 128) return -1;
     uint32_t ino_count = PFS3_MAX_INODES;
     if (bd->total_sectors < 4096) ino_count = 512;
+    else if (bd->total_sectors >= 262144ULL) ino_count = 16384; /* >= 128 MiB: 16K inodes (4 MiB table) */
     uint32_t ino_lba  = 4;
     uint32_t ino_secs = (ino_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
     uint32_t bmp_lba  = ino_lba + ino_secs;
@@ -219,11 +270,15 @@ static int pfs3_format(fs_bdev_t *bd, const char *label, int fs_type) {
     fs_bdev_write(bd, 1, 1, sec);
 
     /* Zero inode table & create root dir (ino 1) + .deldir (ino 2) */
-    p_zero(sec, 512);
-    for (uint32_t s = 0; s < ino_secs; s++) fs_bdev_write(bd, ino_lba + s, 1, sec);
+    uint8_t zeros[4096];
+    p_zero(zeros, sizeof(zeros));
+    for (uint32_t s = 0; s < ino_secs; ) {
+        uint32_t ch = ino_secs - s; if (ch > 8) ch = 8;
+        fs_bdev_write(bd, ino_lba + s, ch, zeros);
+        s += ch;
+    }
     uint8_t root_ino_sec[512];
     p_zero(root_ino_sec, 512);
-    /* ino 0 unused; ino 1 = root "/" */
     uint8_t *r = root_ino_sec + PFS3_INODE_SIZE;
     fs_wr32be(r + INO_OFF_TYPE, PFS3_TYPE_DIR);
     fs_wr32be(r + INO_OFF_PARENT, 1);
@@ -240,8 +295,11 @@ static int pfs3_format(fs_bdev_t *bd, const char *label, int fs_type) {
     fs_bdev_write(bd, ino_lba + 1, 1, root_ino_sec);
 
     /* Zero bitmap */
-    p_zero(sec, 512);
-    for (uint32_t s = 0; s < bmp_secs; s++) fs_bdev_write(bd, bmp_lba + s, 1, sec);
+    for (uint32_t s = 0; s < bmp_secs; ) {
+        uint32_t ch = bmp_secs - s; if (ch > 8) ch = 8;
+        fs_bdev_write(bd, bmp_lba + s, ch, zeros);
+        s += ch;
+    }
 
     /* Write RootBlocks (sectors 2 & 3) */
     uint8_t rb[512];
@@ -266,11 +324,77 @@ static int pfs3_format(fs_bdev_t *bd, const char *label, int fs_type) {
     return 0;
 }
 
+static uint32_t pfs3_hash(uint32_t parent_ino, const char *name) {
+    uint32_t h = 2166136261U;
+    h ^= (parent_ino & 0xFFU); h *= 16777619U;
+    h ^= ((parent_ino >> 8) & 0xFFU); h *= 16777619U;
+    h ^= ((parent_ino >> 16) & 0xFFU); h *= 16777619U;
+    h ^= ((parent_ino >> 24) & 0xFFU); h *= 16777619U;
+    for (const char *s = name; s && *s; s++) {
+        uint8_t c = (uint8_t)*s;
+        if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+        h ^= c;
+        h *= 16777619U;
+    }
+    return h & (PFS3_HASH_BUCKETS - 1U);
+}
+
+static void pfs3_index_insert(pfs3_priv_t *p, uint32_t ino) {
+    if (!p->hash_head || ino < 2 || ino >= p->inode_count) return;
+    uint8_t *in = ino_ptr(p, ino);
+    uint32_t par = fs_rd32be(in + INO_OFF_PARENT);
+    const char *nm = (const char *)(in + INO_OFF_NAME);
+    uint32_t h = pfs3_hash(par, nm);
+    p->hash_next[ino] = p->hash_head[h];
+    p->hash_head[h] = (uint16_t)ino;
+    if (par < p->inode_count) {
+        p->dir_next[ino] = p->dir_head[par];
+        p->dir_head[par] = (uint16_t)ino;
+    } else {
+        p->dir_next[ino] = 0;
+    }
+}
+
+static void pfs3_index_remove(pfs3_priv_t *p, uint32_t ino) {
+    if (!p->hash_head || ino < 2 || ino >= p->inode_count) return;
+    uint8_t *in = ino_ptr(p, ino);
+    uint32_t par = fs_rd32be(in + INO_OFF_PARENT);
+    const char *nm = (const char *)(in + INO_OFF_NAME);
+    uint32_t h = pfs3_hash(par, nm);
+    uint16_t *hp = &p->hash_head[h];
+    while (*hp) {
+        if (*hp == (uint16_t)ino) { *hp = p->hash_next[ino]; break; }
+        hp = &p->hash_next[*hp];
+    }
+    p->hash_next[ino] = 0;
+    if (par < p->inode_count) {
+        uint16_t *dp = &p->dir_head[par];
+        while (*dp) {
+            if (*dp == (uint16_t)ino) { *dp = p->dir_next[ino]; break; }
+            dp = &p->dir_next[*dp];
+        }
+    }
+    p->dir_next[ino] = 0;
+}
+
+static void pfs3_index_rebuild(pfs3_priv_t *p) {
+    p_zero(p->hash_head, (size_t)PFS3_HASH_BUCKETS * sizeof(uint16_t));
+    p_zero(p->hash_next, (size_t)p->inode_count * sizeof(uint16_t));
+    p_zero(p->dir_head,  (size_t)p->inode_count * sizeof(uint16_t));
+    p_zero(p->dir_next,  (size_t)p->inode_count * sizeof(uint16_t));
+    p->alloc_hint = 3;
+    for (uint32_t i = 2; i < p->inode_count; i++) {
+        uint32_t t = fs_rd32be(ino_ptr(p, i) + INO_OFF_TYPE);
+        if (t != PFS3_TYPE_FREE && t != PFS3_TYPE_DELETED) {
+            pfs3_index_insert(p, i);
+        }
+    }
+}
+
 static int pfs3_mount(fs_bdev_t *bd, fs_mount_t **out) {
     uint8_t rb[512];
     if (fs_bdev_read(bd, 2, 1, rb) != 0) return -1;
     if (fs_rd32be(rb) != PFS3_MAGIC || fs_rd32be(rb + 508) != pfs3_root_checksum(rb)) {
-        /* Try backup rootblock at sector 3 */
         if (fs_bdev_read(bd, 3, 1, rb) != 0) return -1;
         if (fs_rd32be(rb) != PFS3_MAGIC || fs_rd32be(rb + 508) != pfs3_root_checksum(rb)) return -1;
     }
@@ -278,6 +402,8 @@ static int pfs3_mount(fs_bdev_t *bd, fs_mount_t **out) {
     pfs3_priv_t *p = (pfs3_priv_t *)FS_ALLOC(sizeof(pfs3_priv_t));
     fs_mount_t *m = (fs_mount_t *)FS_ALLOC(sizeof(fs_mount_t));
     if (!p || !m) return -1;
+    p_zero(p, sizeof(*p));
+    p_zero(m, sizeof(*m));
 
     p->generation      = fs_rd32be(rb + 8);
     p->total_sectors   = fs_rd64be(rb + 12);
@@ -293,9 +419,26 @@ static int pfs3_mount(fs_bdev_t *bd, fs_mount_t **out) {
     uint32_t ino_secs = (p->inode_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
     p->inode_buf = (uint8_t *)FS_ALLOC((size_t)ino_secs * 512);
     p->bmp_buf   = (uint8_t *)FS_ALLOC((size_t)p->bitmap_secs * 512);
-    if (!p->inode_buf || !p->bmp_buf) return -1;
+    p->io_buf    = (uint8_t *)FS_ALLOC(PFS3_CLUSTER_BYTES);
+    if (!p->inode_buf || !p->bmp_buf || !p->io_buf) return -1;
     if (fs_bdev_read(bd, p->inode_table_lba, ino_secs, p->inode_buf) != 0) return -1;
     if (fs_bdev_read(bd, p->bitmap_lba, p->bitmap_secs, p->bmp_buf) != 0) return -1;
+
+    if (p->inode_count <= 65535U) {
+        p->hash_head = (uint16_t *)FS_ALLOC((size_t)PFS3_HASH_BUCKETS * sizeof(uint16_t));
+        p->hash_next = (uint16_t *)FS_ALLOC((size_t)p->inode_count * sizeof(uint16_t));
+        p->dir_head  = (uint16_t *)FS_ALLOC((size_t)p->inode_count * sizeof(uint16_t));
+        p->dir_next  = (uint16_t *)FS_ALLOC((size_t)p->inode_count * sizeof(uint16_t));
+        if (p->hash_head && p->hash_next && p->dir_head && p->dir_next) {
+            pfs3_index_rebuild(p);
+        } else {
+            if (p->hash_head) FS_FREE(p->hash_head);
+            if (p->hash_next) FS_FREE(p->hash_next);
+            if (p->dir_head)  FS_FREE(p->dir_head);
+            if (p->dir_next)  FS_FREE(p->dir_next);
+            p->hash_head = p->hash_next = p->dir_head = p->dir_next = NULL;
+        }
+    }
 
     m->drv = &g_pfs3_driver;
     m->bdev = bd;
@@ -310,25 +453,42 @@ static void pfs3_unmount(fs_mount_t *m) {
     if (!m) return;
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     if (p) {
+        if (p->meta_dirty || p->bmp_dirty) pfs3_flush_meta_now(m);
         if (p->inode_buf) FS_FREE(p->inode_buf);
         if (p->bmp_buf) FS_FREE(p->bmp_buf);
+        if (p->io_buf) FS_FREE(p->io_buf);
+        if (p->hash_head) FS_FREE(p->hash_head);
+        if (p->hash_next) FS_FREE(p->hash_next);
+        if (p->dir_head)  FS_FREE(p->dir_head);
+        if (p->dir_next)  FS_FREE(p->dir_next);
         FS_FREE(p);
     }
     FS_FREE(m);
 }
 
 static uint32_t pfs3_find_child(pfs3_priv_t *p, uint32_t parent_ino, const char *name) {
-    for (uint32_t i = 1; i < p->inode_count; i++) {
+    uint32_t ci_match = 0;
+    if (p->hash_head) {
+        uint32_t h = pfs3_hash(parent_ino, name);
+        for (uint32_t i = p->hash_head[h]; i != 0; i = p->hash_next[i]) {
+            uint8_t *in = ino_ptr(p, i);
+            if (fs_rd32be(in + INO_OFF_PARENT) != parent_ino) continue;
+            const char *en = (const char *)(in + INO_OFF_NAME);
+            if (p_scmp_exact(en, name) == 0) return i;
+            if (!ci_match && p_scmp_ci(en, name) == 0) ci_match = i;
+        }
+        return ci_match;
+    }
+    for (uint32_t i = 2; i < p->inode_count; i++) {
         uint8_t *in = ino_ptr(p, i);
         uint32_t t = fs_rd32be(in + INO_OFF_TYPE);
         if (t == PFS3_TYPE_FREE || t == PFS3_TYPE_DELETED) continue;
-        if (i == 1) continue;
-        if (fs_rd32be(in + INO_OFF_PARENT) == parent_ino &&
-            p_scmp_ci((const char *)(in + INO_OFF_NAME), name) == 0) {
-            return i;
-        }
+        if (fs_rd32be(in + INO_OFF_PARENT) != parent_ino) continue;
+        const char *en = (const char *)(in + INO_OFF_NAME);
+        if (p_scmp_exact(en, name) == 0) return i;
+        if (!ci_match && p_scmp_ci(en, name) == 0) ci_match = i;
     }
-    return 0;
+    return ci_match;
 }
 
 static uint32_t pfs3_resolve(pfs3_priv_t *p, const char *path) {
@@ -354,18 +514,23 @@ static uint32_t pfs3_resolve(pfs3_priv_t *p, const char *path) {
 
 static int pfs3_split_parent(pfs3_priv_t *p, const char *path, uint32_t *out_parent, char *out_name) {
     while (*path == '/') path++;
+    size_t pl = p_slen(path);
+    while (pl > 0 && path[pl - 1] == '/') pl--;
+    if (!pl) return -1;
+    char clean[512]; if (pl >= sizeof(clean)) pl = sizeof(clean) - 1;
+    p_copy(clean, path, pl); clean[pl] = '\0';
     const char *last_slash = NULL;
-    for (const char *s = path; *s; s++) if (*s == '/') last_slash = s;
+    for (const char *s = clean; *s; s++) if (*s == '/') last_slash = s;
     if (!last_slash) {
         *out_parent = 1;
-        size_t l = p_slen(path); if (l > PFS3_NAME_MAX) l = PFS3_NAME_MAX;
-        p_copy(out_name, path, l); out_name[l] = '\0';
+        size_t l = p_slen(clean); if (l > PFS3_NAME_MAX) l = PFS3_NAME_MAX;
+        p_copy(out_name, clean, l); out_name[l] = '\0';
         return l > 0 ? 0 : -1;
     }
-    char dirp[256];
-    size_t dlen = (size_t)(last_slash - path);
-    if (dlen > 255) return -1;
-    p_copy(dirp, path, dlen); dirp[dlen] = '\0';
+    char dirp[512];
+    size_t dlen = (size_t)(last_slash - clean);
+    if (dlen >= sizeof(dirp)) return -1;
+    p_copy(dirp, clean, dlen); dirp[dlen] = '\0';
     uint32_t par = pfs3_resolve(p, dirp);
     if (!par || fs_rd32be(ino_ptr(p, par) + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -1;
     *out_parent = par;
@@ -375,14 +540,25 @@ static int pfs3_split_parent(pfs3_priv_t *p, const char *path, uint32_t *out_par
 }
 
 static uint32_t pfs3_alloc_inode(pfs3_priv_t *p) {
-    for (uint32_t i = 3; i < p->inode_count; i++) {
+    if (p->inode_count <= 3) return 0;
+    uint32_t start = p->alloc_hint;
+    if (start < 3 || start >= p->inode_count) start = 3;
+    uint32_t span = p->inode_count - 3;
+    for (uint32_t step = 0; step < span; step++) {
+        uint32_t i = start + step;
+        if (i >= p->inode_count) i -= span;
         uint32_t t = fs_rd32be(ino_ptr(p, i) + INO_OFF_TYPE);
-        if (t == PFS3_TYPE_FREE) return i;
+        if (t == PFS3_TYPE_FREE) {
+            p->alloc_hint = (i + 1 < p->inode_count) ? (i + 1) : 3;
+            return i;
+        }
     }
-    /* Reuse soft-deleted slot */
     for (uint32_t i = 3; i < p->inode_count; i++) {
         uint32_t t = fs_rd32be(ino_ptr(p, i) + INO_OFF_TYPE);
-        if (t == PFS3_TYPE_DELETED) return i;
+        if (t == PFS3_TYPE_DELETED) {
+            p->alloc_hint = (i + 1 < p->inode_count) ? (i + 1) : 3;
+            return i;
+        }
     }
     return 0;
 }
@@ -404,11 +580,29 @@ static int pfs3_stat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
     return 0;
 }
 
+static int pfs3_lstat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
+    return pfs3_stat_op(m, path, st);
+}
+
 static int pfs3_readdir_op(fs_mount_t *m, const char *path, fs_dirent_t *entries, int max_entries) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t dir = pfs3_resolve(p, path);
     if (!dir || fs_rd32be(ino_ptr(p, dir) + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -1;
     int cnt = 0;
+    if (p->dir_head && dir < p->inode_count) {
+        for (uint32_t i = p->dir_head[dir]; i != 0 && cnt < max_entries; i = p->dir_next[i]) {
+            uint8_t *in = ino_ptr(p, i);
+            uint32_t t = fs_rd32be(in + INO_OFF_TYPE);
+            p_zero(&entries[cnt], sizeof(fs_dirent_t));
+            entries[cnt].ino = i;
+            entries[cnt].is_dir = (t == PFS3_TYPE_DIR);
+            entries[cnt].is_symlink = (t == PFS3_TYPE_SYMLINK);
+            entries[cnt].size = fs_rd64be(in + INO_OFF_SIZE);
+            p_copy(entries[cnt].name, in + INO_OFF_NAME, PFS3_NAME_MAX);
+            cnt++;
+        }
+        return cnt;
+    }
     for (uint32_t i = 2; i < p->inode_count && cnt < max_entries; i++) {
         uint8_t *in = ino_ptr(p, i);
         uint32_t t = fs_rd32be(in + INO_OFF_TYPE);
@@ -429,16 +623,22 @@ static int pfs3_create_node(fs_mount_t *m, const char *path, uint32_t type, uint
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     uint32_t par = 0; char name[PFS3_NAME_MAX + 1];
     if (pfs3_split_parent(p, path, &par, name) != 0) return -1;
-    if (pfs3_find_child(p, par, name) != 0) return (type == PFS3_TYPE_FILE) ? 0 : -1;
+    uint32_t existing = pfs3_find_child(p, par, name);
+    if (existing != 0 && p_scmp_exact((const char *)(ino_ptr(p, existing) + INO_OFF_NAME), name) == 0) {
+        return (type == PFS3_TYPE_FILE) ? 0 : -1;
+    }
     uint32_t ino = pfs3_alloc_inode(p);
     if (!ino) return -1;
     uint8_t *in = ino_ptr(p, ino);
     p_zero(in, PFS3_INODE_SIZE);
     fs_wr32be(in + INO_OFF_TYPE, type);
     fs_wr32be(in + INO_OFF_PARENT, par);
-    fs_wr32be(in + INO_OFF_MODE, (type == PFS3_TYPE_DIR ? FS_MODE_IFDIR : FS_MODE_IFREG) | (mode & 0777U));
+    uint32_t fmt = (type == PFS3_TYPE_DIR) ? FS_MODE_IFDIR :
+                   (type == PFS3_TYPE_SYMLINK ? FS_MODE_IFLNK : FS_MODE_IFREG);
+    fs_wr32be(in + INO_OFF_MODE, fmt | (mode & 07777U));
     p_copy(in + INO_OFF_NAME, name, p_slen(name));
-    return pfs3_flush_meta(m);
+    pfs3_index_insert(p, ino);
+    return pfs3_flush_ino(m, ino, 0);
 }
 
 static int pfs3_create_op(fs_mount_t *m, const char *path, uint32_t mode) {
@@ -446,6 +646,16 @@ static int pfs3_create_op(fs_mount_t *m, const char *path, uint32_t mode) {
 }
 static int pfs3_mkdir_op(fs_mount_t *m, const char *path, uint32_t mode) {
     return pfs3_create_node(m, path, PFS3_TYPE_DIR, mode ? mode : 0755U);
+}
+
+static int pfs3_chmod_op(fs_mount_t *m, const char *path, uint32_t mode) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve(p, path);
+    if (!ino) return -1;
+    uint8_t *in = ino_ptr(p, ino);
+    uint32_t cur = fs_rd32be(in + INO_OFF_MODE);
+    fs_wr32be(in + INO_OFF_MODE, (cur & FS_MODE_IFMT) | (mode & 07777U));
+    return pfs3_flush_ino(m, ino, 0);
 }
 
 static uint64_t pfs3_cluster_to_lba(pfs3_priv_t *p, uint32_t cl) {
@@ -462,7 +672,6 @@ static int pfs3_read_file_op(fs_mount_t *m, const char *path, uint64_t off,
     if (off >= fsz) { if (out_read) *out_read = 0; return 0; }
     if (off + len > fsz) len = (uint32_t)(fsz - off);
     uint32_t next = fs_rd32be(in + INO_OFF_NEXT);
-    uint8_t cbuf[PFS3_CLUSTER_BYTES];
     uint8_t *dst = (uint8_t *)buf;
     uint32_t done = 0;
     while (done < len) {
@@ -470,18 +679,34 @@ static int pfs3_read_file_op(fs_mount_t *m, const char *path, uint64_t off,
         uint32_t log_cl = (uint32_t)(pos / PFS3_CLUSTER_BYTES);
         uint32_t coff   = (uint32_t)(pos % PFS3_CLUSTER_BYTES);
         uint32_t phys_cl = 0xFFFFFFFFU;
+        uint32_t avail_cl = 0;
         uint32_t cur = 0;
         for (uint32_t e = 0; e < next; e++) {
             uint32_t st = fs_rd32be(in + INO_OFF_EXT0 + e * 8);
             uint32_t cnt = fs_rd32be(in + INO_OFF_EXT0 + e * 8 + 4);
-            if (log_cl >= cur && log_cl < cur + cnt) { phys_cl = st + (log_cl - cur); break; }
+            if (log_cl >= cur && log_cl < cur + cnt) {
+                phys_cl = st + (log_cl - cur);
+                avail_cl = (cur + cnt) - log_cl;
+                break;
+            }
             cur += cnt;
         }
         if (phys_cl == 0xFFFFFFFFU) break;
-        if (fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, phys_cl), PFS3_CLUSTER_SECS, cbuf) != 0) return -1;
+        /* Coalesce contiguous full-cluster reads up to 32 clusters (128 KiB) directly into dst! */
+        uint32_t rem = len - done;
+        if (coff == 0 && rem >= PFS3_CLUSTER_BYTES) {
+            uint32_t ncl = rem / PFS3_CLUSTER_BYTES;
+            if (ncl > avail_cl) ncl = avail_cl;
+            if (ncl > 32) ncl = 32;
+            if (fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, phys_cl),
+                             ncl * PFS3_CLUSTER_SECS, dst + done) != 0) return -1;
+            done += ncl * PFS3_CLUSTER_BYTES;
+            continue;
+        }
+        if (fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, phys_cl), PFS3_CLUSTER_SECS, p->io_buf) != 0) return -1;
         uint32_t chunk = PFS3_CLUSTER_BYTES - coff;
-        if (chunk > len - done) chunk = len - done;
-        p_copy(dst + done, cbuf + coff, chunk);
+        if (chunk > rem) chunk = rem;
+        p_copy(dst + done, p->io_buf + coff, chunk);
         done += chunk;
     }
     if (out_read) *out_read = done;
@@ -495,9 +720,7 @@ static int pfs3_ensure_clusters(fs_mount_t *m, uint8_t *in, uint32_t need_cl) {
     for (uint32_t e = 0; e < next; e++) have += fs_rd32be(in + INO_OFF_EXT0 + e * 8 + 4);
     if (have >= need_cl) return 0;
 
-    /* Simple single-extent reallocate-and-grow if fragment count hits limit */
     uint32_t add = need_cl - have;
-    /* Try contiguous grow right after last extent */
     if (next > 0) {
         uint32_t st = fs_rd32be(in + INO_OFF_EXT0 + (next - 1) * 8);
         uint32_t cnt = fs_rd32be(in + INO_OFF_EXT0 + (next - 1) * 8 + 4);
@@ -520,17 +743,15 @@ static int pfs3_ensure_clusters(fs_mount_t *m, uint8_t *in, uint32_t need_cl) {
         fs_wr32be(in + INO_OFF_NEXT, next + 1);
         return 0;
     }
-    /* Consolidate into a single larger extent */
     uint32_t new_st = pfs3_alloc_clusters(p, need_cl);
     if (new_st == 0xFFFFFFFFU) return -1;
-    uint8_t cbuf[PFS3_CLUSTER_BYTES];
     uint32_t dst_cl = 0;
     for (uint32_t e = 0; e < next; e++) {
         uint32_t st = fs_rd32be(in + INO_OFF_EXT0 + e * 8);
         uint32_t cnt = fs_rd32be(in + INO_OFF_EXT0 + e * 8 + 4);
         for (uint32_t k = 0; k < cnt; k++) {
-            fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, st + k), PFS3_CLUSTER_SECS, cbuf);
-            fs_bdev_write(m->bdev, pfs3_cluster_to_lba(p, new_st + dst_cl), PFS3_CLUSTER_SECS, cbuf);
+            fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, st + k), PFS3_CLUSTER_SECS, p->io_buf);
+            fs_bdev_write(m->bdev, pfs3_cluster_to_lba(p, new_st + dst_cl), PFS3_CLUSTER_SECS, p->io_buf);
             dst_cl++;
         }
     }
@@ -553,10 +774,12 @@ static int pfs3_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
     uint8_t *in = ino_ptr(p, ino);
     uint64_t end_pos = off + len;
     uint32_t need_cl = (uint32_t)((end_pos + PFS3_CLUSTER_BYTES - 1) / PFS3_CLUSTER_BYTES);
+    int grew = 0;
+    uint32_t old_free = p->free_clusters;
     if (need_cl > 0 && pfs3_ensure_clusters(m, in, need_cl) != 0) return -1;
+    if (p->free_clusters != old_free) grew = 1;
 
     uint32_t next = fs_rd32be(in + INO_OFF_NEXT);
-    uint8_t cbuf[PFS3_CLUSTER_BYTES];
     const uint8_t *src = (const uint8_t *)buf;
     uint32_t done = 0;
     while (done < len) {
@@ -564,27 +787,65 @@ static int pfs3_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
         uint32_t log_cl = (uint32_t)(pos / PFS3_CLUSTER_BYTES);
         uint32_t coff   = (uint32_t)(pos % PFS3_CLUSTER_BYTES);
         uint32_t phys_cl = 0xFFFFFFFFU;
+        uint32_t avail_cl = 0;
         uint32_t cur = 0;
         for (uint32_t e = 0; e < next; e++) {
             uint32_t st = fs_rd32be(in + INO_OFF_EXT0 + e * 8);
             uint32_t cnt = fs_rd32be(in + INO_OFF_EXT0 + e * 8 + 4);
-            if (log_cl >= cur && log_cl < cur + cnt) { phys_cl = st + (log_cl - cur); break; }
+            if (log_cl >= cur && log_cl < cur + cnt) {
+                phys_cl = st + (log_cl - cur);
+                avail_cl = (cur + cnt) - log_cl;
+                break;
+            }
             cur += cnt;
         }
         if (phys_cl == 0xFFFFFFFFU) break;
-        uint32_t chunk = PFS3_CLUSTER_BYTES - coff;
-        if (chunk > len - done) chunk = len - done;
-        if (chunk < PFS3_CLUSTER_BYTES) {
-            fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, phys_cl), PFS3_CLUSTER_SECS, cbuf);
+        uint32_t rem = len - done;
+        if (coff == 0 && rem >= PFS3_CLUSTER_BYTES) {
+            uint32_t ncl = rem / PFS3_CLUSTER_BYTES;
+            if (ncl > avail_cl) ncl = avail_cl;
+            if (ncl > 32) ncl = 32;
+            if (fs_bdev_write(m->bdev, pfs3_cluster_to_lba(p, phys_cl),
+                              ncl * PFS3_CLUSTER_SECS, src + done) != 0) return -1;
+            done += ncl * PFS3_CLUSTER_BYTES;
+            continue;
         }
-        p_copy(cbuf + coff, src + done, chunk);
-        if (fs_bdev_write(m->bdev, pfs3_cluster_to_lba(p, phys_cl), PFS3_CLUSTER_SECS, cbuf) != 0) return -1;
+        uint32_t chunk = PFS3_CLUSTER_BYTES - coff;
+        if (chunk > rem) chunk = rem;
+        if (chunk < PFS3_CLUSTER_BYTES) {
+            fs_bdev_read(m->bdev, pfs3_cluster_to_lba(p, phys_cl), PFS3_CLUSTER_SECS, p->io_buf);
+        }
+        p_copy(p->io_buf + coff, src + done, chunk);
+        if (fs_bdev_write(m->bdev, pfs3_cluster_to_lba(p, phys_cl), PFS3_CLUSTER_SECS, p->io_buf) != 0) return -1;
         done += chunk;
     }
     uint64_t fsz = fs_rd64be(in + INO_OFF_SIZE);
     if (off + done > fsz) fs_wr64be(in + INO_OFF_SIZE, off + done);
     if (out_written) *out_written = done;
-    return pfs3_flush_meta(m);
+    return pfs3_flush_ino(m, ino, grew);
+}
+
+static int pfs3_symlink_op(fs_mount_t *m, const char *target, const char *linkpath) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    if (pfs3_create_node(m, linkpath, PFS3_TYPE_SYMLINK, 0777U) != 0) return -1;
+    uint32_t ino = pfs3_resolve(p, linkpath);
+    if (!ino) return -1;
+    uint32_t wr = 0;
+    uint32_t tl = (uint32_t)p_slen(target);
+    if (tl == 0) return 0;
+    return pfs3_write_file_op(m, linkpath, 0, target, tl, &wr);
+}
+
+static int pfs3_readlink_op(fs_mount_t *m, const char *path, char *buf, uint32_t bufsz) {
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    uint32_t ino = pfs3_resolve(p, path);
+    if (!ino) return -1;
+    if (fs_rd32be(ino_ptr(p, ino) + INO_OFF_TYPE) != PFS3_TYPE_SYMLINK) return -1;
+    uint32_t got = 0;
+    if (bufsz == 0) return 0;
+    if (pfs3_read_file_op(m, path, 0, buf, bufsz - 1, &got) != 0) return -1;
+    buf[got] = '\0';
+    return (int)got;
 }
 
 static int pfs3_unlink_op(fs_mount_t *m, const char *path) {
@@ -594,10 +855,10 @@ static int pfs3_unlink_op(fs_mount_t *m, const char *path) {
     uint8_t *in = ino_ptr(p, ino);
     if (fs_rd32be(in + INO_OFF_TYPE) == PFS3_TYPE_DIR) return -1;
     pfs3_free_inode_extents(p, in);
-    /* Move to .deldir soft-delete state */
+    pfs3_index_remove(p, ino);
     fs_wr32be(in + INO_OFF_TYPE, PFS3_TYPE_DELETED);
     fs_wr32be(in + INO_OFF_PARENT, 2);
-    return pfs3_flush_meta(m);
+    return pfs3_flush_ino(m, ino, 1);
 }
 
 static int pfs3_rmdir_op(fs_mount_t *m, const char *path) {
@@ -606,13 +867,19 @@ static int pfs3_rmdir_op(fs_mount_t *m, const char *path) {
     if (ino < 3) return -1;
     uint8_t *in = ino_ptr(p, ino);
     if (fs_rd32be(in + INO_OFF_TYPE) != PFS3_TYPE_DIR) return -1;
-    for (uint32_t i = 3; i < p->inode_count; i++) {
-        uint8_t *c = ino_ptr(p, i);
-        uint32_t t = fs_rd32be(c + INO_OFF_TYPE);
-        if (t != PFS3_TYPE_FREE && t != PFS3_TYPE_DELETED && fs_rd32be(c + INO_OFF_PARENT) == ino) return -1;
+    if (p->dir_head && ino < p->inode_count) {
+        if (p->dir_head[ino] != 0) return -1;
+    } else {
+        for (uint32_t i = 3; i < p->inode_count; i++) {
+            uint8_t *c = ino_ptr(p, i);
+            uint32_t t = fs_rd32be(c + INO_OFF_TYPE);
+            if (t != PFS3_TYPE_FREE && t != PFS3_TYPE_DELETED && fs_rd32be(c + INO_OFF_PARENT) == ino) return -1;
+        }
     }
+    pfs3_index_remove(p, ino);
     fs_wr32be(in + INO_OFF_TYPE, PFS3_TYPE_FREE);
-    return pfs3_flush_meta(m);
+    if (ino < p->alloc_hint) p->alloc_hint = ino;
+    return pfs3_flush_ino(m, ino, 0);
 }
 
 static int pfs3_rename_op(fs_mount_t *m, const char *oldp, const char *newp) {
@@ -621,11 +888,23 @@ static int pfs3_rename_op(fs_mount_t *m, const char *oldp, const char *newp) {
     if (ino < 3) return -1;
     uint32_t new_par = 0; char new_name[PFS3_NAME_MAX + 1];
     if (pfs3_split_parent(p, newp, &new_par, new_name) != 0) return -1;
+    uint32_t dst_ino = pfs3_find_child(p, new_par, new_name);
+    if (dst_ino >= 3 && dst_ino != ino &&
+        p_scmp_exact((const char *)(ino_ptr(p, dst_ino) + INO_OFF_NAME), new_name) == 0 &&
+        fs_rd32be(ino_ptr(p, dst_ino) + INO_OFF_TYPE) != PFS3_TYPE_DIR) {
+        pfs3_free_inode_extents(p, ino_ptr(p, dst_ino));
+        pfs3_index_remove(p, dst_ino);
+        fs_wr32be(ino_ptr(p, dst_ino) + INO_OFF_TYPE, PFS3_TYPE_FREE);
+        if (dst_ino < p->alloc_hint) p->alloc_hint = dst_ino;
+        pfs3_mark_ino_dirty(p, dst_ino);
+    }
+    pfs3_index_remove(p, ino);
     uint8_t *in = ino_ptr(p, ino);
     fs_wr32be(in + INO_OFF_PARENT, new_par);
     p_zero(in + INO_OFF_NAME, PFS3_NAME_MAX + 1);
     p_copy(in + INO_OFF_NAME, new_name, p_slen(new_name));
-    return pfs3_flush_meta(m);
+    pfs3_index_insert(p, ino);
+    return pfs3_flush_ino(m, ino, 1);
 }
 
 static int pfs3_truncate_op(fs_mount_t *m, const char *path, uint64_t sz) {
@@ -633,9 +912,10 @@ static int pfs3_truncate_op(fs_mount_t *m, const char *path, uint64_t sz) {
     uint32_t ino = pfs3_resolve(p, path);
     if (ino < 3) return -1;
     uint8_t *in = ino_ptr(p, ino);
-    if (sz == 0) pfs3_free_inode_extents(p, in);
+    int chg_bmp = 0;
+    if (sz == 0) { pfs3_free_inode_extents(p, in); chg_bmp = 1; }
     fs_wr64be(in + INO_OFF_SIZE, sz);
-    return pfs3_flush_meta(m);
+    return pfs3_flush_ino(m, ino, chg_bmp);
 }
 
 static int pfs3_set_comment_op(fs_mount_t *m, const char *path, const char *comment) {
@@ -646,14 +926,13 @@ static int pfs3_set_comment_op(fs_mount_t *m, const char *path, const char *comm
     p_zero(in + INO_OFF_COMMENT, 72);
     size_t l = p_slen(comment); if (l > 71) l = 71;
     p_copy(in + INO_OFF_COMMENT, comment, l);
-    return pfs3_flush_meta(m);
+    return pfs3_flush_ino(m, ino, 0);
 }
 
 static int pfs3_check_op(fs_bdev_t *bd) {
     fs_mount_t *m = NULL;
     if (pfs3_mount(bd, &m) != 0) return -1;
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
-    /* Verify free cluster count matches bitmap */
     uint32_t used = 0;
     for (uint32_t c = 0; c < p->total_clusters; c++) if (bmp_get(p, c)) used++;
     int ok = (p->total_clusters - used == p->free_clusters) ? 0 : -1;
@@ -678,5 +957,8 @@ const fs_driver_t g_pfs3_driver = {
     .unlink = pfs3_unlink_op, .rmdir = pfs3_rmdir_op,
     .rename = pfs3_rename_op, .truncate = pfs3_truncate_op,
     .set_comment = pfs3_set_comment_op,
+    .symlink = pfs3_symlink_op, .readlink = pfs3_readlink_op,
+    .lstat = pfs3_lstat_op, .chmod = pfs3_chmod_op,
+    .set_defer_flush = pfs3_set_defer_flush_op,
     .format = pfs3_format, .check = pfs3_check_op, .statfs = pfs3_statfs_op,
 };

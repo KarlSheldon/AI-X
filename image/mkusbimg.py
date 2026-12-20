@@ -11,16 +11,68 @@ Assembles AmigaOS68k-AmigaDOS-USB.img (GPT UEFI bootable USB image):
     S/Startup-Sequence, S/User-Startup, C/, LIBS/, DEVS/, L/,
     Plugins/*.plugin, REXX/*.rexx, Tests/{hunk_lvo_test, posix_test.elf}, ENVARC/
 """
-import os, shutil, subprocess, sys, tempfile
+import argparse, math, os, shutil, subprocess, sys, tempfile
+
+def dir_size_mb(path):
+    total = 0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for fn in files:
+            fp = os.path.join(root, fn)
+            if not os.path.islink(fp):
+                try:
+                    total += os.path.getsize(fp)
+                except OSError:
+                    pass
+    return total / (1024.0 * 1024.0)
+
+def copy_tree_symlinks(src, dst):
+    for root, dirs, files in os.walk(src, followlinks=False):
+        rel = os.path.relpath(root, src)
+        droot = dst if rel == "." else os.path.join(dst, rel)
+        os.makedirs(droot, exist_ok=True)
+        for d in dirs:
+            sp = os.path.join(root, d)
+            dp = os.path.join(droot, d)
+            if os.path.islink(sp):
+                if os.path.lexists(dp):
+                    os.unlink(dp)
+                os.symlink(os.readlink(sp), dp)
+        for fn in files:
+            if rel == "." and fn.startswith(".stamp_"):
+                continue
+            sp = os.path.join(root, fn)
+            dp = os.path.join(droot, fn)
+            if os.path.lexists(dp):
+                if os.path.isdir(dp) and not os.path.islink(dp):
+                    shutil.rmtree(dp)
+                else:
+                    os.unlink(dp)
+            if os.path.islink(sp):
+                os.symlink(os.readlink(sp), dp)
+            else:
+                shutil.copy2(sp, dp)
 
 def main():
-    build_dir = sys.argv[1]
-    out_img   = sys.argv[2]
+    ap = argparse.ArgumentParser()
+    ap.add_argument("build_dir")
+    ap.add_argument("out_img")
+    ap.add_argument("--sysroot", default=None)
+    args = ap.parse_args()
+
+    build_dir = args.build_dir
+    out_img   = args.out_img
+    sysroot   = args.sysroot
     fs_tool   = os.path.join(build_dir, "fs_host_tool")
 
     esp_mb = 64
-    sys_mb = 64
-    total_mb = 2 + esp_mb + sys_mb + 2 # 132 MiB GPT disk
+    if sysroot and os.path.isdir(sysroot):
+        sr_mb = dir_size_mb(sysroot)
+        raw_mb = max(64, int(math.ceil(sr_mb * 1.4)) + 64)
+        sys_mb = ((raw_mb + 15) // 16) * 16
+        print(f"[mkusbimg] Sysroot {sysroot}: {sr_mb:.1f} MiB -> PFS3 partition {sys_mb} MiB")
+    else:
+        sys_mb = 64
+    total_mb = 2 + esp_mb + sys_mb + 2
     esp_lba = 2048
     esp_secs = esp_mb * 2048
     sys_lba = esp_lba + esp_secs
@@ -42,8 +94,11 @@ def main():
 
         # 2. Populate PFS3 AmigaSys rootfs skeleton
         sys_dir = os.path.join(td, "sys")
-        for d in ["S", "C", "LIBS", "DEVS", "L", "Plugins", "REXX", "Tests", "ENVARC", "bin", "etc"]:
+        for d in ["S", "C", "LIBS", "DEVS", "L", "Plugins", "REXX", "Tests", "ENVARC", "bin", "etc", "tmp", "root"]:
             os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
+
+        if sysroot and os.path.isdir(sysroot):
+            copy_tree_symlinks(sysroot, sys_dir)
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(
@@ -87,6 +142,10 @@ def main():
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
+        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn"]:
+            gp = os.path.join(build_dir, gt)
+            if os.path.exists(gp):
+                shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
 
         # 3. Assemble final GPT USB disk image
         with open(out_img, "wb") as f:

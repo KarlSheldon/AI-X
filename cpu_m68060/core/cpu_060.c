@@ -117,7 +117,10 @@ void m68060_raise_access_fault(m68060_cpu_t *cpu, uint32_t fa, uint32_t fslw) {
         return;
     }
     cpu->in_exc_frame = true;
-    uint16_t old_sr = cpu->sr;
+    for (int i = 0; i < 8; i++) cpu->d[i] = cpu->save_d[i];
+    for (int i = 0; i < 8; i++) cpu->a[i] = cpu->save_a[i];
+    cpu->sr = cpu->save_sr;
+    uint16_t old_sr = cpu->save_sr;
     uint16_t new_sr = (uint16_t)((old_sr & ~(M68K_SR_T0 | M68K_SR_T1 | M68K_SR_M)) | M68K_SR_S);
     m68060_set_sr(cpu, new_sr);
     /* Temporarily bypass MMU? Supervisor tables must be valid; use phys_write if needed */
@@ -129,6 +132,9 @@ void m68060_raise_access_fault(m68060_cpu_t *cpu, uint32_t fa, uint32_t fslw) {
     push16(cpu, old_sr);
     cpu->stopped = false;
     cpu->pc = m68k_read32(cpu, cpu->vbr + (uint32_t)(VEC_ACCESS_FAULT * 4));
+    cpu->exc_pc  = cpu->pc;
+    cpu->exc_sr  = cpu->sr;
+    cpu->exc_isp = cpu->a[7];
     cpu->in_exc_frame = false;
 }
 
@@ -177,7 +183,7 @@ typedef struct {
     uint32_t imm;
 } ea_t;
 
-static uint32_t ea_index(m68060_cpu_t *c, uint32_t base, bool is_pc_base, uint32_t ext_pc) {
+uint32_t m68060_ea_index(m68060_cpu_t *c, uint32_t base, bool is_pc_base, uint32_t ext_pc) {
     uint16_t ext = m68k_fetch16(c);
     int xreg = (ext >> 12) & 7;
     uint32_t xval = (ext & 0x8000U) ? c->a[xreg] : c->d[xreg];
@@ -248,7 +254,7 @@ static ea_t decode_ea(m68060_cpu_t *c, int mode, int reg, int sz, bool is_write)
         }
         case 6: {
             ea.kind = 2;
-            ea.addr = ea_index(c, c->a[reg], false, 0);
+            ea.addr = m68060_ea_index(c, c->a[reg], false, 0);
             return ea;
         }
         case 7:
@@ -263,7 +269,7 @@ static ea_t decode_ea(m68060_cpu_t *c, int mode, int reg, int sz, bool is_write)
                 }
                 case 3: {
                     uint32_t pc0 = c->pc;
-                    ea.kind = 2; ea.addr = ea_index(c, 0, true, pc0);
+                    ea.kind = 2; ea.addr = m68060_ea_index(c, 0, true, pc0);
                     return ea;
                 }
                 case 4: {
@@ -472,7 +478,7 @@ static bool movec_write(m68060_cpu_t *c, uint16_t reg, uint32_t val) {
         case 0x801: c->vbr = val; return true;
         case 0x803: c->msp = val; return true;
         case 0x804: c->isp = val; return true;
-        case 0x806: c->urp = val; m68060_atc_flush_all(c); return true;
+        case 0x806: c->urp = val; m68060_atc_flush_user(c); return true;
         case 0x807: c->srp = val; m68060_atc_flush_all(c); return true;
         case 0x808: c->pcr = (c->pcr & 0xFFFF0000U) | (val & 0x0000FFFFU); return true;
     }
@@ -564,6 +570,8 @@ static void exec_bitfield(m68060_cpu_t *c, uint16_t op) {
     }
 }
 
+static int m68060_exec_op(m68060_cpu_t *c, uint16_t op);
+
 /* Primary single-instruction MC68060 executor */
 int m68060_step(m68060_cpu_t *c) {
     if (c->halted) return 0;
@@ -582,11 +590,39 @@ int m68060_step(m68060_cpu_t *c) {
 
     c->faulted = false;
     c->fault_pc = c->pc;
+    for (int i = 0; i < 8; i++) {
+        c->save_d[i] = c->d[i];
+        c->save_a[i] = c->a[i];
+    }
+    c->save_sr = c->sr;
     uint16_t op = m68k_fetch16(c);
-    if (c->faulted) return 1;
+    if (c->faulted) {
+        if (!c->halted) {
+            for (int i = 0; i < 8; i++) c->d[i] = c->save_d[i];
+            for (int i = 0; i < 7; i++) c->a[i] = c->save_a[i];
+            if (!(c->save_sr & M68K_SR_S)) c->usp = c->save_a[7];
+            c->a[7] = c->exc_isp;
+            c->sr   = c->exc_sr;
+            c->pc   = c->exc_pc;
+        }
+        return 1;
+    }
     c->insns++;
     c->cycles += 2;
 
+    int rc = m68060_exec_op(c, op);
+    if (c->faulted && !c->halted) {
+        for (int i = 0; i < 8; i++) c->d[i] = c->save_d[i];
+        for (int i = 0; i < 7; i++) c->a[i] = c->save_a[i];
+        if (!(c->save_sr & M68K_SR_S)) c->usp = c->save_a[7];
+        c->a[7] = c->exc_isp;
+        c->sr   = c->exc_sr;
+        c->pc   = c->exc_pc;
+    }
+    return rc;
+}
+
+static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
     int group = (op >> 12) & 0xF;
     int mode = (op >> 3) & 7;
     int reg  = op & 7;
@@ -917,6 +953,7 @@ int m68060_step(m68060_cpu_t *c) {
             if (ext & 0x0800U) {
                 int64_t num = sz64 ? (((int64_t)(int32_t)c->d[dr] << 32) | c->d[dq]) : (int64_t)(int32_t)c->d[dq];
                 int64_t d = (int64_t)(int32_t)div;
+                if (num == (-9223372036854775807LL - 1LL) && d == -1) { c->sr |= M68K_SR_V; return 1; }
                 int64_t q = num / d, r = num % d;
                 if (q < (-2147483647LL - 1LL) || q > 2147483647LL) { c->sr |= M68K_SR_V; return 1; }
                 c->d[dr] = (uint32_t)r; c->d[dq] = (uint32_t)q;
@@ -1262,7 +1299,7 @@ int m68060_step(m68060_cpu_t *c) {
             m68060_exec_fline(c, op);
             return 1;
         }
-        if (cpid == 2) { /* CINVL/CINVP/CINVA/CPUSHL/CPUSHP/CPUSHA (F4xx) */
+        if ((op & 0xFF00U) == 0xF400U) { /* CINVL/CINVP/CINVA/CPUSHL/CPUSHP/CPUSHA (F4xx) */
             if (!(c->sr & M68K_SR_S)) { m68060_raise_exception(c, VEC_PRIV_VIOL, c->fault_pc); return 1; }
             return 1; /* clean software coherence */
         }

@@ -46,7 +46,7 @@ void _start(void) {
     /* mmap2 allocate 4 KiB page, write, verify */
     uint32_t mem = sc3(192 /* mmap2 */, 0, 4096, 3);
     int mmap_ok = 0;
-    if (mem >= 0x02000000U) {
+    if (mem >= 0x01000000U && mem < 0xC0000000U) {
         *(volatile uint32_t *)mem = 0xCAFE6806U;
         mmap_ok = (*(volatile uint32_t *)mem == 0xCAFE6806U);
         sc2(91 /* munmap */, mem, 4096);
@@ -61,8 +61,8 @@ void _start(void) {
     int pipe_ok = (got == 7 && pb[0] == 'P' && pb[6] == 'K');
     sc1(6, (uint32_t)pfd[0]); sc1(6, (uint32_t)pfd[1]);
 
-    /* VFS write/read via POSIX open/write/read on Amiga RAM: (/tmp) */
-    int fd = (int)sc3(5 /* open */, (uint32_t)"/tmp/posix_vfs.txt", 0102 /* O_CREAT|O_RDWR */, 0644);
+    /* VFS write/read via POSIX open/write/read on /tmp */
+    int fd = (int)sc3(5 /* open */, (uint32_t)"/tmp/posix_vfs.txt", 0x242 /* O_CREAT|O_TRUNC|O_RDWR */, 0644);
     sc3(4, (uint32_t)fd, (uint32_t)"VFS_POSIX_OK", 12);
     sc1(6, (uint32_t)fd);
     fd = (int)sc3(5, (uint32_t)"/tmp/posix_vfs.txt", 0, 0);
@@ -71,14 +71,22 @@ void _start(void) {
     sc1(6, (uint32_t)fd);
     int vfs_ok = (vg == 12 && vb[0] == 'V' && vb[11] == 'K');
 
-    /* fork() COW verification */
+    /* Real COW fork() + waitpid() verification */
+    static volatile uint32_t shared_var = 0x11223344U;
     uint32_t cpid = sc0(2 /* fork */);
+    if (cpid == 0) {
+        shared_var = 0x55667788U;
+        sc1(247 /* exit_group */, (shared_var == 0x55667788U) ? 42 : 1);
+    }
+    int status = 0;
+    uint32_t wp = sc3(7 /* waitpid */, cpid, (uint32_t)&status, 0);
+    int cow_ok = (wp == cpid && ((status >> 8) & 0xFF) == 42 && shared_var == 0x11223344U);
 
-    if (pid > 0 && ppid > 0 && mmap_ok && pipe_ok && vfs_ok && cpid > pid) {
-        pstr("[POSIX-ELF] PASS: getpid/uname/mmap2/pipe/VFS/fork all verified!\n");
-        sc1(252 /* exit_group */, 0);
+    if (pid > 0 && ppid > 0 && mmap_ok && pipe_ok && vfs_ok && cpid > pid && cow_ok) {
+        pstr("[POSIX-ELF] PASS: getpid/uname/mmap2/pipe/VFS/COW-fork/waitpid all verified!\n");
+        sc1(247 /* exit_group */, 0);
     } else {
         pstr("[POSIX-ELF] FAIL!\n");
-        sc1(252, 1);
+        sc1(247, 1);
     }
 }

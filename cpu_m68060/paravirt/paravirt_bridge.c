@@ -237,11 +237,19 @@ static void pv_on_halt(void *ctx, uint32_t reason) {
 
 void m68060_boot_and_run(const BootInfo *bi) {
     kmemset(&g_pv, 0, sizeof(g_pv));
-    g_pv.ram_size = GUEST_RAM_SIZE;
-    uint64_t ram_phys = pmm_alloc_pages(GUEST_RAM_SIZE / 4096ULL);
+    uint64_t avail = pmm_free_bytes();
+    uint64_t target = 64ULL * 1024ULL * 1024ULL;
+    if (avail > (96ULL * 1024ULL * 1024ULL)) {
+        target = (avail - (64ULL * 1024ULL * 1024ULL)) & ~0xFFFFFFULL;
+        if (target > (256ULL * 1024ULL * 1024ULL)) target = 256ULL * 1024ULL * 1024ULL;
+        if (target < (64ULL * 1024ULL * 1024ULL)) target = 64ULL * 1024ULL * 1024ULL;
+    }
+    g_pv.ram_size = (uint32_t)target;
+    uint64_t ram_phys = pmm_alloc_pages(target / 4096ULL);
     uint64_t rom_phys = pmm_alloc_pages(ROM_SIZE / 4096ULL);
     uint64_t ext_phys = pmm_alloc_pages(EXT_SIZE / 4096ULL);
     if (!ram_phys || !rom_phys || !ext_phys) kpanic("Cannot allocate 68060 guest RAM/ROM");
+    kprintf("[68060] Allocated %u MiB guest RAM\n", g_pv.ram_size / (1024U * 1024U));
     g_pv.ram = (uint8_t *)(uintptr_t)ram_phys;
     g_pv.rom = (uint8_t *)(uintptr_t)rom_phys;
     g_pv.ext = (uint8_t *)(uintptr_t)ext_phys;

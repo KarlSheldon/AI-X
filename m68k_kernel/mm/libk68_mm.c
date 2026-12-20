@@ -4,11 +4,45 @@
 /* Freestanding string/memory routines */
 void *k68_memset(void *d, int c, size_t n) {
     uint8_t *p = (uint8_t *)d;
-    while (n--) *p++ = (uint8_t)c;
+    uint8_t b = (uint8_t)c;
+    if (n >= 16U) {
+        while (((uintptr_t)p & 3U) && n) { *p++ = b; n--; }
+        uint32_t w = (uint32_t)b;
+        w |= w << 8;
+        w |= w << 16;
+        uint32_t *wp = (uint32_t *)p;
+        while (n >= 16U) {
+            wp[0] = w; wp[1] = w; wp[2] = w; wp[3] = w;
+            wp += 4;
+            n -= 16U;
+        }
+        while (n >= 4U) {
+            *wp++ = w;
+            n -= 4U;
+        }
+        p = (uint8_t *)wp;
+    }
+    while (n--) *p++ = b;
     return d;
 }
 void *k68_memcpy(void *d, const void *s, size_t n) {
-    uint8_t *dd = (uint8_t *)d; const uint8_t *ss = (const uint8_t *)s;
+    uint8_t *dd = (uint8_t *)d;
+    const uint8_t *ss = (const uint8_t *)s;
+    if (n >= 16U && ((((uintptr_t)dd) | ((uintptr_t)ss)) & 3U) == 0U) {
+        uint32_t *dw = (uint32_t *)dd;
+        const uint32_t *sw = (const uint32_t *)ss;
+        while (n >= 16U) {
+            dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+            dw += 4; sw += 4;
+            n -= 16U;
+        }
+        while (n >= 4U) {
+            *dw++ = *sw++;
+            n -= 4U;
+        }
+        dd = (uint8_t *)dw;
+        ss = (const uint8_t *)sw;
+    }
     while (n--) *dd++ = *ss++;
     return d;
 }
@@ -263,77 +297,168 @@ extern void k68_enable_mmu_asm(uint32_t srp, uint32_t urp, uint32_t dtt0);
 extern void k68_set_urp_asm(uint32_t urp);
 extern void k68_pflusha_asm(void);
 
-#define POSIX_FRAMES (K68_POSIX_POOL_SZ / 4096U) /* 8192 frames */
-static uint16_t g_frame_ref[POSIX_FRAMES];
+#define POSIX_MAX_FRAMES 65536U
+#define PTE_VALID        0x01U
+#define PTE_WP           (1U << 2)
+#define PTE_SUPER        (1U << 7)
+#define PTE_COW          (1U << 9) /* Software COW marker (68060 U1 bit, ignored by hardware) */
+
+static uint16_t g_frame_ref[POSIX_MAX_FRAMES];
+static uint32_t g_total_frames = 0;
+static uint32_t g_free_frames = 0;
+static uint32_t g_alloc_hint = 0;
 static uint32_t g_srp = 0;
 static uint32_t g_urp = 0;
+static uint32_t g_kernel_urp = 0;
+
+typedef struct pt_free_node { struct pt_free_node *next; } pt_free_node_t;
+static pt_free_node_t *g_pt_freelist = NULL;
 
 static uint32_t alloc_pt_page(void) {
-    /* 68060 root/pointer tables are 512 bytes (128x4B) aligned to 512B; page tables are 256B aligned to 256B */
-    uint8_t *raw = (uint8_t *)k68_zalloc(512 + 512);
-    if (!raw) return 0;
-    uint32_t addr = ((uint32_t)(uintptr_t)raw + 511U) & ~511U;
-    k68_memset((void *)addr, 0, 512);
-    return addr;
+    /* 68060 root/pointer tables are 512 bytes aligned to 512B; page tables are 256B aligned to 256B */
+    if (!g_pt_freelist) {
+        uint8_t *raw = (uint8_t *)k68_zalloc(65536U + 512U);
+        if (!raw) return 0;
+        uint32_t base = ((uint32_t)(uintptr_t)raw + 511U) & ~511U;
+        for (uint32_t off = 0; off < 65536U; off += 512U) {
+            pt_free_node_t *n = (pt_free_node_t *)(uintptr_t)(base + off);
+            n->next = g_pt_freelist;
+            g_pt_freelist = n;
+        }
+    }
+    pt_free_node_t *n = g_pt_freelist;
+    g_pt_freelist = n->next;
+    k68_memset(n, 0, 512);
+    return (uint32_t)(uintptr_t)n;
+}
+
+static void free_pt_page(uint32_t addr) {
+    if (!addr) return;
+    pt_free_node_t *n = (pt_free_node_t *)(uintptr_t)(addr & ~511U);
+    n->next = g_pt_freelist;
+    g_pt_freelist = n;
+}
+
+uint32_t mmu68_total_frames(void) { return g_total_frames; }
+uint32_t mmu68_free_frames(void)  { return g_free_frames; }
+uint32_t mmu68_current_urp(void)  { return g_urp; }
+
+static inline bool is_posix_pa(uint32_t pa) {
+    return pa >= K68_POSIX_POOL_PA && ((pa - K68_POSIX_POOL_PA) / 4096U) < g_total_frames;
 }
 
 uint32_t mmu68_alloc_frame(void) {
-    for (uint32_t i = 0; i < POSIX_FRAMES; i++) {
+    if (g_free_frames == 0 || g_total_frames == 0) return 0;
+    for (uint32_t step = 0; step < g_total_frames; step++) {
+        uint32_t i = g_alloc_hint + step;
+        if (i >= g_total_frames) i -= g_total_frames;
         if (g_frame_ref[i] == 0) {
             g_frame_ref[i] = 1;
+            g_free_frames--;
+            g_alloc_hint = (i + 1U < g_total_frames) ? (i + 1U) : 0U;
             uint32_t pa = K68_POSIX_POOL_PA + i * 4096U;
-            k68_memset((void *)pa, 0, 4096);
+            k68_memset(k68_phys_to_kva(pa), 0, 4096);
             return pa;
         }
     }
     return 0;
 }
-void mmu68_free_frame(uint32_t pa) {
-    if (pa < K68_POSIX_POOL_PA || pa >= K68_POSIX_POOL_PA + K68_POSIX_POOL_SZ) return;
+
+void mmu68_ref_frame(uint32_t pa) {
+    if (!is_posix_pa(pa)) return;
     uint32_t i = (pa - K68_POSIX_POOL_PA) / 4096U;
-    if (g_frame_ref[i] > 0) g_frame_ref[i]--;
+    if (g_frame_ref[i] < 65535U) {
+        if (g_frame_ref[i] == 0 && g_free_frames > 0) g_free_frames--;
+        g_frame_ref[i]++;
+    }
 }
 
-static void map_4k(uint32_t root, uint32_t va, uint32_t pa, uint32_t pte_flags) {
+void mmu68_free_frame(uint32_t pa) {
+    if (!is_posix_pa(pa)) return;
+    uint32_t i = (pa - K68_POSIX_POOL_PA) / 4096U;
+    if (g_frame_ref[i] > 0) {
+        g_frame_ref[i]--;
+        if (g_frame_ref[i] == 0) {
+            g_free_frames++;
+            if (i < g_alloc_hint) g_alloc_hint = i;
+        }
+    }
+}
+
+static int map_4k(uint32_t root, uint32_t va, uint32_t pa, uint32_t pte_flags) {
     uint32_t ri = (va >> 25) & 0x7FU;
     uint32_t pi = (va >> 18) & 0x7FU;
     uint32_t pgi = (va >> 12) & 0x3FU;
-    uint32_t *rt = (uint32_t *)root;
-    if ((rt[ri] & 3U) < 2U) rt[ri] = alloc_pt_page() | 0x02U;
-    uint32_t *pt = (uint32_t *)(rt[ri] & 0xFFFFFE00U);
-    if ((pt[pi] & 3U) < 2U) pt[pi] = alloc_pt_page() | 0x02U;
-    uint32_t *pg = (uint32_t *)(pt[pi] & 0xFFFFFF00U);
-    pg[pgi] = (pa & 0xFFFFF000U) | pte_flags | 0x01U;
+    uint32_t *rt = (uint32_t *)(uintptr_t)root;
+    if ((rt[ri] & 3U) < 2U) {
+        uint32_t np = alloc_pt_page();
+        if (!np) return -1;
+        rt[ri] = np | 0x02U;
+    }
+    uint32_t *pt = (uint32_t *)(uintptr_t)(rt[ri] & 0xFFFFFE00U);
+    if ((pt[pi] & 3U) < 2U) {
+        uint32_t np = alloc_pt_page();
+        if (!np) return -1;
+        pt[pi] = np | 0x02U;
+    }
+    uint32_t *pg = (uint32_t *)(uintptr_t)(pt[pi] & 0xFFFFFF00U);
+    pg[pgi] = (pa & 0xFFFFF000U) | pte_flags | PTE_VALID;
+    return 0;
+}
+
+static uint32_t *lookup_pte(uint32_t root, uint32_t va) {
+    if (!root) return NULL;
+    uint32_t ri = (va >> 25) & 0x7FU;
+    uint32_t pi = (va >> 18) & 0x7FU;
+    uint32_t pgi = (va >> 12) & 0x3FU;
+    uint32_t *rt = (uint32_t *)(uintptr_t)root;
+    if ((rt[ri] & 3U) < 2U) return NULL;
+    uint32_t *pt = (uint32_t *)(uintptr_t)(rt[ri] & 0xFFFFFE00U);
+    if ((pt[pi] & 3U) < 2U) return NULL;
+    uint32_t *pg = (uint32_t *)(uintptr_t)(pt[pi] & 0xFFFFFF00U);
+    return &pg[pgi];
 }
 
 static void populate_shared_maps(uint32_t root, bool is_super) {
-    /* 0..16 MiB identity map (Vectors, KRAM, Ext ROM $00E00000, Primary ROM $00F80000) */
+    /* 0..16 MiB identity map (Vectors, KRAM, KHeap $00300000..$00DFFFFF, Ext ROM, Primary ROM) */
     for (uint32_t pa = 0; pa < 0x01000000U; pa += 4096U) {
         uint32_t fl = 0;
         if (!is_super) {
-            /* User can read vector page $0 (SysBase at $4) and execute Kickstart ROMs */
-            if (pa >= 0x00E00000U && pa < 0x00E80000U) fl = (1U << 2); /* RO */
-            else if (pa >= 0x00F80000U) fl = (1U << 2); /* RO */
-            else if (pa == 0) fl = (1U << 2); /* RO SysBase */
-            else fl = (1U << 7); /* Supervisor-only for kernel RAM */
+            if (pa >= 0x00E00000U && pa < 0x00E80000U) fl = PTE_WP;
+            else if (pa >= 0x00F80000U) fl = PTE_WP;
+            else if (pa == 0) fl = PTE_WP;
+            else fl = PTE_SUPER;
         }
         map_4k(root, pa, pa, fl);
     }
-    /* Shared Exec Pool: VA $80000000..$80FFFFFF -> PA $01000000..$01FFFFFF (U:RWX / S:RWX!) */
+    /* Shared Exec Pool: VA $D0000000..$D0FFFFFF -> PA $01000000..$01FFFFFF (U:RWX / S:RWX) */
     for (uint32_t off = 0; off < K68_SHARED_EXEC_SZ; off += 4096U) {
         map_4k(root, K68_SHARED_EXEC_VA + off, K68_SHARED_EXEC_PA + off, 0);
     }
-    /* Supervisor kernel also maps POSIX physical pool identity ($02000000..$03FFFFFF) */
+    /* Supervisor-only linear physical window: VA $E2000000.. -> PA $02000000..ram_size */
     if (is_super) {
-        for (uint32_t off = 0; off < K68_POSIX_POOL_SZ; off += 4096U) {
-            map_4k(root, K68_POSIX_POOL_PA + off, K68_POSIX_POOL_PA + off, (1U << 7));
+        uint32_t pool_sz = g_total_frames * 4096U;
+        for (uint32_t off = 0; off < pool_sz; off += 4096U) {
+            uint32_t pa = K68_POSIX_POOL_PA + off;
+            map_4k(root, K68_PHYS_WIN_VA + pa, pa, PTE_SUPER);
         }
     }
 }
 
 void mmu68_init(void) {
+    uint32_t ram_sz = pv_r32(KPV_SYS_BASE + 0x04);
+    if (ram_sz <= K68_POSIX_POOL_PA) ram_sz = K68_POSIX_POOL_PA + (32U * 1024U * 1024U);
+    uint32_t pool_sz = ram_sz - K68_POSIX_POOL_PA;
+    if (pool_sz > K68_POSIX_POOL_MAX) pool_sz = K68_POSIX_POOL_MAX;
+    g_total_frames = pool_sz / 4096U;
+    if (g_total_frames > POSIX_MAX_FRAMES) g_total_frames = POSIX_MAX_FRAMES;
+    g_free_frames = g_total_frames;
+    g_alloc_hint = 0;
+    k68_memset(g_frame_ref, 0, sizeof(g_frame_ref));
+
     g_srp = alloc_pt_page();
     g_urp = alloc_pt_page();
+    g_kernel_urp = g_urp;
     populate_shared_maps(g_srp, true);
     populate_shared_maps(g_urp, false);
     /* DTT0: $FF000000..$FFFFFFFF Transparently translated, Supervisor-only (S=1), non-cacheable */
@@ -343,37 +468,91 @@ void mmu68_init(void) {
 
 uint32_t mmu68_create_user_space(void) {
     uint32_t urp = alloc_pt_page();
+    if (!urp) return 0;
     populate_shared_maps(urp, false);
     return urp;
 }
 
-int mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
-    map_4k(urp, va, pa, writable ? 0 : (1U << 2));
+void mmu68_free_user_space(uint32_t urp) {
+    if (!urp || urp == g_kernel_urp || urp == g_srp) return;
+    if (g_urp == urp) mmu68_switch_urp(g_kernel_urp);
+    uint32_t *rt = (uint32_t *)(uintptr_t)urp;
+    for (uint32_t ri = 0; ri < 128; ri++) {
+        if ((rt[ri] & 3U) < 2U) continue;
+        uint32_t pt_addr = rt[ri] & 0xFFFFFE00U;
+        uint32_t *pt = (uint32_t *)(uintptr_t)pt_addr;
+        for (uint32_t pi = 0; pi < 128; pi++) {
+            if ((pt[pi] & 3U) < 2U) continue;
+            uint32_t pg_addr = pt[pi] & 0xFFFFFF00U;
+            uint32_t *pg = (uint32_t *)(uintptr_t)pg_addr;
+            for (uint32_t pgi = 0; pgi < 64; pgi++) {
+                uint32_t pte = pg[pgi];
+                if ((pte & 3U) == 0) continue;
+                uint32_t va = (ri << 25) | (pi << 18) | (pgi << 12);
+                if (va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
+                    mmu68_free_frame(pte & 0xFFFFF000U);
+                }
+            }
+            free_pt_page(pg_addr);
+        }
+        free_pt_page(pt_addr);
+    }
+    free_pt_page(urp);
     k68_pflusha_asm();
+}
+
+int mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+    int rc = map_4k(urp, va, pa, writable ? 0 : PTE_WP);
+    if (urp == g_urp) k68_pflusha_asm();
+    return rc;
+}
+
+void mmu68_unmap_user_page(uint32_t urp, uint32_t va) {
+    uint32_t *pte_p = lookup_pte(urp, va);
+    if (!pte_p || (*pte_p & 3U) == 0) return;
+    if (va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
+        mmu68_free_frame(*pte_p & 0xFFFFF000U);
+    }
+    *pte_p = 0;
+    if (urp == g_urp) k68_pflusha_asm();
+}
+
+int mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable) {
+    uint32_t *pte_p = lookup_pte(urp, va);
+    if (!pte_p || (*pte_p & 3U) == 0) return -1;
+    uint32_t pte = *pte_p;
+    if (writable) pte &= ~(PTE_WP | PTE_COW);
+    else pte = (pte | PTE_WP) & ~PTE_COW;
+    *pte_p = pte;
+    if (urp == g_urp) k68_pflusha_asm();
     return 0;
 }
 
 uint32_t mmu68_clone_cow(uint32_t src_urp) {
     uint32_t dst_urp = mmu68_create_user_space();
-    uint32_t *srt = (uint32_t *)src_urp;
-    /* Clone private POSIX range ($01000000..$7FFFFFFF -> ri 0..63) with Write-Protect (COW)! */
-    for (uint32_t ri = 0; ri < 64; ri++) {
-        if (ri == 0) continue; /* low 32 MiB handled carefully below */
+    if (!dst_urp) return 0;
+    uint32_t *srt = (uint32_t *)(uintptr_t)src_urp;
+    /* Clone private POSIX range ($01000000..$BFFFFFFF -> ri 0..95) with Write-Protect + COW */
+    for (uint32_t ri = 0; ri < 96; ri++) {
         if ((srt[ri] & 3U) < 2U) continue;
-        uint32_t *spt = (uint32_t *)(srt[ri] & 0xFFFFFE00U);
+        uint32_t *spt = (uint32_t *)(uintptr_t)(srt[ri] & 0xFFFFFE00U);
         for (uint32_t pi = 0; pi < 128; pi++) {
+            if (ri == 0 && pi < 64) continue; /* skip low 16 MiB */
             if ((spt[pi] & 3U) < 2U) continue;
-            uint32_t *spg = (uint32_t *)(spt[pi] & 0xFFFFFF00U);
+            uint32_t *spg = (uint32_t *)(uintptr_t)(spt[pi] & 0xFFFFFF00U);
             for (uint32_t pgi = 0; pgi < 64; pgi++) {
                 uint32_t pte = spg[pgi];
                 if ((pte & 3U) == 0) continue;
                 uint32_t pa = pte & 0xFFFFF000U;
                 uint32_t va = (ri << 25) | (pi << 18) | (pgi << 12);
-                if (pa >= K68_POSIX_POOL_PA && pa < K68_POSIX_POOL_PA + K68_POSIX_POOL_SZ) {
-                    /* Mark BOTH parent and child PTE write-protected & increment refcount! */
-                    spg[pgi] = pte | (1U << 2);
-                    g_frame_ref[(pa - K68_POSIX_POOL_PA) / 4096U]++;
-                    map_4k(dst_urp, va, pa, (1U << 2));
+                if (is_posix_pa(pa)) {
+                    uint32_t cfl = (pte & PTE_WP) && !(pte & PTE_COW) ? PTE_WP : (PTE_WP | PTE_COW);
+                    spg[pgi] = pa | cfl | PTE_VALID;
+                    mmu68_ref_frame(pa);
+                    if (map_4k(dst_urp, va, pa, cfl) != 0) {
+                        mmu68_free_user_space(dst_urp);
+                        return 0;
+                    }
                 }
             }
         }
@@ -382,39 +561,104 @@ uint32_t mmu68_clone_cow(uint32_t src_urp) {
     return dst_urp;
 }
 
-int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw) {
-    /* COW write-protect fault (FSLW bit 11 = WP) */
-    if ((fslw & (1U << 11)) && fa >= K68_POSIX_VA_BASE && fa < K68_POSIX_VA_END) {
-        uint32_t *rt = (uint32_t *)g_urp;
-        uint32_t ri = (fa >> 25) & 0x7FU, pi = (fa >> 18) & 0x7FU, pgi = (fa >> 12) & 0x3FU;
-        if ((rt[ri] & 3U) >= 2U) {
-            uint32_t *pt = (uint32_t *)(rt[ri] & 0xFFFFFE00U);
-            if ((pt[pi] & 3U) >= 2U) {
-                uint32_t *pg = (uint32_t *)(pt[pi] & 0xFFFFFF00U);
-                uint32_t pte = pg[pgi];
-                uint32_t old_pa = pte & 0xFFFFF000U;
-                if (old_pa >= K68_POSIX_POOL_PA && old_pa < K68_POSIX_POOL_PA + K68_POSIX_POOL_SZ) {
-                    uint32_t idx = (old_pa - K68_POSIX_POOL_PA) / 4096U;
-                    if (g_frame_ref[idx] > 1) {
-                        uint32_t new_pa = mmu68_alloc_frame();
-                        if (!new_pa) return -1;
-                        k68_memcpy((void *)new_pa, (const void *)old_pa, 4096);
-                        g_frame_ref[idx]--;
-                        pg[pgi] = new_pa | 0x01U; /* writable! */
-                    } else {
-                        pg[pgi] = old_pa | 0x01U;
-                    }
-                    k68_pflusha_asm();
-                    return 0; /* Fault resolved via Copy-On-Write! */
-                }
-            }
+int mmu68_resolve_cow(uint32_t urp, uint32_t fa) {
+    if (fa < K68_POSIX_VA_BASE || fa >= K68_POSIX_VA_END) return -1;
+    uint32_t *pte_p = lookup_pte(urp, fa);
+    if (!pte_p) return -1;
+    uint32_t pte = *pte_p;
+    if ((pte & 3U) == 0 || !(pte & PTE_COW)) return -1;
+    uint32_t old_pa = pte & 0xFFFFF000U;
+    if (!is_posix_pa(old_pa)) return -1;
+    uint32_t idx = (old_pa - K68_POSIX_POOL_PA) / 4096U;
+    if (g_frame_ref[idx] > 1) {
+        uint32_t new_pa = mmu68_alloc_frame();
+        if (!new_pa) return -1;
+        k68_memcpy(k68_phys_to_kva(new_pa), k68_phys_to_kva(old_pa), 4096);
+        mmu68_free_frame(old_pa);
+        *pte_p = new_pa | PTE_VALID;
+    } else {
+        *pte_p = old_pa | PTE_VALID;
+    }
+    if (urp == g_urp) k68_pflusha_asm();
+    return 0;
+}
+
+int mmu68_translate_user(uint32_t urp, uint32_t va, bool write, uint32_t *out_pa) {
+    uint32_t *pte_p = lookup_pte(urp, va);
+    if (!pte_p) return -1;
+    uint32_t pte = *pte_p;
+    uint32_t udt = pte & 3U;
+    if (udt == 0 || udt == 2) return -1;
+    if (pte & PTE_SUPER) return -1;
+    if (write && (pte & PTE_WP)) {
+        if ((pte & PTE_COW) && mmu68_resolve_cow(urp, va) == 0) {
+            pte = *pte_p;
+        } else {
+            return -1;
         }
+    }
+    if (out_pa) *out_pa = (pte & 0xFFFFF000U) | (va & 0xFFFU);
+    return 0;
+}
+
+int copy_from_user(uint32_t urp, void *dst, uint32_t uva, size_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    while (n > 0) {
+        uint32_t pa = 0;
+        if (mmu68_translate_user(urp, uva, false, &pa) != 0) return -14; /* -EFAULT */
+        uint32_t off = uva & 0xFFFU;
+        uint32_t ch = 4096U - off;
+        if (ch > n) ch = (uint32_t)n;
+        k68_memcpy(d, k68_phys_to_kva(pa), ch);
+        d += ch; uva += ch; n -= ch;
+    }
+    return 0;
+}
+
+int copy_to_user(uint32_t urp, uint32_t uva, const void *src, size_t n) {
+    const uint8_t *s = (const uint8_t *)src;
+    while (n > 0) {
+        uint32_t pa = 0;
+        if (mmu68_translate_user(urp, uva, true, &pa) != 0) return -14; /* -EFAULT */
+        uint32_t off = uva & 0xFFFU;
+        uint32_t ch = 4096U - off;
+        if (ch > n) ch = (uint32_t)n;
+        k68_memcpy(k68_phys_to_kva(pa), s, ch);
+        s += ch; uva += ch; n -= ch;
+    }
+    return 0;
+}
+
+int copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max) {
+    if (!max) return -14;
+    size_t i = 0;
+    while (i + 1 < max) {
+        uint32_t pa = 0;
+        if (mmu68_translate_user(urp, uva + (uint32_t)i, false, &pa) != 0) return -14;
+        uint32_t off = (uva + (uint32_t)i) & 0xFFFU;
+        const char *kp = (const char *)k68_phys_to_kva(pa);
+        uint32_t lim = 4096U - off;
+        for (uint32_t k = 0; k < lim && i + 1 < max; k++) {
+            char c = kp[k];
+            dst[i++] = c;
+            if (c == '\0') return (int)(i - 1);
+        }
+    }
+    dst[max - 1] = '\0';
+    return (int)(max - 1);
+}
+
+int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw) {
+    if ((fslw & (1U << 11)) && mmu68_resolve_cow(g_urp, fa) == 0) {
+        return 0;
     }
     kcon_printf("\n[68060 MMU FAULT] fa=0x%08x fslw=0x%08x\n", fa, fslw);
     return -1;
 }
 
 void mmu68_switch_urp(uint32_t urp) {
+    if (!urp) urp = g_kernel_urp;
     g_urp = urp;
     k68_set_urp_asm(urp);
 }
+

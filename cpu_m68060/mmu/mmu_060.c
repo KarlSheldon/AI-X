@@ -3,16 +3,27 @@
 /* Clean-room MC68060 3-level paged MMU (URP/SRP/TC/ITT0-1/DTT0-1 + 4K ATC/TLB) */
 
 void m68060_atc_flush_all(m68060_cpu_t *cpu) {
+    for (int s = 0; s < 2; s++) {
+        for (uint32_t i = 0; i < M68K_ATC_SIZE; i++) {
+            cpu->atc_r[s][i].flags = 0;
+            cpu->atc_w[s][i].flags = 0;
+        }
+    }
+}
+
+void m68060_atc_flush_user(m68060_cpu_t *cpu) {
     for (uint32_t i = 0; i < M68K_ATC_SIZE; i++) {
-        cpu->atc_r[i].flags = 0;
-        cpu->atc_w[i].flags = 0;
+        cpu->atc_r[0][i].flags = 0;
+        cpu->atc_w[0][i].flags = 0;
     }
 }
 
 void m68060_atc_flush_page(m68060_cpu_t *cpu, uint32_t va) {
     uint32_t idx = (va >> 12) & (M68K_ATC_SIZE - 1);
-    cpu->atc_r[idx].flags = 0;
-    cpu->atc_w[idx].flags = 0;
+    for (int s = 0; s < 2; s++) {
+        cpu->atc_r[s][idx].flags = 0;
+        cpu->atc_w[s][idx].flags = 0;
+    }
 }
 
 static bool ttr_match(uint32_t ttr, uint32_t va, bool is_super, bool *out_wp) {
@@ -58,12 +69,14 @@ void m68k_phys_write32(m68060_cpu_t *cpu, uint32_t pa, uint32_t val) {
 
 bool m68060_translate(m68060_cpu_t *cpu, uint32_t va, bool is_write, bool is_code,
                       bool is_super, uint32_t *out_pa, uint8_t **out_host, bool *out_mmio) {
+    if (cpu->faulted && !cpu->in_exc_frame) return false;
     uint32_t page_va = va & 0xFFFFF000U;
     uint32_t off = va & 0xFFFU;
     uint32_t idx = (va >> 12) & (M68K_ATC_SIZE - 1);
+    int sup = is_super ? 1 : 0;
 
-    /* Fast path: ATC lookup */
-    m68k_atc_entry_t *ent = is_write ? &cpu->atc_w[idx] : &cpu->atc_r[idx];
+    /* Fast path: split User/Supervisor ATC lookup */
+    m68k_atc_entry_t *ent = is_write ? &cpu->atc_w[sup][idx] : &cpu->atc_r[sup][idx];
     if ((ent->flags & ATC_VALID) && ent->va_tag == page_va) {
         if ((ent->flags & ATC_SUPERV) && !is_super) goto slow_walk;
         if (is_write && (ent->flags & ATC_WP)) goto slow_walk;
@@ -82,8 +95,8 @@ slow_walk:
         *out_host = hp ? (hp + off) : NULL;
         *out_mmio = (hp == NULL);
         m68k_atc_entry_t e = { page_va, page_va, hp, (uint8_t)(ATC_VALID | (hp ? 0 : ATC_MMIO) | (ro ? ATC_WP : 0)), {0,0,0} };
-        cpu->atc_r[idx] = e;
-        if (!ro) cpu->atc_w[idx] = e;
+        cpu->atc_r[sup][idx] = e;
+        if (!ro) cpu->atc_w[sup][idx] = e;
         return true;
     }
 
@@ -156,8 +169,8 @@ slow_walk:
     uint8_t *hp = cpu->host.phys_to_host ? cpu->host.phys_to_host(cpu->host.ctx, pa_page, 4096, &host_ro) : NULL;
     uint8_t fl = ATC_VALID | (pg_super ? ATC_SUPERV : 0) | ((pg_wp || host_ro) ? ATC_WP : 0) | (hp ? 0 : ATC_MMIO);
     m68k_atc_entry_t e = { page_va, pa_page, hp, fl, {0,0,0} };
-    cpu->atc_r[idx] = e;
-    if (!(fl & ATC_WP) && is_write) cpu->atc_w[idx] = e;
+    cpu->atc_r[sup][idx] = e;
+    if (!(fl & ATC_WP) && is_write) cpu->atc_w[sup][idx] = e;
 
     *out_pa = pa_page | off;
     *out_host = hp ? (hp + off) : NULL;

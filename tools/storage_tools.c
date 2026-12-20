@@ -227,9 +227,36 @@ int cmd_hdinstall(const char *args) {
     }
     kcon_puts("[HDInstall] 2/3 UEFI ESP cloned (BOOTX64.EFI + ukernel.elf + Kickstart 3.1 + kmods)\n");
 
-    /* 3. Clone PFS3 AmigaSys partition (exact sector copy, verify rootblock checksum) */
+    /* 3. Clone PFS3 AmigaSys partition (copy metadata + up to highest allocated cluster) */
     uint64_t sys_copy = src_sys_secs;
     if (sys_copy > dpt.entries[1].num_sectors) sys_copy = dpt.entries[1].num_sectors;
+    if (src->bdev.read(&src->bdev, src_sys_lba + 2, 1, buf) == 0 && fs_rd32be(buf) == 0x50465303U) {
+        uint32_t bmp_lba = fs_rd32be(buf + 28);
+        uint32_t bmp_secs = fs_rd32be(buf + 32);
+        uint32_t data_lba = fs_rd32be(buf + 36);
+        uint32_t total_cl = fs_rd32be(buf + 40);
+        uint32_t max_used = 0;
+        bool any_used = false;
+        for (uint32_t bs = 0; bs < bmp_secs; bs++) {
+            if (src->bdev.read(&src->bdev, src_sys_lba + bmp_lba + bs, 1, buf) != 0) break;
+            for (uint32_t bi = 0; bi < 512; bi++) {
+                uint8_t v = buf[bi];
+                if (!v) continue;
+                uint32_t cl_base = (bs * 512U + bi) * 8U;
+                for (int bit = 7; bit >= 0; bit--) {
+                    if (v & (1U << bit)) {
+                        uint32_t cl = cl_base + (uint32_t)bit;
+                        if (cl < total_cl && (!any_used || cl > max_used)) { max_used = cl; any_used = true; }
+                        break;
+                    }
+                }
+            }
+        }
+        uint64_t opt_secs = (uint64_t)data_lba + (any_used ? ((uint64_t)(max_used + 1U) * 8ULL) : 8ULL);
+        if (opt_secs < sys_copy) sys_copy = opt_secs;
+    }
+    kcon_printf("[HDInstall]   Cloning %u/%u MiB allocated PFS3 range...\n",
+                (uint32_t)((sys_copy + 2047ULL) / 2048ULL), (uint32_t)(src_sys_secs / 2048ULL));
     for (uint64_t off = 0; off < sys_copy; off += 64) {
         uint32_t ch = (uint32_t)((sys_copy - off > 64) ? 64 : (sys_copy - off));
         if (src->bdev.read(&src->bdev, src_sys_lba + off, ch, buf) != 0 ||
@@ -238,7 +265,7 @@ int cmd_hdinstall(const char *args) {
         }
         if ((off + ch) % 32768ULL == 0 || (off + ch) == sys_copy) {
             kcon_printf("[HDInstall]   SYS: %u/%u MiB\n",
-                        (uint32_t)((off + ch) / 2048ULL), (uint32_t)(sys_copy / 2048ULL));
+                        (uint32_t)((off + ch + 2047ULL) / 2048ULL), (uint32_t)((sys_copy + 2047ULL) / 2048ULL));
         }
     }
     k68_free(buf);
@@ -292,12 +319,17 @@ int cmd_pluginctl(const char *args) {
     return 5;
 }
 
-/* ==================== PosixSh (Built-in minimal POSIX shell until Phase 5 GNU Bash) ==================== */
+/* ==================== PosixSh (Invokes GNU Bash when installed, built-in fallback otherwise) ==================== */
 int cmd_posixsh(const char *args) {
+    fs_stat_t st;
+    if (vfs_stat("/bin/bash", &st) == 0 && (st.mode & FS_MODE_IFREG)) {
+        int rc = exec_any_binary("/bin/bash", args);
+        if (rc != -1) return rc;
+    }
     if (args && args[0] == '-' && args[1] == 'c' && args[2] == ' ') {
         return dos_run_command_line(args + 3);
     }
-    kcon_puts("AmigaOS68k Built-in POSIX Shell (Phase 5 ports full GNU Bash)\nType 'exit' to return to AmigaDOS.\n");
+    kcon_puts("AmigaOS68k Built-in POSIX Shell (GNU Bash not installed)\nType 'exit' to return to AmigaDOS.\n");
     char line[256];
     for (;;) {
         char px[256]; vfs_translate_path(g_cwd, NULL, px, sizeof(px));

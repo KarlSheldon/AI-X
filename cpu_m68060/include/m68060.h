@@ -111,6 +111,12 @@ struct m68060_cpu {
     uint32_t mmusr;
     uint32_t bus_error_addr;
     uint32_t bus_error_fslw;
+    uint32_t save_a[8];
+    uint32_t save_d[8];
+    uint16_t save_sr;
+    uint32_t exc_pc;
+    uint32_t exc_isp;
+    uint16_t exc_sr;
     bool     faulted;
 
     /* 68060 IEEE-754 FPU */
@@ -126,8 +132,8 @@ struct m68060_cpu {
     uint64_t insns;
 
     m68k_host_ops_t host;
-    m68k_atc_entry_t atc_r[M68K_ATC_SIZE];
-    m68k_atc_entry_t atc_w[M68K_ATC_SIZE];
+    m68k_atc_entry_t atc_r[2][M68K_ATC_SIZE]; /* [0]=user (URP), [1]=supervisor (SRP) */
+    m68k_atc_entry_t atc_w[2][M68K_ATC_SIZE];
 };
 
 /* Core API */
@@ -139,9 +145,11 @@ void m68060_raise_exception(m68060_cpu_t *cpu, int vec, uint32_t pc_frame);
 void m68060_raise_access_fault(m68060_cpu_t *cpu, uint32_t fa, uint32_t fslw);
 int  m68060_step(m68060_cpu_t *cpu);
 uint64_t m68060_run(m68060_cpu_t *cpu, uint64_t max_insns);
+uint32_t m68060_ea_index(m68060_cpu_t *c, uint32_t base, bool is_pc_base, uint32_t ext_pc);
 
 /* MMU API */
 void m68060_atc_flush_all(m68060_cpu_t *cpu);
+void m68060_atc_flush_user(m68060_cpu_t *cpu);
 void m68060_atc_flush_page(m68060_cpu_t *cpu, uint32_t va);
 bool m68060_translate(m68060_cpu_t *cpu, uint32_t va, bool is_write, bool is_code,
                       bool is_super, uint32_t *out_pa, uint8_t **out_host, bool *out_mmio);
@@ -181,6 +189,11 @@ fp80_t fp80_atan(fp80_t a);
 fp80_t fp80_exp(fp80_t a);
 fp80_t fp80_log(fp80_t a);
 fp80_t fp80_log10(fp80_t a);
+fp80_t fp80_scale(fp80_t dst, int32_t s);
+fp80_t fp80_getexp(fp80_t x);
+fp80_t fp80_getman(fp80_t x);
+fp80_t fp80_fmod(fp80_t dst, fp80_t src);
+fp80_t fp80_frem(fp80_t dst, fp80_t src);
 int    fp80_cmp(fp80_t a, fp80_t b); /* -1, 0, 1, or 2 for NaN */
 int    fp80_is_zero(fp80_t a);
 int    fp80_is_neg(fp80_t a);

@@ -25,6 +25,15 @@ if(BUILD_HOST_TESTS)
     add_test(NAME mc68060_cpu_fpu_mmu COMMAND test_m68060)
 
     if(UNIX)
+        add_executable(run_68060_host
+            cpu_m68060/core/cpu_060.c
+            cpu_m68060/fpu/fpu_soft80.c
+            cpu_m68060/fpu/fline_060.c
+            cpu_m68060/mmu/mmu_060.c
+            tests/cpu_m68060/run_68060_host.c
+        )
+        target_include_directories(run_68060_host PRIVATE cpu_m68060/include)
+        target_compile_definitions(run_68060_host PRIVATE _FILE_OFFSET_BITS=64)
         add_executable(fs_host_tool
             filesystems/partition/part_engine.c
             filesystems/pfs3/pfs3_fs.c
@@ -95,6 +104,10 @@ if(BUILD_UEFI_TARGET)
         cpu_m68060/mmu/mmu_060.c
         cpu_m68060/paravirt/paravirt_bridge.c
     )
+    file(GLOB UK_HDRS
+        ${CMAKE_SOURCE_DIR}/host_ukernel/include/*.h
+        ${CMAKE_SOURCE_DIR}/cpu_m68060/include/*.h
+    )
     set(UK_OBJS "")
     foreach(src ${UK_SRCS})
         string(REPLACE "/" "_" objname ${src})
@@ -107,7 +120,7 @@ if(BUILD_UEFI_TARGET)
                     -I${CMAKE_SOURCE_DIR}/host_ukernel/include
                     -I${CMAKE_SOURCE_DIR}/cpu_m68060/include
                     -c ${CMAKE_SOURCE_DIR}/${src} -o ${obj}
-            DEPENDS ${CMAKE_SOURCE_DIR}/${src}
+            DEPENDS ${CMAKE_SOURCE_DIR}/${src} ${UK_HDRS}
         )
         list(APPEND UK_OBJS ${obj})
     endforeach()
@@ -147,6 +160,12 @@ if(BUILD_M68K_OS)
         tools/storage_tools.c
         amigados/shell/amigados.c
     )
+    file(GLOB KS_HDRS
+        ${CMAKE_SOURCE_DIR}/kickstart/include/*.h
+        ${CMAKE_SOURCE_DIR}/kickstart/include/*/*.h
+        ${CMAKE_SOURCE_DIR}/m68k_kernel/include/*.h
+        ${CMAKE_SOURCE_DIR}/filesystems/include/*.h
+    )
     set(KS_OBJS "")
     foreach(src ${KS_SRCS})
         string(REPLACE "/" "_" objname ${src})
@@ -159,7 +178,7 @@ if(BUILD_M68K_OS)
                     -I${CMAKE_SOURCE_DIR}/m68k_kernel/include
                     -I${CMAKE_SOURCE_DIR}/filesystems/include
                     -c ${CMAKE_SOURCE_DIR}/${src} -o ${obj}
-            DEPENDS ${CMAKE_SOURCE_DIR}/${src}
+            DEPENDS ${CMAKE_SOURCE_DIR}/${src} ${KS_HDRS}
         )
         list(APPEND KS_OBJS ${obj})
     endforeach()
@@ -199,10 +218,14 @@ endif()
 # 4. Bootable GPT UEFI USB Image
 if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     set(USB_IMG ${CMAKE_BINARY_DIR}/AmigaOS68k-AmigaDOS-USB.img)
+    set(SYSROOT_ARG "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
+        set(SYSROOT_ARG "--sysroot" "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+    endif()
     add_custom_command(
         OUTPUT ${USB_IMG}
-        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG}
-        DEPENDS bootx64_efi ukernel_elf sample_kmod kickstart31_roms guest_tests fs_host_tool image/mkusbimg.py
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${POSIX_ELF} fs_host_tool image/mkusbimg.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 endif()

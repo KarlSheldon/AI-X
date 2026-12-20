@@ -8,7 +8,10 @@
 .extern _bss_start
 .extern _bss_end
 .extern mmu68_handle_access_fault
+.extern mmu68_handle_fault_trap
 .extern posix_syscall
+.extern posix_syscall_trap
+.extern g_last_user_rc
 .extern k68_timer_tick
 
 _k68_cold_boot:
@@ -60,20 +63,38 @@ _k68_cold_boot:
     stop    #0x2700
     bra.s   .halt
 
-/* Format $4 Access Fault handler (COW fork + SIGSEGV) */
+/* Format $4 Access Fault handler (COW fork, stack growth, demand-zero, SIGSEGV) */
 _vec_access_fault:
+    /* If fault happened in supervisor mode (SR bit 13 set), handle safely in place */
+    btst    #5, (%sp)
+    bne.s   .sup_fault
+    sub.l   #80, %sp
+    movem.l %d0-%d7/%a0-%a6, (%sp)
+    move.l  %usp, %a0
+    move.l  %a0, 60(%sp)               /* usp */
+    move.w  80(%sp), 64(%sp)           /* sr */
+    move.w  86(%sp), 66(%sp)           /* fvo */
+    move.l  82(%sp), 68(%sp)           /* pc */
+    move.l  88(%sp), 72(%sp)           /* fa */
+    move.l  92(%sp), 76(%sp)           /* fslw */
+    move.l  %sp, -(%sp)
+    jsr     mmu68_handle_fault_trap
+    addq.l  #4, %sp
+    movea.l %d0, %a0
+    bra     _restore_tf_and_rte
+.sup_fault:
     movem.l %d0-%d7/%a0-%a6, -(%sp)
-    /* Frame sits at 60(%sp): SR(2), PC(4), FVO(2), FA(4), FSLW(4) */
-    move.l  72(%sp), -(%sp)  /* FSLW */
-    move.l  72(%sp), -(%sp)  /* FA */
+    move.l  72(%sp), -(%sp)            /* FSLW */
+    move.l  72(%sp), -(%sp)            /* FA */
     jsr     mmu68_handle_access_fault
     addq.l  #8, %sp
     tst.l   %d0
-    beq.s   .fault_handled
-    /* Unrecoverable fault: skip instruction or stop safely?
-     * Terminate faulting user process by setting D0=-14 and returning to kernel stub */
-    move.l  #-14, (%sp)
-.fault_handled:
+    beq.s   .sup_ok
+    movem.l (%sp)+, %d0-%d7/%a0-%a6
+.sup_halt:
+    stop    #0x2700
+    bra.s   .sup_halt
+.sup_ok:
     movem.l (%sp)+, %d0-%d7/%a0-%a6
     rte
 
@@ -84,9 +105,25 @@ _vec_timer_irq:
     movem.l (%sp)+, %d0-%d1/%a0-%a1
     rte
 
-/* TRAP #0 Linux/m68k-ABI-compatible POSIX Syscall Dispatcher
- * Input: D0=syscall_nr, D1-D5,A0=args. Output: D0=result or -errno */
+/* TRAP #0 Linux/m68k-ABI-compatible POSIX Syscall Dispatcher */
 _vec_trap0_posix:
+    btst    #5, (%sp)
+    bne.s   .sup_trap0
+    sub.l   #80, %sp
+    movem.l %d0-%d7/%a0-%a6, (%sp)
+    move.l  %usp, %a0
+    move.l  %a0, 60(%sp)               /* usp */
+    move.w  80(%sp), 64(%sp)           /* sr */
+    move.w  86(%sp), 66(%sp)           /* fvo */
+    move.l  82(%sp), 68(%sp)           /* pc */
+    clr.l   72(%sp)                    /* fa */
+    clr.l   76(%sp)                    /* fslw */
+    move.l  %sp, -(%sp)
+    jsr     posix_syscall_trap
+    addq.l  #4, %sp
+    movea.l %d0, %a0
+    bra     _restore_tf_and_rte
+.sup_trap0:
     movem.l %d1-%d7/%a0-%a6, -(%sp)
     move.l  %a0, -(%sp)
     move.l  %d5, -(%sp)
@@ -99,6 +136,38 @@ _vec_trap0_posix:
     lea     28(%sp), %sp
     movem.l (%sp)+, %d1-%d7/%a0-%a6
     rte
+
+_restore_tf_and_rte:
+    move.l  %a0, %d0
+    beq.s   _return_to_shell_asm
+    /* Copy trapframe to static scratch so switching SSP cannot overlap source */
+    lea     _tf_scratch, %a1
+    moveq   #19, %d0
+.copy_tf:
+    move.l  (%a0)+, (%a1)+
+    dbra    %d0, .copy_tf
+    lea     _tf_scratch, %a1
+    /* Dedicated kernel stack for user-mode exceptions (separate from shell stack at 0x002F0000) */
+    lea     0x002D8000, %sp
+    clr.w   -(%sp)                     /* Format $0, vector offset 0 */
+    move.l  68(%a1), -(%sp)            /* PC */
+    move.w  64(%a1), -(%sp)            /* SR */
+    move.l  60(%a1), %a0
+    move.l  %a0, %usp                  /* USP */
+    sub.l   #60, %sp
+    movea.l %sp, %a0
+    moveq   #14, %d0
+.copy_regs:
+    move.l  (%a1)+, (%a0)+
+    dbra    %d0, .copy_regs
+    movem.l (%sp)+, %d0-%d7/%a0-%a6
+    rte
+
+_return_to_shell_asm:
+    movea.l saved_shell_ksp, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    move.l  g_last_user_rc, %d0
+    rts
 
 _vec_default:
     rte
@@ -203,10 +272,37 @@ k68_set_urp_asm:
     pflusha
     rts
 
+.global k68_enter_user_mode
+k68_enter_user_mode:
+    /* int k68_enter_user_mode(trapframe_t *tf) */
+    move.l  4(%sp), %a0
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %sp, saved_shell_ksp
+    bra     _restore_tf_and_rte
+
+.global k68_save_fpu
+k68_save_fpu:
+    movea.l 4(%sp), %a0
+    fmovem.x %fp0-%fp7, (%a0)
+    fmovem.l %fpcr/%fpsr/%fpiar, 96(%a0)
+    rts
+
+.global k68_restore_fpu
+k68_restore_fpu:
+    movea.l 4(%sp), %a0
+    fmovem.x (%a0), %fp0-%fp7
+    fmovem.l 96(%a0), %fpcr/%fpsr/%fpiar
+    rts
+
 .global k68_pflusha_asm
 k68_pflusha_asm:
     pflusha
     rts
 
 .section .bss
-saved_ksp: .long 0
+.align 4
+saved_ksp:       .long 0
+saved_shell_ksp: .long 0
+_tf_scratch:     .space 80
+
+.section .note.GNU-stack,"",@progbits

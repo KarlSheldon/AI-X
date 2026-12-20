@@ -83,6 +83,11 @@ typedef struct {
     int  (*rename)(fs_mount_t *m, const char *oldp, const char *newp);
     int  (*truncate)(fs_mount_t *m, const char *path, uint64_t size);
     int  (*set_comment)(fs_mount_t *m, const char *path, const char *comment);
+    int  (*symlink)(fs_mount_t *m, const char *target, const char *linkpath);
+    int  (*readlink)(fs_mount_t *m, const char *path, char *buf, uint32_t bufsz);
+    int  (*lstat)(fs_mount_t *m, const char *path, fs_stat_t *st);
+    int  (*chmod)(fs_mount_t *m, const char *path, uint32_t mode);
+    void (*set_defer_flush)(fs_mount_t *m, int defer);
     int  (*format)(fs_bdev_t *bd, const char *label, int fs_type);
     int  (*check)(fs_bdev_t *bd);
     int  (*statfs)(fs_mount_t *m, uint64_t *total_bytes, uint64_t *free_bytes, char *label_out);

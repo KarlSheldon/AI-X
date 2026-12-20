@@ -39,6 +39,7 @@ typedef struct {
     nvme_cqe_t *icq; uint64_t icq_phys;
     uint16_t isq_tail, icq_head, icq_phase, io_cid;
     uint8_t *dma_buf; uint64_t dma_phys;
+    uint64_t *prp_list; uint64_t prp_list_phys;
     uint32_t nsid;
     uk_blk_dev_t blk;
 } nvme_ctrl_t;
@@ -90,7 +91,7 @@ static int nvme_io_rw(nvme_ctrl_t *c, bool is_write, uint64_t lba, uint32_t coun
     uint8_t *p = (uint8_t *)buf;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 8) chunk = 8; /* max 4 KiB per single PRP1 transfer */
+        if (chunk > 128) chunk = 128; /* max 64 KiB via PRP1 + PRP list */
         uint32_t bytes = chunk * c->blk.sector_size;
         if (is_write) kmemcpy(c->dma_buf, p + done * c->blk.sector_size, bytes);
 
@@ -99,6 +100,9 @@ static int nvme_io_rw(nvme_ctrl_t *c, bool is_write, uint64_t lba, uint32_t coun
         cmd.cdw0  = is_write ? 0x01U : 0x02U; /* NVM Write / Read */
         cmd.nsid  = c->nsid;
         cmd.prp1  = c->dma_phys;
+        if (bytes > 8192U) cmd.prp2 = c->prp_list_phys;
+        else if (bytes > 4096U) cmd.prp2 = c->dma_phys + 4096ULL;
+        else cmd.prp2 = 0;
         cmd.cdw10 = (uint32_t)(lba + done);
         cmd.cdw11 = (uint32_t)((lba + done) >> 32);
         cmd.cdw12 = chunk - 1;
@@ -163,7 +167,9 @@ static void nvme_probe_one(const pci_dev_t *d) {
     c->acq = (nvme_cqe_t *)dma_alloc_coherent(4096, &c->acq_phys);
     c->isq = (nvme_sqe_t *)dma_alloc_coherent(4096, &c->isq_phys);
     c->icq = (nvme_cqe_t *)dma_alloc_coherent(4096, &c->icq_phys);
-    c->dma_buf = (uint8_t *)dma_alloc_coherent(4096, &c->dma_phys);
+    c->dma_buf = (uint8_t *)dma_alloc_coherent(65536, &c->dma_phys);
+    c->prp_list = (uint64_t *)dma_alloc_coherent(4096, &c->prp_list_phys);
+    for (int i = 0; i < 15; i++) c->prp_list[i] = c->dma_phys + (uint64_t)(i + 1) * 4096ULL;
     c->acq_phase = 1;
     c->icq_phase = 1;
 

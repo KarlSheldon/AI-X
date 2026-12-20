@@ -22,18 +22,28 @@
 static inline uint32_t pv_r32(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t *)addr = val; }
 
-/* Fixed 68060 Memory Map (64 MiB guest RAM at $00000000..$03FFFFFF) */
-#define K68_SHARED_EXEC_VA   0x80000000U  /* 16 MiB mapped to PA $01000000..$01FFFFFF */
+/* Fixed 68060 Memory Map (up to 256 MiB guest RAM dynamically queried via PV_SYS_RAM_SIZE) */
+#define K68_SHARED_EXEC_VA   0xD0000000U  /* 16 MiB mapped to PA $01000000..$01FFFFFF (frees $01000000..$BFFFFFFF for POSIX!) */
 #define K68_SHARED_EXEC_PA   0x01000000U
 #define K68_SHARED_EXEC_SZ   (16U * 1024U * 1024U)
 
-#define K68_POSIX_POOL_PA    0x02000000U  /* 32 MiB physical frames for POSIX VM */
-#define K68_POSIX_POOL_SZ    (32U * 1024U * 1024U)
+#define K68_PHYS_WIN_VA      0xE0000000U  /* Supervisor-only linear window for PA $02000000..ram_size */
+#define K68_POSIX_POOL_PA    0x02000000U
+#define K68_POSIX_POOL_MAX   (240U * 1024U * 1024U)
 #define K68_POSIX_VA_BASE    0x01000000U
-#define K68_POSIX_VA_END     0x7FFFFFFFU
+#define K68_POSIX_VA_END     0xC0000000U
+#define K68_USER_STACK_TOP   0xBFF00000U
+#define K68_USER_STACK_INIT  (256U * 1024U)
+#define K68_USER_STACK_MAX   (8U * 1024U * 1024U)
 
-#define K68_KHEAP_BASE       0x00300000U  /* 8 MiB kernel heap (VFS/FS/MMU tables) */
-#define K68_KHEAP_SZ         (8U * 1024U * 1024U)
+#define K68_KHEAP_BASE       0x00300000U  /* 11 MiB kernel heap ($00300000..$00DFFFFF) */
+#define K68_KHEAP_SZ         (11U * 1024U * 1024U)
+
+static inline void *k68_phys_to_kva(uint32_t pa) {
+    if (pa >= K68_POSIX_POOL_PA) return (void *)(K68_PHYS_WIN_VA + pa);
+    if (pa >= K68_SHARED_EXEC_PA) return (void *)(K68_SHARED_EXEC_VA + (pa - K68_SHARED_EXEC_PA));
+    return (void *)(uintptr_t)pa;
+}
 
 /* Freestanding string/mem helpers */
 void  *k68_memset(void *d, int c, size_t n);
@@ -100,13 +110,25 @@ extern struct ExecBase *g_sysbase;
 
 /* 68060 MMU & Physical Frame Allocator (POSIX Isolation + COW fork!) */
 void     mmu68_init(void);
+uint32_t mmu68_total_frames(void);
+uint32_t mmu68_free_frames(void);
 uint32_t mmu68_alloc_frame(void);
 void     mmu68_free_frame(uint32_t pa);
+void     mmu68_ref_frame(uint32_t pa);
 uint32_t mmu68_create_user_space(void);
+void     mmu68_free_user_space(uint32_t urp);
 int      mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+void     mmu68_unmap_user_page(uint32_t urp, uint32_t va);
+int      mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable);
 uint32_t mmu68_clone_cow(uint32_t src_urp);
+int      mmu68_resolve_cow(uint32_t urp, uint32_t fa);
+int      mmu68_translate_user(uint32_t urp, uint32_t va, bool write, uint32_t *out_pa);
+int      copy_from_user(uint32_t urp, void *dst, uint32_t uva, size_t n);
+int      copy_to_user(uint32_t urp, uint32_t uva, const void *src, size_t n);
+int      copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max);
 int      mmu68_handle_access_fault(uint32_t fa, uint32_t fslw);
 void     mmu68_switch_urp(uint32_t urp);
+uint32_t mmu68_current_urp(void);
 
 /* Block Device Layer (backed by PV_BLK: NVMe, AHCI, USB MSC) */
 #define K68_MAX_BLKDEVS 16
@@ -152,7 +174,14 @@ int  vfs_assign_remove(const char *name);
 int  vfs_assign_list(k68_assign_t *out, int max);
 
 int  vfs_stat(const char *path, fs_stat_t *st);
+int  vfs_lstat(const char *path, fs_stat_t *st);
+int  vfs_symlink(const char *target, const char *linkpath);
+int  vfs_readlink(const char *path, char *buf, uint32_t bufsz);
+int  vfs_chmod(const char *path, uint32_t mode);
+int  vfs_truncate(const char *path, uint64_t size);
 int  vfs_readdir(const char *path, fs_dirent_t *ents, int max_e);
+int  vfs_read_at(const char *path, uint64_t off, void *buf, uint32_t len, uint32_t *out_len);
+int  vfs_write_at(const char *path, uint64_t off, const void *buf, uint32_t len, uint32_t *out_wr);
 int  vfs_read_all(const char *path, void *buf, uint32_t max_len, uint32_t *out_len);
 int  vfs_write_all(const char *path, const void *buf, uint32_t len);
 int  vfs_mkdir(const char *path);
@@ -160,15 +189,26 @@ int  vfs_unlink(const char *path);
 int  vfs_rmdir(const char *path);
 int  vfs_rename(const char *oldp, const char *newp);
 int  vfs_set_comment(const char *path, const char *comment);
+int  vfs_statfs(const char *path, uint64_t *total_bytes, uint64_t *free_bytes);
 
 /* Unified Task / POSIX Process + TRAP #0 Syscall Dispatcher */
-typedef struct {
-    uint32_t d[8], a[8];
-    uint16_t sr;
-    uint32_t pc;
-} m68k_trap_frame_t;
+typedef struct __attribute__((packed)) {
+    uint32_t d[8];       /* offset 0..31 */
+    uint32_t a[7];       /* offset 32..59 */
+    uint32_t usp;        /* offset 60 */
+    uint16_t sr;         /* offset 64 */
+    uint16_t fvo;        /* offset 66 (exception format/vector word) */
+    uint32_t pc;         /* offset 68 */
+    uint32_t fa;         /* offset 72 (access fault address if fmt 4) */
+    uint32_t fslw;       /* offset 76 (access fault FSLW if fmt 4) */
+} trapframe_t;
 
 void sched68_init(void);
+void k68_timer_tick(void);
+void k68_save_fpu(uint8_t *buf);
+void k68_restore_fpu(const uint8_t *buf);
+trapframe_t *posix_syscall_trap(trapframe_t *tf);
+trapframe_t *mmu68_handle_fault_trap(trapframe_t *tf);
 uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t a0);
 int  elf32_m68k_exec(const char *posix_path, int argc, char **argv);
 int  hunk_amiga_exec(const char *path, const char *args);

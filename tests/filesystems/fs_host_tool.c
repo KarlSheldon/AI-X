@@ -55,30 +55,48 @@ static void import_dir_rec(fs_mount_t *m, const char *host_dir, const char *vfs_
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
-        char hp[1024], vp[512];
+        char hp[2048], vp[1024];
         snprintf(hp, sizeof(hp), "%s/%s", host_dir, de->d_name);
         if (strcmp(vfs_dir, "/") == 0) snprintf(vp, sizeof(vp), "/%s", de->d_name);
         else snprintf(vp, sizeof(vp), "%s/%s", vfs_dir, de->d_name);
         struct stat st;
-        if (stat(hp, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
-            m->drv->mkdir(m, vp, 0755);
+        if (lstat(hp, &st) != 0) continue;
+        if (S_ISLNK(st.st_mode)) {
+            char target[512];
+            ssize_t tl = readlink(hp, target, sizeof(target) - 1);
+            if (tl >= 0) {
+                target[tl] = '\0';
+                if (m->drv->symlink && m->drv->symlink(m, target, vp) != 0) {
+                    fprintf(stderr, "warn: symlink failed %s -> %s\n", vp, target);
+                }
+            }
+        } else if (S_ISDIR(st.st_mode)) {
+            uint32_t mode = (uint32_t)(st.st_mode & 07777U);
+            m->drv->mkdir(m, vp, mode);
+            if (m->drv->chmod) m->drv->chmod(m, vp, mode);
             import_dir_rec(m, hp, vp);
         } else if (S_ISREG(st.st_mode)) {
             FILE *fp = fopen(hp, "rb");
             if (!fp) continue;
-            size_t sz = (size_t)st.st_size;
-            uint8_t *buf = sz ? (uint8_t *)malloc(sz) : NULL;
-            if (sz && buf) {
-                size_t got = fread(buf, 1, sz, fp);
-                (void)got;
+            uint32_t mode = (uint32_t)(st.st_mode & 07777U);
+            if (m->drv->create(m, vp, mode) == 0) {
+                static uint8_t chunk[262144];
+                uint64_t off = 0;
+                for (;;) {
+                    size_t got = fread(chunk, 1, sizeof(chunk), fp);
+                    if (got == 0) break;
+                    uint32_t wr = 0;
+                    if (m->drv->write_file(m, vp, off, chunk, (uint32_t)got, &wr) != 0 || wr != (uint32_t)got) {
+                        fprintf(stderr, "error: write failed %s at offset %llu\n", vp, (unsigned long long)off);
+                        break;
+                    }
+                    off += got;
+                }
+                if (m->drv->chmod) m->drv->chmod(m, vp, mode);
+            } else {
+                fprintf(stderr, "error: create failed %s\n", vp);
             }
             fclose(fp);
-            uint32_t wr = 0;
-            if (m->drv->create(m, vp, 0644) == 0 && sz > 0 && buf) {
-                m->drv->write_file(m, vp, 0, buf, (uint32_t)sz, &wr);
-            }
-            if (buf) free(buf);
         }
     }
     closedir(d);
@@ -91,7 +109,7 @@ static int run_part_selftest(void) {
         char path[64];
         snprintf(path, sizeof(path), "/tmp/test_part_%s.img", schemes[i]);
         FILE *fp = fopen(path, "w+b");
-        ftruncate(fileno(fp), 16 * 1024 * 1024);
+        if (ftruncate(fileno(fp), 16 * 1024 * 1024) != 0) { fclose(fp); return 1; }
         fclose(fp);
         fs_bdev_t bd; file_bdev_ctx_t ctx;
         open_bdev(path, 0, 0, &bd, &ctx);
@@ -170,7 +188,9 @@ int main(int argc, char **argv) {
         if (g_pfs3_driver.format(&bd, argv[5], FS_TYPE_PFS3) != 0) { fprintf(stderr, "mkpfs3 format failed\n"); return 1; }
         fs_mount_t *m = NULL;
         if (g_pfs3_driver.mount(&bd, &m) != 0) { fprintf(stderr, "mkpfs3 mount failed\n"); return 1; }
+        if (g_pfs3_driver.set_defer_flush) g_pfs3_driver.set_defer_flush(m, 1);
         import_dir_rec(m, argv[6], "/");
+        if (g_pfs3_driver.set_defer_flush) g_pfs3_driver.set_defer_flush(m, 0);
         g_pfs3_driver.unmount(m);
         if (g_pfs3_driver.check(&bd) != 0) { fprintf(stderr, "mkpfs3 check failed\n"); return 1; }
         fclose(ctx.fp);

@@ -161,7 +161,7 @@ int xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint
     xhci_ctrl_t *x = d->ctrl;
     uint8_t ep = dir_in ? u->ep_in : u->ep_out;
     uint32_t dci = ep_to_dci(ep);
-    if (!d->ep_rings[dci] || len > 4096) return -1;
+    if (!d->ep_rings[dci] || len > 16384) return -1;
     if (!dir_in && len > 0) kmemcpy(d->dma_buf, buf, len);
     trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
                 (uint32_t)d->dma_phys, (uint32_t)(d->dma_phys >> 32), len,
@@ -328,7 +328,7 @@ static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) 
     uint8_t *p = (uint8_t *)buf;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 8) chunk = 8;
+        if (chunk > 32) chunk = 32;
         uint32_t l = (uint32_t)(lba + done);
         uint8_t cdb[10] = {0x28, 0, (uint8_t)(l>>24), (uint8_t)(l>>16), (uint8_t)(l>>8), (uint8_t)l,
                            0, (uint8_t)(chunk>>8), (uint8_t)chunk, 0};
@@ -344,7 +344,7 @@ static int msc_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const void
     const uint8_t *p = (const uint8_t *)buf;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 8) chunk = 8;
+        if (chunk > 32) chunk = 32;
         uint32_t l = (uint32_t)(lba + done);
         uint8_t cdb[10] = {0x2A, 0, (uint8_t)(l>>24), (uint8_t)(l>>16), (uint8_t)(l>>8), (uint8_t)l,
                            0, (uint8_t)(chunk>>8), (uint8_t)chunk, 0};
@@ -423,7 +423,11 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     d->speed = speed;
     d->out_ctx = dma_alloc_coherent(4096, &d->out_ctx_phys);
     d->in_ctx  = dma_alloc_coherent(4096, &d->in_ctx_phys);
-    d->dma_buf = (uint8_t *)dma_alloc_coherent(4096, &d->dma_phys);
+    uint64_t raw_phys = 0;
+    uint8_t *raw = (uint8_t *)dma_alloc_coherent(32768, &raw_phys);
+    if ((raw_phys & 0xFFFFULL) > 0xC000ULL) { raw_phys += 16384ULL; raw += 16384; }
+    d->dma_buf = raw;
+    d->dma_phys = raw_phys;
     xhci_alloc_ep_ring(d, 1); /* EP0 control ring */
 
     x->dcbaa[slot_id] = d->out_ctx_phys;

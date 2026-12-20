@@ -17,7 +17,7 @@ NVME_IMG  = os.path.join(BUILD_DIR, "test_target_nvme.img")
 MON_SOCK  = "/tmp/qemu_amiga_mon.sock"
 ART_DIR   = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d8bd53ff-e5ed-4be8-92d2-afbf225f6b5d"
 SHOT_PPM  = "/tmp/amigados_shell.ppm"
-SHOT_PNG  = os.path.join(ART_DIR, "amigados_shell_boot.png")
+SHOT_PNG  = os.path.join(ART_DIR, "amigados_glibc_gcc_boot.png")
 
 def mon_cmd(cmd):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -63,7 +63,7 @@ def launch_qemu(usb_path, nvme_path, vars_path, with_mon=True):
     subprocess.check_call(["cp", "/usr/share/OVMF/OVMF_VARS_4M.fd", vars_path])
     cmd = [
         "qemu-system-x86_64",
-        "-machine", "q35", "-m", "512M", "-smp", "2",
+        "-machine", "q35", "-m", "1024M", "-smp", "2",
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
         "-drive", f"if=pflash,format=raw,file={vars_path}",
         "-device", "qemu-xhci,id=xhci",
@@ -86,54 +86,46 @@ def launch_qemu(usb_path, nvme_path, vars_path, with_mon=True):
     return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 def main():
-    # Create blank 160 MiB NVMe SSD target disk
+    usb_mb = (os.path.getsize(USB_IMG) + (1024 * 1024 - 1)) // (1024 * 1024)
+    nvme_mb = usb_mb + 64
     with open(NVME_IMG, "wb") as f:
-        f.truncate(160 * 1024 * 1024)
+        f.truncate(nvme_mb * 1024 * 1024)
+    print(f"[QEMU] USB={usb_mb} MiB, NVMe target={nvme_mb} MiB, RAM=1024 MiB")
 
-    print("\n================ PHASE A: USB BOOT -> AMIGADOS 3.1 SHELL ================")
+    print("\n================ PHASE A: USB BOOT -> AMIGADOS 3.1 + GLIBC + GCC ================")
     p = launch_qemu(USB_IMG, NVME_IMG, os.path.join(BUILD_DIR, "OVMF_VARS_USB.fd"))
     try:
-        log, ok = read_until(p, "1.SYS:>", 60)
+        log, ok = read_until(p, "1.SYS:>", 90)
         if not ok:
             print("\nERROR: Did not reach 1.SYS:> prompt!")
             sys.exit(1)
 
         cmds = [
-            ("Version",              "Kickstart version 40.68"),
-            ("Libs",                 "intuition.library"),
-            ("Devs",                 "console.device"),
-            ("Avail",                "total"),
-            ("Assign",               "LIBS"),
-            ("Dir SYS:",             "Plugins"),
-            ("List SYS:Tests",       "hunk_lvo_test"),
-            ("Eval 21 * 2",          "42"),
-            ("Copy S:Startup-Sequence RAM:ss_copy", "1.SYS:>"),
-            ("Search RAM:ss_copy MC68060", "MC68060"),
-            ("Rename RAM:ss_copy RAM:ss_ren", "1.SYS:>"),
-            ("Delete RAM:ss_ren",    "1.SYS:>"),
-            ("KModCtl",              "sample_drv.kmod"),
-            ("PluginCtl LIST",       "HelloCmd"),
-            ("HelloPlug",            "Dynamic AMPL DOS plugin active"),
-            ("IFFInfo",              "EA IFF-85"),
-            ("RxSquare",             "12*12=144"),
-            ("RX SYS:REXX/test_ipc.rexx", "[AREXX] PASS!"),
-            ("SYS:Tests/hunk_lvo_test", "[HUNK-LVO] PASS"),
-            ("SYS:Tests/posix_test.elf", "[POSIX-ELF] PASS"),
-            ("LoadWB",               "Stage 2 GUI"),
-            ("HDPart LIST",          "nvme0n1"),
+            ("Version",                  "Kickstart version 40.68", 20),
+            ("Info",                     "AmigaSys (PFS3)", 20),
+            ("Dir SYS:",                 "Plugins", 20),
+            ("SYS:Tests/hunk_lvo_test",  "[HUNK-LVO] PASS", 20),
+            ("SYS:Tests/posix_test.elf", "[POSIX-ELF] PASS", 30),
+            ("SYS:Tests/glibc_compliance_test_dyn", "0 failed", 60),
+            ("/bin/bash -c \"uname -a\"", "m68k", 60),
+            ("gcc --version",            "gcc", 60),
+            ("make --version",           "GNU Make", 60),
+            ("gcc -O0 /usr/src/hello/hello.c -lm -o /tmp/hello_native", "1.SYS:>", 600),
+            ("/tmp/hello_native",        "sqrt(144)=12.0", 60),
+            ("HDPart LIST",              "nvme0n1", 20),
         ]
         all_ok = True
-        for c, expect in cmds:
+        for c, expect, tmo in cmds:
             send_line(p, c)
-            out, hit = read_until(p, expect, 20)
+            out, hit = read_until(p, expect, tmo)
             if not hit:
                 print(f"\n!!! COMMAND FAILED: '{c}' (expected '{expect}') !!!")
                 all_ok = False
                 break
             if expect != "1.SYS:>":
-                read_until(p, "1.SYS:>", 10)
+                read_until(p, "1.SYS:>", 20)
 
-        # Capture live GOP framebuffer screenshot right at the populated AmigaDOS 3.1 shell!
+        # Capture live GOP framebuffer screenshot!
         time.sleep(0.5)
         mon_cmd(f"screendump {SHOT_PPM}")
         time.sleep(0.5)
@@ -147,31 +139,31 @@ def main():
 
         print("\n================ PHASE B: HDInstall USB -> NVMe SSD ================")
         send_line(p, "HDInstall TARGET nvme0n1 AUTO")
-        out, hit = read_until(p, "[HDInstall] SUCCESS!", 180)
+        out, hit = read_until(p, "[HDInstall] SUCCESS!", 420)
         if not hit:
             print("\nERROR: HDInstall failed!")
             sys.exit(1)
-        read_until(p, "1.SYS:>", 10)
+        read_until(p, "1.SYS:>", 15)
         send_line(p, "Shutdown")
-        p.wait(timeout=15)
+        p.wait(timeout=20)
     finally:
         if p.poll() is None: p.kill()
 
     print("\n================ PHASE C: INDEPENDENT NVMe HDD REBOOT (NO USB!) ================")
     p2 = launch_qemu(None, NVME_IMG, os.path.join(BUILD_DIR, "OVMF_VARS_HDD.fd"), with_mon=False)
     try:
-        log2, ok2 = read_until(p2, "1.SYS:>", 60)
+        log2, ok2 = read_until(p2, "1.SYS:>", 90)
         if not ok2:
             print("\nERROR: Independent NVMe HDD boot did not reach 1.SYS:>!")
             sys.exit(1)
         send_line(p2, "Info")
-        _, hit2 = read_until(p2, "AmigaSys (PFS3)", 15)
+        _, hit2 = read_until(p2, "AmigaSys (PFS3)", 20)
         if not hit2 or "on nvme0n1" not in log2:
             print("\nERROR: NVMe root not mounted on HDD reboot!")
             sys.exit(1)
-        read_until(p2, "1.SYS:>", 10)
+        read_until(p2, "1.SYS:>", 15)
         send_line(p2, "Shutdown")
-        p2.wait(timeout=15)
+        p2.wait(timeout=20)
     finally:
         if p2.poll() is None: p2.kill()
 

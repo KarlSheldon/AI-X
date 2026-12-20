@@ -148,16 +148,27 @@ int dos_run_command_line(const char *raw_line) {
     trim_nl(line);
     if (!line[0] || line[0] == ';') return 0;
 
-    /* Simple output redirection '>' / '>>' */
+    /* Quote-aware output redirection '>' / '>>' (handles 'NIL:' and '/dev/null') */
     char redir_path[128] = "";
     int redir_append = 0;
-    char *gt = k68_strchr(line, '>');
+    int redir_null = 0;
+    char *gt = NULL;
+    int in_dq = 0, in_sq = 0;
+    for (char *q = line; *q; q++) {
+        if (*q == '"' && !in_sq) in_dq = !in_dq;
+        else if (*q == '\'' && !in_dq) in_sq = !in_sq;
+        else if (*q == '>' && !in_dq && !in_sq) { gt = q; break; }
+    }
     if (gt) {
         if (gt[1] == '>') { redir_append = 1; *gt = '\0'; gt += 2; }
         else { *gt = '\0'; gt += 1; }
-        while (*gt == ' ') gt++;
+        while (*gt == ' ' || *gt == '\t') gt++;
         k68_strncpy(redir_path, gt, 127);
+        trim_nl(redir_path);
         trim_nl(line);
+        if (k68_stricmp(redir_path, "NIL:") == 0 || k68_strcmp(redir_path, "/dev/null") == 0) {
+            redir_null = 1;
+        }
     }
 
     const char *p = line;
@@ -187,7 +198,9 @@ int dos_run_command_line(const char *raw_line) {
             if (l >= 2 && args[l-1] == '"') { k68_memcpy(out, args + 1, l - 2); out[l-2] = '\n'; out[l-1] = '\0'; }
             else k68_snprintf(out, sizeof(out), "%s\n", args);
         } else k68_snprintf(out, sizeof(out), "%s\n", args);
-        if (redir_path[0]) {
+        if (redir_null) {
+            /* discard */
+        } else if (redir_path[0]) {
             if (redir_append) {
                 char prev[1024]; uint32_t psz = 0;
                 vfs_read_all(redir_path, prev, sizeof(prev) - 256, &psz);
@@ -428,7 +441,8 @@ int dos_run_command_line(const char *raw_line) {
         kcon_printf("LoadWB: Stage 1 release (AmigaDOS 3.1 CLI). intuition.library v%u.%u & workbench.library v%u.%u ready for Stage 2 GUI!\n",
                     in ? in->lib_Version : 0, in ? in->lib_Revision : 0,
                     wb ? wb->lib_Version : 0, wb ? wb->lib_Revision : 0);
-        if (wb) exec_close_library(wb); if (in) exec_close_library(in);
+        if (wb) exec_close_library(wb);
+        if (in) exec_close_library(in);
         return 0;
     }
     if (k68_stricmp(cmd, "MOUNT") == 0) { vfs_rescan_and_mount(); kcon_printf("Mounted %d volume(s).\n", vfs_mount_count()); return 0; }
@@ -496,11 +510,13 @@ int dos_run_command_line(const char *raw_line) {
     if (prc != -999) return prc;
 
     /* Try loading & executing Amiga Hunk OR m68k POSIX ELF binary directly! */
-    char bin_candidates[3][128];
+    char bin_candidates[5][128];
     k68_strncpy(bin_candidates[0], cmd, 127);
-    k68_snprintf(bin_candidates[1], 128, "SYS:Tests/%s", cmd);
-    k68_snprintf(bin_candidates[2], 128, "C:%s", cmd);
-    for (int i = 0; i < 3; i++) {
+    k68_snprintf(bin_candidates[1], 128, "/usr/bin/%s", cmd);
+    k68_snprintf(bin_candidates[2], 128, "/bin/%s", cmd);
+    k68_snprintf(bin_candidates[3], 128, "SYS:Tests/%s", cmd);
+    k68_snprintf(bin_candidates[4], 128, "C:%s", cmd);
+    for (int i = 0; i < 5; i++) {
         fs_stat_t st;
         if (vfs_stat(bin_candidates[i], &st) == 0 && (st.mode & FS_MODE_IFREG)) {
             int rc = exec_any_binary(bin_candidates[i], args);

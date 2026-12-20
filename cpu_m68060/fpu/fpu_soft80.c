@@ -363,3 +363,55 @@ fp80_t fp80_atan(fp80_t a) {
     if (inv) sum = fp80_sub(fp80_mul(FP80_HALF, FP80_PI), sum);
     return neg ? fp80_neg(sum) : sum;
 }
+
+fp80_t fp80_scale(fp80_t dst, int32_t s) {
+    if (fp80_is_nan(dst) || fp80_is_zero(dst) || fp80_is_inf(dst)) return dst;
+    int exp = (int)(dst.exp_sign & 0x7FFFU) + (int)s;
+    return fp80_pack(fp80_is_neg(dst), exp, dst.mant);
+}
+
+fp80_t fp80_getexp(fp80_t x) {
+    if (fp80_is_nan(x) || fp80_is_inf(x)) return fp80_nan();
+    if (fp80_is_zero(x)) return fp80_zero(0);
+    return fp80_from_int32((int32_t)(x.exp_sign & 0x7FFFU) - 16383);
+}
+
+fp80_t fp80_getman(fp80_t x) {
+    if (fp80_is_nan(x) || fp80_is_zero(x)) return x;
+    if (fp80_is_inf(x)) return fp80_nan();
+    fp80_t r = { (uint16_t)((x.exp_sign & 0x8000U) | 0x3FFFU), x.mant };
+    return r;
+}
+
+fp80_t fp80_fmod(fp80_t dst, fp80_t src) {
+    if (fp80_is_nan(dst) || fp80_is_nan(src) || fp80_is_zero(src) || fp80_is_inf(dst)) return fp80_nan();
+    if (fp80_is_zero(dst) || fp80_is_inf(src)) return dst;
+    int neg = fp80_is_neg(dst);
+    fp80_t a = fp80_abs(dst), b = fp80_abs(src);
+    if (fp80_cmp(a, b) < 0) return dst;
+    /* Reduce large exponent gaps safely before int32 quotient step */
+    while ((int)(a.exp_sign & 0x7FFFU) - (int)(b.exp_sign & 0x7FFFU) > 28) {
+        int shift = (int)(a.exp_sign & 0x7FFFU) - (int)(b.exp_sign & 0x7FFFU) - 1;
+        fp80_t bs = fp80_scale(b, shift);
+        if (fp80_cmp(a, bs) >= 0) a = fp80_sub(a, bs);
+        else a = fp80_sub(a, fp80_scale(b, shift - 1));
+    }
+    fp80_t q = fp80_from_int32(fp80_to_int32(fp80_div(a, b), 1));
+    fp80_t r = fp80_sub(a, fp80_mul(q, b));
+    if (fp80_is_neg(r)) r = fp80_add(r, b);
+    else if (fp80_cmp(r, b) >= 0) r = fp80_sub(r, b);
+    return neg ? fp80_neg(r) : r;
+}
+
+fp80_t fp80_frem(fp80_t dst, fp80_t src) {
+    if (fp80_is_nan(dst) || fp80_is_nan(src) || fp80_is_zero(src) || fp80_is_inf(dst)) return fp80_nan();
+    if (fp80_is_zero(dst) || fp80_is_inf(src)) return dst;
+    fp80_t r = fp80_fmod(dst, src);
+    fp80_t half_b = fp80_scale(fp80_abs(src), -1);
+    if (fp80_cmp(fp80_abs(r), half_b) > 0) {
+        if (fp80_is_neg(r)) r = fp80_add(r, fp80_abs(src));
+        else r = fp80_sub(r, fp80_abs(src));
+    }
+    return r;
+}
+
