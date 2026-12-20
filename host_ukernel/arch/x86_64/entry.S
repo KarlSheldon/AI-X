@@ -21,6 +21,16 @@ ukernel_entry:
     lea boot_stack_top(%rip), %rsp
     and $-16, %rsp
 
+    /* Enable x87 FPU and SSE: clear CR0.EM|TS, set CR0.MP|NE, CR4.OSFXSR|OSXMMEXCPT */
+    mov %cr0, %rax
+    and $~0x0C, %rax
+    or  $0x22, %rax
+    mov %rax, %cr0
+    mov %cr4, %rax
+    or  $0x600, %rax
+    mov %rax, %cr4
+    fninit
+
     /* Call ukernel_main(BootInfo *) */
     mov %r12, %rdi
     call ukernel_main

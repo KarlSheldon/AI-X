@@ -19,6 +19,8 @@ typedef struct {
     uint64_t flushes;
     uint64_t code_bytes_used;
     uint64_t code_bytes_cap;
+    uint64_t chains_patched;
+    uint64_t fpu_insns;
     bool     active;
 } m68k_jit_stats_t;
 

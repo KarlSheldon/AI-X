@@ -575,6 +575,382 @@ static void test_mmu_va_remap_without_flush(void) {
     CHECK(j1.flushes == j0.flushes, "PFLUSHA did not trigger a full-arena JIT flush");
 }
 
+/* Helper: convert fp80_t to IEEE-754 double bit pattern (no -lm needed) */
+static uint64_t fp80_to_d_bits(fp80_t v) {
+    return fp80_to_f64(v);
+}
+
+static double fp80_as_d(fp80_t v) {
+    uint64_t b = fp80_to_f64(v);
+    double d = 0.0;
+    memcpy(&d, &b, sizeof(d));
+    return d;
+}
+
+static double mk_d_bits(uint64_t bits) {
+    double d = 0.0;
+    memcpy(&d, &bits, sizeof(d));
+    return d;
+}
+
+static bool fp80_approx_eq(fp80_t a, fp80_t b, uint64_t max_ulp, bool exact) {
+    bool an = fp80_is_nan(a), bn = fp80_is_nan(b);
+    if (an || bn) return an && bn;
+    bool az = fp80_is_zero(a), bz = fp80_is_zero(b);
+    if (az || bz) return az && bz && (fp80_is_neg(a) == fp80_is_neg(b));
+    bool ai = fp80_is_inf(a), bi = fp80_is_inf(b);
+    if (ai || bi) return ai && bi && (fp80_is_neg(a) == fp80_is_neg(b));
+    if (exact) {
+        return a.exp_sign == b.exp_sign && a.mant == b.mant;
+    }
+    uint64_t ba = fp80_to_d_bits(a), bb = fp80_to_d_bits(b);
+    if ((ba >> 63) != (bb >> 63)) return false;
+    uint64_t ma = ba & 0x7FFFFFFFFFFFFFFFULL;
+    uint64_t mb = bb & 0x7FFFFFFFFFFFFFFFULL;
+    uint64_t diff = (ma > mb) ? (ma - mb) : (mb - ma);
+    return diff <= max_ulp;
+}
+
+static void assert_equiv_fp(const char *name, bool exact_fp) {
+    assert_equiv(name);
+    bool ok = true;
+    uint32_t cci = g_ci.fpsr & 0x0F000000U;
+    uint32_t ccj = g_cj.fpsr & 0x0F000000U;
+    if (cci != ccj) {
+        fprintf(stderr, "MISMATCH [%s] FPSR CC: interp=0x%08x jit=0x%08x\n", name, cci, ccj);
+        ok = false;
+    }
+    if (g_ci.fpiar != g_cj.fpiar) {
+        fprintf(stderr, "MISMATCH [%s] FPIAR: interp=0x%08x jit=0x%08x\n", name, g_ci.fpiar, g_cj.fpiar);
+        ok = false;
+    }
+    for (int i = 0; i < 8; i++) {
+        if (!fp80_approx_eq(g_ci.fp[i], g_cj.fp[i], 2ULL, exact_fp)) {
+            fprintf(stderr, "MISMATCH [%s] FP%d: interp=(%04x:%016llx, %.17g) jit=(%04x:%016llx, %.17g)\n",
+                    name, i,
+                    g_ci.fp[i].exp_sign, (unsigned long long)g_ci.fp[i].mant, fp80_as_d(g_ci.fp[i]),
+                    g_cj.fp[i].exp_sign, (unsigned long long)g_cj.fp[i].mant, fp80_as_d(g_cj.fp[i]));
+            ok = false;
+        }
+    }
+    CHECK(ok, name);
+}
+
+/* 14. Direct block-to-block chaining (BRA/Bcc/BSR/RTS), SMC unpatch, and user-mode URP xpage unpatch */
+static void test_direct_chaining_and_smc(void) {
+    setup_pair(0x1000, 0x00010000);
+    asm_t a = { g_ram_i, 0x1000 };
+    uint32_t b_even = 0x1200, b_odd = 0x1240, b_join = 0x1280, b_sub = 0x12C0;
+    ew16(&a, 0x7000);                         /* D0 = sum */
+    ew16(&a, 0x7200);                         /* D1 = i */
+    ew16(&a, 0x7414);                         /* D2 = 20 */
+    uint32_t loop = a.p;
+    ew16(&a, 0x0801); ew16(&a, 0);            /* BTST #0, D1 */
+    ew16(&a, 0x6700); ew16(&a, (uint16_t)(int16_t)(b_even - a.p)); /* BEQ.W b_even */
+    ew16(&a, 0x6000); ew16(&a, (uint16_t)(int16_t)(b_odd - a.p));  /* BRA.W b_odd */
+
+    a.p = b_even;
+    ew16(&a, 0x5680);                         /* ADDQ.L #3, D0 */
+    ew16(&a, 0x6100); ew16(&a, (uint16_t)(int16_t)(b_sub - a.p));  /* BSR.W b_sub */
+    ew16(&a, 0x6000); ew16(&a, (uint16_t)(int16_t)(b_join - a.p)); /* BRA.W b_join */
+
+    a.p = b_odd;
+    ew16(&a, 0x5A80);                         /* ADDQ.L #5, D0 */
+    ew16(&a, 0x6000); ew16(&a, (uint16_t)(int16_t)(b_join - a.p)); /* BRA.W b_join */
+
+    a.p = b_join;
+    ew16(&a, 0x5281);                         /* ADDQ.L #1, D1 */
+    ew16(&a, 0xB481);                         /* CMP.L D1, D2 */
+    ew16(&a, 0x6E00); ew16(&a, (uint16_t)(int16_t)(loop - a.p));   /* BGT.W loop */
+    ew16(&a, 0x4E72); ew16(&a, 0x2700);       /* STOP */
+
+    a.p = b_sub;
+    ew16(&a, 0x5480);                         /* ADDQ.L #2, D0 */
+    ew16(&a, 0x4E75);                         /* RTS */
+    sync_ram();
+
+    run_pair(2000);
+    assert_equiv("test_direct_chaining_run");
+    m68k_jit_stats_t j0, j1;
+    m68060_jit_get_stats(&g_cj, &j0);
+    CHECK(g_cj.d[0] == 100U && g_cj.d[1] == 20U, "Chained even/odd/sub loop produced D0=100, D1=20");
+#if defined(__x86_64__) || defined(_M_X64)
+    CHECK(j0.chains_patched > 0, "Direct block-to-block chains were patched");
+#endif
+
+    /* SMC write on chained target b_even (change ADDQ.L #3, D0 -> ADDQ.L #7, D0) */
+    m68k_write16(&g_ci, b_even, 0x5E80);
+    m68k_write16(&g_cj, b_even, 0x5E80);
+    m68060_jit_get_stats(&g_cj, &j1);
+    CHECK(j1.flushes > j0.flushes, "SMC write on chained target unpatched and invalidated slot");
+    g_ci.pc = g_cj.pc = 0x1000;
+    g_ci.stopped = g_cj.stopped = false;
+    run_pair(2000);
+    assert_equiv("test_direct_chaining_smc");
+    CHECK(g_cj.d[0] == 140U, "Post-SMC chained loop computed D0=140");
+
+    /* User-mode cross-page chaining invalidated automatically on URP switch */
+    setup_pair(0x1000, 0x00010000);
+    /* Page table A @ 0x20000 maps VA 0x5000 -> PA 0x6000; Table B @ 0x30000 maps VA 0x5000 -> PA 0x7000 */
+    w32(g_ram_i, 0x20000, 0x21000 | 3); w32(g_ram_i, 0x21000, 0x22000 | 3);
+    w32(g_ram_i, 0x30000, 0x31000 | 3); w32(g_ram_i, 0x31000, 0x32000 | 3);
+    for (uint32_t p = 0; p < 32; p++) {
+        w32(g_ram_i, 0x22000 + p * 4, (p << 12) | 1);
+        w32(g_ram_i, 0x32000 + p * 4, (p << 12) | 1);
+    }
+    w32(g_ram_i, 0x22000 + 5 * 4, 0x00006000U | 1U);
+    w32(g_ram_i, 0x32000 + 5 * 4, 0x00007000U | 1U);
+
+    /* User caller at 0x4FF8 (page 4) cross-page BRA.W -> 0x5000 (page 5) */
+    w16(g_ram_i, 0x4FF8, 0x6000); w16(g_ram_i, 0x4FFA, 0x0006);
+    /* PA 0x6000: ADDQ.L #1, D0; BRA.W 0x4FF8 */
+    w16(g_ram_i, 0x6000, 0x5280);
+    w16(g_ram_i, 0x6002, 0x6000); w16(g_ram_i, 0x6004, (uint16_t)(int16_t)(0x4FF8 - 0x5004));
+    /* PA 0x7000: ADDQ.L #5, D0; BRA.W 0x4FF8 */
+    w16(g_ram_i, 0x7000, 0x5A80);
+    w16(g_ram_i, 0x7002, 0x6000); w16(g_ram_i, 0x7004, (uint16_t)(int16_t)(0x4FF8 - 0x5004));
+
+    /* Supervisor trampoline to install URP/SRP/TC and enter user mode via RTE */
+    a.p = 0x1000;
+    ew16(&a, 0x203C); ew32(&a, 0x00020000U);
+    ew16(&a, 0x4E7B); ew16(&a, 0x0806); /* MOVEC D0, URP */
+    ew16(&a, 0x4E7B); ew16(&a, 0x0807); /* MOVEC D0, SRP */
+    ew16(&a, 0x203C); ew32(&a, 0x00008000U);
+    ew16(&a, 0x4E7B); ew16(&a, 0x0003); /* MOVEC D0, TC */
+    ew16(&a, 0xF518);                   /* PFLUSHA */
+    ew16(&a, 0x7000);                   /* D0 = 0 */
+    ew16(&a, 0x4267);                   /* CLR.W -(SP) (format/vec) */
+    ew16(&a, 0x2F3C); ew32(&a, 0x00004FF8U); /* MOVE.L #$4FF8, -(SP) */
+    ew16(&a, 0x3F3C); ew16(&a, 0x0000U);     /* MOVE.W #0 (user SR), -(SP) */
+    ew16(&a, 0x4E73);                        /* RTE */
+
+    uint32_t switch_va = 0x1100;
+    a.p = switch_va;
+    ew16(&a, 0x203C); ew32(&a, 0x00030000U);
+    ew16(&a, 0x4E7B); ew16(&a, 0x0806); /* MOVEC D0, URP (table B) */
+    ew16(&a, 0xF518);                   /* PFLUSHA */
+    ew16(&a, 0x7000);                   /* D0 = 0 */
+    ew16(&a, 0x4267);
+    ew16(&a, 0x2F3C); ew32(&a, 0x00004FF8U);
+    ew16(&a, 0x3F3C); ew16(&a, 0x0000U);
+    ew16(&a, 0x4E73);
+    sync_ram();
+
+    g_ci.usp = g_cj.usp = 0x00018000U;
+    run_pair(24);
+    assert_equiv("test_urp_xpage_phaseA");
+    CHECK(g_cj.d[0] > 0 && g_cj.d[0] <= 10, "URP table A ran PA 0x6000 (+1)");
+
+    /* Switch back to supervisor at switch_va to change URP -> table B */
+    g_ci.sr = g_cj.sr = 0x2700;
+    g_ci.pc = g_cj.pc = switch_va;
+    g_ci.stopped = g_cj.stopped = false;
+    run_pair(24);
+    assert_equiv("test_urp_xpage_phaseB");
+    CHECK((g_cj.d[0] % 5U) == 0 && g_cj.d[0] >= 5U, "URP table B unpatched xpage chain and ran PA 0x7000 (+5)");
+}
+
+/* Helper encoders for F-line instructions */
+static void ef_imm_f(asm_t *a, int fdst, int fop, float v) {
+    uint32_t b; memcpy(&b, &v, 4);
+    ew16(a, 0xF23C); ew16(a, (uint16_t)(0x4400U | ((fdst & 7) << 7) | (fop & 0x7F)));
+    ew32(a, b);
+}
+static void ef_imm_d(asm_t *a, int fdst, int fop, double v) {
+    uint64_t b; memcpy(&b, &v, 8);
+    ew16(a, 0xF23C); ew16(a, (uint16_t)(0x5400U | ((fdst & 7) << 7) | (fop & 0x7F)));
+    ew32(a, (uint32_t)(b >> 32)); ew32(a, (uint32_t)b);
+}
+static void ef_rr(asm_t *a, int fsrc, int fdst, int fop) {
+    ew16(a, 0xF200); ew16(a, (uint16_t)(((fsrc & 7) << 10) | ((fdst & 7) << 7) | (fop & 0x7F)));
+}
+static void ef_imm_l(asm_t *a, int fdst, int fop, int32_t v) {
+    ew16(a, 0xF23C); ew16(a, (uint16_t)(0x4000U | ((fdst & 7) << 7) | (fop & 0x7F)));
+    ew32(a, (uint32_t)v);
+}
+
+/* 15. Native x87 80-bit FPU differential equivalence suite */
+static void test_x87_fpu_equiv(void) {
+    /* Part A: exact FMOVE L/W/B/S/D/X in & out, FABS, FNEG, basic arithmetic */
+    setup_pair(0x1000, 0x00010000);
+    asm_t a = { g_ram_i, 0x1000 };
+    ew16(&a, 0x41F9); ew32(&a, 0x00005000U); /* LEA $5000, A0 */
+    ew16(&a, 0x70FB);                         /* MOVEQ #-5, D0 */
+    /* FMOVE.B D0, FP0 */
+    ew16(&a, 0xF200); ew16(&a, 0x5800);
+    /* FMOVE.W #1234, FP1 */
+    ew16(&a, 0xF23C); ew16(&a, 0x5080); ew16(&a, 1234);
+    /* FMOVE.L #-42, FP2 */
+    ef_imm_l(&a, 2, 0x00, -42);
+    /* FMOVE.S #3.5f, FP3 */
+    ef_imm_f(&a, 3, 0x00, 3.5f);
+    /* FMOVE.D #-12.25, FP4 */
+    ef_imm_d(&a, 4, 0x00, -12.25);
+    /* FMOVE.X #1.5 (exp=0x3FFF, mant=0xC000000000000000), FP5 */
+    ew16(&a, 0xF23C); ew16(&a, 0x4A80);
+    ew32(&a, 0x3FFF0000U); ew32(&a, 0xC0000000U); ew32(&a, 0x00000000U);
+    /* Arithmetic: exact powers of 2 / small integers */
+    ef_rr(&a, 3, 5, 0x22); /* FADD FP3, FP5 -> 5.0 */
+    ef_rr(&a, 0, 5, 0x28); /* FSUB FP0, FP5 -> 10.0 */
+    ef_rr(&a, 4, 5, 0x23); /* FMUL FP4, FP5 -> -122.5 */
+    ef_rr(&a, 5, 6, 0x18); /* FABS FP5, FP6 -> 122.5 */
+    ef_rr(&a, 6, 7, 0x1A); /* FNEG FP6, FP7 -> -122.5 */
+    ef_imm_d(&a, 0, 0x00, 16.0);
+    ef_rr(&a, 0, 0, 0x04); /* FSQRT FP0 -> 4.0 */
+    ef_imm_d(&a, 1, 0x00, 2.0);
+    ef_rr(&a, 1, 0, 0x20); /* FDIV FP1, FP0 -> 2.0 */
+    /* Store FP5..FP7 out to mem and Dn */
+    ew16(&a, 0xF210); ew16(&a, 0x6280); /* FMOVE.L FP5, (A0) -> -122 (round to even) */
+    ew16(&a, 0xF210); ew16(&a, 0x6700); /* FMOVE.S FP6, (A0) */
+    ew16(&a, 0xF201); ew16(&a, 0x6300); /* FMOVE.L FP6, D1 */
+    ew16(&a, 0x43F9); ew32(&a, 0x00005010U);
+    ew16(&a, 0xF211); ew16(&a, 0x7780); /* FMOVE.D FP7, (A1) */
+    ew16(&a, 0x43F9); ew32(&a, 0x00005020U);
+    ew16(&a, 0xF211); ew16(&a, 0x6B80); /* FMOVE.X FP7, (A1) */
+    /* Read back from (A1) into FP2 via FMOVE.X and (5010) into FP3 via FMOVE.D */
+    ew16(&a, 0xF211); ew16(&a, 0x4900); /* FMOVE.X (A1), FP2 */
+    ew16(&a, 0x43F9); ew32(&a, 0x00005010U);
+    ew16(&a, 0xF211); ew16(&a, 0x5580); /* FMOVE.D (A1), FP3 */
+    ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    sync_ram();
+
+    run_pair(200);
+    assert_equiv_fp("test_x87_fpu_exact_moves_arith", true);
+
+    /* Part B: Inexact FDIV/FSQRT (<= 2 ULP in double, exact FPSR CC) */
+    setup_pair(0x1000, 0x00010000);
+    a.p = 0x1000;
+    ef_imm_d(&a, 0, 0x00, 2.0);
+    ef_rr(&a, 0, 0, 0x04);       /* FP0 = sqrt(2) */
+    ef_imm_d(&a, 1, 0x00, 1.0);
+    ef_imm_d(&a, 2, 0x00, 7.0);
+    ef_rr(&a, 2, 1, 0x20);       /* FP1 = 1/7 */
+    ef_rr(&a, 1, 0, 0x23);       /* FP0 = sqrt(2)/7 */
+    ef_imm_d(&a, 3, 0x00, 3.141592653589793);
+    ef_rr(&a, 3, 0, 0x22);       /* FP0 += pi */
+    ef_rr(&a, 1, 3, 0x28);       /* FP3 -= 1/7 */
+    ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    sync_ram();
+
+    run_pair(100);
+    assert_equiv_fp("test_x87_fpu_inexact_arith", false);
+
+    /* Part C: Specials (+0.0, -0.0, +Inf, -Inf, NaN) + FTST + FCMP */
+    double specials[] = {
+        0.0,
+        mk_d_bits(0x8000000000000000ULL), /* -0.0 */
+        mk_d_bits(0x7FF0000000000000ULL), /* +Inf */
+        mk_d_bits(0xFFF0000000000000ULL), /* -Inf */
+        mk_d_bits(0x7FF8000000000000ULL), /* qNaN */
+        -3.5, 2.25
+    };
+    const size_t nspec = sizeof(specials) / sizeof(specials[0]);
+    for (size_t i = 0; i < nspec; i++) {
+        setup_pair(0x1000, 0x00010000);
+        a.p = 0x1000;
+        ef_imm_d(&a, 0, 0x00, specials[i]);
+        ef_rr(&a, 0, 0, 0x3A); /* FTST FP0 */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+        sync_ram();
+        run_pair(20);
+        assert_equiv_fp("test_x87_fpu_ftst_special", true);
+    }
+    /* sqrt(-1) -> NaN, 1/0 -> +Inf, -1/0 -> -Inf, 0/0 -> NaN */
+    setup_pair(0x1000, 0x00010000);
+    a.p = 0x1000;
+    ef_imm_d(&a, 0, 0x00, -1.0);
+    ef_rr(&a, 0, 1, 0x04); /* FP1 = sqrt(-1) = NaN */
+    ef_imm_d(&a, 2, 0x00, 1.0);
+    ef_imm_d(&a, 3, 0x00, 0.0);
+    ef_rr(&a, 3, 2, 0x20); /* FP2 = 1/0 = +Inf */
+    ef_imm_d(&a, 4, 0x00, -1.0);
+    ef_rr(&a, 3, 4, 0x20); /* FP4 = -1/0 = -Inf */
+    ef_imm_d(&a, 5, 0x00, 0.0);
+    ef_rr(&a, 3, 5, 0x20); /* FP5 = 0/0 = NaN */
+    ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    sync_ram();
+    run_pair(40);
+    assert_equiv_fp("test_x87_fpu_special_results", true);
+
+    /* Part D: FBcc.W and FBcc.L across all 16 conditions for LT, EQ, GT, UN(NaN) */
+    double lhs[4] = { 1.0, 2.0, 3.0, mk_d_bits(0x7FF8000000000000ULL) };
+    double rhs[4] = { 2.0, 2.0, 2.0, 1.0 };
+    for (int t = 0; t < 4; t++) {
+        for (int cond = 0; cond < 16; cond++) {
+            setup_pair(0x1000, 0x00010000);
+            a.p = 0x1000;
+            ef_imm_d(&a, 0, 0x00, lhs[t]);
+            ef_imm_d(&a, 1, 0x00, rhs[t]);
+            ef_rr(&a, 1, 0, 0x38); /* FCMP FP1, FP0 */
+            ew16(&a, 0x7000);      /* D0 = 0 */
+            ew16(&a, (uint16_t)(0xF280U | cond)); ew16(&a, 6); /* FBcc.W +6 (skip MOVEQ+STOP) */
+            ew16(&a, 0x4E72); ew16(&a, 0x2700);
+            ew16(&a, 0x7001);      /* D0 = 1 (taken W) */
+            /* Also test FBcc.L */
+            ew16(&a, (uint16_t)(0xF2C0U | cond)); ew32(&a, 8); /* FBcc.L +8 (skip STOP) */
+            ew16(&a, 0x4E72); ew16(&a, 0x2700);
+            ew16(&a, 0x7002);      /* D0 = 2 (taken L) */
+            ew16(&a, 0x4E72); ew16(&a, 0x2700);
+            sync_ram();
+            run_pair(50);
+            assert_equiv_fp("test_x87_fpu_fcmp_fbcc", true);
+        }
+    }
+}
+
+/* 16. Chained multi-block FPU benchmark (200k iterations) */
+static void test_chained_fpu_benchmark(void) {
+    setup_pair(0x1000, 0x00010000);
+    asm_t a = { g_ram_i, 0x1000 };
+    uint32_t b_hi = 0x1200, b_next = 0x1240;
+    ew16(&a, 0x2E3C); ew32(&a, 200000U); /* D7 = 200,000 iters */
+    ef_imm_d(&a, 0, 0x00, 1.0);          /* FP0 = acc */
+    ef_imm_d(&a, 1, 0x00, 1.0001);       /* FP1 = mul */
+    ef_imm_d(&a, 2, 0x00, 0.25);         /* FP2 = add */
+    ef_imm_d(&a, 3, 0x00, 100.0);        /* FP3 = limit */
+    ef_imm_d(&a, 4, 0x00, 2.0);          /* FP4 = div */
+    uint32_t loop = a.p;
+    ef_rr(&a, 1, 0, 0x23);               /* FMUL FP1, FP0 */
+    ef_rr(&a, 2, 0, 0x22);               /* FADD FP2, FP0 */
+    ef_rr(&a, 3, 0, 0x38);               /* FCMP FP3, FP0 */
+    ew16(&a, 0xF282); ew16(&a, (uint16_t)(int16_t)(b_hi - a.p));   /* FBOGT.W b_hi */
+    ew16(&a, 0x6000); ew16(&a, (uint16_t)(int16_t)(b_next - a.p)); /* BRA.W b_next */
+
+    a.p = b_hi;
+    ef_rr(&a, 4, 0, 0x20);               /* FDIV FP4, FP0 */
+    ef_rr(&a, 0, 0, 0x04);               /* FSQRT FP0 */
+    ew16(&a, 0x6000); ew16(&a, (uint16_t)(int16_t)(b_next - a.p)); /* BRA.W b_next */
+
+    a.p = b_next;
+    ef_rr(&a, 2, 0, 0x28);               /* FSUB FP2, FP0 (keep bounded) */
+    ef_rr(&a, 2, 0, 0x22);               /* FADD FP2, FP0 */
+    ew16(&a, 0x5387);                    /* SUBQ.L #1, D7 */
+    ew16(&a, 0x6600); ew16(&a, (uint16_t)(int16_t)(loop - a.p));   /* BNE.W loop */
+    ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    sync_ram();
+
+    double t0 = mono_sec();
+    m68060_run(&g_ci, 5000000ULL);
+    double ti = mono_sec() - t0;
+
+    double t1 = mono_sec();
+    m68060_run(&g_cj, 5000000ULL);
+    double tj = mono_sec() - t1;
+
+    assert_equiv_fp("test_chained_fpu_benchmark", false);
+    m68k_jit_stats_t js;
+    m68060_jit_get_stats(&g_cj, &js);
+    double speedup = (tj > 1e-6) ? (ti / tj) : 999.0;
+    printf("[68060-JIT FPU Bench] 200k iters (%llu insns): interp=%.4fs jit=%.4fs speedup=%.2fx chains=%llu fpu_insns=%llu\n",
+           (unsigned long long)g_cj.insns, ti, tj, speedup,
+           (unsigned long long)js.chains_patched, (unsigned long long)js.fpu_insns);
+#if defined(__x86_64__) || defined(_M_X64)
+    CHECK(js.chains_patched > 0, "Chained FPU benchmark patched block chains");
+    CHECK(js.fpu_insns > 0, "Chained FPU benchmark executed native x87 FPU ops");
+    CHECK(speedup >= 3.0, "Chained FPU JIT speedup >= 3.0x on x86_64");
+#endif
+}
+
 int main(void) {
     test_alu_ccr();
     test_moves_eas();
@@ -588,7 +964,10 @@ int main(void) {
     test_trace_and_irq_yield();
     test_rotated_superblock();
     test_mmu_va_remap_without_flush();
+    test_direct_chaining_and_smc();
+    test_x87_fpu_equiv();
     test_benchmark();
+    test_chained_fpu_benchmark();
     m68060_jit_destroy(&g_cj);
     printf("[68060-JIT Test] %d checks, %d failed\n", g_tests, g_fails);
     return g_fails ? 1 : 0;

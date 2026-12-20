@@ -57,10 +57,11 @@ extern "C" {
 #define FSLW_PF       (1U << 6)  /* page fault / invalid descriptor */
 #define FSLW_SBE      (1U << 5)
 
-/* Software IEEE-754 80-bit extended float (pure integer — zero SSE/x87!) */
+/* IEEE-754 80-bit extended float aligned to native x87 tbyte layout (16 bytes) */
 typedef struct {
-    uint16_t exp_sign; /* bit15 = sign, bits 14..0 = biased exponent (bias 16383) */
-    uint64_t mant;     /* explicit integer bit at bit 63 */
+    uint64_t mant;     /* +0: explicit integer bit at bit 63 */
+    uint16_t exp_sign; /* +8: bit15 = sign, bits 14..0 = biased exponent (bias 16383) */
+    uint16_t pad[3];   /* +10..15: zero padding */
 } fp80_t;
 
 /* Fast software ATC/TLB entry (4096 entries indexed by (va >> 12) & 0xFFF) */

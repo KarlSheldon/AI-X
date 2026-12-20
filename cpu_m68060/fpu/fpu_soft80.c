@@ -29,7 +29,7 @@ static int clz64(uint64_t v) {
 }
 
 static inline fp80_t fp80_pack(int sign, int exp, uint64_t mant) {
-    fp80_t r;
+    fp80_t r = { 0, 0, { 0, 0, 0 } };
     if (mant == 0) {
         r.exp_sign = (uint16_t)(sign ? 0x8000 : 0);
         r.mant = 0;
@@ -40,7 +40,7 @@ static inline fp80_t fp80_pack(int sign, int exp, uint64_t mant) {
     exp -= shift;
     if (exp >= 0x7FFF) {
         r.exp_sign = (uint16_t)((sign ? 0x8000 : 0) | 0x7FFF);
-        r.mant = 0;
+        r.mant = 0x8000000000000000ULL; /* canonical x87 infinity */
         return r;
     }
     if (exp <= 0) {
@@ -54,15 +54,15 @@ static inline fp80_t fp80_pack(int sign, int exp, uint64_t mant) {
 }
 
 static inline fp80_t fp80_zero(int sign) {
-    fp80_t r = { (uint16_t)(sign ? 0x8000 : 0), 0 };
+    fp80_t r = { .mant = 0, .exp_sign = (uint16_t)(sign ? 0x8000 : 0), .pad = { 0, 0, 0 } };
     return r;
 }
 static inline fp80_t fp80_inf(int sign) {
-    fp80_t r = { (uint16_t)((sign ? 0x8000 : 0) | 0x7FFF), 0 };
+    fp80_t r = { .mant = 0x8000000000000000ULL, .exp_sign = (uint16_t)((sign ? 0x8000 : 0) | 0x7FFF), .pad = { 0, 0, 0 } };
     return r;
 }
 static inline fp80_t fp80_nan(void) {
-    fp80_t r = { 0x7FFF, 0xC000000000000000ULL };
+    fp80_t r = { .mant = 0xC000000000000000ULL, .exp_sign = 0x7FFF, .pad = { 0, 0, 0 } };
     return r;
 }
 
@@ -247,15 +247,15 @@ int fp80_cmp(fp80_t a, fp80_t b) {
 }
 
 /* Well-known 68881/68060 FMOVECR constants */
-static const fp80_t FP80_PI     = { 0x4000, 0xC90FDAA22168C235ULL };
-static const fp80_t FP80_TWO_PI = { 0x4001, 0xC90FDAA22168C235ULL };
-static const fp80_t FP80_LOG10_2= { 0x3FFD, 0x9A209A84FBCFF799ULL };
-static const fp80_t FP80_E      = { 0x4000, 0xADF85458A2BB4A9AULL };
-static const fp80_t FP80_LOG2_E = { 0x3FFF, 0xB8AA3B295C17F0BCULL };
-static const fp80_t FP80_LN2    = { 0x3FFE, 0xB17217F7D1CF79ACULL };
-static const fp80_t FP80_LN10   = { 0x4000, 0x935D8DDDAAA8AC17ULL };
-static const fp80_t FP80_ONE    = { 0x3FFF, 0x8000000000000000ULL };
-static const fp80_t FP80_HALF   = { 0x3FFE, 0x8000000000000000ULL };
+static const fp80_t FP80_PI     = { .mant = 0xC90FDAA22168C235ULL, .exp_sign = 0x4000, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_TWO_PI = { .mant = 0xC90FDAA22168C235ULL, .exp_sign = 0x4001, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_LOG10_2= { .mant = 0x9A209A84FBCFF799ULL, .exp_sign = 0x3FFD, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_E      = { .mant = 0xADF85458A2BB4A9AULL, .exp_sign = 0x4000, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_LOG2_E = { .mant = 0xB8AA3B295C17F0BCULL, .exp_sign = 0x3FFF, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_LN2    = { .mant = 0xB17217F7D1CF79ACULL, .exp_sign = 0x3FFE, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_LN10   = { .mant = 0x935D8DDDAAA8AC17ULL, .exp_sign = 0x4000, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_ONE    = { .mant = 0x8000000000000000ULL, .exp_sign = 0x3FFF, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_HALF   = { .mant = 0x8000000000000000ULL, .exp_sign = 0x3FFE, .pad = { 0, 0, 0 } };
 
 fp80_t fp80_const(int rom_offset) {
     switch (rom_offset) {
@@ -331,7 +331,7 @@ fp80_t fp80_log(fp80_t a) {
     if (fp80_is_nan(a) || fp80_is_neg(a)) return fp80_nan();
     if (fp80_is_zero(a)) return fp80_inf(1);
     int k = (int)(a.exp_sign & 0x7FFFU) - 16383;
-    fp80_t m = { 0x3FFF, a.mant }; /* [1, 2) */
+    fp80_t m = { .mant = a.mant, .exp_sign = 0x3FFF, .pad = { 0, 0, 0 } }; /* [1, 2) */
     fp80_t y = fp80_div(fp80_sub(m, FP80_ONE), fp80_add(m, FP80_ONE));
     fp80_t y2 = fp80_mul(y, y);
     fp80_t p = y, sum = y;
@@ -379,7 +379,7 @@ fp80_t fp80_getexp(fp80_t x) {
 fp80_t fp80_getman(fp80_t x) {
     if (fp80_is_nan(x) || fp80_is_zero(x)) return x;
     if (fp80_is_inf(x)) return fp80_nan();
-    fp80_t r = { (uint16_t)((x.exp_sign & 0x8000U) | 0x3FFFU), x.mant };
+    fp80_t r = { .mant = x.mant, .exp_sign = (uint16_t)((x.exp_sign & 0x8000U) | 0x3FFFU), .pad = { 0, 0, 0 } };
     return r;
 }
 
