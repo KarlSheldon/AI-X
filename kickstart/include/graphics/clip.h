@@ -20,6 +20,7 @@ struct ClipRect {
 #define LAYERBACKDROP    0x0040U
 #define LAYERREFRESH     0x0080U
 #define LAYER_CLIPRECTS_LOST 0x0100U
+#define LAYERHIDDEN          0x0200U
 
 struct Layer {
     struct Layer *front;

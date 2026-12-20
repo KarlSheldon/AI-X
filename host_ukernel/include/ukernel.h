@@ -267,6 +267,7 @@ uk_blk_dev_t *uk_blk_find(const char *name);
 #define UK_HID_KEY_UP     2
 #define UK_HID_MOUSE_MOVE 3
 #define UK_HID_GAMEPAD    4
+#define UK_HID_MOUSE_ABS  5
 
 typedef struct {
     uint8_t  type;
@@ -346,6 +347,8 @@ typedef struct {
     uint8_t  ep_out;
     uint8_t  ep_out_type;
     uint16_t ep_out_maxpkt;
+    uint16_t vendor_id;
+    uint16_t product_id;
     void    *ctrl_priv;
 } uk_usb_iface_t;
 

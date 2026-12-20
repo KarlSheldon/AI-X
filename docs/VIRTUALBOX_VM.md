@@ -21,13 +21,15 @@ Pre-built **VirtualBox 6.1 / 7.0 / 7.1** images are available for Windows 11, ma
 | CPU / RAM | `2 vCPU` (PAE + LongMode) / `2048 MiB` RAM |
 | Display | `VMSVGA`, `64 MiB` VRAM (GOP 1024×768 ARGB32) |
 | Storage | `AHCI SATA` (`AmigaSys` PFS3 `DH0:` + `ESP` FAT32 `DH1:`) |
-| Input | `PS/2 Keyboard` & `PS/2 Mouse` (i8042 polled driver; USB 3.0 xHCI also supported if enabled) |
-| Audio | `Intel HD Audio` |
+| Input | `PS/2 Keyboard` & `PS/2 Mouse` (i8042 polled driver; optional **USB Tablet** on xHCI for seamless pointer integration) |
+| Audio | `Intel HD Audio` (live Output Stream 0 DMA at 48 kHz 16-bit stereo) |
 
-## Controls & Amiga Shortcuts
-- **Mouse Capture:** VirtualBox uses a relative PS/2 mouse by default. Click inside the VM window to capture the pointer; press your **Host Key** (default **Right Ctrl** on Windows/Linux, **Left Command** on macOS) to release.
+## Controls, Seamless Mouse & Live Audio
+- **Mouse Capture (Default PS/2):** VirtualBox uses a relative PS/2 mouse by default. Click inside the VM window to capture the pointer; press your **Host Key** (default **Right Ctrl** on Windows/Linux, **Left Command** on macOS) to release.
+- **Seamless Zero-Capture Pointer (USB Tablet):** Enable **Settings → USB → USB 3.0 (xHCI)** (requires Extension Pack on VirtualBox 6.x; built in on VirtualBox 7.x) and set **System → Motherboard → Pointing Device** to **USB Tablet**. AmigaOS68k binds the HID Report Descriptor automatically (`UK_HID_MOUSE_ABS`) with no pointer capture needed.
 - **Sticky Menus:** **Right-click** anywhere to open the Workbench pull-down menu bar (click outside to dismiss).
 - **Amiga Shortcut Keys:** **Left Alt** or **Right Windows / Command** triggers menu shortcuts (e.g., `E` = Execute Command, `Q` = Quit to AmigaDOS CLI).
+- **Live Intel HDA Audio:** Play sound files with `MultiView SYS:Samples/chime.8svx` or `MultiView SYS:Samples/tone.wav` (click inside MultiView to replay), or run `Say Hello Amiga` from `AmigaShell` for formant speech synthesis over Intel HDA DMA.
 
 ## Testing `HDPart`, `Format`, and `HDInstall` Inside VirtualBox
 1. Open the VM's **Settings → Storage → Controller: SATA**.

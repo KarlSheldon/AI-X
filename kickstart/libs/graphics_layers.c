@@ -532,6 +532,7 @@ void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, co
             LONG dx = ox + c;
             if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
             if (rp->HasClip && (dx < rp->ClipBounds.MinX || dx > rp->ClipBounds.MaxX)) continue;
+            if (rp->Layer && !Layer_PointVisible(rp->Layer, dx, dy)) continue;
             ULONG px = srow[c];
             UBYTE a = (UBYTE)(px >> 24);
             if (a == 0) continue;
@@ -601,6 +602,7 @@ void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, in
                 for (LONG rx = pen_x; rx < pen_x + g->advance_x; rx++) {
                     if (rx < 0 || rx >= (LONG)rp->BitMap->bm_Width) continue;
                     if (rp->HasClip && (rx < rp->ClipBounds.MinX || rx > rp->ClipBounds.MaxX)) continue;
+                    if (rp->Layer && !Layer_PointVisible(rp->Layer, rx, ry)) continue;
                     rp->BitMap->bm_ARGB[(ULONG)ry * rp->BitMap->bm_Stride + (ULONG)rx] = bg_argb;
                 }
             }
@@ -620,6 +622,7 @@ void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, in
                     LONG dx = gx0 + c;
                     if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
                     if (rp->HasClip && (dx < rp->ClipBounds.MinX || dx > rp->ClipBounds.MaxX)) continue;
+                    if (rp->Layer && !Layer_PointVisible(rp->Layer, dx, dy)) continue;
                     drow[dx] = blend_argb(drow[dx], fg_argb, a);
                 }
             }
@@ -708,9 +711,12 @@ void Layer_RebuildClipRects(struct Layer_Info *li) {
     if (!li) return;
     for (struct Layer *l = li->top_layer; l; l = l->back) {
         free_cliprects(l->ClipRect);
+        l->ClipRect = NULL;
+        if (l->Flags & LAYERHIDDEN) continue;
         l->ClipRect = alloc_cr(l->bounds.MinX, l->bounds.MinY, l->bounds.MaxX, l->bounds.MaxY, NULL);
-        /* Subtract every layer strictly in front of l */
+        /* Subtract every visible layer strictly in front of l */
         for (struct Layer *f = li->top_layer; f && f != l; f = f->back) {
+            if (f->Flags & LAYERHIDDEN) continue;
             struct ClipRect *out_head = NULL;
             struct ClipRect *cur = l->ClipRect;
             while (cur) {
@@ -862,6 +868,7 @@ BOOL MoveSizeLayer(struct Layer *l, LONG dx, LONG dy, LONG dw, LONG dh) {
 struct Layer *WhichLayer(struct Layer_Info *li, LONG x, LONG y) {
     if (!li) return NULL;
     for (struct Layer *l = li->top_layer; l; l = l->back) {
+        if (l->Flags & LAYERHIDDEN) continue;
         if (x >= l->bounds.MinX && x <= l->bounds.MaxX && y >= l->bounds.MinY && y <= l->bounds.MaxY) return l;
     }
     return NULL;

@@ -44,6 +44,8 @@ typedef struct {
     uint64_t ep_ring_phys[32];
     uint32_t ep_idx[32];
     uint32_t ep_cycle[32];
+    uint8_t  ep_armed[32];
+    uint8_t *intr_page; uint64_t intr_page_phys;
     uint8_t *dma_buf; uint64_t dma_phys;
 } xhci_dev_t;
 
@@ -119,6 +121,8 @@ static uint32_t speed_default_mps(uint8_t speed) {
     return 8; /* LS */
 }
 
+static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev);
+
 int xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
                       uint16_t val, uint16_t idx, void *buf, uint16_t len) {
     xhci_dev_t *d = (xhci_dev_t *)u->ctrl_priv;
@@ -143,11 +147,19 @@ int xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
     x->db[d->slot_id] = dci;
 
     xhci_trb_t ev;
-    if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 2000000) != 0) return -1;
-    uint32_t cc = (ev.d2 >> 24) & 0xFF;
-    if (cc != 1 && cc != 13) return -(int)cc; /* Success or Short Packet */
-    if (len > 0 && (req_type & 0x80) && buf) kmemcpy(buf, d->dma_buf, len);
-    return 0;
+    for (int tries = 0; tries < 64; tries++) {
+        if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 2000000) != 0) return -1;
+        uint8_t ev_slot = (uint8_t)((ev.d3 >> 24) & 0xFFU);
+        uint8_t ev_ep   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
+        if (ev_slot == d->slot_id && ev_ep == dci) {
+            uint32_t cc = (ev.d2 >> 24) & 0xFF;
+            if (cc != 1 && cc != 13) return -(int)cc; /* Success or Short Packet */
+            if (len > 0 && (req_type & 0x80) && buf) kmemcpy(buf, d->dma_buf, len);
+            return 0;
+        }
+        usb_hid_on_transfer(ev_slot, ev_ep, &ev);
+    }
+    return -1;
 }
 
 static uint32_t ep_to_dci(uint8_t ep_addr) {
@@ -168,14 +180,22 @@ int xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint
                 (TRB_NORMAL << 10) | (1U << 5)); /* IOC=1 */
     x->db[d->slot_id] = dci;
     xhci_trb_t ev;
-    if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 3000000) != 0) return -1;
-    uint32_t cc = (ev.d2 >> 24) & 0xFF;
-    uint32_t rem = ev.d2 & 0xFFFFFFU;
-    if (cc != 1 && cc != 13) return -(int)cc;
-    uint32_t xferred = (len >= rem) ? (len - rem) : len;
-    if (dir_in && xferred > 0) kmemcpy(buf, d->dma_buf, xferred);
-    if (actual) *actual = xferred;
-    return 0;
+    for (int tries = 0; tries < 64; tries++) {
+        if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 3000000) != 0) return -1;
+        uint8_t ev_slot = (uint8_t)((ev.d3 >> 24) & 0xFFU);
+        uint8_t ev_ep   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
+        if (ev_slot == d->slot_id && ev_ep == dci) {
+            uint32_t cc = (ev.d2 >> 24) & 0xFF;
+            uint32_t rem = ev.d2 & 0xFFFFFFU;
+            if (cc != 1 && cc != 13) return -(int)cc;
+            uint32_t xferred = (len >= rem) ? (len - rem) : len;
+            if (dir_in && xferred > 0) kmemcpy(buf, d->dma_buf, xferred);
+            if (actual) *actual = xferred;
+            return 0;
+        }
+        usb_hid_on_transfer(ev_slot, ev_ep, &ev);
+    }
+    return -1;
 }
 
 int xhci_intr_poll(uk_usb_iface_t *u, void *buf, uint16_t len, uint32_t *actual) {
@@ -221,10 +241,127 @@ static int xhci_configure_endpoint(xhci_dev_t *d, uint8_t ep_addr, uint8_t ep_ty
                          0, (TRB_CONFIG_EP << 10) | ((uint32_t)d->slot_id << 24), &ev);
 }
 
-/* ==================== USB HID Driver ==================== */
-static uk_usb_iface_t g_hid_ifaces[8];
+/* ==================== USB HID Driver (Keyboard, Boot Mouse, Abs Tablet) ==================== */
+typedef struct {
+    uk_usb_iface_t u;
+    bool     is_abs_tablet;
+    uint8_t  report_id;
+    uint16_t btn_bit;
+    uint16_t btn_cnt;
+    uint16_t x_bit;
+    uint16_t x_size;
+    uint16_t y_bit;
+    uint16_t y_size;
+    int32_t  x_min, x_max;
+    int32_t  y_min, y_max;
+    uint8_t  prev_keys[6];
+} usb_hid_dev_t;
+
+static usb_hid_dev_t g_hid_devs[8];
 static int g_hid_count = 0;
-static uint8_t g_prev_keys[8][6];
+
+static int32_t hid_sign_ext(uint32_t v, uint8_t bytes) {
+    if (bytes == 1 && (v & 0x80U)) return (int32_t)(v | 0xFFFFFF00U);
+    if (bytes == 2 && (v & 0x8000U)) return (int32_t)(v | 0xFFFF0000U);
+    return (int32_t)v;
+}
+
+static uint32_t hid_read_bits(const uint8_t *buf, uint32_t len, uint16_t bit_off, uint16_t bit_sz) {
+    if (bit_sz == 0 || bit_sz > 32) return 0;
+    uint32_t val = 0;
+    for (uint16_t i = 0; i < bit_sz; i++) {
+        uint32_t bi = (uint32_t)(bit_off + i) >> 3;
+        if (bi >= len) break;
+        uint32_t bt = (uint32_t)(bit_off + i) & 7U;
+        if (buf[bi] & (1U << bt)) val |= (1U << i);
+    }
+    return val;
+}
+
+static void hid_parse_report_desc(usb_hid_dev_t *h, const uint8_t *rdesc, uint16_t rlen) {
+    uint16_t usage_page = 0;
+    int32_t lmin = 0, lmax = 0;
+    uint16_t rsize = 0, rcnt = 0;
+    uint8_t cur_rid = 0;
+    uint16_t bit_off = 0;
+    uint16_t usages[16];
+    int n_usages = 0;
+    uint16_t umin = 0, umax = 0;
+    bool found_btn = false, found_x = false, found_y = false;
+
+    for (uint16_t i = 0; i < rlen; ) {
+        uint8_t pfx = rdesc[i++];
+        if (pfx == 0xFE) {
+            if (i + 2 > rlen) break;
+            uint8_t dlen = rdesc[i];
+            i = (uint16_t)(i + 2 + dlen);
+            continue;
+        }
+        uint8_t sc = pfx & 3U;
+        uint8_t bsz = (sc == 3) ? 4 : sc;
+        uint8_t btype = (pfx >> 2) & 3U;
+        uint8_t btag  = (pfx >> 4) & 0x0FU;
+        if (i + bsz > rlen) break;
+        uint32_t uval = 0;
+        for (uint8_t b = 0; b < bsz; b++) uval |= ((uint32_t)rdesc[i + b] << (b * 8));
+        i = (uint16_t)(i + bsz);
+
+        if (btype == 1) { /* Global */
+            switch (btag) {
+                case 0: usage_page = (uint16_t)uval; break;
+                case 1: lmin = hid_sign_ext(uval, bsz); break;
+                case 2: lmax = hid_sign_ext(uval, bsz); break;
+                case 7: rsize = (uint16_t)uval; break;
+                case 8: cur_rid = (uint8_t)uval; h->report_id = cur_rid; bit_off = 8; break;
+                case 9: rcnt = (uint16_t)uval; break;
+                default: break;
+            }
+        } else if (btype == 2) { /* Local */
+            switch (btag) {
+                case 0: if (n_usages < 16) usages[n_usages++] = (uint16_t)uval; break;
+                case 1: umin = (uint16_t)uval; break;
+                case 2: umax = (uint16_t)uval; (void)umax; break;
+                default: break;
+            }
+        } else if (btype == 0) { /* Main */
+            if (btag == 8) { /* Input */
+                bool is_const = (uval & 0x01U) != 0;
+                bool is_rel   = (uval & 0x04U) != 0;
+                if (!is_const) {
+                    if (usage_page == 0x09 && !found_btn && rcnt > 0) {
+                        h->btn_bit = bit_off;
+                        h->btn_cnt = rcnt;
+                        found_btn = true;
+                        bit_off = (uint16_t)(bit_off + rcnt * rsize);
+                    } else {
+                        for (uint16_t k = 0; k < rcnt; k++) {
+                            uint16_t ug = (k < (uint16_t)n_usages) ? usages[k]
+                                        : (n_usages > 0 ? usages[n_usages - 1] : (uint16_t)(umin + k));
+                            if (usage_page == 0x01 && !is_rel) {
+                                if (ug == 0x30 && !found_x) {
+                                    h->x_bit = bit_off; h->x_size = rsize;
+                                    h->x_min = lmin; h->x_max = lmax;
+                                    found_x = true;
+                                } else if (ug == 0x31 && !found_y) {
+                                    h->y_bit = bit_off; h->y_size = rsize;
+                                    h->y_min = lmin; h->y_max = lmax;
+                                    found_y = true;
+                                }
+                            }
+                            bit_off = (uint16_t)(bit_off + rsize);
+                        }
+                    }
+                } else {
+                    bit_off = (uint16_t)(bit_off + rcnt * rsize);
+                }
+            }
+            n_usages = 0; umin = 0; umax = 0;
+        }
+    }
+    if (found_x && found_y && h->x_size > 0 && h->y_size > 0 && h->x_max > h->x_min && h->y_max > h->y_min) {
+        h->is_abs_tablet = true;
+    }
+}
 
 /* USB HID Usage ID -> ASCII (unshifted, shifted) */
 static const char g_hid_ascii_lo[128] = {
@@ -261,75 +398,159 @@ static uint8_t hid_to_amiga_rawkey(uint8_t usage) {
     return (usage < 128) ? g_hid_to_amiga_rawkey[usage] : 0;
 }
 
-static void usb_hid_poll_all(void) {
-    for (int i = 0; i < g_hid_count; i++) {
-        uk_usb_iface_t *u = &g_hid_ifaces[i];
-        if (u->iface_proto == 1) { /* Boot Keyboard */
-            uint8_t rep[8];
-            uint32_t act = 0;
-            if (xhci_intr_poll(u, rep, 8, &act) == 0 && act >= 3) {
-                uint8_t mod = rep[0];
-                int shift = (mod & 0x22) != 0;
-                /* Emit KEY_UP for released keys */
-                for (int p = 0; p < 6; p++) {
-                    uint8_t prev = g_prev_keys[i][p];
-                    if (prev == 0) continue;
-                    int still = 0;
-                    for (int k = 0; k < 6; k++) if (rep[2 + k] == prev) still = 1;
-                    if (!still) {
-                        uk_hid_event_t ev;
-                        kmemset(&ev, 0, sizeof(ev));
-                        ev.type = UK_HID_KEY_UP;
-                        ev.amiga_rawkey = hid_to_amiga_rawkey(prev);
-                        ev.modifiers = mod;
-                        if (prev < 128) ev.ascii = (uint8_t)(shift ? g_hid_ascii_hi[prev] : g_hid_ascii_lo[prev]);
-                        hid_push_event(&ev);
-                    }
-                }
-                /* Emit KEY_DOWN for newly pressed keys */
-                for (int k = 0; k < 6; k++) {
-                    uint8_t code = rep[2 + k];
-                    if (code == 0) continue;
-                    int seen = 0;
-                    for (int p = 0; p < 6; p++) if (g_prev_keys[i][p] == code) seen = 1;
-                    if (!seen) {
-                        uk_hid_event_t ev;
-                        kmemset(&ev, 0, sizeof(ev));
-                        ev.type = UK_HID_KEY_DOWN;
-                        ev.amiga_rawkey = hid_to_amiga_rawkey(code);
-                        ev.modifiers = mod;
-                        if (code < 128) ev.ascii = (uint8_t)(shift ? g_hid_ascii_hi[code] : g_hid_ascii_lo[code]);
-                        hid_push_event(&ev);
-                    }
-                }
-                kmemcpy(g_prev_keys[i], &rep[2], 6);
-            }
-        } else if (u->iface_proto == 2) { /* Boot Mouse */
-            int8_t rep[4];
-            uint32_t act = 0;
-            if (xhci_intr_poll(u, rep, 4, &act) == 0 && act >= 3) {
+static void usb_hid_arm(usb_hid_dev_t *h) {
+    if (!h->u.ep_in) return;
+    xhci_dev_t *d = (xhci_dev_t *)h->u.ctrl_priv;
+    xhci_ctrl_t *x = d->ctrl;
+    uint32_t dci = ep_to_dci(h->u.ep_in);
+    if (!d->ep_rings[dci] || !d->intr_page || d->ep_armed[dci]) return;
+    uint16_t mps = h->u.ep_in_maxpkt ? h->u.ep_in_maxpkt : 8;
+    if (mps > 64) mps = 64;
+    uint64_t buf_phys = d->intr_page_phys + (uint64_t)dci * 64ULL;
+    trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
+                (uint32_t)buf_phys, (uint32_t)(buf_phys >> 32), mps,
+                (TRB_NORMAL << 10) | (1U << 5)); /* IOC=1 */
+    d->ep_armed[dci] = 1;
+    x->db[d->slot_id] = dci;
+}
+
+static void usb_hid_process_report(usb_hid_dev_t *h, const uint8_t *rep, uint32_t act) {
+    if (h->u.iface_proto == 1 && act >= 3) { /* Boot Keyboard */
+        uint8_t mod = rep[0];
+        int shift = (mod & 0x22) != 0;
+        for (int p = 0; p < 6; p++) {
+            uint8_t prev = h->prev_keys[p];
+            if (prev == 0) continue;
+            int still = 0;
+            for (int k = 0; k < 6; k++) if (rep[2 + k] == prev) still = 1;
+            if (!still) {
                 uk_hid_event_t ev;
                 kmemset(&ev, 0, sizeof(ev));
-                ev.type = UK_HID_MOUSE_MOVE;
-                ev.buttons = (uint16_t)(uint8_t)rep[0];
-                ev.dx = rep[1];
-                ev.dy = rep[2];
+                ev.type = UK_HID_KEY_UP;
+                ev.amiga_rawkey = hid_to_amiga_rawkey(prev);
+                ev.modifiers = mod;
+                if (prev < 128) ev.ascii = (uint8_t)(shift ? g_hid_ascii_hi[prev] : g_hid_ascii_lo[prev]);
                 hid_push_event(&ev);
             }
+        }
+        for (int k = 0; k < 6; k++) {
+            uint8_t code = rep[2 + k];
+            if (code == 0) continue;
+            int seen = 0;
+            for (int p = 0; p < 6; p++) if (h->prev_keys[p] == code) seen = 1;
+            if (!seen) {
+                uk_hid_event_t ev;
+                kmemset(&ev, 0, sizeof(ev));
+                ev.type = UK_HID_KEY_DOWN;
+                ev.amiga_rawkey = hid_to_amiga_rawkey(code);
+                ev.modifiers = mod;
+                if (code < 128) ev.ascii = (uint8_t)(shift ? g_hid_ascii_hi[code] : g_hid_ascii_lo[code]);
+                hid_push_event(&ev);
+            }
+        }
+        kmemcpy(h->prev_keys, &rep[2], 6);
+    } else if (h->is_abs_tablet && act >= 5) { /* Seamless USB Tablet (Absolute Pointer) */
+        if (h->report_id != 0 && rep[0] != h->report_id) return;
+        uint16_t btns = (uint16_t)hid_read_bits(rep, act, h->btn_bit, h->btn_cnt > 16 ? 16 : h->btn_cnt);
+        int32_t ax = (int32_t)hid_read_bits(rep, act, h->x_bit, h->x_size);
+        int32_t ay = (int32_t)hid_read_bits(rep, act, h->y_bit, h->y_size);
+        int32_t xrange = h->x_max - h->x_min;
+        int32_t yrange = h->y_max - h->y_min;
+        if (xrange <= 0) xrange = 32767;
+        if (yrange <= 0) yrange = 32767;
+        if (ax < h->x_min) ax = h->x_min;
+        if (ax > h->x_max) ax = h->x_max;
+        if (ay < h->y_min) ay = h->y_min;
+        if (ay > h->y_max) ay = h->y_max;
+        uint32_t sx = (uint32_t)(((uint64_t)(ax - h->x_min) * 32767ULL) / (uint64_t)xrange);
+        uint32_t sy = (uint32_t)(((uint64_t)(ay - h->y_min) * 32767ULL) / (uint64_t)yrange);
+        uk_hid_event_t ev;
+        kmemset(&ev, 0, sizeof(ev));
+        ev.type = UK_HID_MOUSE_ABS;
+        ev.buttons = btns;
+        ev.dx = (int16_t)sx;
+        ev.dy = (int16_t)sy;
+        hid_push_event(&ev);
+    } else if (h->u.iface_proto == 2 && act >= 3) { /* Boot Mouse */
+        const int8_t *srep = (const int8_t *)rep;
+        uk_hid_event_t ev;
+        kmemset(&ev, 0, sizeof(ev));
+        ev.type = UK_HID_MOUSE_MOVE;
+        ev.buttons = (uint16_t)(uint8_t)srep[0];
+        ev.dx = srep[1];
+        ev.dy = srep[2];
+        hid_push_event(&ev);
+    }
+}
+
+static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
+    for (int i = 0; i < g_hid_count; i++) {
+        usb_hid_dev_t *h = &g_hid_devs[i];
+        if (h->u.slot_id == slot_id && ep_to_dci(h->u.ep_in) == ep_id) {
+            xhci_dev_t *d = (xhci_dev_t *)h->u.ctrl_priv;
+            d->ep_armed[ep_id] = 0;
+            uint32_t cc = (ev->d2 >> 24) & 0xFFU;
+            uint16_t mps = h->u.ep_in_maxpkt ? h->u.ep_in_maxpkt : 8;
+            if (mps > 64) mps = 64;
+            uint32_t rem = ev->d2 & 0xFFFFFFU;
+            uint32_t act = (mps >= rem) ? (mps - rem) : mps;
+            if ((cc == 1 || cc == 13) && d->intr_page) {
+                usb_hid_process_report(h, d->intr_page + (uint32_t)ep_id * 64U, act);
+            }
+            usb_hid_arm(h);
+            return;
+        }
+    }
+}
+
+static void usb_hid_poll_all(void) {
+    for (int i = 0; i < g_hid_count; i++) usb_hid_arm(&g_hid_devs[i]);
+    xhci_ctrl_t *x = &g_xhci;
+    if (!x->evt_ring) return;
+    for (int n = 0; n < 16; n++) {
+        xhci_trb_t ev;
+        int et = xhci_wait_event(x, 0, &ev, 1);
+        if (et < 0) break;
+        if (et == (int)TRB_TRANSFER_EVT) {
+            uint8_t slot_id = (uint8_t)((ev.d3 >> 24) & 0xFFU);
+            uint8_t ep_id   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
+            usb_hid_on_transfer(slot_id, ep_id, &ev);
         }
     }
 }
 
 void usb_hid_bind(uk_usb_iface_t *u) {
     if (g_hid_count >= 8) return;
-    /* SET_PROTOCOL(0 = boot protocol), SET_IDLE(0) */
-    xhci_control_xfer(u, 0x21, 0x0B, 0, u->iface_num, NULL, 0);
-    xhci_control_xfer(u, 0x21, 0x0A, 0, u->iface_num, NULL, 0);
-    g_hid_ifaces[g_hid_count] = *u;
-    g_hid_count++;
-    kprintf("[USB-HID] Bound slot=%u iface=%u proto=%u (%s)\n",
-            u->slot_id, u->iface_num, u->iface_proto,
-            u->iface_proto == 1 ? "Keyboard" : (u->iface_proto == 2 ? "Mouse" : "HID/Gamepad"));
+    usb_hid_dev_t *h = &g_hid_devs[g_hid_count++];
+    kmemset(h, 0, sizeof(*h));
+    h->u = *u;
+
+    if (u->iface_subclass == 1 && (u->iface_proto == 1 || u->iface_proto == 2)) {
+        /* Boot keyboard / boot mouse: SET_PROTOCOL(0), SET_IDLE(0) */
+        xhci_control_xfer(u, 0x21, 0x0B, 0, u->iface_num, NULL, 0);
+        xhci_control_xfer(u, 0x21, 0x0A, 0, u->iface_num, NULL, 0);
+    } else {
+        /* Report-protocol HID (e.g. QEMU usb-tablet 0627:0001 / VirtualBox 80EE:0021) */
+        xhci_control_xfer(u, 0x21, 0x0A, 0, u->iface_num, NULL, 0);
+        uint8_t rdesc[256];
+        kmemset(rdesc, 0, sizeof(rdesc));
+        if (xhci_control_xfer(u, 0x81, 0x06, 0x2200, u->iface_num, rdesc, sizeof(rdesc)) == 0) {
+            hid_parse_report_desc(h, rdesc, sizeof(rdesc));
+        }
+        if (!h->is_abs_tablet &&
+            ((u->vendor_id == 0x0627 && u->product_id == 0x0001) ||
+             (u->vendor_id == 0x80EE && u->product_id == 0x0021))) {
+            h->is_abs_tablet = true;
+            h->btn_bit = 0; h->btn_cnt = 3;
+            h->x_bit = 8;  h->x_size = 16; h->x_min = 0; h->x_max = 32767;
+            h->y_bit = 24; h->y_size = 16; h->y_min = 0; h->y_max = 32767;
+        }
+    }
+    kprintf("[USB-HID] Bound slot=%u iface=%u proto=%u vid=%04x pid=%04x (%s)\n",
+            u->slot_id, u->iface_num, u->iface_proto, u->vendor_id, u->product_id,
+            h->is_abs_tablet ? "Abs Tablet" :
+            (u->iface_proto == 1 ? "Keyboard" : (u->iface_proto == 2 ? "Mouse" : "HID/Gamepad")));
+    usb_hid_arm(h);
 }
 
 /* ==================== USB Mass Storage BOT Driver ==================== */
@@ -470,6 +691,7 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     if ((raw_phys & 0xFFFFULL) > 0xC000ULL) { raw_phys += 16384ULL; raw += 16384; }
     d->dma_buf = raw;
     d->dma_phys = raw_phys;
+    d->intr_page = (uint8_t *)dma_alloc_coherent(4096, &d->intr_page_phys);
     xhci_alloc_ep_ring(d, 1); /* EP0 control ring */
 
     x->dcbaa[slot_id] = d->out_ctx_phys;
@@ -497,6 +719,8 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
 
     uint8_t dev_desc[18];
     if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0100, 0, dev_desc, 18) != 0) return;
+    uint16_t dev_vid = (uint16_t)(dev_desc[8] | ((uint16_t)dev_desc[9] << 8));
+    uint16_t dev_pid = (uint16_t)(dev_desc[10] | ((uint16_t)dev_desc[11] << 8));
 
     uint8_t cfg_hdr[9];
     if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0200, 0, cfg_hdr, 9) != 0) return;
@@ -531,6 +755,8 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
             cur.iface_class = cfg[off + 5];
             cur.iface_subclass = cfg[off + 6];
             cur.iface_proto = cfg[off + 7];
+            cur.vendor_id = dev_vid;
+            cur.product_id = dev_pid;
             in_iface = 1;
         } else if (dtype == 5 && dlen >= 7 && in_iface) { /* Endpoint descriptor */
             uint8_t addr = cfg[off + 2];

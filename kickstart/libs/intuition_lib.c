@@ -685,7 +685,7 @@ void intuition_redraw_window(struct Window *win) {
     if (!win || !win->WScreen || win->IsIconified) return;
     struct Screen *scr = win->WScreen;
     struct RastPort *rp = &scr->RastPort;
-    rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0; rp->HasClip = FALSE;
+    rp->Layer = win->WLayer; rp->OriginX = 0; rp->OriginY = 0; rp->HasClip = FALSE;
     SetFont(rp, scr->Font ? scr->Font : g_default_font);
 
     BOOL act = (win == g_active_win);
@@ -754,7 +754,7 @@ void intuition_redraw_window(struct Window *win) {
         wrp.HasClip = TRUE;
         wrp.ClipBounds.MinX = (WORD)ix0; wrp.ClipBounds.MinY = (WORD)iy0;
         wrp.ClipBounds.MaxX = (WORD)ix1; wrp.ClipBounds.MaxY = (WORD)iy1;
-        wrp.Layer = NULL;
+        wrp.Layer = win->WLayer;
         SetFont(&wrp, scr->Font ? scr->Font : g_default_font);
         win->OnRedraw(win, &wrp);
     }
@@ -768,6 +768,7 @@ void intuition_redraw_window(struct Window *win) {
         draw_single_gadget(win, rp, g);
     }
     rp->HasClip = FALSE;
+    rp->Layer = NULL;
     win->NeedsRedraw = FALSE;
     gfx_invalidate_rect(x, y, w, h);
 }
@@ -877,12 +878,12 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
     w->RPort = (struct RastPort *)wb_zalloc(sizeof(struct RastPort));
     InitRastPort(w->RPort);
     w->RPort->BitMap = scr->BitMap;
-    w->WLayer = CreateUpfrontLayer(scr->LayerInfo, scr->BitMap, w->LeftEdge, w->TopEdge,
-                                   w->LeftEdge + w->Width - 1, w->TopEdge + w->Height - 1, LAYERSMART, NULL);
-    w->RPort->Layer = w->WLayer;
     if (w->TopEdge < scr->BarHeight) w->TopEdge = scr->BarHeight;
     if (w->LeftEdge + w->Width > scr->Width) w->LeftEdge = (WORD)(scr->Width - w->Width);
     if (w->LeftEdge < 0) w->LeftEdge = 0;
+    w->WLayer = CreateUpfrontLayer(scr->LayerInfo, scr->BitMap, w->LeftEdge, w->TopEdge,
+                                   w->LeftEdge + w->Width - 1, w->TopEdge + w->Height - 1, LAYERSMART, NULL);
+    w->RPort->Layer = w->WLayer;
     w->NextWindow = scr->FirstWindow;
     scr->FirstWindow = w;
     w->NeedsRedraw = TRUE;
@@ -1000,6 +1001,10 @@ void IconifyWindow(struct Window *w) {
     if (!w || w->IsIconified) return;
     w->IsIconified = TRUE;
     w->Flags |= WFLG_ICONIFIED;
+    if (w->WLayer && w->WScreen) {
+        w->WLayer->Flags |= LAYERHIDDEN;
+        Layer_RebuildClipRects(w->WScreen->LayerInfo);
+    }
     if (g_active_win == w) g_active_win = w->NextWindow;
     if (g_iconify_add_cb) g_iconify_add_cb(w);
     if (w->OnIconify) w->OnIconify(w);
@@ -1010,6 +1015,11 @@ void UniconifyWindow(struct Window *w) {
     if (!w || !w->IsIconified) return;
     w->IsIconified = FALSE;
     w->Flags &= ~WFLG_ICONIFIED;
+    if (w->WLayer && w->WScreen) {
+        w->WLayer->Flags &= ~LAYERHIDDEN;
+        UpfrontLayer(0, w->WLayer);
+        Layer_RebuildClipRects(w->WScreen->LayerInfo);
+    }
     if (g_iconify_rm_cb) g_iconify_rm_cb(w);
     ActivateWindow(w);
     intuition_redraw_all();
@@ -1599,6 +1609,30 @@ void intuition_poll_input(void) {
                     if (ny < 0) ny = 0;
                     if (nx >= scr->Width) nx = scr->Width - 1;
                     if (ny >= scr->Height) ny = scr->Height - 1;
+                    g_mx = nx; g_my = ny;
+                    moved = TRUE;
+                }
+                BOOL nl = (btns & 1U) != 0, nr = (btns & 2U) != 0;
+                if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
+            }
+        } else if (type == 5) { /* MOUSE_ABS (USB Tablet seamless pointer) */
+            UWORD ax = (UWORD)(mxy & 0xFFFFU);
+            UWORD ay = (UWORD)(mxy >> 16);
+            LONG nx = (LONG)(((ULONG)ax * (ULONG)scr->Width) / 32768U);
+            LONG ny = (LONG)(((ULONG)ay * (ULONG)scr->Height) / 32768U);
+            if (nx < 0) nx = 0;
+            if (ny < 0) ny = 0;
+            if (nx >= scr->Width) nx = scr->Width - 1;
+            if (ny >= scr->Height) ny = scr->Height - 1;
+            struct InputEvent ie; wb_memset(&ie, 0, sizeof(ie));
+            ie.ie_Class = IECLASS_RAWMOUSE;
+            ie.ie_X = (WORD)(nx - g_mx); ie.ie_Y = (WORD)(ny - g_my);
+            ie.ie_Code = (btns & 1) ? SELECTDOWN : ((btns & 2) ? MENUDOWN : 0);
+            ie.ie_Qualifier = (UWORD)(((btns & 1) ? IEQUALIFIER_LEFTBUTTON : 0) | ((btns & 2) ? IEQUALIFIER_RBUTTON : 0));
+            ie.ie_TimeMs = wb_millis();
+            if (!cx_process_input(&ie)) {
+                if (nx != g_mx || ny != g_my) {
+                    intuition_reset_idle();
                     g_mx = nx; g_my = ny;
                     moved = TRUE;
                 }

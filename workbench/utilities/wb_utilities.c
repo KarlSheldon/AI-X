@@ -101,8 +101,12 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
     mv_state_t *ms = (mv_state_t *)w->UserData;
     if (!ms) return;
     if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); mv_free(ms); return; }
-    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN && ms->ag) {
-        if (ag_click(ms->ag, m->MouseX - w->BorderLeft, m->MouseY - w->BorderTop)) intuition_redraw_window(w);
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        if (ms->ag && ag_click(ms->ag, m->MouseX - w->BorderLeft, m->MouseY - w->BorderTop)) {
+            intuition_redraw_window(w);
+        } else if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) {
+            dt_play_sound(ms->dto);
+        }
     } else if (m->Class == IDCMP_MOUSEMOVE) {
         ms->scroll_y = (int)((w->VScrollInfo.VertPot * 300U) / MAXPOT);
         intuition_redraw_window(w);
@@ -225,9 +229,84 @@ void wb_app_clock(void) {
 
 /* ==================== Say / Format / HDToolBox / FixFonts / Intellifont ==================== */
 void wb_app_say(const char *text) {
-    struct EasyStruct es = { sizeof(es), 0, "Say (Speech Synthesizer)",
-        (STRPTR)(text && text[0] ? text : "AmigaOS 68060 speech synthesizer ready."), (STRPTR)"OK" };
-    EasyRequestArgs(NULL, &es, NULL, NULL);
+    BOOL has_arg = (text && text[0]);
+    const char *phrase = has_arg ? text : "Amiga Workbench 3.2 ready";
+    const ULONG rate = 11025U;
+    const ULONG max_samp = 16384U;
+    UBYTE *pcm = (UBYTE *)wb_malloc(max_samp);
+    ULONG n = 0;
+    if (pcm) {
+        ULONG phase1 = 0, phase2 = 0, lfsr = 0xACE1U;
+        for (const char *p = phrase; *p && n + 480U <= max_samp; p++) {
+            char c = *p;
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            if (c == ' ' || c == '.' || c == ',' || c == '!' || c == '?') {
+                ULONG sil = (c == ' ') ? 360U : 600U;
+                if (n + sil > max_samp) sil = max_samp - n;
+                wb_memset(pcm + n, 128, sil);
+                n += sil;
+                continue;
+            }
+            ULONG f0 = 135U, f1 = 500U, dur = 420U;
+            BOOL fricative = FALSE;
+            if (c == 'a')      { f0 = 140U; f1 = 720U;  dur = 680U; }
+            else if (c == 'e') { f0 = 152U; f1 = 540U;  dur = 640U; }
+            else if (c == 'i') { f0 = 165U; f1 = 320U;  dur = 620U; }
+            else if (c == 'o') { f0 = 130U; f1 = 440U;  dur = 680U; }
+            else if (c == 'u') { f0 = 122U; f1 = 340U;  dur = 640U; }
+            else if (c == 'y') { f0 = 160U; f1 = 410U;  dur = 520U; }
+            else if (c == 's' || c == 'f' || c == 'h' || c == 'z' || c == 'x' || c == 'c') {
+                fricative = TRUE; dur = 360U;
+            } else {
+                f0 = 120U + (ULONG)((c % 7) * 14U);
+                f1 = 380U + (ULONG)((c % 5) * 90U);
+                dur = 340U;
+            }
+            if (n + dur > max_samp) dur = max_samp - n;
+            for (ULONG i = 0; i < dur; i++) {
+                LONG env = 255;
+                if (i < 48U) env = (LONG)(i * 255U / 48U);
+                else if (i + 64U > dur) env = (LONG)((dur - i) * 255U / 64U);
+                LONG s = 0;
+                if (fricative) {
+                    ULONG bit = ((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1U;
+                    lfsr = (lfsr >> 1) | (bit << 15);
+                    s = ((LONG)(lfsr & 0xFFU) - 128) / 2;
+                } else {
+                    phase1 += (f0 * 65536U) / rate;
+                    phase2 += (f1 * 65536U) / rate;
+                    LONG t1 = (LONG)((phase1 >> 8) & 0xFFU);
+                    t1 = (t1 < 128) ? (t1 * 2 - 128) : (383 - t1 * 2);
+                    LONG t2 = (LONG)((phase2 >> 8) & 0xFFU);
+                    t2 = (t2 < 128) ? (t2 * 2 - 128) : (383 - t2 * 2);
+                    s = (t1 * 3 + t2 * 2) / 6;
+                }
+                LONG val = 128 + (s * env) / 255;
+                if (val < 0) val = 0;
+                if (val > 255) val = 255;
+                pcm[n++] = (UBYTE)val;
+            }
+        }
+        dt_object_t synth;
+        wb_memset(&synth, 0, sizeof(synth));
+        synth.dt_GroupID = GID_SOUND;
+        synth.pcm_samples = pcm;
+        synth.pcm_len = n;
+        synth.pcm_rate = rate;
+        synth.pcm_bits = 8;
+        dt_play_sound(&synth);
+        wb_free(pcm);
+    }
+    if (has_arg) {
+        char msg[240];
+        wb_snprintf(msg, sizeof(msg), "[Say] Spoke %u samples (%u ms) -> Intel HDA: \"%s\"\n",
+                    (unsigned)n, (unsigned)(n * 1000U / rate), phrase);
+        kcon_puts(msg);
+    } else {
+        struct EasyStruct es = { sizeof(es), 0, "Say (Speech Synthesizer)",
+            (STRPTR)"AmigaOS 68060 formant speech played over Intel HDA DMA.", (STRPTR)"OK" };
+        EasyRequestArgs(NULL, &es, NULL, NULL);
+    }
 }
 
 void wb_app_format(void) {

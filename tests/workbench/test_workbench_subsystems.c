@@ -184,13 +184,50 @@ int main(int argc, char **argv) {
     save_test_ppm("/tmp/wb_4font_test.ppm", bm);
     FreeBitMap(bm);
 
-    /* 7. layers.library z-order overlap clipping */
+    /* 7. layers.library z-order overlap clipping + LAYERHIDDEN + clipped draw */
     struct Layer_Info *li = NewLayerInfo();
     struct Layer *lback = CreateUpfrontLayer(li, NULL, 10, 10, 200, 200, LAYERSMART, NULL);
     struct Layer *lfront = CreateUpfrontLayer(li, NULL, 50, 50, 120, 120, LAYERSMART, NULL);
     CHECK(Layer_PointVisible(lfront, 80, 80) == TRUE, "layers front visible");
     CHECK(Layer_PointVisible(lback, 80, 80) == FALSE, "layers back occluded");
     CHECK(Layer_PointVisible(lback, 20, 20) == TRUE, "layers back exposed corner");
+
+    /* LAYERHIDDEN skips occlusion and WhichLayer when set */
+    lfront->Flags |= LAYERHIDDEN;
+    Layer_RebuildClipRects(li);
+    CHECK(Layer_PointVisible(lback, 80, 80) == TRUE, "layers LAYERHIDDEN exposes back");
+    CHECK(WhichLayer(li, 80, 80) == lback, "layers WhichLayer skips hidden");
+    lfront->Flags &= ~LAYERHIDDEN;
+    Layer_RebuildClipRects(li);
+    CHECK(Layer_PointVisible(lback, 80, 80) == FALSE, "layers unhide re-occludes back");
+    CHECK(WhichLayer(li, 80, 80) == lfront, "layers WhichLayer hits front");
+
+    /* Drawing rect/text/alpha-blit onto background layer leaves front pixels untouched */
+    struct BitMap *lbm = AllocBitMap(220, 220, 32, BMF_CLEAR, NULL);
+    struct RastPort lrp; InitRastPort(&lrp); lrp.BitMap = lbm;
+    gfx_fill_rect_argb(&lrp, 0, 0, 220, 220, 0xFF112233U);
+    lrp.Layer = lback;
+    gfx_fill_rect_argb(&lrp, 15, 15, 170, 170, 0xFF00AA00U);
+    struct TextFont *lfont = font_builtin_topaz(8);
+    SetFont(&lrp, lfont);
+    gfx_draw_text_argb(&lrp, 16, 26, "EXPOSED", -1, 0xFFFFFFFFU, 0xFFFF0000U, TRUE);
+    gfx_draw_text_argb(&lrp, 55, 70, "OCCLUDED_TEXT", -1, 0xFFFFFFFFU, 0xFFFF0000U, TRUE);
+    ULONG red_tile[16 * 16];
+    for (int i = 0; i < 16 * 16; i++) red_tile[i] = 0xFFFF00FFU;
+    gfx_blit_argb_alpha(&lrp, 20, 25, 16, 16, red_tile, 16);
+    gfx_blit_argb_alpha(&lrp, 60, 60, 16, 16, red_tile, 16);
+    CloseFont(lfont);
+    CHECK(lbm->bm_ARGB[26 * lbm->bm_Stride + 22] == 0xFFFF00FFU, "layers exposed alpha blit painted");
+    CHECK(lbm->bm_ARGB[16 * lbm->bm_Stride + 16] != 0xFF112233U, "layers exposed rect/text painted");
+    int front_dirty = 0;
+    for (int y = 50; y <= 120; y++) {
+        for (int x = 50; x <= 120; x++) {
+            if (lbm->bm_ARGB[y * lbm->bm_Stride + x] != 0xFF112233U) front_dirty++;
+        }
+    }
+    CHECK(front_dirty == 0, "layers background draw left front untouched");
+    FreeBitMap(lbm);
+
     UpfrontLayer(0, lback);
     CHECK(Layer_PointVisible(lback, 80, 80) == TRUE, "layers UpfrontLayer swaps z-order");
     DisposeLayerInfo(li);
