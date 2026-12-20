@@ -159,6 +159,7 @@ void m68060_reset(m68060_cpu_t *cpu) {
     cpu->in_exc_frame = false;
     cpu->pending_irq = 0;
     m68060_atc_flush_all(cpu);
+    m68060_jit_flush(cpu);
     /* Reset vector: SSP at $00000000, PC at $00000004 (or $00F80000 fallback) */
     uint32_t ssp = m68k_phys_read32(cpu, 0x00000000U);
     uint32_t pc  = m68k_phys_read32(cpu, 0x00000004U);
@@ -467,7 +468,7 @@ static bool movec_write(m68060_cpu_t *c, uint16_t reg, uint32_t val) {
     switch (reg) {
         case 0x000: c->sfc = val & 7; return true;
         case 0x001: c->dfc = val & 7; return true;
-        case 0x002: c->cacr = val; return true;
+        case 0x002: c->cacr = val; m68060_jit_flush(c); return true;
         case 0x003: c->tc = val; m68060_atc_flush_all(c); return true;
         case 0x004: c->itt0 = val; m68060_atc_flush_all(c); return true;
         case 0x005: c->itt1 = val; m68060_atc_flush_all(c); return true;
@@ -1301,6 +1302,7 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
         }
         if ((op & 0xFF00U) == 0xF400U) { /* CINVL/CINVP/CINVA/CPUSHL/CPUSHP/CPUSHA (F4xx) */
             if (!(c->sr & M68K_SR_S)) { m68060_raise_exception(c, VEC_PRIV_VIOL, c->fault_pc); return 1; }
+            m68060_jit_flush(c);
             return 1; /* clean software coherence */
         }
         if ((op & 0xFF00U) == 0xF500U) { /* PFLUSH / PFLUSHA / PFLUSHN / PFLUSHAN / PLPA */
@@ -1349,7 +1351,22 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
 uint64_t m68060_run(m68060_cpu_t *cpu, uint64_t max_insns) {
     uint64_t n = 0;
     while (n < max_insns && !cpu->halted) {
+        if (cpu->jit && cpu->jit_enabled && !cpu->stopped &&
+            !(cpu->sr & (M68K_SR_T0 | M68K_SR_T1))) {
+            uint8_t ipl = (uint8_t)((cpu->sr >> 8) & 7U);
+            bool irq_ready = cpu->pending_irq && (cpu->pending_irq > ipl || cpu->pending_irq == 7);
+            if (!irq_ready) {
+                uint64_t ran = m68060_jit_exec_block(cpu, max_insns - n);
+                if (ran > 0) {
+                    cpu->insns  += ran;
+                    cpu->cycles += ran * 2ULL;
+                    n += ran;
+                    continue;
+                }
+            }
+        }
         if (!m68060_step(cpu)) break;
+        if (cpu->jit) m68060_jit_note_interp(cpu);
         n++;
         if (cpu->stopped && !cpu->pending_irq) break;
     }

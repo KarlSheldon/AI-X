@@ -146,6 +146,22 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 if (s->sys_arg0 < s->ram_size - 32) {
                     s->sys_res = (uint32_t)kmod_unload((const char *)(s->ram + s->sys_arg0));
                 }
+            } else if (val == 5) { /* cpu_info: copy JIT accelerator stats to guest RAM sys_arg0 */
+                if ((uint64_t)s->sys_arg0 + 128ULL <= (uint64_t)s->ram_size) {
+                    m68k_jit_stats_t js;
+                    m68060_jit_get_stats(&g_cpu, &js);
+                    char *dst = (char *)(s->ram + s->sys_arg0);
+                    ksnprintf(dst, 128, "x86_64-JIT %s | blocks=%lu hits=%lu jit_insns=%lu interp=%lu flushes=%lu",
+                              js.active ? "ON" : "OFF",
+                              (unsigned long)js.blocks_compiled,
+                              (unsigned long)js.jit_hits,
+                              (unsigned long)js.jit_insns,
+                              (unsigned long)js.interp_insns,
+                              (unsigned long)js.flushes);
+                    s->sys_res = 0;
+                } else {
+                    s->sys_res = 1;
+                }
             }
         }
     } else if (page == PV_SER_BASE) {
@@ -193,9 +209,18 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 uint64_t lba = ((uint64_t)s->blk_lba_hi << 32) | s->blk_lba_lo;
                 uint32_t bytes = s->blk_nsec * d->sector_size;
                 if (val == 1) {
-                    if (s->blk_buf_pa + bytes <= s->ram_size)
+                    if (s->blk_buf_pa + bytes <= s->ram_size) {
                         s->blk_status = (uint32_t)d->read(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
-                    else s->blk_status = 2;
+                        if (s->blk_status == 0 && bytes > 0 && g_cpu.jit) {
+                            uint32_t pg0 = s->blk_buf_pa >> 12;
+                            uint32_t pg1 = (s->blk_buf_pa + bytes - 1U) >> 12;
+                            for (uint32_t pg = pg0; pg <= pg1; pg++) {
+                                if (m68060_jit_page_has_code(&g_cpu, pg << 12)) {
+                                    m68060_jit_on_write(&g_cpu, pg << 12, 4096U);
+                                }
+                            }
+                        }
+                    } else s->blk_status = 2;
                 } else if (val == 2) {
                     if (s->blk_buf_pa + bytes <= s->ram_size)
                         s->blk_status = (uint32_t)d->write(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
@@ -240,6 +265,21 @@ static void pv_on_halt(void *ctx, uint32_t reason) {
     (void)ctx;
     kprintf("[68060] CPU halted (reason=0x%x pc=0x%08x sr=0x%04x fa=0x%08x fslw=0x%08x)\n",
             reason, g_cpu.pc, g_cpu.sr, g_cpu.bus_error_addr, g_cpu.bus_error_fslw);
+}
+
+static bool pv_is_qemu_tcg(void) {
+    uint32_t eax = 1U, ebx = 0, ecx = 0, edx = 0;
+    __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    if (!(ecx & (1U << 31))) return false;
+    eax = 0x40000000U; ebx = ecx = edx = 0;
+    __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    return (ebx == 0x54474354U && ecx == 0x43544743U && edx == 0x47435447U);
+}
+
+static void *pv_alloc_exec(void *ctx, size_t size) {
+    (void)ctx;
+    uint64_t phys = pmm_alloc_pages((size + 4095U) / 4096U);
+    return phys ? (void *)(uintptr_t)phys : NULL;
 }
 
 void m68060_boot_and_run(const BootInfo *bi) {
@@ -291,8 +331,17 @@ void m68060_boot_and_run(const BootInfo *bi) {
     ops.mmio_write   = pv_mmio_write;
     ops.on_halt      = pv_on_halt;
     ops.ctx          = &g_pv;
+    ops.alloc_exec   = pv_alloc_exec;
 
     m68060_init(&g_cpu, &ops);
+    if (m68060_jit_init(&g_cpu)) {
+        uint32_t thresh = pv_is_qemu_tcg() ? 64U : 8U;
+        m68060_jit_set_threshold(&g_cpu, thresh);
+        m68k_jit_stats_t js;
+        m68060_jit_get_stats(&g_cpu, &js);
+        kprintf("[68060-JIT] x86_64 dynamic recompiler online (%lu KiB RWX arena, 4-way 32K cache, hot_thresh=%u%s)\n",
+                (unsigned long)(js.code_bytes_cap / 1024ULL), thresh, thresh == 64U ? " [TCG]" : "");
+    }
     kprintf("[68060] Cold boot! PCR=0x%08x SSP=0x%08x PC=0x%08x\n",
             g_cpu.pcr, g_cpu.a[7], g_cpu.pc);
 

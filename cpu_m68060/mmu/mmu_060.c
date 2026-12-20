@@ -62,6 +62,7 @@ void m68k_phys_write32(m68060_cpu_t *cpu, uint32_t pa, uint32_t val) {
         h[1] = (uint8_t)(val >> 16);
         h[2] = (uint8_t)(val >> 8);
         h[3] = (uint8_t)val;
+        if (cpu->jit) m68060_jit_on_write(cpu, pa, 4);
         return;
     }
     if (cpu->host.mmio_write) cpu->host.mmio_write(cpu->host.ctx, pa, 4, val);
@@ -94,9 +95,13 @@ slow_walk:
         *out_pa = va;
         *out_host = hp ? (hp + off) : NULL;
         *out_mmio = (hp == NULL);
-        m68k_atc_entry_t e = { page_va, page_va, hp, (uint8_t)(ATC_VALID | (hp ? 0 : ATC_MMIO) | (ro ? ATC_WP : 0)), {0,0,0} };
+        uint8_t fl = (uint8_t)(ATC_VALID | (hp ? 0 : ATC_MMIO) | (ro ? ATC_WP : 0));
+        m68k_atc_entry_t e = { page_va, page_va, hp, fl, {0,0,0} };
         cpu->atc_r[sup][idx] = e;
-        if (!ro) cpu->atc_w[sup][idx] = e;
+        if (!ro) {
+            if (m68060_jit_page_has_code(cpu, page_va)) e.flags |= ATC_JIT_CODE;
+            cpu->atc_w[sup][idx] = e;
+        }
         return true;
     }
 
@@ -170,7 +175,10 @@ slow_walk:
     uint8_t fl = ATC_VALID | (pg_super ? ATC_SUPERV : 0) | ((pg_wp || host_ro) ? ATC_WP : 0) | (hp ? 0 : ATC_MMIO);
     m68k_atc_entry_t e = { page_va, pa_page, hp, fl, {0,0,0} };
     cpu->atc_r[sup][idx] = e;
-    if (!(fl & ATC_WP) && is_write) cpu->atc_w[sup][idx] = e;
+    if (!(fl & ATC_WP) && is_write) {
+        if (m68060_jit_page_has_code(cpu, pa_page)) e.flags |= ATC_JIT_CODE;
+        cpu->atc_w[sup][idx] = e;
+    }
 
     *out_pa = pa_page | off;
     *out_host = hp ? (hp + off) : NULL;
@@ -229,7 +237,7 @@ void m68k_write8(m68060_cpu_t *cpu, uint32_t va, uint8_t val) {
     uint32_t pa = 0; uint8_t *hp = NULL; bool mmio = false;
     bool sup = (cpu->sr & M68K_SR_S) != 0;
     if (!m68060_translate(cpu, va, true, false, sup, &pa, &hp, &mmio)) return;
-    if (hp) { *hp = val; return; }
+    if (hp) { *hp = val; if (cpu->jit) m68060_jit_on_write(cpu, pa, 1); return; }
     if (cpu->host.mmio_write) cpu->host.mmio_write(cpu->host.ctx, pa, 1, val);
 }
 
@@ -238,7 +246,12 @@ void m68k_write16(m68060_cpu_t *cpu, uint32_t va, uint16_t val) {
         uint32_t pa = 0; uint8_t *hp = NULL; bool mmio = false;
         bool sup = (cpu->sr & M68K_SR_S) != 0;
         if (!m68060_translate(cpu, va, true, false, sup, &pa, &hp, &mmio)) return;
-        if (hp) { hp[0] = (uint8_t)(val >> 8); hp[1] = (uint8_t)val; return; }
+        if (hp) {
+            hp[0] = (uint8_t)(val >> 8);
+            hp[1] = (uint8_t)val;
+            if (cpu->jit) m68060_jit_on_write(cpu, pa, 2);
+            return;
+        }
         if (cpu->host.mmio_write) cpu->host.mmio_write(cpu->host.ctx, pa, 2, val);
         return;
     }
@@ -256,6 +269,7 @@ void m68k_write32(m68060_cpu_t *cpu, uint32_t va, uint32_t val) {
             hp[1] = (uint8_t)(val >> 16);
             hp[2] = (uint8_t)(val >> 8);
             hp[3] = (uint8_t)val;
+            if (cpu->jit) m68060_jit_on_write(cpu, pa, 4);
             return;
         }
         if (cpu->host.mmio_write) cpu->host.mmio_write(cpu->host.ctx, pa, 4, val);

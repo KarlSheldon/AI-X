@@ -216,9 +216,16 @@ int dos_run_command_line(const char *raw_line) {
 
     /* Full AmigaDOS 3.1 C: Command Dispatch */
     if (k68_stricmp(cmd, "CPU") == 0) {
+        char jit_info[128];
+        jit_info[0] = '\0';
         kcon_puts("System: 68060 68060FPU 68060MMU (InstCache DataCache Burst CopyBack)\n");
         kcon_printf("PCR: 0x04300100 | ExecBase: 0x%08x | AttnFlags: 0x%04x\n",
                     (uint32_t)(uintptr_t)g_sysbase, g_sysbase->AttnFlags);
+        pv_w32(KPV_SYS_BASE + 0x24, (uint32_t)(uintptr_t)jit_info);
+        pv_w32(KPV_SYS_BASE + 0x20, 5);
+        if (pv_r32(KPV_SYS_BASE + 0x2C) == 0 && jit_info[0]) {
+            kcon_printf("Accelerator: %s\n", jit_info);
+        }
         return 0;
     }
     if (k68_stricmp(cmd, "VERSION") == 0) {

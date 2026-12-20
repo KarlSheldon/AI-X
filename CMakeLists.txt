@@ -16,6 +16,7 @@ if(BUILD_HOST_TESTS)
         cpu_m68060/fpu/fpu_soft80.c
         cpu_m68060/fpu/fline_060.c
         cpu_m68060/mmu/mmu_060.c
+        cpu_m68060/jit/jit_x86_64.c
         tests/cpu_m68060/test_m68060.c
     )
     target_include_directories(test_m68060 PRIVATE cpu_m68060/include)
@@ -24,12 +25,27 @@ if(BUILD_HOST_TESTS)
     endif()
     add_test(NAME mc68060_cpu_fpu_mmu COMMAND test_m68060)
 
+    add_executable(test_m68060_jit
+        cpu_m68060/core/cpu_060.c
+        cpu_m68060/fpu/fpu_soft80.c
+        cpu_m68060/fpu/fline_060.c
+        cpu_m68060/mmu/mmu_060.c
+        cpu_m68060/jit/jit_x86_64.c
+        tests/cpu_m68060/test_m68060_jit.c
+    )
+    target_include_directories(test_m68060_jit PRIVATE cpu_m68060/include)
+    if(UNIX)
+        target_link_libraries(test_m68060_jit PRIVATE m)
+    endif()
+    add_test(NAME mc68060_jit_equiv_and_bench COMMAND test_m68060_jit)
+
     if(UNIX)
         add_executable(run_68060_host
             cpu_m68060/core/cpu_060.c
             cpu_m68060/fpu/fpu_soft80.c
             cpu_m68060/fpu/fline_060.c
             cpu_m68060/mmu/mmu_060.c
+            cpu_m68060/jit/jit_x86_64.c
             tests/cpu_m68060/run_68060_host.c
         )
         target_include_directories(run_68060_host PRIVATE cpu_m68060/include)
@@ -125,6 +141,7 @@ if(BUILD_UEFI_TARGET)
         cpu_m68060/fpu/fpu_soft80.c
         cpu_m68060/fpu/fline_060.c
         cpu_m68060/mmu/mmu_060.c
+        cpu_m68060/jit/jit_x86_64.c
         cpu_m68060/paravirt/paravirt_bridge.c
     )
     file(GLOB UK_HDRS

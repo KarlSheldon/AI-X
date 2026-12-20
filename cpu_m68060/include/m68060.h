@@ -76,10 +76,12 @@ typedef struct {
 #define ATC_VALID   0x01U
 #define ATC_SUPERV  0x02U
 #define ATC_WP      0x04U
-#define ATC_MMIO    0x08U
+#define ATC_MMIO     0x08U
+#define ATC_JIT_CODE 0x10U
 
 /* Memory / MMIO / Paravirt host bridge callbacks */
 typedef struct m68060_cpu m68060_cpu_t;
+struct m68k_jit;
 
 typedef struct {
     /* Translate a physical address to direct host pointer (or NULL for MMIO) */
@@ -91,6 +93,8 @@ typedef struct {
     void     (*on_reset)(void *ctx);
     void     (*on_halt)(void *ctx, uint32_t reason);
     void    *ctx;
+    /* Optional executable arena allocator for x86_64 JIT (appended to preserve positional initializers) */
+    void    *(*alloc_exec)(void *ctx, size_t size);
 } m68k_host_ops_t;
 
 struct m68060_cpu {
@@ -134,7 +138,13 @@ struct m68060_cpu {
     m68k_host_ops_t host;
     m68k_atc_entry_t atc_r[2][M68K_ATC_SIZE]; /* [0]=user (URP), [1]=supervisor (SRP) */
     m68k_atc_entry_t atc_w[2][M68K_ATC_SIZE];
+
+    /* Optional x86_64 JIT state (kept at end so hot register fields stay within disp8) */
+    struct m68k_jit *jit;
+    bool     jit_enabled;
 };
+
+#include "m68060_jit.h"
 
 /* Core API */
 void m68060_init(m68060_cpu_t *cpu, const m68k_host_ops_t *ops);

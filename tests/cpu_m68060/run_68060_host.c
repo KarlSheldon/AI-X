@@ -57,6 +57,7 @@ typedef struct {
     uint32_t ram_size;
     host_disk_t disks[MAX_DISKS];
     int disk_count;
+    uint32_t sys_arg0, sys_arg1, sys_res;
     uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
 
     /* In-memory 1024x768 ARGB32 framebuffer */
@@ -326,6 +327,7 @@ static uint32_t hr_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_SYS_ROM_SIZE:   return ROM_SIZE;
             case PV_SYS_EXT_BASE:   return EXT_BASE;
             case PV_SYS_EXT_SIZE:   return EXT_SIZE;
+            case PV_SYS_RESULT:     return s->sys_res;
             case PV_SYS_CPU_COUNT:  return 1;
             default:                return 0;
         }
@@ -382,10 +384,28 @@ static void hr_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
     uint32_t off  = paddr & 0xFFFU;
     (void)size;
     if (page == PV_SYS_BASE) {
-        if (off == PV_SYS_CMD) {
+        if (off == PV_SYS_ARG0) s->sys_arg0 = val;
+        else if (off == PV_SYS_ARG1) s->sys_arg1 = val;
+        else if (off == PV_SYS_CMD) {
             if (val == 1 || val == 2) {
                 s->shutdown_req = true;
                 g_cpu.halted = true;
+            } else if (val == 5) {
+                if ((uint64_t)s->sys_arg0 + 128ULL <= (uint64_t)s->ram_size) {
+                    m68k_jit_stats_t js;
+                    m68060_jit_get_stats(&g_cpu, &js);
+                    snprintf((char *)(s->ram + s->sys_arg0), 128,
+                             "x86_64-JIT %s | blocks=%llu hits=%llu jit_insns=%llu interp=%llu flushes=%llu",
+                             js.active ? "ON" : "OFF",
+                             (unsigned long long)js.blocks_compiled,
+                             (unsigned long long)js.jit_hits,
+                             (unsigned long long)js.jit_insns,
+                             (unsigned long long)js.interp_insns,
+                             (unsigned long long)js.flushes);
+                    s->sys_res = 0;
+                } else {
+                    s->sys_res = 1;
+                }
             }
         }
     } else if (page == PV_SER_BASE) {
@@ -446,6 +466,15 @@ static void hr_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                     if (fseeko(d->fp, (off_t)(lba * 512ULL), SEEK_SET) == 0 &&
                         fread(s->ram + s->blk_buf_pa, 512, s->blk_nsec, d->fp) == s->blk_nsec) {
                         s->blk_status = 0;
+                        if (bytes > 0 && g_cpu.jit) {
+                            uint32_t pg0 = s->blk_buf_pa >> 12;
+                            uint32_t pg1 = (uint32_t)((s->blk_buf_pa + bytes - 1ULL) >> 12);
+                            for (uint32_t pg = pg0; pg <= pg1; pg++) {
+                                if (m68060_jit_page_has_code(&g_cpu, pg << 12)) {
+                                    m68060_jit_on_write(&g_cpu, pg << 12, 4096U);
+                                }
+                            }
+                        }
                     }
                 } else if (val == 2 && (uint64_t)s->blk_buf_pa + bytes <= s->ram_size) {
                     if (fseeko(d->fp, (off_t)(lba * 512ULL), SEEK_SET) == 0 &&
@@ -499,6 +528,8 @@ int main(int argc, char **argv) {
     g_hr.fb_bg = 0xFF0055AAU;
     fb_fill_rect_host(0, 0, FB_W, FB_H, g_hr.fb_bg);
 
+    bool use_jit = true;
+    uint32_t jit_thresh = 8U;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) rom_path = argv[++i];
         else if (strcmp(argv[i], "--ext") == 0 && i + 1 < argc) ext_path = argv[++i];
@@ -507,6 +538,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--fb-dump") == 0 && i + 1 < argc) g_hr.fb_dump_path = argv[++i];
         else if (strcmp(argv[i], "--hid-script") == 0 && i + 1 < argc) script_path = argv[++i];
         else if (strcmp(argv[i], "--cmd") == 0 && i + 1 < argc) rx_append(argv[++i], true);
+        else if (strcmp(argv[i], "--no-jit") == 0) use_jit = false;
+        else if (strcmp(argv[i], "--jit-thresh") == 0 && i + 1 < argc) jit_thresh = (uint32_t)atoi(argv[++i]);
         else if (strcmp(argv[i], "--disk") == 0 && i + 1 < argc && g_hr.disk_count < MAX_DISKS) {
             const char *dp = argv[++i];
             FILE *fp = fopen(dp, "r+b");
@@ -522,7 +555,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!rom_path) {
-        fprintf(stderr, "Usage: %s --rom kickstart31.rom [--ext ext.rom] [--disk img] [--cmd line] [--fb-dump out.ppm] [--hid-script file]\n", argv[0]);
+        fprintf(stderr, "Usage: %s --rom kickstart31.rom [--ext ext.rom] [--disk img] [--cmd line] [--fb-dump out.ppm] [--hid-script file] [--no-jit] [--jit-thresh N]\n", argv[0]);
         return 1;
     }
 
@@ -545,6 +578,9 @@ int main(int argc, char **argv) {
     ops.on_halt = hr_on_halt;
     ops.ctx = &g_hr;
     m68060_init(&g_cpu, &ops);
+    if (use_jit && m68060_jit_init(&g_cpu)) {
+        m68060_jit_set_threshold(&g_cpu, jit_thresh);
+    }
 
     while (!g_cpu.halted && g_hr.executed < max_insns) {
         if (g_hr.script_len > 0) pump_hid_script();
@@ -574,6 +610,7 @@ int main(int argc, char **argv) {
         g_hr.exit_rc = 3;
     }
     if (g_hr.fb_dump_path) save_ppm(g_hr.fb_dump_path, g_hr.fb_px, FB_W, FB_H);
+    m68060_jit_destroy(&g_cpu);
     for (int i = 0; i < g_hr.disk_count; i++) fclose(g_hr.disks[i].fp);
     free(g_hr.fb_px);
     return g_hr.exit_rc;
