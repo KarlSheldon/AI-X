@@ -50,7 +50,74 @@ void kcon_clear(void) {
     pv_w32(KPV_FB_BASE + 0x0C, 1); /* clear */
 }
 
+#define KCON_REDIR_DEPTH 4
+typedef struct {
+    char   *buf;
+    size_t  cap;
+    size_t *out_len;
+    int     discard_only;
+} kcon_cap_t;
+typedef struct {
+    const char *buf;
+    size_t      len;
+    size_t      pos;
+} kcon_in_t;
+
+static kcon_cap_t g_cap_stk[KCON_REDIR_DEPTH];
+static int        g_cap_depth = 0;
+static kcon_in_t  g_in_stk[KCON_REDIR_DEPTH];
+static int        g_in_depth = 0;
+
+void kcon_capture_push(char *buf, size_t cap, size_t *out_len, int discard_only) {
+    if (g_cap_depth >= KCON_REDIR_DEPTH) return;
+    if (out_len) *out_len = 0;
+    g_cap_stk[g_cap_depth].buf = buf;
+    g_cap_stk[g_cap_depth].cap = cap;
+    g_cap_stk[g_cap_depth].out_len = out_len;
+    g_cap_stk[g_cap_depth].discard_only = discard_only;
+    g_cap_depth++;
+}
+
+void kcon_capture_pop(void) {
+    if (g_cap_depth > 0) g_cap_depth--;
+}
+
+void kcon_input_push(const char *buf, size_t len) {
+    if (g_in_depth >= KCON_REDIR_DEPTH) return;
+    g_in_stk[g_in_depth].buf = buf;
+    g_in_stk[g_in_depth].len = len;
+    g_in_stk[g_in_depth].pos = 0;
+    g_in_depth++;
+}
+
+void kcon_input_pop(void) {
+    if (g_in_depth > 0) g_in_depth--;
+}
+
+int kcon_input_active(void) {
+    return g_in_depth > 0;
+}
+
+int kcon_input_read_all(char *out, size_t cap, size_t *out_len) {
+    if (out_len) *out_len = 0;
+    if (g_in_depth <= 0 || !out || cap == 0) return -1;
+    kcon_in_t *in = &g_in_stk[g_in_depth - 1];
+    size_t rem = (in->pos < in->len) ? (in->len - in->pos) : 0;
+    size_t n = rem < cap ? rem : cap;
+    if (n > 0) k68_memcpy(out, in->buf + in->pos, n);
+    in->pos += n;
+    if (out_len) *out_len = n;
+    return 0;
+}
+
 void kcon_putc(char c) {
+    if (g_cap_depth > 0) {
+        kcon_cap_t *cf = &g_cap_stk[g_cap_depth - 1];
+        if (!cf->discard_only && cf->buf && cf->out_len && *cf->out_len < cf->cap) {
+            cf->buf[(*cf->out_len)++] = c;
+        }
+        return;
+    }
     kcon_serial_putc_raw(c);
     if (g_gui_putc) {
         g_gui_putc(c);
@@ -100,6 +167,10 @@ static int kcon_try_getc_hw(void) {
 }
 
 int kcon_has_key(void) {
+    if (g_in_depth > 0) {
+        kcon_in_t *in = &g_in_stk[g_in_depth - 1];
+        return in->pos < in->len;
+    }
     if (g_peek_ch >= 0) return 1;
     int ch = kcon_try_getc_hw();
     if (ch >= 0) { g_peek_ch = ch; return 1; }
@@ -107,6 +178,11 @@ int kcon_has_key(void) {
 }
 
 int kcon_try_getc(void) {
+    if (g_in_depth > 0) {
+        kcon_in_t *in = &g_in_stk[g_in_depth - 1];
+        if (in->pos < in->len) return (int)(uint8_t)in->buf[in->pos++];
+        return -1;
+    }
     if (g_peek_ch >= 0) {
         int ch = g_peek_ch;
         g_peek_ch = -1;
@@ -116,6 +192,11 @@ int kcon_try_getc(void) {
 }
 
 int kcon_getc(void) {
+    if (g_in_depth > 0) {
+        kcon_in_t *in = &g_in_stk[g_in_depth - 1];
+        if (in->pos < in->len) return (int)(uint8_t)in->buf[in->pos++];
+        return '\n';
+    }
     for (;;) {
         int ch = kcon_try_getc();
         if (ch >= 0) return ch;
@@ -126,20 +207,21 @@ int kcon_getc(void) {
 
 int kcon_readline(char *buf, int max_len) {
     int pos = 0;
+    int redir = (g_in_depth > 0);
     for (;;) {
         int ch = kcon_getc();
         if (ch == '\r' || ch == '\n') {
-            kcon_putc('\n');
+            if (!redir) kcon_putc('\n');
             buf[pos] = '\0';
             return pos;
         } else if (ch == '\b' || ch == 127) {
             if (pos > 0) {
                 pos--;
-                kcon_putc('\b');
+                if (!redir) kcon_putc('\b');
             }
         } else if (ch >= 32 && ch < 127 && pos < max_len - 1) {
             buf[pos++] = (char)ch;
-            kcon_putc((char)ch);
+            if (!redir) kcon_putc((char)ch);
         }
     }
 }

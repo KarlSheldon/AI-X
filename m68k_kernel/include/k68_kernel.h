@@ -93,6 +93,12 @@ int  kcon_gui_active(void);
 uint32_t k68_pv_buf_to_pa(const void *ptr);
 void kcon_serial_putc_raw(char c);
 int  kcon_serial_try_getc(void);
+void kcon_capture_push(char *buf, size_t cap, size_t *out_len, int discard_only);
+void kcon_capture_pop(void);
+void kcon_input_push(const char *buf, size_t len);
+void kcon_input_pop(void);
+int  kcon_input_active(void);
+int  kcon_input_read_all(char *out, size_t cap, size_t *out_len);
 
 /* Exec Core Lists, Ports, Messages, Libraries, Devices */
 void exec_init(void);
@@ -149,6 +155,7 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline);
 void dos_free_args(APTR rdargs);
 void dos_set_ioerr(LONG err);
 LONG dos_ioerr(void);
+LONG dos_Fault(LONG code, const char *hdr, STRPTR buf, LONG len);
 
 /* Device/Resource dispatch hooks implemented in sys_libs_devices.c */
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior);

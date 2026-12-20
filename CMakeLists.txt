@@ -263,6 +263,7 @@ if(BUILD_M68K_OS)
         plugins/manager/plugins.c
         tools/storage_tools.c
         amigados/shell/amigados.c
+        amigados/shell/amigados_cmds.c
     )
     file(GLOB KS_HDRS
         ${CMAKE_SOURCE_DIR}/kickstart/include/*.h
