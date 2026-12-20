@@ -87,5 +87,6 @@ int dt_decode_jpeg(const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_8svx(const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_wav (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_anim(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pdf (const UBYTE *data, ULONG len, dt_object_t *out);
 
 #endif

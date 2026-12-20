@@ -266,26 +266,64 @@ int cmd_kmodctl(const char *args);
 int cmd_pluginctl(const char *args);
 int cmd_posixsh(const char *args);
 
-/* Clean-room printer.device spooler & Prefs/Printer API */
+/* Clean-room printer.device spooler & Prefs/Printer API (default: Graphics PDF 1.4) */
+#define PRN_DRV_PDF          0U
+#define PRN_DRV_ESCP2        1U
+#define PRN_DRV_PS           2U
+#define PRN_DRV_RAW          3U
+
+#define PRN_COLOR_AUTO_RGB   0U
+#define PRN_COLOR_GRAY8      1U
+#define PRN_COLOR_MONO1      2U
+#define PRN_COLOR_FORCE_RGB  3U
+
 typedef struct {
-    uint8_t driver_mode;   /* 0=Generic ESC/P2, 1=PostScript Level 2, 2=Raw Text/USB */
-    uint8_t paper_size;    /* 0=A4, 1=US Letter, 2=Fanfold */
-    uint8_t orientation;   /* 0=Portrait, 1=Landscape */
-    uint8_t quality;       /* 0=Draft, 1=Letter */
+    uint8_t driver_mode;      /* 0=Graphics PDF (default), 1=ESC/P2, 2=PostScript, 3=Raw Text */
+    uint8_t paper_size;       /* 0=A4, 1=US Letter, 2=Fanfold */
+    uint8_t orientation;      /* 0=Portrait, 1=Landscape */
+    uint8_t quality;          /* 0=Draft (150 DPI), 1=Letter/High (300 DPI) */
+    uint8_t color_mode;       /* 0=Colour Auto, 1=Mono Gray8, 2=Mono 1-bit B&W, 3=Force RGB24 */
+    uint8_t dither_mode;      /* 0=Ordered Bayer, 1=Threshold, 2=Halftone */
+    uint8_t margin_pt;        /* 18, 36 (default), 54, 72 */
+    uint8_t copies;           /* 1..5 (default 1) */
+    uint8_t preview;          /* 0=Off, 1=Show Print Preview (default 1) */
+    uint8_t reserved[3];
+    char    output_path[128]; /* Default "/tmp/PrintSpool/output.pdf" */
 } k68_prn_prefs_t;
 
+struct prn_pdf_result;
+
+void prn_reset_default_prefs(k68_prn_prefs_t *out);
 void prn_get_prefs(k68_prn_prefs_t *out);
 void prn_set_prefs(const k68_prn_prefs_t *in);
+int  prn_save_prefs_iff(const k68_prn_prefs_t *in);
+void prn_get_last_job(char *path_out, size_t path_sz, struct prn_pdf_result *res_out);
 int  prn_reset(char *status_out, size_t status_sz);
+int  prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
+                      const char *out_override, const k68_prn_prefs_t *prefs_override,
+                      char *out_path_used, size_t out_path_sz,
+                      struct prn_pdf_result *res_out,
+                      char *summary_out, size_t summary_sz);
 int  prn_write_job(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
                    char *summary_out, size_t summary_sz);
+int  prn_graphic_dump_ex(const uint32_t *argb, uint32_t w, uint32_t h,
+                         const char *out_override, const k68_prn_prefs_t *prefs_override,
+                         char *out_path_used, size_t out_path_sz,
+                         struct prn_pdf_result *res_out,
+                         char *summary_out, size_t summary_sz);
 int  prn_graphic_dump(const uint32_t *argb, uint32_t w, uint32_t h,
                       char *summary_out, size_t summary_sz);
+int  prn_print_test_page(const char *out_override, const k68_prn_prefs_t *prefs_override,
+                         char *out_path_used, size_t out_path_sz,
+                         struct prn_pdf_result *res_out,
+                         char *summary_out, size_t summary_sz);
 bool prn_toggle_cmd_redirect(void);
 void prn_get_stats(uint32_t *out_bytes, uint32_t *out_jobs, bool *out_redirect);
 int  cmd_printfiles(const char *args);
 int  cmd_graphicdump(const char *args);
 int  cmd_initprinter(const char *args);
+int  cmd_printpreview(const char *args);
+int  cmd_printerprefs(const char *args);
 
 /* Kickstart 3.1 ROM Builder Table Initializer */
 void kickstart_register_all_modules(void);

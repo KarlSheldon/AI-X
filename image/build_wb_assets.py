@@ -426,19 +426,66 @@ def main():
             f.write(build_otag("bullet", fam, f"SYS:Fonts/_Bullet/{fam}.type"))
 
     # 4. DataType descriptors in SYS:Devs/DataTypes/
-    for dt in ["ILBM", "PNG", "BMP", "JPEG", "ASCII", "AmigaGuide", "8SVX", "WAV", "ANIM"]:
+    for dt in ["ILBM", "PNG", "BMP", "JPEG", "ASCII", "AmigaGuide", "8SVX", "WAV", "ANIM", "PDF"]:
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
             f.write(f"DATATYPE={dt}\nVERSION=45.4\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
 
-    # 5. Authentic Sample Media Files
+    # 5. Authentic Sample Media Files (Colour + Monochrome)
     samp = os.path.join(sys_dir, "Samples")
     boing = make_boing_frame(192, 144, 0)
     with open(os.path.join(samp, "boing.ilbm"), "wb") as f: f.write(encode_ilbm_bytes(boing, 4))
     boing.save(os.path.join(samp, "amiga_logo.png"), "PNG")
     boing.save(os.path.join(samp, "palette_test.bmp"), "BMP")
     boing.save(os.path.join(samp, "workbench_demo.jpg"), "JPEG", quality=88)
+
+    # Pure 8-bit grayscale technical schematic + ramp (R == G == B)
+    mg = Image.new("RGB", (192, 144), (244, 244, 244))
+    md = ImageDraw.Draw(mg)
+    md.rectangle([4, 4, 187, 139], outline=(32, 32, 32), width=2)
+    md.rectangle([12, 12, 179, 32], fill=(48, 48, 48))
+    md.text((22, 17), "AMIGA 68060 MONO", fill=(255, 255, 255))
+    for i in range(16):
+        g = int(i * 255 / 15)
+        md.rectangle([12 + i * 10, 42, 21 + i * 10, 68], fill=(g, g, g), outline=(64, 64, 64))
+    for x in range(12, 180, 16):
+        md.line([(x, 78), (x, 128)], fill=(140, 140, 140), width=1)
+    for y in range(78, 129, 12):
+        md.line([(12, y), (179, y)], fill=(140, 140, 140), width=1)
+    md.ellipse([54, 80, 138, 126], outline=(0, 0, 0), width=2)
+    md.line([(12, 128), (179, 78)], fill=(20, 20, 20), width=2)
+    mg.save(os.path.join(samp, "mono_schematic.bmp"), "BMP")
+
+    # Pure 1-bit monochrome planar IFF ILBM line-art graphic
+    bw = Image.new("RGB", (192, 144), (255, 255, 255))
+    bd = ImageDraw.Draw(bw)
+    bd.rectangle([3, 3, 188, 140], outline=(0, 0, 0), width=3)
+    for i in range(0, 192, 12):
+        bd.line([(i, 6), (i, 36)], fill=(0, 0, 0), width=1)
+    for y in range(44, 132, 8):
+        for x in range(12, 180, 8):
+            if ((x // 8) + (y // 8)) % 2 == 0:
+                bd.rectangle([x, y, x + 7, y + 7], fill=(0, 0, 0))
+    bd.rectangle([48, 56, 144, 118], fill=(255, 255, 255), outline=(0, 0, 0), width=3)
+    bd.text((62, 74), "1-BIT MONO", fill=(0, 0, 0))
+    bd.text((66, 92), "IFF ILBM", fill=(0, 0, 0))
+    bw_p = bw.convert("1", dither=Image.NONE).convert("P")
+    bw_p.putpalette([0, 0, 0, 255, 255, 255] + [0] * (254 * 3))
+    row_bytes = ((192 + 15) // 16) * 2
+    ilbm_body = bytearray()
+    for y in range(144):
+        row = bytearray(row_bytes)
+        for x in range(192):
+            if bw.getpixel((x, y))[0] >= 128:
+                row[x >> 3] |= (0x80 >> (x & 7))
+        ilbm_body += row
+    bmhd = wbe16(192) + wbe16(144) + wbes16(0) + wbes16(0) + bytes([1, 0, 0, 0]) + wbe16(0) + bytes([10, 11]) + wbe16(192) + wbe16(144)
+    cmap = bytes([0, 0, 0, 255, 255, 255])
+    chunks = b"BMHD" + wbe32(len(bmhd)) + bmhd + b"CMAP" + wbe32(len(cmap)) + cmap + b"BODY" + wbe32(len(ilbm_body)) + bytes(ilbm_body)
+    with open(os.path.join(samp, "mono_1bit.ilbm"), "wb") as f:
+        f.write(b"FORM" + wbe32(4 + len(chunks)) + b"ILBM" + chunks)
+
     build_8svx_chime(os.path.join(samp, "chime.8svx"))
     build_wav_tone(os.path.join(samp, "tone.wav"))
     # Multi-frame IFF ANIM
@@ -469,7 +516,7 @@ def main():
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
             "@node DT \"DataTypes v45.4\"\n"
-            "Built-in decoders: ILBM, PNG, BMP, JPEG, ASCII, AmigaGuide, 8SVX, WAV, ANIM.\n"
+            "Built-in decoders: ILBM, PNG, BMP, JPEG, PDF, ASCII, AmigaGuide, 8SVX, WAV, ANIM.\n"
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
             "@node GNU \"POSIX + glibc 2.39 + Native GCC 13.3\"\n"
@@ -502,7 +549,7 @@ def main():
                               ("FKey",(200,140,40)), ("CrossDOS",(70,150,110))],
         "Prefs": [("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("WBPattern",(80,155,145)),
                   ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)), ("Locale",(60,145,100)),
-                  ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("Overscan",(110,120,160)), ("Sound",(70,170,90)), ("Serial",(130,130,140))],
+                  ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)), ("Overscan",(110,120,160)), ("Sound",(70,170,90)), ("Serial",(130,130,140))],
     }
     for sub, items in apps.items():
         for nm, col in items:
@@ -511,7 +558,8 @@ def main():
             with open(p + ".info", "wb") as f: f.write(build_info_bytes(3, col))
 
     for nm, col in [("boing.ilbm",(210,50,50)), ("amiga_logo.png",(210,50,50)), ("palette_test.bmp",(210,110,40)),
-                    ("workbench_demo.jpg",(200,70,90)), ("welcome.guide",(220,170,40)), ("chime.8svx",(60,170,90)),
+                    ("workbench_demo.jpg",(200,70,90)), ("mono_schematic.bmp",(120,120,120)), ("mono_1bit.ilbm",(60,60,60)),
+                    ("welcome.guide",(220,170,40)), ("chime.8svx",(60,170,90)),
                     ("tone.wav",(60,170,90)), ("bounce.anim",(210,110,40)), ("readme.txt",(70,120,190))]:
         with open(os.path.join(samp, nm + ".info"), "wb") as f:
             f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/MultiView"))

@@ -4,7 +4,7 @@
  * 64 KiB ring spooler with ESC/P2 & PostScript header detection, job counters,
  * and automatic chaining if a USB Printer Class (0x07) device is already bound. */
 
-const char kmod_desc[] = "Printer Spooler Expansion Driver v1.0 (ESC/P2 + PS, .kmod)";
+const char kmod_desc[] = "Printer Spooler Expansion Driver v1.1 (PDF + ESC/P2 + PS, .kmod)";
 
 #define SPOOL_CAP 65536U
 
@@ -21,7 +21,8 @@ static int prnk_write(const void *data, uint32_t len) {
     if (!data || len == 0) return 0;
     const uint8_t *p = (const uint8_t *)data;
     if (g_job_bytes == 0) {
-        if (len >= 2 && p[0] == 0x1B && p[1] == '@') g_last_fmt = "ESC/P2";
+        if (len >= 5 && p[0] == '%' && p[1] == 'P' && p[2] == 'D' && p[3] == 'F' && p[4] == '-') g_last_fmt = "PDF";
+        else if (len >= 2 && p[0] == 0x1B && p[1] == '@') g_last_fmt = "ESC/P2";
         else if (len >= 4 && p[0] == '%' && p[1] == '!' && p[2] == 'P' && p[3] == 'S') g_last_fmt = "PostScript";
         else if (len >= 2 && p[0] == 'P' && p[1] == '6') g_last_fmt = "PPM-P6";
         else g_last_fmt = "RawText";

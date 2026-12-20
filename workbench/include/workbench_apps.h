@@ -40,6 +40,7 @@ void wb_app_printfiles(const char *path);
 void wb_app_cmd(void);
 void wb_app_graphicdump(void);
 void wb_app_initprinter(void);
+void wb_app_print_preview(const char *pdf_path, const char *src_path, const ULONG *src_argb, ULONG src_w, ULONG src_h);
 void wb_app_prepcard(void);
 void wb_app_lacer(void);
 
@@ -62,6 +63,7 @@ void wb_app_prefs_input(void);
 void wb_app_prefs_locale(void);
 void wb_app_prefs_icontrol(void);
 void wb_app_prefs_printer(void);
+void wb_app_prefs_printer_gfx(void);
 void wb_app_prefs_overscan(void);
 void wb_app_prefs_sound(void);
 void wb_app_prefs_serial(void);

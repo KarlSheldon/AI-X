@@ -430,6 +430,10 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             gfx_fill_rect_argb(rp, gx + 12, gy + gh / 2, 4, 2, shadow);
             const char *lbl = (g->gt_Labels && g->gt_Labels[g->gt_Value]) ? g->gt_Labels[g->gt_Value] : "";
             gfx_draw_text_argb(rp, gx + 25, gy + (gh + rp->TxHeight) / 2 - 2, lbl, -1, sel ? shine : txt_col, 0, FALSE);
+            if (g->GadgetText && g->GadgetText->IText) {
+                WORD lw = TextLength(rp, g->GadgetText->IText, (ULONG)wb_strlen(g->GadgetText->IText));
+                gfx_draw_text_argb(rp, gx - lw - 8, gy + (gh + rp->TxHeight) / 2 - 2, g->GadgetText->IText, -1, txt_col, 0, FALSE);
+            }
             break;
         }
         case SLIDER_KIND:

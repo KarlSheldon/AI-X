@@ -17,6 +17,7 @@
 #include "libraries/amigaguide.h"
 #include "libraries/keymap.h"
 #include "libraries/locale.h"
+#include "libraries/printer_pdf.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems! */
 
@@ -55,6 +56,13 @@ static void save_test_ppm(const char *path, struct BitMap *bm) {
 
 int main(int argc, char **argv) {
     const char *assets_dir = (argc > 1) ? argv[1] : NULL;
+    const char *dump_dir = NULL;
+    for (int i = 2; i < argc - 1; i++) {
+        if (strcmp(argv[i], "--dump-pdfs") == 0) {
+            dump_dir = argv[i + 1];
+            break;
+        }
+    }
     printf("[workbench_subsystems] Running clean-room Stage 2 tests...\n");
 
     /* 1. utility.library */
@@ -265,6 +273,181 @@ int main(int argc, char **argv) {
               ReadChunkBytes(ir, prnt_out, 4) == 4 &&
               memcmp(prnt_in, prnt_out, 4) == 0, "IFF PRNT round-trip verify");
         if (ir) { CloseIFF(ir); FreeIFF(ir); }
+        remove(pf);
+    }
+
+    /* 10. Full PRNT prefs chunk (140B with output_path) IFF round-trip */
+    {
+        UBYTE prnt_full_in[140];
+        UBYTE prnt_full_out[140];
+        memset(prnt_full_in, 0, sizeof(prnt_full_in));
+        memset(prnt_full_out, 0, sizeof(prnt_full_out));
+        prnt_full_in[0] = 0;  /* PDF */
+        prnt_full_in[1] = 1;  /* US Letter */
+        prnt_full_in[2] = 1;  /* Landscape */
+        prnt_full_in[3] = 1;  /* High */
+        prnt_full_in[4] = 1;  /* Gray8 */
+        prnt_full_in[5] = 2;  /* Halftone */
+        prnt_full_in[6] = 54; /* Margin 54pt */
+        prnt_full_in[7] = 2;  /* Copies 2 */
+        prnt_full_in[8] = 1;  /* Preview On */
+        strcpy((char *)&prnt_full_in[12], "/tmp/PrintSpool/custom_report.pdf");
+        const char *pf2 = "/tmp/test_printer_full.prefs";
+        struct IFFHandle *iw = AllocIFF();
+        CHECK(iw && InitIFFasFile(iw, pf2, TRUE) && OpenIFF(iw, IFFF_WRITE) == 0, "IFF PRNT full open write");
+        CHECK(PushChunk(iw, MAKE_ID('P','R','E','F'), ID_FORM, IFFSIZE_UNKNOWN) == 0 &&
+              PushChunk(iw, 0, MAKE_ID('P','R','N','T'), sizeof(prnt_full_in)) == 0 &&
+              WriteChunkBytes(iw, prnt_full_in, sizeof(prnt_full_in)) == (LONG)sizeof(prnt_full_in) &&
+              PopChunk(iw) == 0 && PopChunk(iw) == 0, "IFF PRNT full write");
+        CloseIFF(iw); FreeIFF(iw);
+        struct IFFHandle *ir = AllocIFF();
+        CHECK(ir && InitIFFasFile(ir, pf2, FALSE) && OpenIFF(ir, IFFF_READ) == 0 &&
+              StopChunk(ir, MAKE_ID('P','R','E','F'), MAKE_ID('P','R','N','T')) == 0 &&
+              ParseIFF(ir, IFFPARSE_SCAN) == 0 &&
+              ReadChunkBytes(ir, prnt_full_out, sizeof(prnt_full_out)) == (LONG)sizeof(prnt_full_out) &&
+              memcmp(prnt_full_in, prnt_full_out, sizeof(prnt_full_in)) == 0, "IFF PRNT full round-trip");
+        if (ir) { CloseIFF(ir); FreeIFF(ir); }
+        remove(pf2);
+    }
+
+    /* 11. Clean-room Graphics PDF 1.4 Printer Driver tests */
+    if (assets_dir) {
+        const char *pdf_dir = dump_dir ? dump_dir : "/tmp";
+        char sp[320], op[320];
+        prn_pdf_opts_t opts;
+        prn_pdf_result_t res;
+        ULONG *dec_px = NULL; uint32_t dec_w = 0, dec_h = 0;
+        char *dec_txt = NULL; uint32_t dec_tlen = 0;
+        uint8_t *pbuf = NULL; uint32_t plen = 0;
+
+        /* Also ensure mono sample DataTypes decode */
+        snprintf(sp, sizeof(sp), "%s/Samples/mono_schematic.bmp", assets_dir);
+        dt_object_t *d_ms = NewDTObjectA(sp, NULL);
+        CHECK(d_ms && d_ms->pic_w > 0 && d_ms->pic_argb != NULL, "DT mono_schematic.bmp");
+        DisposeDTObject(d_ms);
+        snprintf(sp, sizeof(sp), "%s/Samples/mono_1bit.ilbm", assets_dir);
+        dt_object_t *d_m1 = NewDTObjectA(sp, NULL);
+        CHECK(d_m1 && d_m1->pic_w > 0 && d_m1->pic_argb != NULL, "DT mono_1bit.ilbm");
+        DisposeDTObject(d_m1);
+
+        /* 11a. Colour ILBM -> /DeviceRGB 8bpc + DataType PDF round-trip */
+        memset(&opts, 0, sizeof(opts));
+        opts.paper_size = PRN_PDF_PAPER_A4;
+        opts.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+        snprintf(sp, sizeof(sp), "%s/Samples/boing.ilbm", assets_dir);
+        snprintf(op, sizeof(op), "%s/boing_colour.pdf", pdf_dir);
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_mono == 0 && res.bpc == 8, "PDF boing colour");
+        CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
+              prn_pdf_decode_preview(pbuf, plen, &res, &dec_px, &dec_w, &dec_h, NULL, NULL) == 0 &&
+              dec_px && dec_w > 0 && dec_h > 0, "PDF boing preview decode");
+        int chroma = 0;
+        for (uint32_t i = 0; i < dec_w * dec_h; i++) {
+            int r = (int)((dec_px[i] >> 16) & 255), g = (int)((dec_px[i] >> 8) & 255), b = (int)(dec_px[i] & 255);
+            int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if (mx - mn > 30) chroma++;
+        }
+        CHECK(chroma > 20, "PDF boing chromatic pixels");
+        free(dec_px); dec_px = NULL; free(pbuf); pbuf = NULL;
+
+        dt_object_t *dt_pdf = NewDTObjectA(op, NULL);
+        CHECK(dt_pdf && strcmp(dt_pdf->dt_Type.dtn_Header.dth_BaseName, "pdf") == 0 &&
+              dt_pdf->pic_w > 0 && dt_pdf->pic_argb != NULL, "DT PDF round-trip");
+        DisposeDTObject(dt_pdf);
+        if (!dump_dir) remove(op);
+
+        /* 11b. Colour PNG forced Gray8 -> /DeviceGray 8bpc achromatic */
+        opts.color_mode = PRN_PDF_COLOR_GRAY8;
+        snprintf(sp, sizeof(sp), "%s/Samples/amiga_logo.png", assets_dir);
+        snprintf(op, sizeof(op), "%s/amiga_mono_gray.pdf", pdf_dir);
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_mono == 1 && res.bpc == 8, "PDF amiga mono gray8");
+        CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
+              prn_pdf_decode_preview(pbuf, plen, &res, &dec_px, &dec_w, &dec_h, NULL, NULL) == 0 &&
+              dec_px != NULL, "PDF amiga mono decode");
+        int bad_gray = 0;
+        for (uint32_t i = 0; i < dec_w * dec_h; i++) {
+            ULONG r = (dec_px[i] >> 16) & 255, g = (dec_px[i] >> 8) & 255, b = dec_px[i] & 255;
+            if (r != g || g != b) bad_gray++;
+        }
+        CHECK(bad_gray == 0, "PDF amiga mono gray strictly achromatic");
+        free(dec_px); dec_px = NULL; free(pbuf); pbuf = NULL;
+        if (!dump_dir) remove(op);
+
+        /* 11c. Colour BMP forced Mono1 with ordered/threshold/halftone dithers */
+        opts.color_mode = PRN_PDF_COLOR_MONO1;
+        snprintf(sp, sizeof(sp), "%s/Samples/palette_test.bmp", assets_dir);
+        for (int dm = 0; dm <= 2; dm++) {
+            opts.dither_mode = (uint8_t)dm;
+            snprintf(op, sizeof(op), "%s/%s", pdf_dir, dm == 0 ? "palette_mono_1bit.pdf" : "_tmp_dither.pdf");
+            CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_mono == 1 && res.bpc == 1, "PDF palette mono1");
+            CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
+                  prn_pdf_decode_preview(pbuf, plen, &res, &dec_px, &dec_w, &dec_h, NULL, NULL) == 0 &&
+                  dec_px != NULL, "PDF palette mono1 decode");
+            int bad_bw = 0, ink = 0, paper = 0;
+            for (uint32_t i = 0; i < dec_w * dec_h; i++) {
+                ULONG r = (dec_px[i] >> 16) & 255, g = (dec_px[i] >> 8) & 255, b = dec_px[i] & 255;
+                if (r != g || g != b || (r != 0 && r != 255)) bad_bw++;
+                if (r == 0) ink++; else paper++;
+            }
+            CHECK(bad_bw == 0 && ink > 0 && paper > 0, "PDF palette mono1 pure B&W");
+            free(dec_px); dec_px = NULL; free(pbuf); pbuf = NULL;
+            if (!dump_dir || dm != 0) remove(op);
+        }
+
+        /* 11d. Auto-detected mono_schematic.bmp -> Gray8 */
+        memset(&opts, 0, sizeof(opts));
+        opts.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+        snprintf(sp, sizeof(sp), "%s/Samples/mono_schematic.bmp", assets_dir);
+        snprintf(op, sizeof(op), "%s/auto_mono_gray.pdf", pdf_dir);
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_mono == 1 && res.bpc == 8, "PDF auto mono gray8");
+        if (!dump_dir) remove(op);
+
+        /* 11e. Auto-detected mono_1bit.ilbm -> Mono1 */
+        snprintf(sp, sizeof(sp), "%s/Samples/mono_1bit.ilbm", assets_dir);
+        snprintf(op, sizeof(op), "%s/auto_mono_1bit.pdf", pdf_dir);
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_mono == 1 && res.bpc == 1, "PDF auto mono 1bit");
+        if (!dump_dir) remove(op);
+
+        /* 11f. Colour & Mono text PDFs */
+        snprintf(sp, sizeof(sp), "%s/Samples/readme.txt", assets_dir);
+        snprintf(op, sizeof(op), "%s/readme_colour.pdf", pdf_dir);
+        opts.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_text == 1 && res.is_mono == 0, "PDF readme colour");
+        CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
+              prn_pdf_decode_preview(pbuf, plen, &res, NULL, NULL, NULL, &dec_txt, &dec_tlen) == 0 &&
+              dec_txt && strstr(dec_txt, "Welcome to AmigaOS68k") != NULL, "PDF readme colour text preview");
+        free(dec_txt); dec_txt = NULL; free(pbuf); pbuf = NULL;
+        if (!dump_dir) remove(op);
+
+        snprintf(op, sizeof(op), "%s/readme_mono.pdf", pdf_dir);
+        opts.color_mode = PRN_PDF_COLOR_GRAY8;
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_text == 1 && res.is_mono == 1, "PDF readme mono");
+        if (!dump_dir) remove(op);
+
+        /* 11g. Landscape US Letter + margin_pt=54 + copies=2 */
+        memset(&opts, 0, sizeof(opts));
+        opts.paper_size = PRN_PDF_PAPER_LETTER;
+        opts.orientation = PRN_PDF_ORIENT_LANDSCAPE;
+        opts.margin_pt = 54;
+        opts.copies = 2;
+        opts.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+        snprintf(sp, sizeof(sp), "%s/Samples/boing.ilbm", assets_dir);
+        snprintf(op, sizeof(op), "%s/landscape_letter.pdf", pdf_dir);
+        CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 &&
+              res.page_w_pt == 792 && res.page_h_pt == 612 && res.pages == 2, "PDF landscape letter 2 copies");
+        if (!dump_dir) remove(op);
+
+        /* 11h. Calibration test pages (colour + mono) */
+        memset(&opts, 0, sizeof(opts));
+        opts.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+        snprintf(op, sizeof(op), "%s/testpage_colour.pdf", pdf_dir);
+        CHECK(prn_pdf_print_testpage(op, &opts, &res) == 0 && res.is_mono == 0 && res.pages == 1, "PDF testpage colour");
+        if (!dump_dir) remove(op);
+
+        opts.color_mode = PRN_PDF_COLOR_GRAY8;
+        snprintf(op, sizeof(op), "%s/testpage_mono.pdf", pdf_dir);
+        CHECK(prn_pdf_print_testpage(op, &opts, &res) == 0 && res.is_mono == 1 && res.pages == 1, "PDF testpage mono");
+        if (!dump_dir) remove(op);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

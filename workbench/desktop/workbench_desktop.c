@@ -534,7 +534,10 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Input") == 0) { wb_app_prefs_input(); return; }
     if (wb_stricmp(base, "Locale") == 0) { wb_app_prefs_locale(); return; }
     if (wb_stricmp(base, "IControl") == 0) { wb_app_prefs_icontrol(); return; }
-    if (wb_stricmp(base, "Printer") == 0) { wb_app_prefs_printer(); return; }
+    if (wb_stricmp(base, "Printer") == 0 ||
+        wb_stricmp(base, "PrinterPrefs") == 0 ||
+        wb_stricmp(base, "PrinterGfx") == 0) { wb_app_prefs_printer(); return; }
+    if (wb_stricmp(base, "PrintPreview") == 0) { wb_app_print_preview(NULL, NULL, NULL, 0, 0); return; }
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
     if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }
     if (wb_stricmp(base, "Serial") == 0) { wb_app_prefs_serial(); return; }
@@ -552,6 +555,8 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
         if (wb_stricmp(app_name, "TextEdit") == 0 || wb_stricmp(app_name, "MEmacs") == 0) { wb_app_textedit(arg); return; }
         if (wb_stricmp(app_name, "IconEdit") == 0) { wb_app_iconedit(arg); return; }
         if (wb_stricmp(app_name, "Say") == 0) { wb_app_say(arg); return; }
+        if (wb_stricmp(app_name, "PrintPreview") == 0) { wb_app_print_preview(arg, NULL, NULL, 0, 0); return; }
+        if (wb_stricmp(app_name, "PrintFiles") == 0) { wb_app_printfiles(arg); return; }
     }
     wb_desktop_open_file(app_name);
 }
@@ -888,6 +893,8 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"Exchange", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Font Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Palette Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Printer Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Print Preview", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ShowConfig", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ResetWB", NULL, 0, 0, NULL },
     { NM_END, 0, NULL, NULL, 0, 0, NULL }
@@ -964,8 +971,10 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 6) wb_app_exchange();
         else if (it == 7) wb_app_prefs_font();
         else if (it == 8) wb_app_prefs_palette();
-        else if (it == 9) wb_app_showconfig();
-        else if (it == 10) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 9) wb_app_prefs_printer();
+        else if (it == 10) wb_app_print_preview(NULL, NULL, NULL, 0, 0);
+        else if (it == 11) wb_app_showconfig();
+        else if (it == 12) { populate_desktop_icons(); intuition_redraw_all(); }
     }
 }
 

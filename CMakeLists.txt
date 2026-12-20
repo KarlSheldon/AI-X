@@ -78,6 +78,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/font_amiga_bullet.c
         kickstart/libs/font_ttf_otf.c
         kickstart/libs/graphics_layers.c
+        kickstart/libs/printer_pdf.c
         kickstart/libs/datatypes_lib.c
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c
@@ -234,6 +235,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/graphics_layers.c
         kickstart/libs/intuition_lib.c
         kickstart/libs/gadtools_asl.c
+        kickstart/libs/printer_pdf.c
         kickstart/libs/datatypes_lib.c
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c

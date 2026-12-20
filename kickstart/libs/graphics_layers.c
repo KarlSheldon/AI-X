@@ -549,6 +549,34 @@ void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, co
     gfx_invalidate_rect(ox, oy, w, h);
 }
 
+void gfx_blit_argb_scaled(struct RastPort *rp, LONG dx, LONG dy, LONG dw, LONG dh, const ULONG *src, LONG sw, LONG sh) {
+    if (!rp || !src || !rp->BitMap || !rp->BitMap->bm_ARGB || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+    LONG ox = dx + rp->OriginX, oy = dy + rp->OriginY;
+    LONG bm_w = (LONG)rp->BitMap->bm_Width, bm_h = (LONG)rp->BitMap->bm_Height;
+    ULONG stride = rp->BitMap->bm_Stride;
+    for (LONG r = 0; r < dh; r++) {
+        LONG py = oy + r;
+        if (py < 0 || py >= bm_h) continue;
+        if (rp->HasClip && (py < rp->ClipBounds.MinY || py > rp->ClipBounds.MaxY)) continue;
+        LONG sy = (LONG)(((int64_t)r * sh) / dh);
+        if (sy < 0) sy = 0;
+        if (sy >= sh) sy = sh - 1;
+        const ULONG *srow = src + (ULONG)sy * (ULONG)sw;
+        ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)py * stride;
+        for (LONG c = 0; c < dw; c++) {
+            LONG px = ox + c;
+            if (px < 0 || px >= bm_w) continue;
+            if (rp->HasClip && (px < rp->ClipBounds.MinX || px > rp->ClipBounds.MaxX)) continue;
+            if (rp->Layer && !Layer_PointVisible(rp->Layer, px, py)) continue;
+            LONG sx = (LONG)(((int64_t)c * sw) / dw);
+            if (sx < 0) sx = 0;
+            if (sx >= sw) sx = sw - 1;
+            drow[px] = srow[sx] | 0xFF000000U;
+        }
+    }
+    gfx_invalidate_rect(ox, oy, dw, dh);
+}
+
 void ScrollRaster(struct RastPort *rp, LONG dx, LONG dy, LONG xMin, LONG yMin, LONG xMax, LONG yMax) {
     if (!rp || !rp->BitMap || !rp->BitMap->bm_ARGB) return;
     LONG x0 = xMin + rp->OriginX, y0 = yMin + rp->OriginY;

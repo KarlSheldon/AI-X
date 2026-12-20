@@ -1,6 +1,7 @@
 #include "wb_port.h"
 #include "datatypes/datatypes.h"
 #include "libraries/iffparse.h"
+#include "libraries/printer_pdf.h"
 
 /* Clean-room AmigaOS datatypes.library v45.4 with full built-in decoders:
  *   - Picture: IFF ILBM (ByteRun1, planar 1-8bpp, EHB, HAM6/HAM8, 24-bit), BMP (8/24/32),
@@ -37,6 +38,7 @@ void datatypes_init(void) {
     reg_dt("IFF 8SVX Sound",    "8svx",       "*.8svx",       GID_SOUND,     MAKE_ID('8','S','V','X'));
     reg_dt("WAVE Sound",        "wav",        "*.wav",        GID_SOUND,     MAKE_ID('W','A','V','E'));
     reg_dt("IFF ANIM",          "anim",       "*.anim",       GID_ANIMATION, MAKE_ID('A','N','I','M'));
+    reg_dt("PDF Document",      "pdf",        "*.pdf",        GID_DOCUMENT,  MAKE_ID('P','D','F',' '));
 }
 
 int datatypes_refresh(const char *dir) {
@@ -710,6 +712,32 @@ int dt_decode_anim(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
+/* ==================== 7. PDF 1.4 Document / Graphics Decoder ==================== */
+int dt_decode_pdf(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 16 || wb_memcmp(d, "%PDF-", 5) != 0) return -1;
+    prn_pdf_result_t info;
+    ULONG *px = NULL;
+    uint32_t pw = 0, ph = 0;
+    char *txt = NULL;
+    uint32_t tlen = 0;
+    if (prn_pdf_decode_preview(d, len, &info, &px, &pw, &ph, &txt, &tlen) != 0) return -1;
+    if (px && pw > 0 && ph > 0) {
+        out->pic_w = pw;
+        out->pic_h = ph;
+        out->pic_argb = px;
+        out->dt_GroupID = GID_PICTURE;
+        if (txt) wb_free(txt);
+        return 0;
+    }
+    if (txt) {
+        out->text_buf = txt;
+        out->text_len = tlen;
+        out->dt_GroupID = GID_TEXT;
+        return 0;
+    }
+    return -1;
+}
+
 /* ==================== Public DataTypes API ==================== */
 struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *attrs) {
     (void)type; (void)attrs; datatypes_init();
@@ -723,6 +751,7 @@ struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *
     if (ext_is(nm, ".8svx")) return &g_dts[6];
     if (ext_is(nm, ".wav")) return &g_dts[7];
     if (ext_is(nm, ".anim")) return &g_dts[8];
+    if (ext_is(nm, ".pdf")) return &g_dts[9];
     return &g_dts[4];
 }
 void ReleaseDataType(struct DataType *dt) { (void)dt; }
@@ -739,6 +768,7 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (dt_decode_jpeg(buf, len, o) == 0) { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "jpeg"); return o; }
     if (dt_decode_8svx(buf, len, o) == 0) { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "8svx"); return o; }
     if (dt_decode_wav(buf, len, o) == 0)  { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "wav"); return o; }
+    if (dt_decode_pdf(buf, len, o) == 0)  { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "pdf"); return o; }
     /* Fallback: Text / AmigaGuide */
     o->text_buf = (char *)wb_malloc(len + 1);
     wb_memcpy(o->text_buf, buf, len);

@@ -26,7 +26,9 @@ void wb_prefs_apply_all(void) {
         if (StopChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('P','R','N','T')) == 0 &&
             ParseIFF(iff, IFFPARSE_SCAN) == 0) {
             k68_prn_prefs_t pp;
-            if (ReadChunkBytes(iff, &pp, (LONG)sizeof(pp)) == (LONG)sizeof(pp)) {
+            prn_reset_default_prefs(&pp);
+            LONG got = ReadChunkBytes(iff, &pp, (LONG)sizeof(pp));
+            if (got >= 4) {
                 prn_set_prefs(&pp);
             }
         }
@@ -36,6 +38,10 @@ void wb_prefs_apply_all(void) {
 }
 
 static void save_pref_iff(const char *path, ULONG chunk_id, const void *data, ULONG sz) {
+#ifdef PFS3_FREESTANDING
+    fs_stat_t st;
+    if (vfs_stat("ENVARC:Sys", &st) != 0) (void)vfs_mkdir("ENVARC:Sys");
+#endif
     struct IFFHandle *iff = AllocIFF();
     if (!iff) return;
     if (InitIFFasFile(iff, path, TRUE) && OpenIFF(iff, IFFF_WRITE) == 0) {
@@ -202,65 +208,239 @@ void wb_app_prefs_time(void) {
 void wb_app_prefs_input(void)    { pref_msg("Input", "USB HID Keyboard + Mouse active (speed=1x, dblclick=400ms)."); }
 void wb_app_prefs_locale(void)   { locale_set_default(g_wb_prefs.locale_name); pref_msg("Locale", "Default locale: english_USA (UTF-8 / ISO-8859-1)."); }
 void wb_app_prefs_icontrol(void) { g_wb_prefs.opaque_drag = !g_wb_prefs.opaque_drag; pref_msg("IControl", "Opaque window drag toggled."); }
-static const char *const g_prn_drivers[4] = { "Generic ESC/P2", "PostScript PS", "Raw Text / USB", NULL };
+static const char *const g_prn_drivers[5] = { "Graphics PDF (Default)", "Generic ESC/P2", "PostScript PS", "Raw Text / USB", NULL };
+static const char *const g_prn_colors[4]  = { "Colour (Auto RGB/Mono)", "Mono (8-bit Gray)", "Mono (1-bit B&W)", NULL };
+static const char *const g_prn_dithers[4] = { "Ordered (Bayer 4x4)", "Threshold (50%)", "Halftone (Cluster)", NULL };
 static const char *const g_prn_papers[4]  = { "A4 (210x297mm)", "US Letter", "Fanfold", NULL };
 static const char *const g_prn_orients[3] = { "Portrait", "Landscape", NULL };
-static const char *const g_prn_quals[3]   = { "Draft", "Letter", NULL };
+static const char *const g_prn_quals[3]   = { "Draft (150 DPI)", "Letter / High", NULL };
+static const char *const g_prn_margins[5] = { "0.25\" (18pt)", "0.50\" (36pt)", "0.75\" (54pt)", "1.00\" (72pt)", NULL };
+static const char *const g_prn_copies[6]  = { "1", "2", "3", "4", "5", NULL };
+static const uint8_t g_margin_vals[4] = { 18, 36, 54, 72 };
+
 static k68_prn_prefs_t g_prn_edit;
+static struct Window  *g_prn_win = NULL;
+static struct Gadget  *g_prn_g_drv = NULL, *g_prn_g_path = NULL, *g_prn_g_prev = NULL;
+static struct Gadget  *g_prn_g_col = NULL, *g_prn_g_dit = NULL, *g_prn_g_pap = NULL;
+static struct Gadget  *g_prn_g_ori = NULL, *g_prn_g_qua = NULL, *g_prn_g_mar = NULL, *g_prn_g_cpy = NULL;
+
+static int prn_margin_idx(uint8_t pt) {
+    if (pt <= 24) return 0;
+    if (pt <= 45) return 1;
+    if (pt <= 63) return 2;
+    return 3;
+}
+
+static void prn_sync_path_from_gadget(void) {
+    if (g_prn_g_path && g_prn_g_path->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)g_prn_g_path->SpecialInfo;
+        if (si->Buffer && si->Buffer[0]) {
+            wb_strncpy(g_prn_edit.output_path, si->Buffer, sizeof(g_prn_edit.output_path) - 1);
+            g_prn_edit.output_path[sizeof(g_prn_edit.output_path) - 1] = '\0';
+        }
+    }
+}
+
+static void prn_refresh_all_gadgets(struct Window *w) {
+    if (g_prn_g_drv) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.driver_mode }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_drv, w, NULL, t); }
+    if (g_prn_g_path) { struct TagItem t[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_edit.output_path }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_path, w, NULL, t); }
+    if (g_prn_g_prev) { struct TagItem t[] = { { GTCB_Checked, g_prn_edit.preview ? 1 : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_prev, w, NULL, t); }
+    if (g_prn_g_col) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.color_mode <= 2 ? g_prn_edit.color_mode : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_col, w, NULL, t); }
+    if (g_prn_g_dit) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.dither_mode <= 2 ? g_prn_edit.dither_mode : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_dit, w, NULL, t); }
+    if (g_prn_g_pap) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.paper_size <= 2 ? g_prn_edit.paper_size : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_pap, w, NULL, t); }
+    if (g_prn_g_ori) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.orientation ? 1 : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_ori, w, NULL, t); }
+    if (g_prn_g_qua) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.quality ? 1 : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_qua, w, NULL, t); }
+    if (g_prn_g_mar) { struct TagItem t[] = { { GTCY_Active, (ULONG)prn_margin_idx(g_prn_edit.margin_pt) }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_mar, w, NULL, t); }
+    if (g_prn_g_cpy) { struct TagItem t[] = { { GTCY_Active, (g_prn_edit.copies >= 1 && g_prn_edit.copies <= 5) ? (ULONG)(g_prn_edit.copies - 1) : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_cpy, w, NULL, t); }
+    intuition_redraw_all();
+}
+
+static void prn_pref_close(struct Window *w) {
+    if (w == g_prn_win) g_prn_win = NULL;
+    CloseWindow(w);
+}
+
+static void prn_pref_draw(struct Window *w, struct RastPort *rp) {
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+
+    /* Group 1: Driver & PDF Output */
+    gfx_draw_bevel(rp, 8, 10, iw - 16, 96, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_fill_rect_argb(rp, 16, 4, 162, 13, 0xFFBBBBBCU);
+    gfx_draw_text_argb(rp, 20, 14, "Driver & PDF Output", -1, 0xFF102850U, 0, FALSE);
+
+    /* Group 2: Graphics & Page Setup */
+    gfx_draw_bevel(rp, 8, 118, iw - 16, 156, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_fill_rect_argb(rp, 16, 112, 178, 13, 0xFFBBBBBCU);
+    gfx_draw_text_argb(rp, 20, 122, "Graphics & Page Setup", -1, 0xFF102850U, 0, FALSE);
+
+    /* Status bar */
+    uint32_t tb = 0, jb = 0; bool redir = false;
+    prn_get_stats(&tb, &jb, &redir);
+    gfx_fill_rect_argb(rp, 8, ih - 26, iw - 16, 20, 0xFF2B4C7EU);
+    char sb[128];
+    wb_snprintf(sb, sizeof(sb), "printer.device ONLINE | jobs=%u | kmod=%u B | %s",
+                jb, tb, redir ? "FILE ONLY" : "PDF+KMOD");
+    gfx_draw_text_argb(rp, 14, ih - 12, sb, -1, 0xFFFFFFFFU, 0, FALSE);
+}
 
 static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
-    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); return; }
+    if (m->Class == IDCMP_CLOSEWINDOW) { prn_pref_close(w); return; }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) g_prn_edit.driver_mode = (uint8_t)g->gt_Value;
-        else if (g->GadgetID == 2) g_prn_edit.paper_size = (uint8_t)g->gt_Value;
-        else if (g->GadgetID == 3) g_prn_edit.orientation = (uint8_t)g->gt_Value;
-        else if (g->GadgetID == 4) g_prn_edit.quality = (uint8_t)g->gt_Value;
-        else if (g->GadgetID == 5) {
-            prn_set_prefs(&g_prn_edit);
-            save_pref_iff("ENVARC:Sys/printer.prefs", MAKE_ID('P','R','N','T'), &g_prn_edit, sizeof(g_prn_edit));
-            CloseWindow(w);
-        } else if (g->GadgetID == 6) {
-            prn_set_prefs(&g_prn_edit);
-            CloseWindow(w);
-        } else if (g->GadgetID == 7) {
-            CloseWindow(w);
+        switch (g->GadgetID) {
+            case 1: g_prn_edit.driver_mode = (uint8_t)g->gt_Value; break;
+            case 2: prn_sync_path_from_gadget(); break;
+            case 3: {
+                struct TagItem tags[] = {
+                    { ASLFR_TitleText, (ULONG)(uintptr_t)"Select PDF Output File" },
+                    { ASLFR_InitialDrawer, (ULONG)(uintptr_t)"/tmp/PrintSpool" },
+                    { ASLFR_InitialFile, (ULONG)(uintptr_t)"output.pdf" },
+                    { ASLFR_DoSaveMode, 1 },
+                    { TAG_DONE, 0 }
+                };
+                struct FileRequester *fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, tags);
+                if (fr) {
+                    if (AslRequest(fr, NULL) && fr->fr_File[0]) {
+                        if (fr->fr_Drawer[0]) wb_snprintf(g_prn_edit.output_path, sizeof(g_prn_edit.output_path), "%s/%s", fr->fr_Drawer, fr->fr_File);
+                        else wb_strncpy(g_prn_edit.output_path, fr->fr_File, sizeof(g_prn_edit.output_path) - 1);
+                        prn_refresh_all_gadgets(w);
+                    }
+                    FreeAslRequest(fr);
+                }
+                break;
+            }
+            case 4: g_prn_edit.preview = g->gt_Value ? 1 : 0; break;
+            case 5: g_prn_edit.color_mode = (uint8_t)g->gt_Value; break;
+            case 6: g_prn_edit.dither_mode = (uint8_t)g->gt_Value; break;
+            case 7: g_prn_edit.paper_size = (uint8_t)g->gt_Value; break;
+            case 8: g_prn_edit.orientation = (uint8_t)g->gt_Value; break;
+            case 9: g_prn_edit.quality = (uint8_t)g->gt_Value; break;
+            case 10: g_prn_edit.margin_pt = g_margin_vals[g->gt_Value & 3]; break;
+            case 11: g_prn_edit.copies = (uint8_t)((g->gt_Value % 5) + 1); break;
+            case 12: { /* Test Page */
+                prn_sync_path_from_gadget();
+                prn_set_prefs(&g_prn_edit);
+                char used[160] = "", msg[256];
+                if (prn_print_test_page(g_prn_edit.output_path, &g_prn_edit, used, sizeof(used), NULL, msg, sizeof(msg)) == 0) {
+                    wb_desktop_set_status(msg);
+                    if (g_prn_edit.preview) wb_app_print_preview(used, NULL, NULL, 0, 0);
+                    else pref_msg("Printer Test Page", msg);
+                } else {
+                    pref_msg("Printer Test Page", msg);
+                }
+                intuition_redraw_all();
+                break;
+            }
+            case 13: /* Save */
+                prn_sync_path_from_gadget();
+                prn_set_prefs(&g_prn_edit);
+                save_pref_iff("ENVARC:Sys/printer.prefs", MAKE_ID('P','R','N','T'), &g_prn_edit, (ULONG)sizeof(g_prn_edit));
+                wb_desktop_set_status("Saved Printer Preferences to ENVARC:Sys/printer.prefs");
+                prn_pref_close(w);
+                break;
+            case 14: /* Use */
+                prn_sync_path_from_gadget();
+                prn_set_prefs(&g_prn_edit);
+                wb_desktop_set_status("Applied Printer Preferences for session.");
+                prn_pref_close(w);
+                break;
+            case 15: /* Reset */
+                prn_reset_default_prefs(&g_prn_edit);
+                prn_refresh_all_gadgets(w);
+                break;
+            case 16: /* Cancel */
+                prn_pref_close(w);
+                break;
+            default: break;
         }
     }
 }
 
 void wb_app_prefs_printer(void) {
+    if (g_prn_win) {
+        WindowToFront(g_prn_win);
+        intuition_redraw_all();
+        return;
+    }
     prn_get_prefs(&g_prn_edit);
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget n1 = { 112, 24, 175, 22, (STRPTR)"Driver:", NULL, 1, 0, NULL, NULL };
-    struct TagItem t1[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_drivers }, { GTCY_Active, g_prn_edit.driver_mode }, { TAG_DONE, 0 } };
-    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
-    struct NewGadget n2 = { 112, 52, 175, 22, (STRPTR)"Paper:", NULL, 2, 0, NULL, NULL };
-    struct TagItem t2[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_papers }, { GTCY_Active, g_prn_edit.paper_size }, { TAG_DONE, 0 } };
-    g = CreateGadgetA(CYCLE_KIND, g, &n2, t2);
-    struct NewGadget n3 = { 112, 80, 175, 22, (STRPTR)"Orient:", NULL, 3, 0, NULL, NULL };
-    struct TagItem t3[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_orients }, { GTCY_Active, g_prn_edit.orientation }, { TAG_DONE, 0 } };
-    g = CreateGadgetA(CYCLE_KIND, g, &n3, t3);
-    struct NewGadget n4 = { 112, 108, 175, 22, (STRPTR)"Quality:", NULL, 4, 0, NULL, NULL };
-    struct TagItem t4[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_quals }, { GTCY_Active, g_prn_edit.quality }, { TAG_DONE, 0 } };
-    g = CreateGadgetA(CYCLE_KIND, g, &n4, t4);
-    struct NewGadget n5 = { 20, 146, 80, 22, (STRPTR)"Save", NULL, 5, 0, NULL, NULL };
-    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
-    struct NewGadget n6 = { 114, 146, 80, 22, (STRPTR)"Use", NULL, 6, 0, NULL, NULL };
-    g = CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
-    struct NewGadget n7 = { 208, 146, 80, 22, (STRPTR)"Cancel", NULL, 7, 0, NULL, NULL };
-    CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
+
+    /* Group 1: Driver & PDF Output */
+    struct NewGadget n1 = { 104, 42, 340, 20, (STRPTR)"Driver:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_drivers }, { GTCY_Active, g_prn_edit.driver_mode <= 3 ? g_prn_edit.driver_mode : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_drv = g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+
+    struct NewGadget n2 = { 104, 68, 306, 20, (STRPTR)"PDF File:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_edit.output_path }, { GTST_MaxChars, 127 }, { TAG_DONE, 0 } };
+    g_prn_g_path = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
+
+    struct NewGadget n3 = { 414, 68, 30, 20, (STRPTR)"...", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+
+    struct NewGadget n4 = { 104, 94, 20, 18, (STRPTR)"Show Print Preview", NULL, 4, 0, NULL, NULL };
+    struct TagItem t4[] = { { GTCB_Checked, g_prn_edit.preview ? 1 : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_prev = g = CreateGadgetA(CHECKBOX_KIND, g, &n4, t4);
+
+    /* Group 2: Graphics & Page Setup */
+    struct NewGadget n5 = { 104, 150, 340, 20, (STRPTR)"Color:", NULL, 5, 0, NULL, NULL };
+    struct TagItem t5[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_colors }, { GTCY_Active, g_prn_edit.color_mode <= 2 ? g_prn_edit.color_mode : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_col = g = CreateGadgetA(CYCLE_KIND, g, &n5, t5);
+
+    struct NewGadget n6 = { 104, 176, 340, 20, (STRPTR)"Dither:", NULL, 6, 0, NULL, NULL };
+    struct TagItem t6[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_dithers }, { GTCY_Active, g_prn_edit.dither_mode <= 2 ? g_prn_edit.dither_mode : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_dit = g = CreateGadgetA(CYCLE_KIND, g, &n6, t6);
+
+    struct NewGadget n7 = { 104, 202, 150, 20, (STRPTR)"Paper:", NULL, 7, 0, NULL, NULL };
+    struct TagItem t7[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_papers }, { GTCY_Active, g_prn_edit.paper_size <= 2 ? g_prn_edit.paper_size : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_pap = g = CreateGadgetA(CYCLE_KIND, g, &n7, t7);
+
+    struct NewGadget n8 = { 320, 202, 124, 20, (STRPTR)"Orient:", NULL, 8, 0, NULL, NULL };
+    struct TagItem t8[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_orients }, { GTCY_Active, g_prn_edit.orientation ? 1 : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_ori = g = CreateGadgetA(CYCLE_KIND, g, &n8, t8);
+
+    struct NewGadget n9 = { 104, 228, 150, 20, (STRPTR)"Quality:", NULL, 9, 0, NULL, NULL };
+    struct TagItem t9[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_quals }, { GTCY_Active, g_prn_edit.quality ? 1 : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_qua = g = CreateGadgetA(CYCLE_KIND, g, &n9, t9);
+
+    struct NewGadget n10 = { 320, 228, 124, 20, (STRPTR)"Margin:", NULL, 10, 0, NULL, NULL };
+    struct TagItem t10[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_margins }, { GTCY_Active, (ULONG)prn_margin_idx(g_prn_edit.margin_pt) }, { TAG_DONE, 0 } };
+    g_prn_g_mar = g = CreateGadgetA(CYCLE_KIND, g, &n10, t10);
+
+    struct NewGadget n11 = { 104, 254, 100, 20, (STRPTR)"Copies:", NULL, 11, 0, NULL, NULL };
+    struct TagItem t11[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_copies }, { GTCY_Active, (g_prn_edit.copies >= 1 && g_prn_edit.copies <= 5) ? (ULONG)(g_prn_edit.copies - 1) : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_cpy = g = CreateGadgetA(CYCLE_KIND, g, &n11, t11);
+
+    /* Action Buttons */
+    struct NewGadget nb1 = { 14, 304, 88, 22, (STRPTR)"Test Page", NULL, 12, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &nb1, NULL);
+    struct NewGadget nb2 = { 110, 304, 76, 22, (STRPTR)"Save", NULL, 13, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &nb2, NULL);
+    struct NewGadget nb3 = { 194, 304, 76, 22, (STRPTR)"Use", NULL, 14, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &nb3, NULL);
+    struct NewGadget nb4 = { 278, 304, 76, 22, (STRPTR)"Reset", NULL, 15, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &nb4, NULL);
+    struct NewGadget nb5 = { 362, 304, 86, 22, (STRPTR)"Cancel", NULL, 16, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &nb5, NULL);
+
     struct TagItem wt[] = {
-        { WA_Left, 290 }, { WA_Top, 180 }, { WA_Width, 308 }, { WA_Height, 182 },
+        { WA_Left, 240 }, { WA_Top, 104 }, { WA_Width, 468 }, { WA_Height, 368 },
         { WA_Title, (ULONG)(uintptr_t)"Printer Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) w->OnEvent = prn_pref_ev;
+    if (w) {
+        g_prn_win = w;
+        w->OnRedraw = prn_pref_draw;
+        w->OnEvent = prn_pref_ev;
+        w->OnClose = prn_pref_close;
+    }
     intuition_redraw_all();
 }
+void wb_app_prefs_printer_gfx(void) { wb_app_prefs_printer(); }
 void wb_app_prefs_overscan(void) { pref_msg("Overscan", "RTG Fullscreen 1024x768 (zero overscan clipping)."); }
 void wb_app_prefs_sound(void)    { pref_msg("Sound", "Intel HDA audio.device configured (44.1 kHz)."); }
 void wb_app_prefs_serial(void)   { pref_msg("Serial", "COM1 115200 8N1 serial.device active."); }

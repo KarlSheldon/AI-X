@@ -53,6 +53,7 @@ WB_SRCS=(
   kickstart/libs/font_amiga_bullet.c
   kickstart/libs/font_ttf_otf.c
   kickstart/libs/graphics_layers.c
+  kickstart/libs/printer_pdf.c
   kickstart/libs/datatypes_lib.c
   kickstart/libs/commodities_lib.c
   kickstart/libs/amigaguide_lib.c
@@ -133,6 +134,7 @@ host_files = [
     "kickstart/libs/font_amiga_bullet.c",
     "kickstart/libs/font_ttf_otf.c",
     "kickstart/libs/graphics_layers.c",
+    "kickstart/libs/printer_pdf.c",
     "kickstart/libs/datatypes_lib.c",
     "kickstart/libs/commodities_lib.c",
     "kickstart/libs/amigaguide_lib.c",

@@ -533,10 +533,14 @@ int dos_run_command_line(const char *raw_line) {
     if (k68_stricmp(cmd, "WGET") == 0)        { extern int cmd_wget(const char *);     return cmd_wget(args); }
     if (k68_stricmp(cmd, "NSLOOKUP") == 0)    { extern int cmd_nslookup(const char *); return cmd_nslookup(args); }
     if (k68_stricmp(cmd, "HTTPSERVE") == 0)   { extern int cmd_httpserve(const char *); return cmd_httpserve(args); }
-    /* Printer Spooler Commands (printer.device v40.2) */
-    if (k68_stricmp(cmd, "INITPRINTER") == 0) return cmd_initprinter(args);
-    if (k68_stricmp(cmd, "PRINTFILES") == 0)  return cmd_printfiles(args);
-    if (k68_stricmp(cmd, "GRAPHICDUMP") == 0) return cmd_graphicdump(args);
+    /* Printer Spooler & Preferences Commands (printer.device v40.2, default Graphics PDF 1.4) */
+    if (k68_stricmp(cmd, "INITPRINTER") == 0)  return cmd_initprinter(args);
+    if (k68_stricmp(cmd, "PRINTFILES") == 0)   return cmd_printfiles(args);
+    if (k68_stricmp(cmd, "GRAPHICDUMP") == 0)  return cmd_graphicdump(args);
+    if (k68_stricmp(cmd, "PRINTPREVIEW") == 0) return cmd_printpreview(args);
+    if (k68_stricmp(cmd, "PRINTERPREFS") == 0 ||
+        k68_stricmp(cmd, "PRINTER") == 0 ||
+        k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);
     /* ARexx / REXX Commands */
     if (k68_stricmp(cmd, "RX") == 0 || k68_stricmp(cmd, "RXC") == 0) return rx_cli_rx(args);
     if (k68_stricmp(cmd, "RXLIB") == 0)       return rx_cli_rxlib(args);
