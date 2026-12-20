@@ -13,6 +13,7 @@
 .extern posix_syscall_trap
 .extern g_last_user_rc
 .extern k68_timer_tick
+.extern posix_timer_preempt_trap
 
 _k68_cold_boot:
     /* Supervisor, interrupts masked */
@@ -100,6 +101,23 @@ _vec_access_fault:
 
 /* Level 6 Autovector Timer IRQ */
 _vec_timer_irq:
+    btst    #5, (%sp)
+    bne.s   .sup_timer
+    sub.l   #80, %sp
+    movem.l %d0-%d7/%a0-%a6, (%sp)
+    move.l  %usp, %a0
+    move.l  %a0, 60(%sp)               /* usp */
+    move.w  80(%sp), 64(%sp)           /* sr */
+    move.w  86(%sp), 66(%sp)           /* fvo */
+    move.l  82(%sp), 68(%sp)           /* pc */
+    clr.l   72(%sp)                    /* fa */
+    clr.l   76(%sp)                    /* fslw */
+    move.l  %sp, -(%sp)
+    jsr     posix_timer_preempt_trap
+    addq.l  #4, %sp
+    movea.l %d0, %a0
+    bra     _restore_tf_and_rte
+.sup_timer:
     movem.l %d0-%d1/%a0-%a1, -(%sp)
     jsr     k68_timer_tick
     movem.l (%sp)+, %d0-%d1/%a0-%a1

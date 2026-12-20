@@ -214,6 +214,7 @@ void k68_timer_tick(void);
 void k68_save_fpu(uint8_t *buf);
 void k68_restore_fpu(const uint8_t *buf);
 trapframe_t *posix_syscall_trap(trapframe_t *tf);
+trapframe_t *posix_timer_preempt_trap(trapframe_t *tf);
 trapframe_t *mmu68_handle_fault_trap(trapframe_t *tf);
 uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t a0);
 int  elf32_m68k_exec(const char *posix_path, int argc, char **argv);

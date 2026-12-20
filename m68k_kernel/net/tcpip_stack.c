@@ -1519,3 +1519,151 @@ int cmd_wget(const char *args) {
     return (status >= 200 && status < 400) ? 0 : 10;
 #endif
 }
+
+int cmd_nslookup(const char *args) {
+    const char *p = args ? args : "";
+    char host[128];
+    ntok(&p, host, sizeof(host));
+    if (!host[0]) { kcon_puts("Usage: NSLookup <hostname|ip>\n"); return 10; }
+    uint32_t dns = g_net.dns_be;
+    kcon_printf("Server:\t\t%u.%u.%u.%u\n",
+                (dns >> 24) & 255, (dns >> 16) & 255, (dns >> 8) & 255, dns & 255);
+    uint32_t ip = 0;
+    if (net_dns_resolve(host, &ip) != 0) {
+        kcon_printf("** NSLookup: cannot resolve '%s'\n", host);
+        return 10;
+    }
+    kcon_printf("Name:\t\t%s\nAddress:\t%u.%u.%u.%u\n", host,
+                (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+    return 0;
+}
+
+static const char *http_mime_for(const char *path) {
+    size_t l = k68_strlen(path);
+    if (l >= 5 && k68_stricmp(path + l - 5, ".html") == 0) return "text/html";
+    if (l >= 4 && k68_stricmp(path + l - 4, ".htm") == 0)  return "text/html";
+    if (l >= 4 && k68_stricmp(path + l - 4, ".txt") == 0)  return "text/plain";
+    if (l >= 2 && k68_stricmp(path + l - 2, ".c") == 0)    return "text/plain";
+    if (l >= 4 && k68_stricmp(path + l - 4, ".cpp") == 0)  return "text/plain";
+    if (l >= 4 && k68_stricmp(path + l - 4, ".png") == 0)  return "image/png";
+    return "application/octet-stream";
+}
+
+int cmd_httpserve(const char *args) {
+#ifdef K68_NET_HOST_TEST
+    (void)args;
+    return 0;
+#else
+    const char *p = args ? args : "";
+    char tok[128], dir[256] = "SYS:";
+    int port = 8080, max_reqs = 1;
+    ntok(&p, tok, sizeof(tok));
+    if (tok[0]) port = k68_atoi(tok);
+    if (port < 1 || port > 65535) { kcon_puts("Usage: HttpServe [port] [dir] [MAX <n>]\n"); return 10; }
+    if (ntok(&p, tok, sizeof(tok)), tok[0]) {
+        if (k68_stricmp(tok, "MAX") == 0) {
+            ntok(&p, tok, sizeof(tok));
+            max_reqs = k68_atoi(tok);
+        } else {
+            k68_strncpy(dir, tok, sizeof(dir));
+        }
+    }
+    while (ntok(&p, tok, sizeof(tok)), tok[0]) {
+        if (k68_stricmp(tok, "MAX") == 0) {
+            ntok(&p, tok, sizeof(tok));
+            max_reqs = k68_atoi(tok);
+        }
+    }
+    if (max_reqs < 1) max_reqs = 1;
+    if (max_reqs > 1000) max_reqs = 1000;
+
+    int ls = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+    if (ls < 0) { kcon_puts("HttpServe: socket failed\n"); return 20; }
+    uint8_t addr[16];
+    k68_memset(addr, 0, sizeof(addr));
+    n_wr16(addr + 0, K68_AF_INET);
+    n_wr16(addr + 2, (uint16_t)port);
+    n_wr32(addr + 4, 0);
+    if (bsd_bind(ls, addr, sizeof(addr)) != 0 || bsd_listen(ls, 4) != 0) {
+        kcon_printf("HttpServe: bind/listen failed on port %d\n", port);
+        bsd_close_socket(ls);
+        return 20;
+    }
+    bsd_set_nonblock(ls, true);
+    kcon_printf("HttpServe: listening on :%d serving %s (max %d req, Ctrl-C to stop)\n",
+                port, dir, max_reqs);
+
+    char *req = (char *)k68_malloc(4096);
+    uint8_t *body = (uint8_t *)k68_malloc(65536);
+    if (!req || !body) {
+        if (req) k68_free(req);
+        if (body) k68_free(body);
+        bsd_close_socket(ls);
+        return 20;
+    }
+
+    int served = 0;
+    while (served < max_reqs) {
+        if (kcon_try_getc() == 3) { kcon_puts("HttpServe: stopped by user\n"); break; }
+        net_poll();
+        uint32_t clen = 16;
+        uint8_t caddr[16];
+        int cs = bsd_accept(ls, caddr, &clen);
+        if (cs < 0) { net_delay_ms(10); continue; }
+
+        int rn = bsd_recv(cs, req, 4095, 0);
+        if (rn < 0) rn = 0;
+        req[rn] = '\0';
+
+        char uri[192] = "/";
+        if (k68_strncmp(req, "GET ", 4) == 0) {
+            const char *s = req + 4;
+            size_t ui = 0;
+            while (*s && *s != ' ' && *s != '\r' && *s != '\n' && *s != '?' && ui + 1 < sizeof(uri)) {
+                uri[ui++] = *s++;
+            }
+            uri[ui] = '\0';
+        }
+        if (k68_strcmp(uri, "/") == 0) k68_strcpy(uri, "/index.html");
+
+        bool bad = (k68_strstr(uri, "..") != NULL);
+        char base_px[256], full_px[512];
+        vfs_translate_path(dir, g_cwd, base_px, sizeof(base_px));
+        size_t bl = k68_strlen(base_px);
+        while (bl > 1 && base_px[bl - 1] == '/') base_px[--bl] = '\0';
+        k68_snprintf(full_px, sizeof(full_px), "%s%s%s",
+                     base_px, (uri[0] == '/') ? "" : "/", uri);
+
+        uint32_t blen = 0;
+        char hdr[256];
+        if (!bad && vfs_read_all(full_px, body, 65536, &blen) == 0) {
+            k68_snprintf(hdr, sizeof(hdr),
+                         "HTTP/1.0 200 OK\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
+                         http_mime_for(uri), blen);
+            bsd_send(cs, hdr, (uint32_t)k68_strlen(hdr), 0);
+            uint32_t off = 0;
+            while (off < blen) {
+                uint32_t ch = (blen - off) < 4096U ? (blen - off) : 4096U;
+                int snt = bsd_send(cs, body + off, ch, 0);
+                if (snt <= 0) break;
+                off += (uint32_t)snt;
+            }
+            kcon_printf("HttpServe: 200 %s (%u B)\n", uri, blen);
+        } else {
+            const char *msg = "404 Not Found\n";
+            k68_snprintf(hdr, sizeof(hdr),
+                         "HTTP/1.0 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
+                         (uint32_t)k68_strlen(msg));
+            bsd_send(cs, hdr, (uint32_t)k68_strlen(hdr), 0);
+            bsd_send(cs, msg, (uint32_t)k68_strlen(msg), 0);
+            kcon_printf("HttpServe: 404 %s\n", uri);
+        }
+        bsd_close_socket(cs);
+        served++;
+    }
+    k68_free(req);
+    k68_free(body);
+    bsd_close_socket(ls);
+    return 0;
+#endif
+}

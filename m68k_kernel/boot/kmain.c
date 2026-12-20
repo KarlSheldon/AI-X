@@ -41,8 +41,8 @@ void k68_main(void) {
     kcon_printf("[AREXX] RexxMast port 'REXX' online | [PLUGINS] %d plugin(s) loaded\n\n",
                 plugins_count());
 
-    /* Enable Level 6 timer tick (100 ms) before DHCP timeout polling */
-    pv_w32(KPV_TMR_BASE + 0x00, 100);
+    /* Enable Level 6 timer tick (20 ms / 50 Hz preemptive slices) */
+    pv_w32(KPV_TMR_BASE + 0x00, 20);
 
     /* Bring up clean-room TCP/IP stack (PV_NET -> e1000/e1000e/virtio-net) */
     extern void net_init(void);
