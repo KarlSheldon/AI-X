@@ -2360,7 +2360,7 @@ trapframe_t *posix_cpu_exception_trap(trapframe_t *tf) {
     int sig = 4; /* SIGILL */
     if (vec == 3) sig = 7;       /* Address Error -> SIGBUS */
     else if (vec == 5) sig = 8;  /* Zero Divide -> SIGFPE */
-    else if (vec == 9) sig = 5;  /* Trace -> SIGTRAP */
+    else if (vec == 9 || vec == 47) sig = 5;  /* Trace / TRAP #15 -> SIGTRAP */
     if (sig == 5 && p->ptraced) {
         p->state = PROC_STOPPED;
         p->stopped_sig = 5;
@@ -4131,39 +4131,75 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             }
             break;
         case SYS_PTRACE: {
-            /* Minimal ptrace support for gdb: TRACEME, PEEK*, POKE*, GETREGS, SETREGS, CONT, SINGLESTEP, DETACH */
+            /* Linux/m68k ptrace ABI for native GDB 14.2 */
+            extern void k68_pflusha_asm(void);
             uint32_t req = d1, pid = d2, addr = d3, data = d4;
             if (req == 0 /* PTRACE_TRACEME */) { p->ptraced = 1; res = 0; break; }
             proc_t *tr = NULL;
             for (int i = 0; i < MAX_PROCS; i++)
                 if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == pid) { tr = &g_procs[i]; break; }
             if (!tr) { res = -ESRCH; break; }
-            if (req == 1 || req == 2) {
+            if (req == 1 || req == 2 /* PEEKTEXT/PEEKDATA */) {
                 uint32_t val = 0;
                 if (u_copy_from(tr, &val, addr, 4) != 0) { res = -EIO; break; }
-                res = (int32_t)val;
-            } else if (req == 4 || req == 5) {
-                res = (u_copy_to(tr, addr, &data, 4) == 0) ? 0 : -EIO;
-            } else if (req == 12 /* GETREGS */ && data) {
-                uint32_t regs[20];
-                for (int r = 0; r < 8; r++) regs[r] = tr->tf.d[r];
-                for (int r = 0; r < 7; r++) regs[8 + r] = tr->tf.a[r];
-                regs[15] = tr->tf.usp; regs[16] = tr->tf.sr; regs[17] = tr->tf.pc;
-                regs[18] = regs[19] = 0;
-                res = u_copy_to(p, data, regs, 80);
-            } else if (req == 13 /* SETREGS */ && data) {
-                uint32_t regs[18];
-                if (u_copy_from(p, regs, data, sizeof(regs)) != 0) { res = -EFAULT; break; }
-                for (int r = 0; r < 8; r++) tr->tf.d[r] = regs[r];
-                for (int r = 0; r < 7; r++) tr->tf.a[r] = regs[8 + r];
-                tr->tf.usp = regs[15]; tr->tf.sr = (uint16_t)(regs[16] & 0x00FFU); tr->tf.pc = regs[17];
+                res = data ? u_copy_to(p, data, &val, 4) : 0;
+            } else if (req == 4 || req == 5 /* POKETEXT/POKEDATA */) {
+                uint8_t wb[4];
+                wr_be32(wb, data);
+                bool ok = true;
+                for (uint32_t i = 0; i < 4; i++) {
+                    uint32_t pa = mmu68_translate_pa(tr->urp, addr + i);
+                    if (!pa) { ok = false; break; }
+                    uint8_t *kva = (pa >= K68_POSIX_POOL_PA)
+                        ? (uint8_t *)(uintptr_t)(K68_PHYS_WIN_VA + pa)
+                        : (uint8_t *)(uintptr_t)pa;
+                    *(volatile uint8_t *)kva = wb[i];
+                }
+                if (ok) k68_pflusha_asm();
+                res = ok ? 0 : -EIO;
+            } else if (req == 8 /* PTRACE_KILL */) {
+                proc_set_sig_pending(tr, 9);
+                if (tr->state == PROC_STOPPED) tr->state = PROC_RUNNABLE;
                 res = 0;
+            } else if (req == 12 /* PTRACE_GETREGS */ && data) {
+                uint32_t regs[20];
+                k68_memset(regs, 0, sizeof(regs));
+                for (int r = 0; r < 7; r++) regs[r] = tr->tf.d[r + 1]; /* d1..d7 */
+                for (int r = 0; r < 7; r++) regs[7 + r] = tr->tf.a[r]; /* a0..a6 */
+                regs[14] = tr->tf.d[0];
+                regs[15] = tr->tf.usp;
+                regs[16] = tr->tf.d[0]; /* orig_d0 */
+                regs[17] = (uint32_t)(tr->tf.sr & 0xFFFFU); /* stkadj=0 | sr */
+                regs[18] = tr->tf.pc;
+                regs[19] = 0;
+                res = u_copy_to(p, data, regs, 80);
+            } else if (req == 13 /* PTRACE_SETREGS */ && data) {
+                uint32_t regs[20];
+                if (u_copy_from(p, regs, data, sizeof(regs)) != 0) { res = -EFAULT; break; }
+                for (int r = 0; r < 7; r++) tr->tf.d[r + 1] = regs[r];
+                for (int r = 0; r < 7; r++) tr->tf.a[r] = regs[7 + r];
+                tr->tf.d[0] = regs[14];
+                tr->tf.usp = regs[15];
+                tr->tf.sr = (uint16_t)(regs[17] & 0x00FFU);
+                tr->tf.pc = regs[18];
+                res = 0;
+            } else if (req == 14 /* PTRACE_GETFPREGS */ && data) {
+                res = u_copy_to(p, data, tr->fpu_state, 108);
+            } else if (req == 15 /* PTRACE_SETFPREGS */ && data) {
+                res = (u_copy_from(p, tr->fpu_state, data, 108) == 0) ? 0 : -EFAULT;
             } else if (req == 7 || req == 9 || req == 17) {
                 if (req == 17) tr->ptraced = 0;
                 if (req == 9) tr->tf.sr |= 0x8000U; else tr->tf.sr &= ~0x8000U;
                 if (data) proc_set_sig_pending(tr, (int)data);
                 if (tr->state == PROC_STOPPED) tr->state = PROC_RUNNABLE;
                 res = 0;
+            } else if (req == 0x4200U /* PTRACE_SETOPTIONS */) {
+                res = 0;
+            } else if (req == 0x4202U /* PTRACE_GETSIGINFO */ && data) {
+                uint8_t si[128];
+                k68_memset(si, 0, sizeof(si));
+                fs_wr32be(si + 0, tr->stopped_sig ? (uint32_t)tr->stopped_sig : 5U);
+                res = u_copy_to(p, data, si, sizeof(si));
             } else {
                 res = -EIO;
             }
@@ -5963,6 +5999,16 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 }
             }
             wake_vfork_parent(p);
+            if (p->ptraced) {
+                p->state = PROC_STOPPED;
+                p->stopped_sig = 5;
+                wake_parent_for_child(p, p->parent_idx, true, false);
+                int other = pick_runnable_other(ci);
+                if (other >= 0) {
+                    switch_to_proc(other);
+                    return deliver_pending_signals(other);
+                }
+            }
             mmu68_switch_urp(p->urp);
             k68_restore_fpu(p->fpu_state);
             return &p->tf;

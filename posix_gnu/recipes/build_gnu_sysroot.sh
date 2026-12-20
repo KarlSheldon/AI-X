@@ -22,10 +22,13 @@ HOST_TRIPLET="m68k-linux-gnu"
 BUILD_TRIPLET="x86_64-linux-gnu"
 CROSS_CC="m68k-linux-gnu-gcc -m68060 -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE"
 CROSS_CXX="m68k-linux-gnu-g++ -m68060 -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE"
-SYS_CC="${CROSS_CC} --sysroot=${SYSROOT}"
-SYS_CXX="${CROSS_CXX} --sysroot=${SYSROOT}"
-SYS_CFLAGS="-m68060 -O2 -g0 --sysroot=${SYSROOT}"
-SYS_LDFLAGS="--sysroot=${SYSROOT}"
+SYS_LINK_FLAGS="-B${SYSROOT}/usr/lib -L${SYSROOT}/usr/lib -L${SYSROOT}/lib"
+GCC_SYS_CC="${CROSS_CC} --sysroot=${SYSROOT}"
+GCC_SYS_CXX="${CROSS_CXX} --sysroot=${SYSROOT}"
+SYS_CC="${CROSS_CC} --sysroot=${SYSROOT} ${SYS_LINK_FLAGS} -isystem ${SYSROOT}/usr/include"
+SYS_CXX="${CROSS_CXX} --sysroot=${SYSROOT} ${SYS_LINK_FLAGS} -isystem ${SYSROOT}/usr/include"
+SYS_CFLAGS="-m68060 -O2 -g0 --sysroot=${SYSROOT} -isystem ${SYSROOT}/usr/include"
+SYS_LDFLAGS="--sysroot=${SYSROOT} ${SYS_LINK_FLAGS}"
 
 download_and_extract() {
     local name="$1"
@@ -247,9 +250,9 @@ if [ ! -f "${SYSROOT}/.stamp_binutils" ]; then
     touch "${SYSROOT}/.stamp_binutils"
 fi
 
-# 9. GNU GCC 13.3.0 (native m68k C + C++ + libgcc_s + libstdc++)
-if [ ! -f "${SYSROOT}/.stamp_gcc" ]; then
-    echo "=== [9/11] Building GNU GCC 13.3.0 (native MC68060 C/C++) ==="
+# 9. GNU GCC 13.3.0 (native m68k C + C++ + Fortran + libgomp + LTO)
+if [ ! -f "${SYSROOT}/.stamp_gcc_full" ]; then
+    echo "=== [9/13] Building GNU GCC 13.3.0 (native MC68060 C/C++/Fortran/OpenMP) ==="
     download_and_extract "gcc-13.3.0" "https://ftp.gnu.org/gnu/gcc/gcc-13.3.0/gcc-13.3.0.tar.xz"
     rm -rf "${BLD_DIR}/gcc-13.3.0"
     mkdir -p "${BLD_DIR}/gcc-13.3.0"
@@ -258,11 +261,13 @@ if [ ! -f "${SYSROOT}/.stamp_gcc" ]; then
         PKG_CONFIG=false \
         CC_FOR_BUILD="gcc" CXX_FOR_BUILD="g++" \
         CFLAGS_FOR_BUILD="-O2" CXXFLAGS_FOR_BUILD="-O2" LDFLAGS_FOR_BUILD="" \
-        CC="${SYS_CC}" CXX="${SYS_CXX}" \
+        CC="${GCC_SYS_CC}" CXX="${GCC_SYS_CXX}" \
         AR="m68k-linux-gnu-ar" RANLIB="m68k-linux-gnu-ranlib" \
         CFLAGS="-O2 -g0" CXXFLAGS="-O2 -g0" LDFLAGS="" \
-        CC_FOR_TARGET="${SYS_CC}" CXX_FOR_TARGET="${SYS_CXX}" \
-        CFLAGS_FOR_TARGET="-m68060 -O2 -g0" CXXFLAGS_FOR_TARGET="-m68060 -O2 -g0" LDFLAGS_FOR_TARGET="--sysroot=${SYSROOT}" \
+        CC_FOR_TARGET="${GCC_SYS_CC}" CXX_FOR_TARGET="${GCC_SYS_CXX}" \
+        GFORTRAN_FOR_TARGET="m68k-linux-gnu-gfortran -m68060 --sysroot=${SYSROOT}" \
+        CFLAGS_FOR_TARGET="-m68060 -O2 -g0" CXXFLAGS_FOR_TARGET="-m68060 -O2 -g0" \
+        FCFLAGS_FOR_TARGET="-m68060 -O2 -g0" LDFLAGS_FOR_TARGET="--sysroot=${SYSROOT}" \
         AR_FOR_TARGET="m68k-linux-gnu-ar" \
         AS_FOR_TARGET="m68k-linux-gnu-as" \
         LD_FOR_TARGET="m68k-linux-gnu-ld" \
@@ -276,7 +281,7 @@ if [ ! -f "${SYSROOT}/.stamp_gcc" ]; then
             --with-sysroot=/ \
             --with-build-sysroot="${SYSROOT}" \
             --with-native-system-header-dir=/usr/include \
-            --enable-languages=c,c++ \
+            --enable-languages=c,c++,fortran \
             --with-cpu=68060 \
             --with-gmp="${SYSROOT}/usr" \
             --with-mpfr="${SYSROOT}/usr" \
@@ -290,7 +295,7 @@ if [ ! -f "${SYSROOT}/.stamp_gcc" ]; then
             --disable-libsanitizer \
             --disable-libquadmath \
             --disable-libvtv \
-            --disable-libgomp \
+            --enable-libgomp \
             --disable-libitm \
             --disable-libstdcxx-pch \
             --disable-libssp \
@@ -301,15 +306,10 @@ if [ ! -f "${SYSROOT}/.stamp_gcc" ]; then
         make install DESTDIR="${SYSROOT}"
     )
     ln -sf gcc "${SYSROOT}/usr/bin/cc"
-    # Ensure runtime shared libs are reachable in /lib as well as /usr/lib
-    for d in "${SYSROOT}/usr/lib" "${SYSROOT}/usr/m68k-linux-gnu/lib"; do
-        for l in "${d}/libgcc_s.so"* "${d}/libstdc++.so"*; do
-            if [ -e "${l}" ]; then
-                cp -a "${l}" "${SYSROOT}/lib/"
-            fi
-        done
-    done
-    touch "${SYSROOT}/.stamp_gcc"
+    mkdir -p "${SYSROOT}/usr/lib/bfd-plugins"
+    ln -sf ../../libexec/gcc/m68k-linux-gnu/13.3.0/liblto_plugin.so \
+        "${SYSROOT}/usr/lib/bfd-plugins/liblto_plugin.so"
+    touch "${SYSROOT}/.stamp_gcc" "${SYSROOT}/.stamp_gcc_full"
 fi
 
 # 10. GNU Make 4.4.1
@@ -368,11 +368,201 @@ if [ ! -f "${SYSROOT}/.stamp_coreutils" ]; then
     touch "${SYSROOT}/.stamp_coreutils"
 fi
 
-# Final pruning, stripping, essential gconv/locale, /etc config, and /usr/src/hello sample project
-echo "=== Pruning docs/unused locales and stripping executables/.so* (keeping .o/.a intact) ==="
+# 12a. GNU ncurses 6.5 (static termcap/curses for GDB 14.2)
+if [ ! -f "${SYSROOT}/.stamp_ncurses" ]; then
+    echo "=== [12a/13] Building GNU ncurses 6.5 (static MC68060) ==="
+    download_and_extract "ncurses-6.5" "https://ftp.gnu.org/gnu/ncurses/ncurses-6.5.tar.gz"
+    rm -rf "${BLD_DIR}/ncurses-6.5"
+    mkdir -p "${BLD_DIR}/ncurses-6.5"
+    (
+        cd "${BLD_DIR}/ncurses-6.5"
+        BUILD_CC="gcc" \
+        CC="${SYS_CC}" CXX="${SYS_CXX}" \
+        CFLAGS="${SYS_CFLAGS}" CXXFLAGS="${SYS_CFLAGS}" LDFLAGS="${SYS_LDFLAGS}" \
+        "${SRC_DIR}/ncurses-6.5/configure" \
+            --build="${BUILD_TRIPLET}" --host="${HOST_TRIPLET}" \
+            --prefix=/usr --without-shared --with-normal --without-debug \
+            --without-cxx-binding --without-ada --without-manpages \
+            --without-progs --without-tests --enable-termcap \
+            --with-fallbacks=vt100,xterm,dumb
+        make -j"${JOBS}"
+        make install DESTDIR="${SYSROOT}"
+    )
+    if [ -f "${SYSROOT}/usr/lib/libncursesw.a" ] && [ ! -e "${SYSROOT}/usr/lib/libncurses.a" ]; then
+        ln -sf libncursesw.a "${SYSROOT}/usr/lib/libncurses.a"
+    fi
+    ln -sf libncurses.a "${SYSROOT}/usr/lib/libtinfo.a"
+    ln -sf libncurses.a "${SYSROOT}/usr/lib/libtermcap.a"
+    touch "${SYSROOT}/.stamp_ncurses"
+fi
+
+# 12b. 10 Upstream GNU/POSIX Build Utilities
+build_gnu_util() {
+    local pkg="$1"
+    local url="$2"
+    local stamp="$3"
+    shift 3
+    if [ -f "${SYSROOT}/${stamp}" ]; then return 0; fi
+    echo "=== [12b/13] Building ${pkg} (MC68060) ==="
+    download_and_extract "${pkg}" "${url}"
+    rm -rf "${BLD_DIR}/${pkg}"
+    mkdir -p "${BLD_DIR}/${pkg}"
+    (
+        cd "${BLD_DIR}/${pkg}"
+        FORCE_UNSAFE_CONFIGURE=1 \
+        gl_cv_func_working_mktime=yes \
+        ac_cv_func_malloc_0_nonnull=yes \
+        ac_cv_func_realloc_0_nonnull=yes \
+        CC="${SYS_CC}" CFLAGS="${SYS_CFLAGS}" LDFLAGS="${SYS_LDFLAGS}" \
+        "${SRC_DIR}/${pkg}/configure" \
+            --build="${BUILD_TRIPLET}" --host="${HOST_TRIPLET}" \
+            --prefix=/usr --disable-nls "$@"
+        make -j"${JOBS}"
+        make install DESTDIR="${SYSROOT}"
+    )
+    touch "${SYSROOT}/${stamp}"
+}
+
+build_gnu_util "sed-4.9"       "https://ftp.gnu.org/gnu/sed/sed-4.9.tar.xz"             ".stamp_sed"
+build_gnu_util "grep-3.11"     "https://ftp.gnu.org/gnu/grep/grep-3.11.tar.xz"          ".stamp_grep"
+build_gnu_util "gawk-5.3.0"    "https://ftp.gnu.org/gnu/gawk/gawk-5.3.0.tar.xz"         ".stamp_gawk"
+ln -sf gawk "${SYSROOT}/usr/bin/awk"
+build_gnu_util "diffutils-3.10" "https://ftp.gnu.org/gnu/diffutils/diffutils-3.10.tar.xz" ".stamp_diffutils"
+build_gnu_util "patch-2.7.6"   "https://ftp.gnu.org/gnu/patch/patch-2.7.6.tar.xz"       ".stamp_patch"
+build_gnu_util "findutils-4.9.0" "https://ftp.gnu.org/gnu/findutils/findutils-4.9.0.tar.xz" ".stamp_findutils"
+build_gnu_util "tar-1.35"      "https://ftp.gnu.org/gnu/tar/tar-1.35.tar.xz"            ".stamp_tar"
+build_gnu_util "gzip-1.13"     "https://ftp.gnu.org/gnu/gzip/gzip-1.13.tar.xz"          ".stamp_gzip"
+build_gnu_util "m4-1.4.19"     "https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz"            ".stamp_m4"
+build_gnu_util "pkgconf-2.2.0" "https://distfiles.ariadne.space/pkgconf/pkgconf-2.2.0.tar.xz" ".stamp_pkgconf" --disable-shared --enable-static
+ln -sf pkgconf "${SYSROOT}/usr/bin/pkg-config"
+
+# 13. Native GNU GDB 14.2 (MC68060)
+if [ ! -f "${SYSROOT}/.stamp_gdb" ]; then
+    echo "=== [13/13] Building native GNU GDB 14.2 (MC68060) ==="
+    download_and_extract "gdb-14.2" "https://ftp.gnu.org/gnu/gdb/gdb-14.2.tar.xz"
+    rm -rf "${BLD_DIR}/gdb-14.2"
+    mkdir -p "${BLD_DIR}/gdb-14.2"
+    (
+        cd "${BLD_DIR}/gdb-14.2"
+        PKG_CONFIG=false \
+        bash_cv_wcwidth_broken=no \
+        CC="${SYS_CC}" CXX="${SYS_CXX}" \
+        CFLAGS="${SYS_CFLAGS}" CXXFLAGS="${SYS_CFLAGS}" LDFLAGS="${SYS_LDFLAGS}" \
+        "${SRC_DIR}/gdb-14.2/configure" \
+            --build="${BUILD_TRIPLET}" \
+            --host="${HOST_TRIPLET}" \
+            --target="${HOST_TRIPLET}" \
+            --prefix=/usr \
+            --with-gmp="${SYSROOT}/usr" \
+            --with-mpfr="${SYSROOT}/usr" \
+            --with-system-zlib \
+            --disable-nls \
+            --disable-werror \
+            --disable-tui \
+            --disable-gdbserver \
+            --disable-sim \
+            --disable-binutils \
+            --disable-gas \
+            --disable-ld \
+            --disable-gprof \
+            --disable-gprofng \
+            --without-python \
+            --without-guile \
+            --without-expat \
+            --without-lzma \
+            --without-xxhash \
+            --without-zstd \
+            --without-debuginfod \
+            --without-babeltrace \
+            --disable-source-highlight \
+            --disable-inprocess-agent
+        make -j"${JOBS}"
+        make install DESTDIR="${SYSROOT}"
+    )
+    touch "${SYSROOT}/.stamp_gdb"
+fi
+
+# Final pruning, deduplication, stripping, essential gconv/locale, /etc config, and /usr/src/hello sample project
+echo "=== Pruning docs/unused data and deduplicating binaries/runtime libs ==="
 rm -rf "${SYSROOT}/usr/share/man" "${SYSROOT}/usr/share/info" "${SYSROOT}/usr/share/doc" \
-       "${SYSROOT}/usr/share/locale" \
+       "${SYSROOT}/usr/share/locale" "${SYSROOT}/usr/share/i18n" \
+       "${SYSROOT}/usr/share/gdb/python" "${SYSROOT}/usr/share/gdb/syscalls" \
+       "${SYSROOT}/usr/bin/lto-dump" \
+       "${SYSROOT}/usr/libexec/gcc/m68k-linux-gnu/13.3.0/plugin" \
        "${SYSROOT}/usr/lib/gcc/m68k-linux-gnu/13.3.0/plugin" 2>/dev/null || true
+find "${SYSROOT}" -name '*.la' -delete 2>/dev/null || true
+
+# Deduplicate GCC/binutils hardlinked executables with relative symlinks
+for pair in \
+    "m68k-linux-gnu-gcc:gcc" \
+    "m68k-linux-gnu-gcc-13.3.0:gcc" \
+    "c++:g++" \
+    "m68k-linux-gnu-c++:g++" \
+    "m68k-linux-gnu-g++:g++" \
+    "m68k-linux-gnu-gfortran:gfortran" \
+    "m68k-linux-gnu-gcc-ar:gcc-ar" \
+    "m68k-linux-gnu-gcc-nm:gcc-nm" \
+    "m68k-linux-gnu-gcc-ranlib:gcc-ranlib" \
+    "ld.bfd:ld"; do
+    dst="${SYSROOT}/usr/bin/${pair%%:*}"
+    src="${pair#*:}"
+    if [ -e "${SYSROOT}/usr/bin/${src}" ]; then
+        rm -f "${dst}"
+        ln -sf "${src}" "${dst}"
+    fi
+done
+mkdir -p "${SYSROOT}/usr/m68k-linux-gnu/bin"
+for t in ar as ld ld.bfd nm objcopy objdump ranlib readelf strip; do
+    if [ -e "${SYSROOT}/usr/bin/${t}" ]; then
+        rm -f "${SYSROOT}/usr/m68k-linux-gnu/bin/${t}"
+        ln -sf "../../bin/${t}" "${SYSROOT}/usr/m68k-linux-gnu/bin/${t}"
+    fi
+done
+mkdir -p "${SYSROOT}/usr/lib/bfd-plugins"
+if [ -e "${SYSROOT}/usr/libexec/gcc/m68k-linux-gnu/13.3.0/liblto_plugin.so" ]; then
+    ln -sf ../../libexec/gcc/m68k-linux-gnu/13.3.0/liblto_plugin.so \
+        "${SYSROOT}/usr/lib/bfd-plugins/liblto_plugin.so"
+fi
+
+# Deduplicate GCC runtime .so* between /lib and /usr/lib (single real file in /lib)
+for base in libgcc_s libstdc++ libgfortran libgomp libatomic; do
+    for d in "${SYSROOT}/usr/m68k-linux-gnu/lib" "${SYSROOT}/usr/lib"; do
+        [ -d "${d}" ] || continue
+        for f in "${d}/${base}.so"*; do
+            [ -e "${f}" ] || continue
+            bn="$(basename "${f}")"
+            case "${bn}" in *-gdb.py) rm -f "${f}"; continue ;; esac
+            if [ ! -L "${f}" ] && [ -f "${f}" ]; then
+                mv -f "${f}" "${SYSROOT}/lib/${bn}"
+                if [ "${d}" = "${SYSROOT}/usr/lib" ]; then
+                    ln -sf "../../lib/${bn}" "${SYSROOT}/usr/lib/${bn}"
+                fi
+            elif [ -L "${f}" ]; then
+                tgt="$(readlink "${f}")"
+                tb="$(basename "${tgt}")"
+                if [ -e "${SYSROOT}/lib/${tb}" ] && [ "${d}" = "${SYSROOT}/usr/lib" ]; then
+                    ln -sf "${tb}" "${SYSROOT}/lib/${bn}" 2>/dev/null || true
+                    ln -sf "../../lib/${tb}" "${SYSROOT}/usr/lib/${bn}"
+                fi
+            fi
+        done
+    done
+    # Ensure /lib/${base}.so and .so.N soname symlinks exist after moving real files
+    [ -f "${SYSROOT}/lib/libgfortran.so.5.0.0" ] && ln -sf libgfortran.so.5.0.0 "${SYSROOT}/lib/libgfortran.so.5" && ln -sf libgfortran.so.5.0.0 "${SYSROOT}/lib/libgfortran.so"
+    [ -f "${SYSROOT}/lib/libgomp.so.1.0.0" ]     && ln -sf libgomp.so.1.0.0     "${SYSROOT}/lib/libgomp.so.1"     && ln -sf libgomp.so.1.0.0     "${SYSROOT}/lib/libgomp.so"
+    [ -f "${SYSROOT}/lib/libatomic.so.1.2.0" ]   && ln -sf libatomic.so.1.2.0   "${SYSROOT}/lib/libatomic.so.1"   && ln -sf libatomic.so.1.2.0   "${SYSROOT}/lib/libatomic.so"
+    # Ensure all /lib/${base}.so* symlinks are mirrored into /usr/lib/
+    for f in "${SYSROOT}/lib/${base}.so"*; do
+        [ -e "${f}" ] || continue
+        bn="$(basename "${f}")"
+        if [ -L "${f}" ]; then
+            tb="$(basename "$(readlink "${f}")")"
+            ln -sf "../../lib/${tb}" "${SYSROOT}/usr/lib/${bn}"
+        else
+            ln -sf "../../lib/${bn}" "${SYSROOT}/usr/lib/${bn}"
+        fi
+    done
+done
 
 # Retain only essential gconv modules (UTF-16, UTF-32, ISO8859-1, ISO8859-15, CP1252)
 if [ -d "${BLD_DIR}/glibc-2.39/iconvdata" ]; then
@@ -479,16 +669,45 @@ int main() {
     return 0;
 }
 EOF
+cat > "${SYSROOT}/usr/src/hello/hello_f90.f90" <<'EOF'
+program hello_f90
+    implicit none
+    integer :: i, s
+    s = 0
+    do i = 1, 10
+        s = s + i
+    end do
+    print *, "Hello from native GFortran 13.3.0 on AmigaOS68k! sum=", s
+end program hello_f90
+EOF
+cat > "${SYSROOT}/usr/src/hello/hello_omp.c" <<'EOF'
+#include <stdio.h>
+#include <omp.h>
+int main(void) {
+    int sum = 0;
+    omp_set_num_threads(4);
+    #pragma omp parallel for reduction(+:sum)
+    for (int i = 1; i <= 100; i++) sum += i;
+    printf("Hello from native OpenMP (libgomp) on AmigaOS68k! sum=%d\n", sum);
+    return 0;
+}
+EOF
 cat > "${SYSROOT}/usr/src/hello/Makefile" <<'EOF'
-all: hello hello_cpp
+all: hello hello_cpp hello_f90 hello_omp
 	./hello
 	./hello_cpp
+	./hello_f90
+	./hello_omp
 hello: hello.c
 	gcc -O2 hello.c -lm -o hello
 hello_cpp: hello_cpp.cpp
 	g++ -O2 hello_cpp.cpp -o hello_cpp
+hello_f90: hello_f90.f90
+	gfortran -O2 hello_f90.f90 -o hello_f90
+hello_omp: hello_omp.c
+	gcc -O2 -fopenmp hello_omp.c -o hello_omp
 clean:
-	rm -f hello hello_cpp
+	rm -f hello hello_cpp hello_f90 hello_omp
 EOF
 
 echo "=== Sysroot Summary ==="

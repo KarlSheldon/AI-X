@@ -32,7 +32,7 @@ _k68_cold_boot:
     move.l  %a0, (%a1)+
     dbra    %d0, .fill_vecs
 
-    /* Install Access Fault (Vec 2), CPU exceptions (3,4,5,8,9), Timer IRQ (Vec 30), and TRAP #0 (Vec 32) */
+    /* Install Access Fault (Vec 2), CPU exceptions (3,4,5,8,9,47), Timer IRQ (Vec 30), and TRAP #0 (Vec 32) */
     lea     _vec_access_fault(%pc), %a0
     move.l  %a0, 0x00000008
     lea     _vec_cpu_exception(%pc), %a0
@@ -41,6 +41,7 @@ _k68_cold_boot:
     move.l  %a0, 0x00000014
     move.l  %a0, 0x00000020
     move.l  %a0, 0x00000024
+    move.l  %a0, 0x000000BC
     lea     _vec_timer_irq(%pc), %a0
     move.l  %a0, 0x00000078
     lea     _vec_trap0_posix(%pc), %a0
