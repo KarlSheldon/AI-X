@@ -1093,11 +1093,16 @@ int dcmd_join(const char *args) {
 }
 
 /* ==================== Echo (NOLINE, FIRST, LEN, TO, *N, *T, *E) ==================== */
+static int is_num_opt(const char *s) {
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '+' || *s == '-') s++;
+    return (*s >= '0' && *s <= '9');
+}
+
 int dcmd_echo(const char *args) {
     char text[512]; text[0] = '\0';
     size_t tl = 0;
     int noline = 0, first_val = 1, has_len = 0, len_val = 0;
-    char to_path[128] = "";
     const char *p = args ? args : "";
     int first_part = 1;
     while (*p) {
@@ -1107,16 +1112,15 @@ int dcmd_echo(const char *args) {
         if (!quoted && k68_strnicmp(p, "NOLINE", 6) == 0 && (p[6] == '\0' || p[6] == ' ' || p[6] == '\t')) {
             noline = 1; p += 6; continue;
         }
-        if (!quoted && k68_strnicmp(p, "FIRST", 5) == 0 && (p[5] == '=' || p[5] == ' ' || p[5] == '\t')) {
+        if (!quoted && k68_strnicmp(p, "FIRST", 5) == 0 &&
+            (p[5] == '=' || ((p[5] == ' ' || p[5] == '\t') && is_num_opt(p + 5)))) {
             char v[32]; p += 5; if (*p == '=') p++; dos_tok(&p, v, sizeof(v));
             first_val = k68_atoi(v); continue;
         }
-        if (!quoted && k68_strnicmp(p, "LEN", 3) == 0 && (p[3] == '=' || p[3] == ' ' || p[3] == '\t')) {
+        if (!quoted && k68_strnicmp(p, "LEN", 3) == 0 &&
+            (p[3] == '=' || ((p[3] == ' ' || p[3] == '\t') && is_num_opt(p + 3)))) {
             char v[32]; p += 3; if (*p == '=') p++; dos_tok(&p, v, sizeof(v));
             has_len = 1; len_val = k68_atoi(v); continue;
-        }
-        if (!quoted && k68_strnicmp(p, "TO", 2) == 0 && (p[2] == '=' || p[2] == ' ' || p[2] == '\t')) {
-            p += 2; if (*p == '=') p++; dos_tok(&p, to_path, sizeof(to_path)); continue;
         }
         char part[256];
         dos_tok(&p, part, sizeof(part));
@@ -1140,7 +1144,7 @@ int dcmd_echo(const char *args) {
     k68_memcpy(out, start, avail);
     out[avail] = '\0';
     if (!noline) { out[avail++] = '\n'; out[avail] = '\0'; }
-    return out_str_to_file_or_con(to_path[0] ? to_path : NULL, out, (uint32_t)avail);
+    return out_str_to_file_or_con(NULL, out, (uint32_t)avail);
 }
 
 /* ==================== Eval (Full Recursive-Descent 32-bit Evaluator) ==================== */

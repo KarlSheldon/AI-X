@@ -101,7 +101,7 @@ def main():
 
         # 2. Populate PFS3 AmigaSys rootfs skeleton
         sys_dir = os.path.join(td, "sys")
-        for d in ["S", "C", "LIBS", "DEVS", "L", "Plugins", "REXX", "Tests", "ENVARC", "bin", "etc", "tmp", "root"]:
+        for d in ["S", "C", "LIBS", "DEVS", "L", "Plugins", "REXX", "Rexxc", "Tests", "ENVARC", "bin", "etc", "tmp", "root"]:
             os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
 
         if sysroot and os.path.isdir(sysroot):
@@ -152,7 +152,7 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))

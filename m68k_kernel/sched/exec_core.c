@@ -201,6 +201,10 @@ extern void lvo2_cia_add(void), lvo2_cia_rem(void), lvo2_cia_able(void), lvo2_ci
 extern void lvo2_dsk_alloc(void), lvo2_dsk_free(void), lvo2_dsk_get(void), lvo2_dsk_give(void), lvo2_dsk_getid(void), lvo2_dsk_readid(void);
 extern void lvo2_crd_own(void), lvo2_crd_rel(void), lvo2_crd_map(void), lvo2_crd_xip(void);
 extern void lvo2_bsd_waitsel(void), lvo2_bsd_setsigs(void), lvo2_bsd_dtablesz(void), lvo2_bsd_seterrp(void), lvo2_bsd_sbtags(void);
+extern void lvo2_rxs_createarg(void), lvo2_rxs_deletearg(void), lvo2_rxs_lenarg(void);
+extern void lvo2_rxs_createmsg(void), lvo2_rxs_deletemsg(void), lvo2_rxs_clearmsg(void), lvo2_rxs_fillmsg(void), lvo2_rxs_ismsg(void);
+extern void lvo2_rxs_lockbase(void), lvo2_rxs_unlockbase(void);
+extern int  arexx_try_dispatch_port_msg(struct MsgPort *mp, struct Message *msg);
 extern void lvo2_rx_window(void), lvo2_rx_requester(void), lvo2_rx_layout(void), lvo2_rx_button(void);
 extern void lvo2_rx_string(void), lvo2_rx_checkbox(void), lvo2_rx_chooser(void), lvo2_rx_listbrowser(void);
 extern void lvo2_rx_integer(void), lvo2_rx_clicktab(void), lvo2_rx_scroller(void), lvo2_rx_slider(void);
@@ -506,6 +510,7 @@ struct MsgPort *exec_find_port(const char *name) { return (struct MsgPort *)exec
 void exec_put_msg(struct MsgPort *mp, struct Message *msg) {
     if (!mp || !msg) return;
     exec_add_tail(&mp->mp_MsgList, &msg->mn_Node);
+    if (arexx_try_dispatch_port_msg(mp, msg)) return;
 }
 struct Message *exec_get_msg(struct MsgPort *mp) {
     if (!mp) return NULL;
@@ -1073,6 +1078,14 @@ static const char *const g_rx_names[16] = {
     "images/bevel.image","images/label.image","images/bitmap.image","images/penmap.image",
 };
 
+static const lvo_ent_t g_rxs_lvos[] = {
+    { 126, (APTR)lvo2_rxs_createarg }, { 132, (APTR)lvo2_rxs_deletearg },
+    { 138, (APTR)lvo2_rxs_lenarg },    { 144, (APTR)lvo2_rxs_createmsg },
+    { 150, (APTR)lvo2_rxs_deletemsg }, { 156, (APTR)lvo2_rxs_clearmsg },
+    { 162, (APTR)lvo2_rxs_fillmsg },   { 168, (APTR)lvo2_rxs_ismsg },
+    { 450, (APTR)lvo2_rxs_lockbase },  { 456, (APTR)lvo2_rxs_unlockbase },
+};
+
 void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *id, APTR lvo_table, UWORD neg_sz) {
     (void)lvo_table;
     UWORD nsz = neg_sz ? neg_sz : 360;
@@ -1109,6 +1122,7 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
     else if (k68_stricmp(name, "realtime.library") == 0)          SET_LVOS(b, nsz, g_rt_lvos);
     else if (k68_stricmp(name, "translator.library") == 0)        { set_lvo(b,30,(APTR)lvo2_trans_xlate); }
     else if (k68_stricmp(name, "bsdsocket.library") == 0)         SET_LVOS(b, nsz, g_bsd_lvos);
+    else if (k68_stricmp(name, "rexxsyslib.library") == 0)        SET_LVOS(b, nsz, g_rxs_lvos);
     else {
         for (int i = 0; i < 16; i++) {
             if (k68_stricmp(name, g_rx_names[i]) == 0) { set_lvo(b, 30, g_rx_getters[i].fn); break; }

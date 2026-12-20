@@ -613,4 +613,16 @@ LVO0 lvo2_rx_label,       rx_get_label
 LVO0 lvo2_rx_bitmap,      rx_get_bitmap
 LVO0 lvo2_rx_penmap,      rx_get_penmap
 
+/* ==================== rexxsyslib.library v36.23 LVOs ==================== */
+LVO2 lvo2_rxs_createarg,  rxs_CreateArgstring, %a0, %d0
+LVO1 lvo2_rxs_deletearg,  rxs_DeleteArgstring, %a0
+LVO1 lvo2_rxs_lenarg,     rxs_LengthArgstring, %a0
+LVO3 lvo2_rxs_createmsg,  rxs_CreateRexxMsg,   %a0, %a1, %d0
+LVO1 lvo2_rxs_deletemsg,  rxs_DeleteRexxMsg,   %a0
+LVO2 lvo2_rxs_clearmsg,   rxs_ClearRexxMsg,    %a0, %d0
+LVO3 lvo2_rxs_fillmsg,    rxs_FillRexxMsg,     %a0, %d0, %d1
+LVO1 lvo2_rxs_ismsg,      rxs_IsRexxMsg,       %a0
+LVO1 lvo2_rxs_lockbase,   rxs_LockRexxBase,    %d0
+LVO1 lvo2_rxs_unlockbase, rxs_UnlockRexxBase,  %d0
+
 .section .note.GNU-stack,"",@progbits
