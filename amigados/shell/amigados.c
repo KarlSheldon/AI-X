@@ -970,9 +970,13 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     }
     if (k68_stricmp(cmd, "CONCLIP") == 0) return 0;
     if (k68_stricmp(cmd, "FIXFONTS") == 0) {
-        diskfont_fix_fonts("SYS:Fonts");
         if (wb_desktop_is_running()) wb_app_fixfonts();
-        else kcon_puts("FixFonts: Reindexed SYS:Fonts/ (Bitmap/Intellifont/TTF/OTF).\n");
+        else {
+            df_fix_stats_t fst;
+            diskfont_fix_fonts_stats("SYS:Fonts", &fst);
+            kcon_printf("FixFonts: %d bitmap .font, %d outline .otag (%d new), %d total in SYS:Fonts/.\n",
+                        fst.bitmap_fonts, fst.otags_total, fst.otags_created, fst.total_fonts);
+        }
         return 0;
     }
     if (wb_desktop_is_running() && (

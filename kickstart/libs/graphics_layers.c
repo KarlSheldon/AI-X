@@ -231,6 +231,44 @@ void gfx_set_fg_argb(struct RastPort *rp, ULONG argb) { if (rp) { rp->UseFgARGB 
 void gfx_set_bg_argb(struct RastPort *rp, ULONG argb) { if (rp) rp->BgARGB = argb; }
 void gfx_clear_argb_override(struct RastPort *rp) { if (rp) rp->UseFgARGB = FALSE; }
 
+static struct TextFont *g_res_fonts[32];
+static int g_res_font_cnt = 0;
+
+int font_resident_list_count(void) { return g_res_font_cnt; }
+struct TextFont *font_resident_list_get(int idx) {
+    return (idx >= 0 && idx < g_res_font_cnt) ? g_res_fonts[idx] : NULL;
+}
+
+void AddFont(struct TextFont *tf) {
+    if (!tf) return;
+    for (int i = 0; i < g_res_font_cnt; i++) {
+        if (g_res_fonts[i] == tf) return;
+    }
+    if (g_res_font_cnt < 32) g_res_fonts[g_res_font_cnt++] = tf;
+}
+
+void RemFont(struct TextFont *tf) {
+    if (!tf) return;
+    for (int i = 0; i < g_res_font_cnt; i++) {
+        if (g_res_fonts[i] == tf) {
+            for (int j = i; j + 1 < g_res_font_cnt; j++) g_res_fonts[j] = g_res_fonts[j + 1];
+            g_res_font_cnt--;
+            return;
+        }
+    }
+}
+
+void StripFont(struct TextFont *tf) {
+    if (!tf) return;
+    tf->tf_Style &= (UBYTE)~FSF_TAGGED;
+}
+
+ULONG ExtendFont(struct TextFont *tf, const struct TagItem *fontTags) {
+    (void)fontTags;
+    if (!tf) return 0;
+    return 1;
+}
+
 void SetFont(struct RastPort *rp, struct TextFont *tf) {
     if (!rp || !tf) return;
     rp->Font = tf;
@@ -238,9 +276,19 @@ void SetFont(struct RastPort *rp, struct TextFont *tf) {
     rp->TxWidth = tf->tf_XSize;
     rp->TxBaseline = tf->tf_Baseline;
 }
-void SetSoftStyle(struct RastPort *rp, ULONG style, ULONG enable) {
-    if (!rp) return;
-    rp->AlgoStyle = (UBYTE)((rp->AlgoStyle & ~enable) | (style & enable));
+
+ULONG AskSoftStyle(struct RastPort *rp) {
+    ULONG all = FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED | FSF_EXTENDED;
+    if (!rp || !rp->Font) return all;
+    return all & ~((ULONG)rp->Font->tf_Style & (FSF_BOLD | FSF_ITALIC));
+}
+
+ULONG SetSoftStyle(struct RastPort *rp, ULONG style, ULONG enable) {
+    if (!rp) return 0;
+    ULONG mask = enable & AskSoftStyle(rp);
+    rp->AlgoStyle = (UBYTE)((rp->AlgoStyle & ~mask) | (style & mask));
+    ULONG hard = rp->Font ? (ULONG)rp->Font->tf_Style : 0;
+    return (ULONG)(rp->AlgoStyle | hard);
 }
 
 static inline ULONG active_fg(const struct RastPort *rp) {
@@ -611,20 +659,55 @@ static struct TextFont *get_rp_font(struct RastPort *rp) {
     return g_fallback_font;
 }
 
-void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, int count,
-                        ULONG fg_argb, ULONG bg_argb, BOOL draw_bg) {
+ULONG gfx_decode_utf8_or_latin1(const char *str, int len, int *idx) {
+    int i = *idx;
+    if (i >= len) return 0;
+    UBYTE b0 = (UBYTE)str[i];
+    if (b0 < 0x80U) { *idx = i + 1; return (ULONG)b0; }
+    if ((b0 & 0xE0U) == 0xC0U && i + 1 < len) {
+        UBYTE b1 = (UBYTE)str[i + 1];
+        if ((b1 & 0xC0U) == 0x80U) {
+            ULONG cp = (((ULONG)(b0 & 0x1FU)) << 6) | (ULONG)(b1 & 0x3FU);
+            if (cp >= 0x80U) { *idx = i + 2; return cp; }
+        }
+    } else if ((b0 & 0xF0U) == 0xE0U && i + 2 < len) {
+        UBYTE b1 = (UBYTE)str[i + 1], b2 = (UBYTE)str[i + 2];
+        if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U) {
+            ULONG cp = (((ULONG)(b0 & 0x0FU)) << 12) | (((ULONG)(b1 & 0x3FU)) << 6) | (ULONG)(b2 & 0x3FU);
+            if (cp >= 0x800U && (cp < 0xD800U || cp > 0xDFFFU)) { *idx = i + 3; return cp; }
+        }
+    } else if ((b0 & 0xF8U) == 0xF0U && i + 3 < len) {
+        UBYTE b1 = (UBYTE)str[i + 1], b2 = (UBYTE)str[i + 2], b3 = (UBYTE)str[i + 3];
+        if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U && (b3 & 0xC0U) == 0x80U) {
+            ULONG cp = (((ULONG)(b0 & 0x07U)) << 18) | (((ULONG)(b1 & 0x3FU)) << 12) |
+                       (((ULONG)(b2 & 0x3FU)) << 6)  | (ULONG)(b3 & 0x3FU);
+            if (cp >= 0x10000U && cp <= 0x10FFFFU) { *idx = i + 4; return cp; }
+        }
+    }
+    *idx = i + 1;
+    return (ULONG)b0;
+}
+
+static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *str, int count,
+                               ULONG fg_argb, ULONG bg_argb, ULONG draw_mode) {
     if (!rp || !str || !rp->BitMap || !rp->BitMap->bm_ARGB) return;
     if (count < 0) count = (int)wb_strlen(str);
     if (count == 0) return;
     struct TextFont *tf = get_rp_font(rp);
     if (!tf || !tf->tf_RenderGlyph) return;
+    BOOL draw_bg = (draw_mode & JAM2) != 0;
+    BOOL inv = (draw_mode & INVERSVID) != 0;
+    BOOL comp = (draw_mode & COMPLEMENT) != 0;
+    if (inv && draw_bg) {
+        ULONG tmp = fg_argb; fg_argb = bg_argb; bg_argb = tmp;
+    }
     UBYTE style = (UBYTE)(tf->tf_Style | rp->AlgoStyle);
     LONG pen_x = x + rp->OriginX;
     LONG baseline_y = y + rp->OriginY;
     LONG start_x = pen_x;
     ULONG prev_cp = 0;
-    for (int i = 0; i < count && str[i]; i++) {
-        ULONG cp = (UBYTE)str[i];
+    for (int i = 0; i < count && str[i]; ) {
+        ULONG cp = gfx_decode_utf8_or_latin1(str, count, &i);
         if (prev_cp && tf->tf_KernPair) pen_x += tf->tf_KernPair(tf, prev_cp, cp);
         const wb_glyph_t *g = tf->tf_RenderGlyph(tf, cp, style);
         if (!g) { pen_x += tf->tf_XSize ? tf->tf_XSize : 8; continue; }
@@ -658,26 +741,34 @@ void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, in
                     if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
                     if (rp->HasClip && (dx < rp->ClipBounds.MinX || dx > rp->ClipBounds.MaxX)) continue;
                     if (rp->Layer && !Layer_PointVisible(rp->Layer, dx, dy)) continue;
-                    drow[dx] = blend_argb(drow[dx], fg_argb, a);
+                    if (comp) {
+                        if (a >= 128) drow[dx] ^= 0x00FFFFFFU;
+                    } else {
+                        drow[dx] = blend_argb(drow[dx], fg_argb, a);
+                    }
                 }
             }
         }
         pen_x += g->advance_x;
         prev_cp = cp;
     }
-    if ((style & FSF_UNDERLINED) && pen_x > start_x) {
+    if ((style & FSF_UNDERLINED) && pen_x > start_x && !comp) {
         gfx_fill_rect_argb(rp, start_x - rp->OriginX, y + 1, pen_x - start_x, 1, fg_argb);
     }
     gfx_invalidate_rect(start_x - 2, baseline_y - (LONG)tf->tf_Baseline - 2,
                         (pen_x - start_x) + 4, (LONG)tf->tf_YSize + 6);
 }
 
+void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, int count,
+                        ULONG fg_argb, ULONG bg_argb, BOOL draw_bg) {
+    gfx_draw_text_mode(rp, x, y, str, count, fg_argb, bg_argb, draw_bg ? JAM2 : JAM1);
+}
+
 void GfxText(struct RastPort *rp, const char *str, ULONG count) {
     if (!rp || !str) return;
     ULONG fg = active_fg(rp);
     ULONG bg = gfx_pen_to_argb(rp, rp->BgPen);
-    BOOL draw_bg = (rp->DrawMode & JAM2) != 0;
-    gfx_draw_text_argb(rp, rp->cp_x, rp->cp_y, str, (int)count, fg, bg, draw_bg);
+    gfx_draw_text_mode(rp, rp->cp_x, rp->cp_y, str, (int)count, fg, bg, rp->DrawMode);
     rp->cp_x = (WORD)(rp->cp_x + TextLength(rp, str, count));
 }
 
@@ -688,8 +779,9 @@ WORD TextLength(struct RastPort *rp, const char *str, ULONG count) {
     UBYTE style = (UBYTE)(tf->tf_Style | (rp ? rp->AlgoStyle : 0));
     LONG width = 0;
     ULONG prev = 0;
-    for (ULONG i = 0; i < count && str[i]; i++) {
-        ULONG cp = (UBYTE)str[i];
+    int len = (int)count;
+    for (int i = 0; i < len && str[i]; ) {
+        ULONG cp = gfx_decode_utf8_or_latin1(str, len, &i);
         if (prev && tf->tf_KernPair) width += tf->tf_KernPair(tf, prev, cp);
         const wb_glyph_t *g = tf->tf_RenderGlyph(tf, cp, style);
         width += g ? g->advance_x : (tf->tf_XSize ? tf->tf_XSize : 8);
@@ -700,6 +792,7 @@ WORD TextLength(struct RastPort *rp, const char *str, ULONG count) {
 
 void TextExtent(struct RastPort *rp, const char *str, ULONG count, struct TextExtent *te) {
     if (!te) return;
+    wb_memset(te, 0, sizeof(*te));
     struct TextFont *tf = get_rp_font(rp);
     WORD w = TextLength(rp, str, count);
     UWORD h = tf ? tf->tf_YSize : 8;
@@ -710,6 +803,66 @@ void TextExtent(struct RastPort *rp, const char *str, ULONG count, struct TextEx
     te->te_Extent.MinY = (WORD)(-(WORD)bl);
     te->te_Extent.MaxX = w;
     te->te_Extent.MaxY = (WORD)(h - bl);
+}
+
+void FontExtent(const struct TextFont *tf, struct TextExtent *te) {
+    if (!te) return;
+    wb_memset(te, 0, sizeof(*te));
+    if (!tf) return;
+    te->te_Width = tf->tf_XSize;
+    te->te_Height = tf->tf_YSize;
+    te->te_Extent.MinX = 0;
+    te->te_Extent.MinY = (WORD)(-(WORD)tf->tf_Baseline);
+    te->te_Extent.MaxX = (WORD)(tf->tf_XSize ? (WORD)(tf->tf_XSize - 1) : 0);
+    te->te_Extent.MaxY = (WORD)((WORD)tf->tf_YSize - (WORD)tf->tf_Baseline - 1);
+}
+
+ULONG TextFit(struct RastPort *rp, const char *str, ULONG strLen, struct TextExtent *te,
+              const struct TextExtent *constrainingExtent, LONG strDirection,
+              ULONG constrainingBitWidth, ULONG constrainingBitHeight) {
+    if (te) wb_memset(te, 0, sizeof(*te));
+    if (!str || strLen == 0) return 0;
+    struct TextFont *tf = get_rp_font(rp);
+    if (!tf || !tf->tf_RenderGlyph) return 0;
+    UWORD h = tf->tf_YSize;
+    UWORD bl = tf->tf_Baseline;
+    ULONG max_w = constrainingBitWidth;
+    ULONG max_h = constrainingBitHeight;
+    if (constrainingExtent) {
+        if (constrainingExtent->te_Width > 0 && constrainingExtent->te_Width < max_w)
+            max_w = constrainingExtent->te_Width;
+        if (constrainingExtent->te_Height > 0 && constrainingExtent->te_Height < max_h)
+            max_h = constrainingExtent->te_Height;
+    }
+    if (max_h > 0 && h > max_h) return 0;
+    UBYTE style = (UBYTE)(tf->tf_Style | (rp ? rp->AlgoStyle : 0));
+    LONG width = 0;
+    ULONG prev = 0;
+    int fit_bytes = 0;
+    int len = (int)strLen;
+    (void)strDirection;
+    for (int i = 0; i < len && str[i]; ) {
+        int next_i = i;
+        ULONG cp = gfx_decode_utf8_or_latin1(str, len, &next_i);
+        LONG step = 0;
+        if (prev && tf->tf_KernPair) step += tf->tf_KernPair(tf, prev, cp);
+        const wb_glyph_t *g = tf->tf_RenderGlyph(tf, cp, style);
+        step += g ? g->advance_x : (tf->tf_XSize ? tf->tf_XSize : 8);
+        if (width + step > (LONG)max_w) break;
+        width += step;
+        prev = cp;
+        fit_bytes = next_i;
+        i = next_i;
+    }
+    if (te) {
+        te->te_Width = (UWORD)(width > 0 ? width : 0);
+        te->te_Height = h;
+        te->te_Extent.MinX = 0;
+        te->te_Extent.MinY = (WORD)(-(WORD)bl);
+        te->te_Extent.MaxX = (WORD)(width > 0 ? width : 0);
+        te->te_Extent.MaxY = (WORD)(h - bl);
+    }
+    return (ULONG)fit_bytes;
 }
 
 /* ==================== layers.library v40.1 ==================== */

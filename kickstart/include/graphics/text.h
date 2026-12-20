@@ -20,11 +20,14 @@
 #define FPF_DESIGNED    0x40U
 #define FPF_REMOVED     0x80U
 
+#define CT_COLORFONT    0x0001U
+
 /* Clean-room font engine kinds */
 #define FONTKIND_BITMAP      0
 #define FONTKIND_INTELLIFONT 1
 #define FONTKIND_TRUETYPE    2
 #define FONTKIND_OPENTYPE    3
+#define FONTKIND_BDF_PSF     4
 
 struct TextAttr {
     STRPTR ta_Name;
@@ -47,12 +50,12 @@ struct TextExtent {
     struct Rectangle te_Extent;
 };
 
-/* Cached anti-aliased glyph bitmap returned by all 4 font engines */
+/* Cached anti-aliased glyph bitmap returned by all font engines */
 typedef struct wb_glyph {
     ULONG codepoint;
     UWORD px_size;
     UBYTE style;
-    UBYTE pad;
+    UBYTE valid;
     WORD  left;       /* x bearing relative to pen */
     WORD  top;        /* pixels above baseline */
     UWORD width;
@@ -86,12 +89,27 @@ struct TextFont {
     void (*tf_EngineClose)(APTR);
     const wb_glyph_t *(*tf_RenderGlyph)(struct TextFont *tf, ULONG cp, UBYTE style);
     WORD (*tf_KernPair)(struct TextFont *tf, ULONG left_cp, ULONG right_cp);
+    /* Appended metadata (preserves binary prefix above) */
+    UWORD  tf_NumGlyphs;
+    UWORD  tf_Upem;
+    char   tf_FamilyName[48];
+    char   tf_StyleName[24];
 };
 
 struct RastPort;
 struct TextFont *OpenFont(const struct TextAttr *ta);
 void CloseFont(struct TextFont *tf);
+void AddFont(struct TextFont *tf);
+void RemFont(struct TextFont *tf);
+void StripFont(struct TextFont *tf);
+ULONG ExtendFont(struct TextFont *tf, const struct TagItem *fontTags);
+ULONG AskSoftStyle(struct RastPort *rp);
+ULONG SetSoftStyle(struct RastPort *rp, ULONG style, ULONG enable);
 WORD TextLength(struct RastPort *rp, const char *str, ULONG count);
 void TextExtent(struct RastPort *rp, const char *str, ULONG count, struct TextExtent *te);
+void FontExtent(const struct TextFont *tf, struct TextExtent *te);
+ULONG TextFit(struct RastPort *rp, const char *str, ULONG strLen, struct TextExtent *te,
+              const struct TextExtent *constrainingExtent, LONG strDirection,
+              ULONG constrainingBitWidth, ULONG constrainingBitHeight);
 
 #endif

@@ -2,43 +2,64 @@
 """
 Clean-room AmigaOS Workbench 3.1 / 3.2 asset builder:
   - Copies real open-source TrueType (.ttf) & OpenType CFF (.otf) fonts into SYS:Fonts/
-  - Generates clean-room Amiga Bitmap .font + AMBF size files (topaz/courier/helvetica/times/xen)
-  - Generates clean-room Compugraphic Intellifont .otag + CGIF .type vector outline fonts
+  - Generates zlib-compressed WOFF 1.0 font (Loma.woff + LomaWOFF.otag)
+  - Generates ISO-8859-1 clean-room Amiga Bitmap .font + AMBF strikes (topaz/courier/helvetica/times/xen)
+  - Generates authentic AmigaOS Hunk DiskFontHeader (0x000003F3 / DFH_ID 0x0F80) for diamond/12,18
+  - Compiles smooth quadratic-Bezier Compugraphic Intellifont CGI2 v2 (.otag + .type + kern pairs)
   - Generates authentic binary .info icons (planar + FORM ICON GlowIcons ARGB)
   - Generates DataType descriptors & real sample media (ILBM, PNG, BMP, JPEG, AmigaGuide, 8SVX, WAV, ANIM)
 """
-import math, os, shutil, struct, sys
+import math, os, shutil, struct, sys, zlib
 from PIL import Image, ImageDraw, ImageFont
 
 def wbe16(v): return struct.pack(">H", v & 0xFFFF)
-def wbes16(v): return struct.pack(">h", int(v))
+def wbes16(v): return struct.pack(">h", max(-32768, min(32767, int(v))))
 def wbe32(v): return struct.pack(">I", v & 0xFFFFFFFF)
+def rbe16(b, o): return struct.unpack_from(">H", b, o)[0]
+def rbes16(b, o): return struct.unpack_from(">h", b, o)[0]
+def rbe32(b, o): return struct.unpack_from(">I", b, o)[0]
 
 # ==================== .otag Generator ====================
-def build_otag(engine, family, file_ident):
+def build_otag(engine, family, file_ident, yfactor=0x00010000, space_w=250, is_fixed=False, avail_sizes=None):
     OTAG_ID = 0x80001001
-    OT_Indirect = 0x00010000
-    OT_Engine = (0x80000000 + 0x0101) | OT_Indirect
-    OT_Family = (0x80000000 + 0x0102) | OT_Indirect
-    OT_FileIdent = (0x80000000 + 0x0100) | OT_Indirect
+    TAG_USER = 0x80000000
+    OT_Indirect    = 0x00010000
+    OT_FileIdent   = (TAG_USER + 0x0100) | OT_Indirect
+    OT_Engine      = (TAG_USER + 0x0101) | OT_Indirect
+    OT_Family      = (TAG_USER + 0x0102) | OT_Indirect
+    OT_IsFixed     = (TAG_USER + 0x0107)
+    OT_YSizeFactor = (TAG_USER + 0x0111)
+    OT_SpaceWidth  = (TAG_USER + 0x0112)
+    OT_AvailSizes  = (TAG_USER + 0x0120) | OT_Indirect
     TAG_DONE = 0
-    # 8-byte header + 4 tag items (32 bytes) = strings start at 40
-    base = 40
+
+    if avail_sizes is None:
+        avail_sizes = [8, 9, 11, 12, 14, 16, 18, 20, 24, 32]
+    # 8-byte header + 8 tag items (64 bytes) = payload starts at 72
+    base = 72
     s_eng = engine.encode("ascii") + b"\x00"
     s_fam = family.encode("ascii") + b"\x00"
     s_fil = file_ident.encode("ascii") + b"\x00"
     o_eng = base
     o_fam = o_eng + len(s_eng)
     o_fil = o_fam + len(s_fam)
-    tags = (
-        wbe32(OT_Engine) + wbe32(o_eng) +
-        wbe32(OT_Family) + wbe32(o_fam) +
-        wbe32(OT_FileIdent) + wbe32(o_fil) +
-        wbe32(TAG_DONE) + wbe32(0)
-    )
-    return wbe32(OTAG_ID) + wbe32(0) + tags + s_eng + s_fam + s_fil
+    o_szs = (o_fil + len(s_fil) + 1) & ~1
+    pad_sz = b"\x00" * (o_szs - (o_fil + len(s_fil)))
+    sz_blob = wbe16(len(avail_sizes)) + b"".join(wbe16(s) for s in avail_sizes)
 
-# ==================== Clean-Room Bitmap Font (.font + AMBF) ====================
+    tags = (
+        wbe32(OT_Engine)      + wbe32(o_eng) +
+        wbe32(OT_Family)      + wbe32(o_fam) +
+        wbe32(OT_FileIdent)   + wbe32(o_fil) +
+        wbe32(OT_YSizeFactor) + wbe32(yfactor) +
+        wbe32(OT_SpaceWidth)  + wbe32(space_w) +
+        wbe32(OT_IsFixed)     + wbe32(1 if is_fixed else 0) +
+        wbe32(OT_AvailSizes)  + wbe32(o_szs) +
+        wbe32(TAG_DONE)       + wbe32(0)
+    )
+    return wbe32(OTAG_ID) + wbe32(0) + tags + s_eng + s_fam + s_fil + pad_sz + sz_blob
+
+# ==================== Clean-Room Bitmap Font (.font + AMBF / Native Hunk DFH) ====================
 def build_fch(name, sizes):
     out = bytearray(wbe16(0x0F00) + wbe16(len(sizes)))
     for sz in sizes:
@@ -47,178 +68,433 @@ def build_fch(name, sizes):
         out += wbe16(sz) + bytes([0, 2])
     return bytes(out)
 
-def build_ambf_from_pil(ttf_path, ysize, mono=False):
-    font = ImageFont.truetype(ttf_path, ysize)
-    lo, hi = 32, 126
-    nchars = hi - lo + 1
+def _rasterize_strike_iso8859(ttf_path, ysize, mono=False):
+    pil_sz = ysize
+    font = ImageFont.truetype(ttf_path, pil_sz)
+    asc, desc = font.getmetrics()
+    while pil_sz > 5 and (asc + desc) > ysize:
+        pil_sz -= 1
+        font = ImageFont.truetype(ttf_path, pil_sz)
+        asc, desc = font.getmetrics()
+    top_pad = max(0, (ysize - (asc + desc)) // 2)
+    baseline = min(ysize - 1, top_pad + asc)
+    mono_adv = max(4, int(round(font.getlength("0"))) + 1) if mono else 0
+
+    lo, hi = 32, 255
     widths = []
     bitmaps = []
     total_bits = 0
-    baseline = max(1, int(ysize * 0.78))
     for cp in range(lo, hi + 1):
+        if 127 <= cp <= 159:
+            widths.append((total_bits, 0, mono_adv if mono else max(4, ysize // 2), 0))
+            bitmaps.append((None, 0))
+            continue
         ch = chr(cp)
-        img = Image.new("L", (ysize * 2, ysize + 4), 0)
-        dr = ImageDraw.Draw(img)
-        dr.text((0, 0), ch, fill=255, font=font)
         bb = font.getbbox(ch)
-        adv = max(4, int(round(font.getlength(ch))))
-        w = max(1, min(ysize * 2, adv if mono else (bb[2] if bb else adv)))
-        widths.append((total_bits, w, adv))
+        x0 = max(0, -(bb[0] if bb else 0))
+        img = Image.new("L", (ysize * 2 + 8, ysize + 4), 0)
+        dr = ImageDraw.Draw(img)
+        dr.text((x0, top_pad), ch, fill=255, font=font)
+        rw = max(1, (bb[2] - min(0, bb[0])) if bb else max(3, int(round(font.getlength(ch)))))
+        w = max(1, min(ysize * 2, rw))
+        if mono:
+            adv = max(mono_adv, w + 1 if w >= mono_adv else mono_adv)
+        else:
+            adv = max(3, int(round(font.getlength(ch))))
+            if w >= adv:
+                adv = w + 1
+        kern = -x0
+        widths.append((total_bits, w, adv, kern))
         bitmaps.append((img, w))
         total_bits += w
-    modulo = (total_bits + 15) // 16 * 2
+    modulo = ((total_bits + 15) // 16) * 2
     char_data = bytearray(modulo * ysize)
-    for (bit_off, w, _), (img, _) in zip(widths, bitmaps):
+    for (bit_off, w, _, _), (img, _) in zip(widths, bitmaps):
+        if img is None or w == 0:
+            continue
         for r in range(ysize):
             for c in range(w):
                 if img.getpixel((c, r)) >= 110:
                     bx = bit_off + c
                     char_data[r * modulo + (bx >> 3)] |= (0x80 >> (bx & 7))
-    char_loc = b"".join(wbe16(bo) + wbe16(w) for bo, w, _ in widths)
-    char_space = b"".join(wbes16(adv) for _, _, adv in widths)
-    char_kern = b"".join(wbes16(0) for _ in widths)
+    char_loc = b"".join(wbe16(bo) + wbe16(w) for bo, w, _, _ in widths)
+    char_space = b"".join(wbes16(adv) for _, _, adv, _ in widths)
+    char_kern = b"".join(wbes16(kern) for _, _, _, kern in widths)
+    xsize = mono_adv if mono else max(4, int(round(font.getlength("0"))))
+    return lo, hi, xsize, baseline, modulo, bytes(char_data), char_loc, char_space, char_kern
+
+def build_ambf_from_pil(ttf_path, ysize, mono=False):
+    lo, hi, xsize, baseline, modulo, char_data, char_loc, char_space, char_kern = \
+        _rasterize_strike_iso8859(ttf_path, ysize, mono=mono)
     cd_off = 32
     cl_off = cd_off + len(char_data)
     cs_off = cl_off + len(char_loc)
     ck_off = cs_off + len(char_space)
     hdr = (
-        b"AMBF" + wbe16(ysize) + wbe16(max(4, ysize * 3 // 5)) + wbe16(baseline) +
+        b"AMBF" + wbe16(ysize) + wbe16(xsize) + wbe16(baseline) +
         bytes([lo, hi]) + wbe16(modulo) + wbe16(0 if mono else 0x20) +
         wbe32(cd_off) + wbe32(cl_off) + wbe32(cs_off) + wbe32(ck_off)
     )
-    return hdr + bytes(char_data) + char_loc + char_space + char_kern
+    return hdr + char_data + char_loc + char_space + char_kern
 
-# ==================== Clean-Room Compugraphic Intellifont (CGIF .type) ====================
-# Minimal clean-room stroke-to-outline vector generator for ASCII 0x20..0x7E
-def stroke_rect(x0, y0, x1, y1):
-    # Closed rectangle contour in font units (0..1000)
-    return [(1, x0, y0), (2, x1, y0), (2, x1, y1), (2, x0, y1), (4,)]
+def build_hunk_diskfont_from_pil(font_name, ttf_path, ysize, mono=False):
+    """Emit authentic AmigaOS Hunk executable DiskFontHeader (0x000003F3 / DFH_ID 0x0F80)."""
+    lo, hi, xsize, baseline, modulo, char_data, char_loc, char_space, char_kern = \
+        _rasterize_strike_iso8859(ttf_path, ysize, mono=mono)
+    # Hunk 0 layout:
+    #   0..3:   MOVEQ #-1,D0; RTS (70 FF 4E 75)
+    #   4..17:  struct Node (14 bytes)
+    #   18..19: DFH_ID (0x0F80)
+    #   20..21: dfh_Revision (1)
+    #   22..25: dfh_Segment (0)
+    #   26..57: dfh_Name[32]
+    #   58..109: struct TextFont (52 bytes; +34 CharData, +40 CharLoc, +44 CharSpace, +48 CharKern)
+    #   110..111: pad to 4B align -> 112
+    cd_off = 112
+    cl_off = (cd_off + len(char_data) + 1) & ~1
+    pad_cl = b"\x00" * (cl_off - (cd_off + len(char_data)))
+    cs_off = cl_off + len(char_loc)
+    ck_off = cs_off + len(char_space)
 
-def stroke_seg(x0, y0, x1, y1, t=42):
-    dx, dy = x1 - x0, y1 - y0
-    L = math.hypot(dx, dy)
-    if L < 1e-3: return []
-    nx, ny = -dy / L * t, dx / L * t
-    return [(1, int(x0 + nx), int(y0 + ny)), (2, int(x1 + nx), int(y1 + ny)),
-            (2, int(x1 - nx), int(y1 - ny)), (2, int(x0 - nx), int(y0 - ny)), (4,)]
+    h0 = bytearray(112)
+    h0[0:4] = bytes([0x70, 0xFF, 0x4E, 0x75])
+    h0[18:20] = wbe16(0x0F80)
+    h0[20:22] = wbe16(1)
+    nm = font_name.encode("ascii")[:31]
+    h0[26:26 + len(nm)] = nm
 
-def stroke_oval(cx, cy, rx, ry, t=72, segs=12):
-    # Outer CCW + Inner CW ring for smooth crisp vector curves
+    tf_off = 58
+    h0[tf_off + 20:tf_off + 22] = wbe16(ysize)
+    h0[tf_off + 22] = 0
+    h0[tf_off + 23] = 0x02 | (0 if mono else 0x20) # FPF_DISKFONT | optional FPF_PROPORTIONAL
+    h0[tf_off + 24:tf_off + 26] = wbe16(xsize)
+    h0[tf_off + 26:tf_off + 28] = wbe16(baseline)
+    h0[tf_off + 28:tf_off + 30] = wbe16(max(1, ysize // 12))
+    h0[tf_off + 32] = lo
+    h0[tf_off + 33] = hi
+    h0[tf_off + 34:tf_off + 38] = wbe32(cd_off)
+    h0[tf_off + 38:tf_off + 40] = wbe16(modulo)
+    h0[tf_off + 40:tf_off + 44] = wbe32(cl_off)
+    h0[tf_off + 44:tf_off + 48] = wbe32(cs_off)
+    h0[tf_off + 48:tf_off + 52] = wbe32(ck_off)
+
+    hunk0 = bytes(h0) + char_data + pad_cl + char_loc + char_space + char_kern
+    if len(hunk0) & 3:
+        hunk0 += b"\x00" * (4 - (len(hunk0) & 3))
+    nlongs = len(hunk0) // 4
+
+    relocs = [tf_off + 34, tf_off + 40, tf_off + 44, tf_off + 48]
+    return (
+        wbe32(0x000003F3) + wbe32(0) + wbe32(1) + wbe32(0) + wbe32(0) + wbe32(nlongs) +
+        wbe32(0x000003E9) + wbe32(nlongs) + hunk0 +
+        wbe32(0x000003EC) + wbe32(len(relocs)) + wbe32(0) + b"".join(wbe32(r) for r in relocs) + wbe32(0) +
+        wbe32(0x000003F2)
+    )
+
+# ==================== Pure-Python WOFF 1.0 Encoder ====================
+def build_woff_from_sfnt(sfnt_bytes):
+    flavor = sfnt_bytes[0:4]
+    ntbl = rbe16(sfnt_bytes, 4)
+    entries = []
+    for i in range(ntbl):
+        p = 12 + i * 16
+        tag = sfnt_bytes[p:p + 4]
+        csum = rbe32(sfnt_bytes, p + 4)
+        off = rbe32(sfnt_bytes, p + 8)
+        ln = rbe32(sfnt_bytes, p + 12)
+        entries.append((tag, csum, off, ln))
+    entries.sort(key=lambda e: e[0])
+
+    # Compute totalSfntSize (padded table blocks)
+    total_sfnt = 12 + ntbl * 16 + sum((ln + 3) & ~3 for _, _, _, ln in entries)
+    dir_end = 44 + ntbl * 20
+    data_blob = bytearray()
+    wdir = bytearray()
+    for tag, csum, off, ln in entries:
+        raw = sfnt_bytes[off:off + ln]
+        comp = zlib.compress(raw, 6)
+        payload = comp if len(comp) < len(raw) else raw
+        t_off = dir_end + len(data_blob)
+        data_blob += payload
+        if len(data_blob) & 3:
+            data_blob += b"\x00" * (4 - (len(data_blob) & 3))
+        wdir += tag + wbe32(t_off) + wbe32(len(payload)) + wbe32(ln) + wbe32(csum)
+
+    total_len = dir_end + len(data_blob)
+    hdr = (
+        b"wOFF" + flavor + wbe32(total_len) + wbe16(ntbl) + wbe16(0) +
+        wbe32(total_sfnt) + wbe16(1) + wbe16(0) +
+        wbe32(0) + wbe32(0) + wbe32(0) + wbe32(0) + wbe32(0)
+    )
+    return hdr + bytes(wdir) + bytes(data_blob)
+
+# ==================== Pure-Python Smooth Bezier CGI2 v2 Intellifont Compiler ====================
+def _sfnt_tables(data):
+    nt = rbe16(data, 4)
+    tbls = {}
+    for i in range(nt):
+        p = 12 + i * 16
+        tag = data[p:p + 4].decode("latin1")
+        tbls[tag] = (rbe32(data, p + 8), rbe32(data, p + 12))
+    return tbls
+
+def _sfnt_cmap4(data, cmap_off):
+    nt = rbe16(data, cmap_off + 2)
+    sub_off = None
+    for i in range(nt):
+        pid, eid, off = rbe16(data, cmap_off + 4 + i * 8), rbe16(data, cmap_off + 6 + i * 8), rbe32(data, cmap_off + 8 + i * 8)
+        if pid in (0, 3) and rbe16(data, cmap_off + off) == 4:
+            sub_off = cmap_off + off
+            if pid == 3 and eid == 1:
+                break
+    if sub_off is None:
+        return {}
+    seg_cnt = rbe16(data, sub_off + 6) // 2
+    end_off = sub_off + 14
+    start_off = end_off + seg_cnt * 2 + 2
+    delta_off = start_off + seg_cnt * 2
+    range_off = delta_off + seg_cnt * 2
+    cp_map = {}
+    for s in range(seg_cnt):
+        ec = rbe16(data, end_off + s * 2)
+        sc = rbe16(data, start_off + s * 2)
+        id_d = rbes16(data, delta_off + s * 2)
+        id_r = rbe16(data, range_off + s * 2)
+        if sc == 0xFFFF:
+            break
+        for cp in range(sc, min(ec + 1, 256)):
+            if id_r == 0:
+                gid = (cp + id_d) & 0xFFFF
+            else:
+                addr = range_off + s * 2 + id_r + (cp - sc) * 2
+                g = rbe16(data, addr)
+                gid = ((g + id_d) & 0xFFFF) if g else 0
+            if gid:
+                cp_map[cp] = gid
+    return cp_map
+
+def _sfnt_glyph_contours(data, glyf_off, loca_list, gid, depth=0):
+    if depth > 6 or gid < 0 or gid + 1 >= len(loca_list):
+        return []
+    gs, ge = loca_list[gid], loca_list[gid + 1]
+    if ge <= gs or gs + 10 > len(data) - glyf_off:
+        return []
+    p = glyf_off + gs
+    nc = rbes16(data, p)
+    p += 10
+    if nc == 0:
+        return []
+    if nc > 0:
+        ends = [rbe16(data, p + i * 2) for i in range(nc)]
+        p += nc * 2
+        ilen = rbe16(data, p)
+        p += 2 + ilen
+        npts = ends[-1] + 1
+        flags = []
+        while len(flags) < npts:
+            f = data[p]; p += 1
+            flags.append(f)
+            if f & 0x08:
+                rep = data[p]; p += 1
+                flags.extend([f] * rep)
+        flags = flags[:npts]
+        xs = []
+        x = 0
+        for f in flags:
+            if f & 0x02:
+                dx = data[p]; p += 1
+                x += dx if (f & 0x10) else -dx
+            elif not (f & 0x10):
+                x += rbes16(data, p); p += 2
+            xs.append(x)
+        ys = []
+        y = 0
+        for f in flags:
+            if f & 0x04:
+                dy = data[p]; p += 1
+                y += dy if (f & 0x20) else -dy
+            elif not (f & 0x20):
+                y += rbes16(data, p); p += 2
+            ys.append(y)
+        contours = []
+        s = 0
+        for e in ends:
+            contours.append([(xs[k], ys[k], bool(flags[k] & 0x01)) for k in range(s, e + 1)])
+            s = e + 1
+        return contours
+    else:
+        # Composite glyph
+        out = []
+        while True:
+            fl = rbe16(data, p); sub_gid = rbe16(data, p + 2); p += 4
+            if fl & 0x0001:
+                a1 = rbes16(data, p); a2 = rbes16(data, p + 2); p += 4
+            else:
+                a1 = struct.unpack_from("b", data, p)[0]
+                a2 = struct.unpack_from("b", data, p + 1)[0]
+                p += 2
+            m00, m01, m10, m11 = 1.0, 0.0, 0.0, 1.0
+            if fl & 0x0008:
+                s = rbes16(data, p) / 16384.0; p += 2
+                m00 = m11 = s
+            elif fl & 0x0040:
+                m00 = rbes16(data, p) / 16384.0
+                m11 = rbes16(data, p + 2) / 16384.0; p += 4
+            elif fl & 0x0080:
+                m00 = rbes16(data, p) / 16384.0
+                m01 = rbes16(data, p + 2) / 16384.0
+                m10 = rbes16(data, p + 4) / 16384.0
+                m11 = rbes16(data, p + 6) / 16384.0; p += 8
+            dx, dy = (a1, a2) if (fl & 0x0002) else (0, 0)
+            for c in _sfnt_glyph_contours(data, glyf_off, loca_list, sub_gid, depth + 1):
+                out.append([(int(round(px * m00 + py * m10 + dx)),
+                             int(round(px * m01 + py * m11 + dy)), on) for px, py, on in c])
+            if not (fl & 0x0020):
+                break
+        return out
+
+def _contours_to_cgi_cmds(contours, scale):
     cmds = []
-    for k in range(segs):
-        a = 2 * math.pi * k / segs
-        x, y = int(cx + math.cos(a) * rx), int(cy + math.sin(a) * ry)
-        cmds.append((1 if k == 0 else 2, x, y))
-    cmds.append((4,))
-    irx, iry = max(20, rx - t), max(20, ry - t)
-    for k in range(segs - 1, -1, -1):
-        a = 2 * math.pi * k / segs
-        x, y = int(cx + math.cos(a) * irx), int(cy + math.sin(a) * iry)
-        cmds.append((1 if k == segs - 1 else 2, x, y))
-    cmds.append((4,))
+    for pts in contours:
+        n = len(pts)
+        if n < 2:
+            continue
+        def sc(p):
+            return int(round(p[0] * scale)), int(round(p[1] * scale))
+        # Find starting on-curve point
+        first_on = -1
+        for i, (_, _, on) in enumerate(pts):
+            if on:
+                first_on = i; break
+        if first_on >= 0:
+            seq = pts[first_on:] + pts[:first_on]
+            sx, sy = sc(seq[0])
+            cmds.append((1, sx, sy))
+            i = 1
+            while i < len(seq):
+                if seq[i][2]:
+                    lx, ly = sc(seq[i])
+                    cmds.append((2, lx, ly))
+                    i += 1
+                else:
+                    cx, cy = sc(seq[i])
+                    if i + 1 < len(seq):
+                        if seq[i + 1][2]:
+                            ex, ey = sc(seq[i + 1])
+                            i += 2
+                        else:
+                            mx = (seq[i][0] + seq[i + 1][0]) * 0.5
+                            my = (seq[i][1] + seq[i + 1][1]) * 0.5
+                            ex, ey = sc((mx, my))
+                            i += 1
+                    else:
+                        ex, ey = sx, sy
+                        i += 1
+                    cmds.append((3, cx, cy, ex, ey))
+            cmds.append((4,))
+        else:
+            # All points off-curve: start at midpoint of last and first
+            mx0 = (pts[-1][0] + pts[0][0]) * 0.5
+            my0 = (pts[-1][1] + pts[0][1]) * 0.5
+            sx, sy = sc((mx0, my0))
+            cmds.append((1, sx, sy))
+            for i in range(n):
+                cx, cy = sc(pts[i])
+                np_pt = pts[(i + 1) % n]
+                ex, ey = sc(((pts[i][0] + np_pt[0]) * 0.5, (pts[i][1] + np_pt[1]) * 0.5))
+                cmds.append((3, cx, cy, ex, ey))
+            cmds.append((4,))
     return cmds
 
-def build_cgif_font(stroke_w=46, serif=False):
-    # Simple clean vector font using stroke_seg/stroke_oval + bitmap fallback for rare symbols
-    def glyph_cmds(ch):
-        t = stroke_w
-        if ch == ' ': return [], 300
-        if ch == 'A':
-            c = stroke_seg(60, 0, 290, 720, t) + stroke_seg(290, 720, 520, 0, t) + stroke_seg(135, 250, 445, 250, t)
-            if serif: c += stroke_rect(20, 0, 120, 45) + stroke_rect(460, 0, 560, 45)
-            return c, 640
-        if ch == 'B':
-            return stroke_rect(70, 0, 70 + t*2, 720) + stroke_oval(290, 535, 200, 185, t*2) + stroke_oval(300, 185, 210, 185, t*2), 620
-        if ch == 'C':
-            return stroke_seg(480, 590, 320, 710, t) + stroke_seg(320, 710, 150, 620, t) + stroke_seg(150, 620, 100, 360, t) + stroke_seg(100, 360, 150, 100, t) + stroke_seg(150, 100, 320, 15, t) + stroke_seg(320, 15, 480, 130, t), 580
-        if ch == 'O' or ch == '0':
-            return stroke_oval(300, 360, 230, 360, t*2), 600
-        if ch == 'o':
-            return stroke_oval(250, 250, 180, 250, t*2), 550
-        if ch == 'D':
-            return stroke_rect(70, 0, 70 + t*2, 720) + stroke_oval(260, 360, 230, 350, t*2), 580
-        if ch == 'E':
-            return stroke_rect(70, 0, 70 + t*2, 720) + stroke_rect(70, 630, 470, 720) + stroke_rect(70, 320, 410, 405) + stroke_rect(70, 0, 470, 90), 530
-        if ch == 'F':
-            return stroke_rect(70, 0, 70 + t*2, 720) + stroke_rect(70, 630, 470, 720) + stroke_rect(70, 320, 400, 405), 510
-        if ch == 'H':
-            return stroke_rect(70, 0, 70+t*2, 720) + stroke_rect(440, 0, 440+t*2, 720) + stroke_rect(70, 320, 450+t*2, 405), 600
-        if ch == 'I' or ch == '1':
-            c = stroke_rect(180, 0, 180+t*2, 720)
-            if serif or ch == 'I': c += stroke_rect(90, 640, 360, 720) + stroke_rect(90, 0, 360, 80)
-            return c, 440
-        if ch == 'L':
-            return stroke_rect(70, 0, 70+t*2, 720) + stroke_rect(70, 0, 460, 90), 500
-        if ch == 'M':
-            return stroke_seg(70, 0, 70, 720, t) + stroke_seg(70, 720, 320, 210, t) + stroke_seg(320, 210, 570, 720, t) + stroke_seg(570, 720, 570, 0, t), 640
-        if ch == 'N':
-            return stroke_seg(80, 0, 80, 720, t) + stroke_seg(80, 720, 480, 0, t) + stroke_seg(480, 0, 480, 720, t), 570
-        if ch == 'T':
-            return stroke_rect(25, 630, 515, 720) + stroke_rect(225, 0, 225+t*2, 720), 540
-        if ch == 'W':
-            return stroke_seg(50, 720, 180, 0, t) + stroke_seg(180, 0, 320, 480, t) + stroke_seg(320, 480, 460, 0, t) + stroke_seg(460, 0, 590, 720, t), 650
-        if ch == '-': return stroke_rect(80, 280, 380, 360), 440
-        if ch == '.': return stroke_rect(100, 0, 210, 110), 280
-        if ch == '!': return stroke_rect(110, 210, 110+t*2, 720) + stroke_rect(110, 0, 110+t*2, 115), 310
-        if ch == 'a':
-            return stroke_oval(220, 190, 160, 185, t*1.7) + stroke_rect(350, 0, 350+t*1.6, 510), 550
-        if ch == 'b':
-            return stroke_rect(70, 0, 70+t*1.7, 720) + stroke_oval(260, 230, 180, 225, t*1.7), 560
-        if ch == 'c':
-            return stroke_seg(390, 410, 250, 490, t*0.85) + stroke_seg(250, 490, 100, 370, t*0.85) + stroke_seg(100, 370, 100, 120, t*0.85) + stroke_seg(100, 120, 250, 15, t*0.85) + stroke_seg(250, 15, 390, 100, t*0.85), 500
-        if ch == 'e':
-            return stroke_oval(250, 250, 180, 245, t*1.6) + stroke_rect(90, 235, 420, 300), 540
-        if ch == 'g':
-            return stroke_oval(240, 260, 170, 220, t*1.6) + stroke_rect(380, -160, 380+t*1.6, 480) + stroke_rect(120, -180, 400, -120), 550
-        if ch == 'i':
-            return stroke_rect(90, 0, 90+t*1.6, 480) + stroke_rect(90, 560, 90+t*1.6, 670), 250
-        if ch == 'l':
-            return stroke_rect(90, 0, 90+t*1.6, 720), 250
-        if ch == 'm':
-            return stroke_rect(60, 0, 60+t*1.5, 490) + stroke_rect(260, 0, 260+t*1.5, 490) + stroke_rect(460, 0, 460+t*1.5, 490) + stroke_rect(60, 420, 510, 490), 590
-        if ch == 'n':
-            return stroke_rect(70, 0, 70+t*1.6, 490) + stroke_rect(340, 0, 340+t*1.6, 490) + stroke_rect(70, 420, 390, 490), 470
-        if ch == 'r':
-            return stroke_rect(70, 0, 70+t*1.6, 490) + stroke_rect(70, 415, 310, 490), 340
-        if ch == 't':
-            return stroke_rect(130, 0, 130+t*1.6, 640) + stroke_rect(40, 420, 320, 490), 350
-        # Fallback: clean crisp vector boxes synthesized from DejaVuSans bitmap at 10px for complete ASCII coverage!
-        pil_f = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 11)
-        im = Image.new("L", (14, 14), 0)
-        ImageDraw.Draw(im).text((0, 0), ch, fill=255, font=pil_f)
-        cmds = []
-        adv = max(320, int(pil_f.getlength(ch) * 62))
-        max_gx1 = 0
-        for ry in range(13):
-            x = 0
-            while x < 13:
-                if im.getpixel((x, ry)) >= 110:
-                    sx = x
-                    while x < 13 and im.getpixel((x, ry)) >= 110: x += 1
-                    gx0, gx1 = sx * 64, x * 64
-                    gy0, gy1 = (10 - ry) * 72, (11 - ry) * 72
-                    if gx1 > max_gx1: max_gx1 = gx1
-                    cmds += stroke_rect(gx0, gy0, gx1, gy1)
-                else:
-                    x += 1
-        return cmds, max(max_gx1 + 90, adv)
+def build_cgif_v2_from_ttf(ttf_path, is_fixed=False):
+    """Compile real Liberation TTF outlines + kern pairs into smooth quadratic-Bezier CGI2 v2 .type."""
+    with open(ttf_path, "rb") as f:
+        data = f.read()
+    tbls = _sfnt_tables(data)
+    head_off = tbls["head"][0]
+    src_upem = rbe16(data, head_off + 18)
+    loca_fmt = rbes16(data, head_off + 50)
+    hhea_off = tbls["hhea"][0]
+    src_asc = rbes16(data, hhea_off + 4)
+    src_desc = rbes16(data, hhea_off + 6)
+    num_hmtx = rbe16(data, hhea_off + 34)
+    nglyphs_all = rbe16(data, tbls["maxp"][0] + 4)
+    loca_off = tbls["loca"][0]
+    if loca_fmt == 0:
+        loca_list = [rbe16(data, loca_off + i * 2) * 2 for i in range(nglyphs_all + 1)]
+    else:
+        loca_list = [rbe32(data, loca_off + i * 4) for i in range(nglyphs_all + 1)]
+    hmtx_off = tbls["hmtx"][0]
+    glyf_off = tbls["glyf"][0]
+    cp_map = _sfnt_cmap4(data, tbls["cmap"][0])
+
+    # Normalize to 1000 upem for clean CGI2 precision
+    upem = 1000
+    scale = upem / float(src_upem)
+    asc = int(round(src_asc * scale))
+    desc = int(round(src_desc * scale))
+
+    cps = sorted([c for c in range(32, 256) if not (127 <= c <= 159) and c in cp_map])
+    gid_to_cp = {}
+    for c in cps:
+        gid_to_cp.setdefault(cp_map[c], c)
 
     entries = []
     blob = bytearray()
-    glyphs = [chr(c) for c in range(32, 127)]
-    base_off = 12 + len(glyphs) * 12
-    for ch in glyphs:
-        cmds, adv = glyph_cmds(ch)
+    base_off = 20 + len(cps) * 12
+    for cp in cps:
+        gid = cp_map[cp]
+        hidx = min(gid, num_hmtx - 1)
+        adv = int(round(rbe16(data, hmtx_off + hidx * 4) * scale))
+        contours = _sfnt_glyph_contours(data, glyf_off, loca_list, gid)
+        cmds = _contours_to_cgi_cmds(contours, scale)
         off = base_off + len(blob)
-        entries.append((ord(ch), adv, len(cmds), off))
+        entries.append((cp, adv, len(cmds), off))
         for cm in cmds:
             op = cm[0]
             blob.append(op)
-            if op in (1, 2): blob += wbes16(cm[1]) + wbes16(cm[2])
-            elif op == 3: blob += wbes16(cm[1]) + wbes16(cm[2]) + wbes16(cm[3]) + wbes16(cm[4])
-    hdr = b"CGIF" + wbe16(1000) + wbes16(780) + wbes16(-200) + wbe16(len(entries))
+            if op in (1, 2):
+                blob += wbes16(cm[1]) + wbes16(cm[2])
+            elif op == 3:
+                blob += wbes16(cm[1]) + wbes16(cm[2]) + wbes16(cm[3]) + wbes16(cm[4])
+
+    # Extract format-0 kern pairs for encoded ISO-8859-1 codepoints
+    kern_pairs = {}
+    if "kern" in tbls:
+        koff, klen = tbls["kern"]
+        if klen >= 4:
+            nt_k = rbe16(data, koff + 2)
+            p = koff + 4
+            for _ in range(nt_k):
+                if p + 6 > koff + klen:
+                    break
+                st_len = rbe16(data, p + 2)
+                cov = rbe16(data, p + 4)
+                if (cov >> 8) == 0 and (cov & 1) and p + 14 <= koff + klen:
+                    npairs = rbe16(data, p + 6)
+                    qp = p + 14
+                    for _j in range(npairs):
+                        if qp + 6 > p + st_len:
+                            break
+                        lg = rbe16(data, qp); rg = rbe16(data, qp + 2); kv = rbes16(data, qp + 4)
+                        qp += 6
+                        if kv != 0 and lg in gid_to_cp and rg in gid_to_cp:
+                            lcp, rcp = gid_to_cp[lg], gid_to_cp[rg]
+                            kern_pairs[(lcp << 16) | rcp] = int(round(kv * scale))
+                p += max(6, st_len)
+
+    kern_off = base_off + len(blob)
+    kern_blob = bytearray()
+    for key in sorted(kern_pairs.keys()):
+        kern_blob += wbe32(key) + wbes16(kern_pairs[key])
+    if len(kern_pairs) == 0:
+        kern_off = 0
+
+    flags = 1 if is_fixed else 0
+    hdr = b"CGI2" + wbe16(upem) + wbes16(asc) + wbes16(desc) + wbe16(len(entries)) + \
+          wbe32(kern_off) + wbe16(len(kern_pairs)) + wbe16(flags)
     tbl = b"".join(wbe16(cp) + wbes16(adv) + wbe16(nc) + wbe16(0) + wbe32(off) for cp, adv, nc, off in entries)
-    return hdr + tbl + bytes(blob)
+    return hdr + tbl + bytes(blob) + bytes(kern_blob)
 
 # ==================== Binary .info (Planar + GlowIcons ARGB) ====================
 def build_info_bytes(wb_type, color_top=(0x55,0x80,0xBB), default_tool=None, tooltypes=None, drawer_pos=None):
@@ -373,25 +649,39 @@ def main():
     for d in dirs:
         os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
 
-    # 1. Real Open-Source TrueType (.ttf) & OpenType CFF (.otf) fonts
+    # 1. Real Open-Source TrueType (.ttf), OpenType CFF (.otf) & WOFF 1.0 (.woff) fonts
     ttfs = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", False),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", False),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", True),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf", True),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf", True),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf", False),
     ]
-    for src in ttfs:
+    for src, is_fixed in ttfs:
         if os.path.exists(src):
             bn = os.path.basename(src)
             shutil.copy2(src, os.path.join(sys_dir, "Fonts", "_TrueType", bn))
             stem = os.path.splitext(bn)[0]
             with open(os.path.join(sys_dir, "Fonts", f"{stem}.otag"), "wb") as f:
-                f.write(build_otag("truetype", stem, f"SYS:Fonts/_TrueType/{bn}"))
+                f.write(build_otag("truetype", stem, f"SYS:Fonts/_TrueType/{bn}",
+                                   space_w=600 if is_fixed else 278, is_fixed=is_fixed))
 
     otfs = [
         "/usr/share/fonts/opentype/tlwg/Loma.otf",
         "/usr/share/fonts/opentype/tlwg/Loma-Bold.otf",
         "/usr/share/fonts/opentype/tlwg/Loma-Oblique.otf",
+        "/usr/share/fonts/opentype/tlwg/Loma-BoldOblique.otf",
     ]
     for src in otfs:
         if os.path.exists(src):
@@ -399,15 +689,26 @@ def main():
             shutil.copy2(src, os.path.join(sys_dir, "Fonts", "_OpenType", bn))
             stem = os.path.splitext(bn)[0]
             with open(os.path.join(sys_dir, "Fonts", f"{stem}.otag"), "wb") as f:
-                f.write(build_otag("opentype", stem, f"SYS:Fonts/_OpenType/{bn}"))
+                f.write(build_otag("opentype", stem, f"SYS:Fonts/_OpenType/{bn}", space_w=278, is_fixed=False))
 
-    # 2. Clean-room Amiga Bitmap .font + AMBF size files
+    # Build zlib-compressed WOFF 1.0 asset from Loma.otf
+    loma_src = "/usr/share/fonts/opentype/tlwg/Loma.otf"
+    if os.path.exists(loma_src):
+        with open(loma_src, "rb") as f:
+            sfnt = f.read()
+        woff_bytes = build_woff_from_sfnt(sfnt)
+        with open(os.path.join(sys_dir, "Fonts", "_OpenType", "Loma.woff"), "wb") as f:
+            f.write(woff_bytes)
+        with open(os.path.join(sys_dir, "Fonts", "LomaWOFF.otag"), "wb") as f:
+            f.write(build_otag("opentype", "LomaWOFF", "SYS:Fonts/_OpenType/Loma.woff", space_w=278, is_fixed=False))
+
+    # 2. ISO-8859-1 Clean-room Amiga Bitmap .font + AMBF size files
     bmp_specs = [
-        ("topaz",     [8, 9],        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
-        ("courier",   [11, 13],      "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
-        ("helvetica", [11, 13, 15],  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
-        ("times",     [13, 15],      "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",    False),
-        ("xen",       [9, 11],       "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("topaz",     [8, 9, 11, 16],   "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
+        ("courier",   [11, 13, 15],     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
+        ("helvetica", [11, 13, 15, 18], "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("times",     [11, 13, 15, 18], "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",    False),
+        ("xen",       [9, 11, 13],      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
     ]
     for name, sizes, pil_src, mono in bmp_specs:
         fd = os.path.join(sys_dir, "Fonts", name)
@@ -418,12 +719,31 @@ def main():
             with open(os.path.join(fd, str(sz)), "wb") as f:
                 f.write(build_ambf_from_pil(pil_src, sz, mono=mono))
 
-    # 3. Clean-room Compugraphic Intellifont (.otag + CGIF .type)
-    for fam, sw, ser in [("CGTimes", 44, True), ("CGTriumvirate", 50, False), ("LetterGothic", 40, False)]:
+    # Authentic AmigaOS Hunk DiskFontHeader (0x000003F3 / DFH_ID 0x0F80) for diamond/12, diamond/18
+    dia_dir = os.path.join(sys_dir, "Fonts", "diamond")
+    os.makedirs(dia_dir, exist_ok=True)
+    with open(os.path.join(sys_dir, "Fonts", "diamond.font"), "wb") as f:
+        f.write(build_fch("diamond", [12, 18]))
+    dia_src = "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
+    if not os.path.exists(dia_src):
+        dia_src = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
+    for sz in [12, 18]:
+        with open(os.path.join(dia_dir, str(sz)), "wb") as f:
+            f.write(build_hunk_diskfont_from_pil("diamond", dia_src, sz, mono=False))
+
+    # 3. Clean-room Smooth Bezier Compugraphic Intellifont (.otag + CGI2 v2 .type with kern)
+    cgi_specs = [
+        ("CGTimes",       "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", False),
+        ("CGTriumvirate", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",  False),
+        ("LetterGothic",  "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",  True),
+    ]
+    for fam, src, is_fixed in cgi_specs:
         tpath = os.path.join(sys_dir, "Fonts", "_Bullet", f"{fam}.type")
-        with open(tpath, "wb") as f: f.write(build_cgif_font(stroke_w=sw, serif=ser))
+        with open(tpath, "wb") as f:
+            f.write(build_cgif_v2_from_ttf(src, is_fixed=is_fixed))
         with open(os.path.join(sys_dir, "Fonts", f"{fam}.otag"), "wb") as f:
-            f.write(build_otag("bullet", fam, f"SYS:Fonts/_Bullet/{fam}.type"))
+            f.write(build_otag("bullet", fam, f"SYS:Fonts/_Bullet/{fam}.type",
+                               space_w=600 if is_fixed else 250, is_fixed=is_fixed))
 
     # 4. DataType descriptors in SYS:Devs/DataTypes/
     for dt in ["ILBM", "PNG", "BMP", "JPEG", "ASCII", "AmigaGuide", "8SVX", "WAV", "ANIM", "PDF"]:

@@ -89,82 +89,279 @@ void wb_app_calculator(void) {
     intuition_redraw_all();
 }
 
-/* ==================== FontViewer (Live 4-Engine Showcase!) ==================== */
+/* ==================== FontViewer (Interactive Browser & 4-Engine Showcase) ==================== */
 static const struct { const char *label; const char *font; UWORD sz; ULONG col; } g_fv_samples[4] = {
-    { "1. Amiga Bitmap (topaz.font 9px):",              "topaz.font",      9,  0xFF0055AAU },
-    { "2. Intellifont (CGTimes.otag / bullet.lib):",   "CGTimes.otag",   20,  0xFF883300U },
-    { "3. TrueType (DejaVuSans.ttf / SFNT glyf):",     "DejaVuSans.ttf", 20,  0xFF003366U },
-    { "4. OpenType CFF (Loma.otf / Type 2 CharStr):",   "Loma.otf",       20,  0xFF226622U },
+    { "1. Amiga Bitmap (diamond.font Hunk / topaz.font):", "diamond.font",    18,  0xFF0055AAU },
+    { "2. Intellifont (CGTimes.otag / CGI2 Bezier):",     "CGTimes.otag",    20,  0xFF883300U },
+    { "3. TrueType (DejaVuSans.ttf / SFNT glyf):",       "DejaVuSans.ttf",  20,  0xFF003366U },
+    { "4. OpenType CFF (Loma.otf / Type 2 CharStr):",     "Loma.otf",        20,  0xFF226622U },
 };
 
 typedef struct fv_state {
     struct TextFont *hdr_tf;
     struct TextFont *samples[4];
     struct TextFont *bold_tf;
+    struct AvailFontsHeader *afh;
+    int map[96];
+    const char *names[96];
+    int n_names;
+    int sel;
+    UWORD sz;
+    BOOL bold, italic, under;
+    BOOL showcase_mode;
+    struct TextFont *cur_tf;
+    struct Gadget *glist;
+    struct Gadget *g_list;
+    struct Gadget *g_list_prev;
 } fv_state_t;
+
+static UBYTE fv_style(const fv_state_t *fs) {
+    return (UBYTE)((fs->bold ? FSF_BOLD : 0) | (fs->italic ? FSF_ITALIC : 0) | (fs->under ? FSF_UNDERLINED : 0));
+}
+
+static void fv_reload_cur(fv_state_t *fs) {
+    if (fs->cur_tf) { CloseFont(fs->cur_tf); fs->cur_tf = NULL; }
+    if (!fs->afh || fs->sel < 0 || fs->sel >= fs->n_names) return;
+    struct TextAttr ta = { fs->afh->afh_Entries[fs->map[fs->sel]].af_Name, fs->sz, fv_style(fs), 0 };
+    fs->cur_tf = OpenDiskFont(&ta);
+}
+
+static const char *fv_kind_name(UBYTE k) {
+    if (k == FONTKIND_INTELLIFONT) return "Intellifont CGI2";
+    if (k == FONTKIND_TRUETYPE)    return "TrueType SFNT";
+    if (k == FONTKIND_OPENTYPE)    return "OpenType CFF/WOFF";
+    if (k == FONTKIND_BDF_PSF)     return "BDF/PSF Bitmap";
+    return "Amiga Bitmap";
+}
 
 static void fontviewer_draw(struct Window *w, struct RastPort *rp) {
     fv_state_t *fs = (fv_state_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFFFFFFFU);
-
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFEEEEEEU);
     gfx_fill_rect_argb(rp, 0, 0, iw, 24, 0xFF2B4C7EU);
     if (fs && fs->hdr_tf) SetFont(rp, fs->hdr_tf);
-    gfx_draw_text_argb(rp, 10, 16, "AmigaOS 3.2 Universal Font Engine Showcase (4 Clean-Room Engines)", -1, 0xFFFFFFFFU, 0, FALSE);
+    gfx_draw_text_argb(rp, 10, 16,
+        (fs && fs->showcase_mode) ? "FontViewer - All-Engine Showcase" : "FontViewer - Universal Font Inspector",
+        -1, 0xFFFFFFFFU, 0, FALSE);
+    if (!fs) return;
 
-    LONG y = 40;
-    for (int i = 0; i < 4; i++) {
-        gfx_fill_rect_argb(rp, 8, y - 12, iw - 16, 48, (i & 1) ? 0xFFF4F6F9U : 0xFFFAFAF5U);
-        gfx_draw_bevel(rp, 8, y - 12, iw - 16, 48, TRUE, 0xFFFFFFFFU, 0xFFCCCCCCU);
-        if (fs && fs->hdr_tf) SetFont(rp, fs->hdr_tf);
-        gfx_draw_text_argb(rp, 16, y + 1, g_fv_samples[i].label, -1, 0xFF444444U, 0, FALSE);
-
-        struct TextFont *tf = fs ? fs->samples[i] : NULL;
-        if (tf) {
-            SetFont(rp, tf);
-            gfx_draw_text_argb(rp, 16, y + 26, "Amiga 68060 Workbench 3.2 - AaBbCc 0123!", -1, g_fv_samples[i].col, 0, FALSE);
+    if (fs->showcase_mode) {
+        LONG y = 70;
+        for (int i = 0; i < 4; i++) {
+            gfx_fill_rect_argb(rp, 10, y - 12, iw - 20, 48, (i & 1) ? 0xFFF4F6F9U : 0xFFFAFAF5U);
+            gfx_draw_bevel(rp, 10, y - 12, iw - 20, 48, TRUE, 0xFFFFFFFFU, 0xFFCCCCCCU);
+            if (fs->hdr_tf) SetFont(rp, fs->hdr_tf);
+            gfx_draw_text_argb(rp, 18, y + 1, g_fv_samples[i].label, -1, 0xFF444444U, 0, FALSE);
+            if (fs->samples[i]) {
+                SetFont(rp, fs->samples[i]);
+                gfx_draw_text_argb(rp, 18, y + 27, "Amiga 68060 OS 3.2 - AaBbCc 0123 \xC2\xA3\xC2\xA9 \xC3\xA9\xC3\xBC\xC3\xB1",
+                                   -1, g_fv_samples[i].col, 0, FALSE);
+            }
+            y += 54;
         }
-        y += 54;
+        if (fs->bold_tf) {
+            SetFont(rp, fs->bold_tf);
+            gfx_draw_text_argb(rp, 18, y + 12, "DejaVuSerif Bold: Kickstart 40.68 / PFS3 / glibc 2.39", -1, 0xFF111111U, 0, FALSE);
+        }
+        return;
     }
-    /* Bottom comparison line with Bold & Serif TTF */
-    if (fs && fs->bold_tf) {
-        SetFont(rp, fs->bold_tf);
-        gfx_draw_text_argb(rp, 16, y + 12, "DejaVuSerif.ttf Bold: Kickstart 40.68 / PFS3 / glibc 2.39", -1, 0xFF111111U, 0, FALSE);
+
+    /* Inspector pane to the right of ListView */
+    LONG px = 202, pw = iw - 212;
+    if (pw < 120) pw = 120;
+    gfx_fill_rect_argb(rp, px, 56, pw, ih - 64, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, px, 56, pw, ih - 64, TRUE, 0xFFFFFFFFU, 0xFF666666U);
+    if (fs->cur_tf) {
+        BOOL old_clip = rp->HasClip;
+        struct Rectangle old_bounds = rp->ClipBounds;
+        LONG cx0 = rp->OriginX + px + 2;
+        LONG cy0 = rp->OriginY + 58;
+        LONG cx1 = rp->OriginX + px + pw - 3;
+        LONG cy1 = rp->OriginY + ih - 10;
+        if (old_clip) {
+            if (old_bounds.MinX > cx0) cx0 = old_bounds.MinX;
+            if (old_bounds.MinY > cy0) cy0 = old_bounds.MinY;
+            if (old_bounds.MaxX < cx1) cx1 = old_bounds.MaxX;
+            if (old_bounds.MaxY < cy1) cy1 = old_bounds.MaxY;
+        }
+        if (cx1 >= cx0 && cy1 >= cy0) {
+            rp->HasClip = TRUE;
+            rp->ClipBounds.MinX = (WORD)cx0;
+            rp->ClipBounds.MinY = (WORD)cy0;
+            rp->ClipBounds.MaxX = (WORD)cx1;
+            rp->ClipBounds.MaxY = (WORD)cy1;
+
+            struct TextFont *tf = fs->cur_tf;
+            if (fs->hdr_tf) SetFont(rp, fs->hdr_tf);
+            char meta[160];
+            wb_snprintf(meta, sizeof(meta), "Family: %s  (%s)",
+                        tf->tf_FamilyName[0] ? tf->tf_FamilyName : tf->tf_FontName, fv_kind_name(tf->tf_FontKind));
+            gfx_draw_text_argb(rp, px + 8, 72, meta, -1, 0xFF003388U, 0, FALSE);
+            wb_snprintf(meta, sizeof(meta), "%upx X:%u BL:%u Glyphs:%u UPEM:%u %s",
+                        (unsigned)tf->tf_YSize, (unsigned)tf->tf_XSize, (unsigned)tf->tf_Baseline,
+                        (unsigned)tf->tf_NumGlyphs, (unsigned)tf->tf_Upem,
+                        (tf->tf_Flags & FPF_PROPORTIONAL) ? "Prop" : "Mono");
+            gfx_draw_text_argb(rp, px + 8, 86, meta, -1, 0xFF333333U, 0, FALSE);
+
+            SetFont(rp, tf);
+            SetSoftStyle(rp, fv_style(fs), FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED);
+            LONG sy = 98 + (LONG)tf->tf_Baseline;
+            gfx_draw_text_argb(rp, px + 8, sy, "The quick brown fox jumps", -1, 0xFF000000U, 0, FALSE);
+            sy += (LONG)tf->tf_YSize + 4;
+            gfx_draw_text_argb(rp, px + 8, sy, "AV To 0123456789 \xC2\xA3\xC2\xA9\xC2\xAE \xC3\xA9\xC3\xBC\xC3\xB1", -1, 0xFF113366U, 0, FALSE);
+            SetSoftStyle(rp, 0, FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED);
+
+            /* Compact ISO-8859-1 character map grid */
+            if (fs->hdr_tf) SetFont(rp, fs->hdr_tf);
+            LONG cy = sy + 18;
+            if (cy + 80 < ih - 12) {
+                gfx_draw_text_argb(rp, px + 8, cy, "ISO-8859-1 Map (0x20..0x7E, 0xA0..0xFF):", -1, 0xFF666666U, 0, FALSE);
+                cy += 14;
+                SetFont(rp, fs->hdr_tf);
+                char row[72];
+                for (int r = 0; r < 6 && cy + r * 12 < ih - 16; r++) {
+                    int base = (r < 3) ? (0x20 + r * 32) : (0xA0 + (r - 3) * 32);
+                    int k = 0;
+                    for (int c = 0; c < 32; c++) {
+                        int cp = base + c;
+                        if (cp == 0x7F) row[k++] = ' ';
+                        else if (cp < 0x80) row[k++] = (char)cp;
+                        else {
+                            row[k++] = (char)(0xC0 | ((cp >> 6) & 0x03));
+                            row[k++] = (char)(0x80 | (cp & 0x3F));
+                        }
+                    }
+                    row[k] = 0;
+                    gfx_draw_text_argb(rp, px + 8, cy + r * 12, row, k, 0xFF222222U, 0, FALSE);
+                }
+            }
+        }
+        rp->HasClip = old_clip;
+        rp->ClipBounds = old_bounds;
     }
 }
+
+static void fontviewer_event(struct Window *w, struct IntuiMessage *m) {
+    fv_state_t *fs = (fv_state_t *)w->UserData;
+    if (!fs) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) {
+        if (w->OnClose) w->OnClose(w);
+        return;
+    }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { fs->sel = (int)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { fs->sz = (UWORD)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { fs->bold = (BOOL)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 4) { fs->italic = (BOOL)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 5) { fs->under = (BOOL)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 6) {
+            fs->showcase_mode = !fs->showcase_mode;
+            if (fs->g_list_prev) fs->g_list_prev->NextGadget = fs->showcase_mode ? NULL : fs->g_list;
+            intuition_redraw_window(w);
+        }
+    }
+}
+
 static void fontviewer_close(struct Window *w) {
     fv_state_t *fs = (fv_state_t *)w->UserData;
+    struct Gadget *gl = fs ? fs->glist : NULL;
+    if (fs && fs->g_list_prev) fs->g_list_prev->NextGadget = fs->g_list;
+    w->UserData = NULL;
     CloseWindow(w);
+    if (gl) FreeGadgets(gl);
     if (fs) {
         if (fs->hdr_tf) CloseFont(fs->hdr_tf);
+        if (fs->cur_tf) CloseFont(fs->cur_tf);
         for (int i = 0; i < 4; i++) if (fs->samples[i]) CloseFont(fs->samples[i]);
         if (fs->bold_tf) CloseFont(fs->bold_tf);
+        if (fs->afh) wb_free(fs->afh);
         wb_free(fs);
     }
 }
+
 void wb_app_fontviewer(void) {
     fv_state_t *fs = (fv_state_t *)wb_zalloc(sizeof(fv_state_t));
+    if (!fs) return;
     fs->hdr_tf = font_builtin_topaz(8);
+    fs->sz = 18;
     for (int i = 0; i < 4; i++) {
         struct TextAttr ta = { (STRPTR)g_fv_samples[i].font, g_fv_samples[i].sz, 0, 0 };
         fs->samples[i] = OpenDiskFont(&ta);
     }
     struct TextAttr bta = { (STRPTR)"DejaVuSerif.ttf", 16, FSF_BOLD, 0 };
     fs->bold_tf = OpenDiskFont(&bta);
+
+    LONG cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+    fs->afh = (struct AvailFontsHeader *)wb_zalloc((size_t)cap);
+    if (fs->afh) {
+        LONG def = AvailFonts(fs->afh, cap, AFF_DISK | AFF_MEMORY);
+        if (def > 0) {
+            LONG ncap = cap + def + (LONG)sizeof(struct AvailFonts);
+            struct AvailFontsHeader *big = (struct AvailFontsHeader *)wb_zalloc((size_t)ncap);
+            if (big) { wb_free(fs->afh); fs->afh = big; (void)AvailFonts(fs->afh, ncap, AFF_DISK | AFF_MEMORY); }
+        }
+        int nf = (int)fs->afh->afh_NumEntries;
+        fs->n_names = 0;
+        for (int i = 0; i < nf && fs->n_names < 95; i++) {
+            const char *nm = fs->afh->afh_Entries[i].af_Name;
+            BOOL dup = FALSE;
+            for (int j = 0; j < fs->n_names; j++) {
+                if (wb_stricmp(fs->names[j], nm) == 0) { dup = TRUE; break; }
+            }
+            if (dup) continue;
+            int ins = fs->n_names;
+            while (ins > 0 && wb_stricmp(fs->names[ins - 1], nm) > 0) {
+                fs->names[ins] = fs->names[ins - 1];
+                fs->map[ins] = fs->map[ins - 1];
+                ins--;
+            }
+            fs->names[ins] = nm;
+            fs->map[ins] = i;
+            fs->n_names++;
+        }
+        fs->names[fs->n_names] = NULL;
+    }
+    fv_reload_cur(fs);
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngm = { 10, 48, 128, 22, (STRPTR)"Showcase/Inspect", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngm, NULL);
+    struct NewGadget ngs = { 210, 50, 120, 18, (STRPTR)"Size", NULL, 2, 0, NULL, NULL };
+    struct TagItem st[] = { { GTSL_Min, 8 }, { GTSL_Max, 48 }, { GTSL_Level, fs->sz }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &ngs, st);
+    struct NewGadget ngb = { 344, 50, 18, 18, (STRPTR)"Bold", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &ngb, NULL);
+    struct NewGadget ngi = { 408, 50, 18, 18, (STRPTR)"Ital", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &ngi, NULL);
+    struct NewGadget ngu = { 470, 50, 18, 18, (STRPTR)"Under", NULL, 5, 0, NULL, NULL };
+    g = fs->g_list_prev = CreateGadgetA(CHECKBOX_KIND, g, &ngu, NULL);
+    struct NewGadget ngl = { 10, 76, 188, 240, NULL, NULL, 1, 0, NULL, NULL };
+    struct TagItem lt[] = { { GTLV_Labels, (ULONG)(uintptr_t)fs->names }, { GTLV_Selected, 0 }, { TAG_DONE, 0 } };
+    fs->g_list = CreateGadgetA(LISTVIEW_KIND, g, &ngl, lt);
+    fs->glist = glist;
+
     struct TagItem wt[] = {
-        { WA_Left, 90 }, { WA_Top, 160 }, { WA_Width, 560 }, { WA_Height, 332 },
-        { WA_Title, (ULONG)(uintptr_t)"FontViewer - Bitmap / Intellifont / TrueType / OpenType" },
+        { WA_Left, 76 }, { WA_Top, 130 }, { WA_Width, 592 }, { WA_Height, 360 },
+        { WA_Title, (ULONG)(uintptr_t)"FontViewer - Bitmap / Hunk / Intellifont / TTF / OTF / WOFF" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE },
-        { WA_UserData, (ULONG)(uintptr_t)fs },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)fs },
         { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnRedraw = fontviewer_draw; w->OnClose = fontviewer_close; }
-    else {
+    if (w) {
+        w->OnRedraw = fontviewer_draw;
+        w->OnEvent = fontviewer_event;
+        w->OnClose = fontviewer_close;
+    } else {
+        FreeGadgets(glist);
         if (fs->hdr_tf) CloseFont(fs->hdr_tf);
+        if (fs->cur_tf) CloseFont(fs->cur_tf);
         for (int i = 0; i < 4; i++) if (fs->samples[i]) CloseFont(fs->samples[i]);
         if (fs->bold_tf) CloseFont(fs->bold_tf);
+        if (fs->afh) wb_free(fs->afh);
         wb_free(fs);
     }
     intuition_redraw_all();

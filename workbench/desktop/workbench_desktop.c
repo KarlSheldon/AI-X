@@ -189,20 +189,28 @@ static void shell_redraw(struct Window *w, struct RastPort *rp) {
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
     gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFF002D5CU); /* Deep classic Amiga Shell blue! */
-    if (!g_shell_tf) g_shell_tf = font_builtin_topaz(8);
+    if (!g_shell_tf) {
+        struct TextAttr syta = { g_wb_prefs.sys_font_name, g_wb_prefs.sys_font_size, 0, 0 };
+        g_shell_tf = OpenDiskFont(&syta);
+        if (!g_shell_tf) g_shell_tf = font_builtin_topaz(8);
+    }
     SetFont(rp, g_shell_tf);
-    int lh = 11;
+    int f_h = (int)(g_shell_tf->tf_YSize ? g_shell_tf->tf_YSize : 8);
+    int f_bl = (int)(g_shell_tf->tf_Baseline ? g_shell_tf->tf_Baseline : (f_h * 3) / 4);
+    int f_cw = (int)(g_shell_tf->tf_XSize ? g_shell_tf->tf_XSize : 7);
+    int lh = f_h + 3;
+    if (lh < 10) lh = 10;
     int vis = ih / lh;
     if (vis < 1) vis = 1;
     int end = g_shell_line - g_shell_scroll;
     int start = end - vis + 1;
     if (start < 0) start = 0;
-    LONG y = 10;
+    LONG y = f_bl + 3;
     for (int i = start; i <= end && i <= g_shell_line; i++) {
         gfx_draw_text_argb(rp, 6, y, g_shell_buf[i], -1, 0xFFF4F6F8U, 0, FALSE);
         if (i == g_shell_line && !g_shell_in_cmd) {
             WORD cw = TextLength(rp, g_shell_buf[i], (ULONG)wb_strlen(g_shell_buf[i]));
-            gfx_fill_rect_argb(rp, 6 + cw, y - 8, 7, 10, 0xFFEEAA22U); /* Orange cursor block! */
+            gfx_fill_rect_argb(rp, 6 + cw, y - f_bl, f_cw, f_h + 1, 0xFFEEAA22U); /* Orange cursor block! */
         }
         y += lh;
     }
@@ -292,6 +300,11 @@ void wb_desktop_apply_prefs(void) {
     g_scr_tf = OpenDiskFont(&sta);
     if (!g_scr_tf) g_scr_tf = font_builtin_topaz(8);
     g_wb_scr->Font = g_scr_tf;
+
+    if (g_shell_tf) CloseFont(g_shell_tf);
+    struct TextAttr syta = { g_wb_prefs.sys_font_name, g_wb_prefs.sys_font_size, 0, 0 };
+    g_shell_tf = OpenDiskFont(&syta);
+    if (!g_shell_tf) g_shell_tf = font_builtin_topaz(8);
 }
 
 void wb_desktop_set_status(const char *msg) {

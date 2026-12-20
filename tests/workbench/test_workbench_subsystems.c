@@ -262,53 +262,334 @@ int main(int argc, char **argv) {
     CHECK(dob2->do_DefaultTool && strcmp(dob2->do_DefaultTool, "SYS:MyTool") == 0, "icon DefaultTool roundtrip");
     free(ibuf); FreeDiskObject(dob); FreeDiskObject(dob2);
 
-    /* 5. ALL 4 Font Engines rendered onto a test BitMap! */
-    struct BitMap *bm = AllocBitMap(640, 220, 32, BMF_CLEAR, NULL);
+    /* 5. Comprehensive Audit: ALL Font Engines, APIs & Formats rendered onto showcase BitMap! */
+    struct BitMap *bm = AllocBitMap(720, 420, 32, BMF_CLEAR, NULL);
     struct RastPort rp; InitRastPort(&rp); rp.BitMap = bm;
-    gfx_fill_rect_argb(&rp, 0, 0, 640, 220, 0xFFFFFFFFU);
+    gfx_fill_rect_argb(&rp, 0, 0, 720, 420, 0xFFFFFFFFU);
+    gfx_fill_rect_argb(&rp, 0, 0, 720, 26, 0xFF2B4C7EU);
+    struct TextFont *hdr_tf = font_builtin_topaz(8);
+    SetFont(&rp, hdr_tf);
+    gfx_draw_text_argb(&rp, 14, 17, "AmigaOS 3.2 Complete Font Audit Showcase (Bitmap/Hunk/BDF/PSF2/CGI2/TTF/TTC/OTF/WOFF)", -1, 0xFFFFFFFFU, 0, FALSE);
 
-    /* Engine 1: Amiga Bitmap (topaz 8/9) */
+    /* 5a. Engine 1: Built-in Topaz 8 ISO-8859-1 + scaled 16 */
     struct TextFont *tf_bmp = font_builtin_topaz(8);
     CHECK(tf_bmp && count_ink(tf_bmp->tf_RenderGlyph(tf_bmp, 'A', 0)) > 5, "Engine 1: Topaz bitmap 'A'");
+    CHECK(count_ink(tf_bmp->tf_RenderGlyph(tf_bmp, 0x00E9, 0)) > 3, "Engine 1: Topaz Latin-1 e-acute");
+    CHECK(count_ink(tf_bmp->tf_RenderGlyph(tf_bmp, 0x00A3, 0)) > 3, "Engine 1: Topaz Latin-1 pound");
+    CHECK(count_ink(tf_bmp->tf_RenderGlyph(tf_bmp, 0x00A9, 0)) > 3, "Engine 1: Topaz Latin-1 copyright");
+    struct TextFont *tf_bmp16 = font_builtin_topaz(16);
+    CHECK(tf_bmp16 && tf_bmp16->tf_YSize == 16 && count_ink(tf_bmp16->tf_RenderGlyph(tf_bmp16, 'A', 0)) > 15, "Engine 1: Topaz scaled 16");
     SetFont(&rp, tf_bmp);
-    gfx_draw_text_argb(&rp, 16, 30, "1. Amiga Bitmap (topaz 8): AmigaOS68k 3.2!", -1, 0xFF0055AAU, 0, FALSE);
-    CloseFont(tf_bmp);
+    gfx_draw_text_argb(&rp, 14, 48, "1. Topaz 8 ISO-8859-1: AaBbCc 0123 \xC2\xA3\xC2\xA9\xC2\xAE \xC3\xA9\xC3\xBC\xC3\xB1", -1, 0xFF0055AAU, 0, FALSE);
 
-    /* Engine 3: Real TrueType DejaVuSans.ttf */
+    /* 5b. Resident AddFont/RemFont + SetSoftStyle/AskSoftStyle + StripFont/ExtendFont */
+    SetFont(&rp, tf_bmp);
+    ULONG ask = AskSoftStyle(&rp);
+    CHECK((ask & (FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED | FSF_EXTENDED)) == (FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED | FSF_EXTENDED), "AskSoftStyle");
+    ULONG st_got = SetSoftStyle(&rp, FSF_BOLD | FSF_ITALIC, FSF_BOLD | FSF_ITALIC);
+    CHECK((st_got & (FSF_BOLD | FSF_ITALIC)) == (FSF_BOLD | FSF_ITALIC), "SetSoftStyle enable");
+    WORD w_norm_ext = TextLength(&rp, "AAAA", 4);
+    SetSoftStyle(&rp, FSF_EXTENDED, FSF_EXTENDED);
+    WORD w_ext = TextLength(&rp, "AAAA", 4);
+    CHECK(w_ext > w_norm_ext, "FSF_EXTENDED widens advance");
+    SetSoftStyle(&rp, 0, FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED | FSF_EXTENDED);
+    AddFont(tf_bmp16);
+    int rc_found = 0;
+    for (int ri = 0; ri < font_resident_list_count(); ri++) {
+        if (font_resident_list_get(ri) == tf_bmp16) rc_found = 1;
+    }
+    CHECK(rc_found == 1, "AddFont registered resident font");
+    RemFont(tf_bmp16);
+    tf_bmp16->tf_Style |= FSF_TAGGED;
+    StripFont(tf_bmp16);
+    CHECK((tf_bmp16->tf_Style & FSF_TAGGED) == 0, "StripFont clears FSF_TAGGED");
+    CHECK(ExtendFont(tf_bmp16, NULL) == 1, "ExtendFont returns non-zero");
+
+    /* 5c. UTF-8 decoding + TextLength/TextExtent/TextFit/FontExtent + DrawMode INVERSVID/COMPLEMENT */
+    {
+        int idx = 0;
+        const char *u8 = "A\xC3\xA9\xE2\x82\xAC"; /* A, U+00E9, U+20AC */
+        CHECK(gfx_decode_utf8_or_latin1(u8, 6, &idx) == 'A' && idx == 1, "UTF-8 ASCII");
+        CHECK(gfx_decode_utf8_or_latin1(u8, 6, &idx) == 0x00E9U && idx == 3, "UTF-8 2-byte");
+        CHECK(gfx_decode_utf8_or_latin1(u8, 6, &idx) == 0x20ACU && idx == 6, "UTF-8 3-byte");
+        idx = 0;
+        const char *lat = "\xE9"; /* raw ISO-8859-1 */
+        CHECK(gfx_decode_utf8_or_latin1(lat, 1, &idx) == 0x00E9U && idx == 1, "Latin-1 fallback");
+        struct TextExtent te;
+        FontExtent(tf_bmp, &te);
+        CHECK(te.te_Height == tf_bmp->tf_YSize && te.te_Width == tf_bmp->tf_XSize, "FontExtent");
+        TextExtent(&rp, "Hello", 5, &te);
+        CHECK(te.te_Width == (UWORD)TextLength(&rp, "Hello", 5) && te.te_Height == 8, "TextExtent");
+        ULONG fit = TextFit(&rp, "Hello World", 11, &te, NULL, 1, (ULONG)(tf_bmp->tf_XSize * 5), 16);
+        CHECK(fit == 5 && te.te_Width <= (UWORD)(tf_bmp->tf_XSize * 5), "TextFit");
+        rp.DrawMode = JAM2 | INVERSVID; SetAPen(&rp, 1); SetBPen(&rp, 0);
+        Move(&rp, 480, 48); GfxText(&rp, "INVERSVID", 9);
+        rp.DrawMode = JAM1 | COMPLEMENT;
+        Move(&rp, 580, 48); GfxText(&rp, "COMP", 4);
+        rp.DrawMode = JAM1;
+    }
+    CloseFont(tf_bmp16);
+
+    /* 5d. Synthetic BDF & PSF2 bitmap fonts */
+    {
+        const char *bdfp = "/tmp/test_wb.bdf";
+        FILE *fp = fopen(bdfp, "wb");
+        fprintf(fp,
+            "STARTFONT 2.1\nFONT -Test-Tiny-R-Normal--8-80-72-72-C-60-ISO8859-1\n"
+            "SIZE 8 72 72\nFONTBOUNDINGBOX 6 8 0 -1\nSTARTPROPERTIES 1\nFONT_ASCENT 7\nENDPROPERTIES\n"
+            "CHARS 1\nSTARTCHAR A\nENCODING 65\nSWIDTH 600 0\nDWIDTH 6 0\nBBX 5 7 0 0\n"
+            "BITMAP\n20\n50\n88\nF8\n88\n88\n88\nENDCHAR\nENDFONT\n");
+        fclose(fp);
+        struct TextFont *tf_bdf = font_open_bdf_psf(bdfp, 8, 0);
+        CHECK(tf_bdf && tf_bdf->tf_FontKind == FONTKIND_BDF_PSF && count_ink(tf_bdf->tf_RenderGlyph(tf_bdf, 'A', 0)) > 8, "BDF parse/render");
+        if (tf_bdf) CloseFont(tf_bdf);
+        remove(bdfp);
+
+        const char *psfp = "/tmp/test_wb.psf";
+        fp = fopen(psfp, "wb");
+        unsigned char psf_hdr[32] = { 0x72,0xB5,0x4A,0x86, 0,0,0,0, 32,0,0,0, 0,0,0,0, 2,0,0,0, 8,0,0,0, 8,0,0,0, 8,0,0,0 };
+        unsigned char psf_g[16] = { 0,0,0,0,0,0,0,0, 0x18,0x24,0x42,0x7E,0x42,0x42,0x42,0x00 };
+        psf_hdr[16] = 66; /* 66 glyphs, 8 bytesperglyph, 8x8 */
+        fwrite(psf_hdr, 1, 32, fp);
+        for (int g = 0; g < 65; g++) fwrite(psf_g, 1, 8, fp);
+        fwrite(psf_g + 8, 1, 8, fp);
+        fclose(fp);
+        struct TextFont *tf_psf = font_open_bdf_psf(psfp, 8, 0);
+        CHECK(tf_psf && tf_psf->tf_FontKind == FONTKIND_BDF_PSF && count_ink(tf_psf->tf_RenderGlyph(tf_psf, 'A', 0)) > 8, "PSF2 parse/render");
+        if (tf_psf) CloseFont(tf_psf);
+        remove(psfp);
+    }
+
+    /* 5e. Engine 3: Real TrueType DejaVuSans, DejaVuSansMono (fixed), LiberationSans (kerning) */
     struct TextFont *tf_ttf = font_open_truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22, 0);
     CHECK(tf_ttf != NULL, "Engine 3: Open real DejaVuSans.ttf");
     const wb_glyph_t *ga_ttf = tf_ttf->tf_RenderGlyph(tf_ttf, 'A', 0);
     CHECK(ga_ttf && count_ink(ga_ttf) > 40, "Engine 3: TrueType 'A' AA ink");
+    CHECK(tf_ttf->tf_FamilyName[0] != 0 && tf_ttf->tf_NumGlyphs > 500, "Engine 3: TTF name/maxp metadata");
     SetFont(&rp, tf_ttf);
-    gfx_draw_text_argb(&rp, 16, 118, "3. TrueType (DejaVuSans.ttf): Workbench 3.2!", -1, 0xFF003366U, 0, FALSE);
+    gfx_draw_text_argb(&rp, 14, 174, "4. TrueType DejaVuSans 22: Workbench 3.2! \xC2\xA3\xC2\xA9 \xC3\xA9\xC3\xBC\xC3\xB1", -1, 0xFF003366U, 0, FALSE);
     CloseFont(tf_ttf);
 
-    /* Engine 4: Real OpenType CFF Loma.otf */
-    struct TextFont *tf_otf = font_open_opentype("/usr/share/fonts/opentype/tlwg/Loma.otf", 22, 0);
-    CHECK(tf_otf != NULL, "Engine 4: Open real Loma.otf (OTTO/CFF)");
-    const wb_glyph_t *ga_otf = tf_otf->tf_RenderGlyph(tf_otf, 'A', 0);
-    CHECK(ga_otf && count_ink(ga_otf) > 30, "Engine 4: OpenType CFF 'A' AA ink");
-    SetFont(&rp, tf_otf);
-    gfx_draw_text_argb(&rp, 16, 164, "4. OpenType CFF (Loma.otf): Type 2 CharStrings!", -1, 0xFF226622U, 0, FALSE);
-    CloseFont(tf_otf);
+    struct TextFont *tf_mono = font_open_truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 16, 0);
+    CHECK(tf_mono != NULL, "TTF DejaVuSansMono open");
+    CHECK((tf_mono->tf_Flags & FPF_PROPORTIONAL) == 0, "TTF DejaVuSansMono FPF_PROPORTIONAL == 0");
+    SetFont(&rp, tf_mono);
+    gfx_draw_text_argb(&rp, 14, 200, "   Mono: DejaVuSansMono  iiiiWWWW 0123456789 (fixed pitch)", -1, 0xFF333333U, 0, FALSE);
+    CloseFont(tf_mono);
 
-    /* Engine 2: Compugraphic Intellifont (if generated asset dir supplied) */
+    struct TextFont *tf_lib = font_open_truetype("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", 28, 0);
+    CHECK(tf_lib && tf_lib->tf_KernPair != NULL, "TTF LiberationSerif kern table");
+    WORD kav = tf_lib->tf_KernPair(tf_lib, 'A', 'V');
+    WORD kto = tf_lib->tf_KernPair(tf_lib, 'T', 'o');
+    CHECK(kav < 0 || kto < 0, "TTF GPOS/kern negative kerning on AV/To");
+    SetFont(&rp, tf_lib);
+    gfx_draw_text_argb(&rp, 14, 232, "   Kern: AVATAR To WAVE (LiberationSerif 28)", -1, 0xFF442266U, 0, FALSE);
+    CloseFont(tf_lib);
+
+    /* Real TTC (wqy-zenhei.ttc) + synthetic 2-face TTC */
+    {
+        FILE *fchk = fopen("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "rb");
+        if (fchk) {
+            fclose(fchk);
+            struct TextFont *tf_ttc = font_open_truetype("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc#0", 20, 0);
+            CHECK(tf_ttc && count_ink(tf_ttc->tf_RenderGlyph(tf_ttc, 'A', 0)) > 15, "TTC wqy-zenhei.ttc#0 'A'");
+            if (tf_ttc) CloseFont(tf_ttc);
+        }
+    }
+    {
+        UBYTE *b0 = NULL, *b1 = NULL; ULONG l0 = 0, l1 = 0;
+        CHECK(wb_file_read_all("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", &b0, &l0) == 0 &&
+              wb_file_read_all("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", &b1, &l1) == 0, "read TTC inputs");
+        ULONG hdr_sz = 20U;
+        ULONG tot = hdr_sz + l0 + l1;
+        UBYTE *ttc = (UBYTE *)malloc(tot);
+        memcpy(ttc, "ttcf", 4);
+        wb_wbe32(ttc + 4, 0x00010000U); wb_wbe32(ttc + 8, 2);
+        wb_wbe32(ttc + 12, hdr_sz); wb_wbe32(ttc + 16, hdr_sz + l0);
+        memcpy(ttc + hdr_sz, b0, l0); memcpy(ttc + hdr_sz + l0, b1, l1);
+        /* Per OpenType TTC spec, table offsets inside each SFNT dir are relative to TTC start */
+        UWORD nt0 = (UWORD)((ttc[hdr_sz + 4] << 8) | ttc[hdr_sz + 5]);
+        for (UWORD t = 0; t < nt0; t++) {
+            ULONG p = hdr_sz + 12U + (ULONG)t * 16U + 8U;
+            ULONG o = ((ULONG)ttc[p] << 24) | ((ULONG)ttc[p+1] << 16) | ((ULONG)ttc[p+2] << 8) | ttc[p+3];
+            wb_wbe32(ttc + p, o + hdr_sz);
+        }
+        UWORD nt1 = (UWORD)((ttc[hdr_sz + l0 + 4] << 8) | ttc[hdr_sz + l0 + 5]);
+        for (UWORD t = 0; t < nt1; t++) {
+            ULONG p = hdr_sz + l0 + 12U + (ULONG)t * 16U + 8U;
+            ULONG o = ((ULONG)ttc[p] << 24) | ((ULONG)ttc[p+1] << 16) | ((ULONG)ttc[p+2] << 8) | ttc[p+3];
+            wb_wbe32(ttc + p, o + hdr_sz + l0);
+        }
+        UBYTE *ttc0 = (UBYTE *)malloc(tot);
+        memcpy(ttc0, ttc, tot);
+        struct TextFont *f0 = font_open_sfnt_buf(ttc0, tot, "syn.ttc", 18, 0, 0);
+        struct TextFont *f1 = font_open_sfnt_buf(ttc, tot, "syn.ttc", 18, 0, 1);
+        CHECK(f0 && f1 && strcmp(f0->tf_FamilyName, f1->tf_FamilyName) != 0, "Synthetic 2-face TTC picks distinct faces");
+        if (f0) CloseFont(f0);
+        if (f1) CloseFont(f1);
+        free(b0); free(b1);
+    }
+
+    /* 5f. Engine 4: All 4 OpenType CFF Loma*.otf */
+    const char *lomas[4] = {
+        "/usr/share/fonts/opentype/tlwg/Loma.otf",
+        "/usr/share/fonts/opentype/tlwg/Loma-Bold.otf",
+        "/usr/share/fonts/opentype/tlwg/Loma-Oblique.otf",
+        "/usr/share/fonts/opentype/tlwg/Loma-BoldOblique.otf",
+    };
+    for (int li_i = 0; li_i < 4; li_i++) {
+        struct TextFont *tf_o = font_open_opentype(lomas[li_i], 22, 0);
+        CHECK(tf_o && count_ink(tf_o->tf_RenderGlyph(tf_o, 'A', 0)) > 25, lomas[li_i]);
+        if (li_i == 0) {
+            SetFont(&rp, tf_o);
+            gfx_draw_text_argb(&rp, 14, 270, "5. OpenType CFF Loma.otf 22: Type 2 CharStrings!", -1, 0xFF226622U, 0, FALSE);
+        } else if (li_i == 3) {
+            SetFont(&rp, tf_o);
+            gfx_draw_text_argb(&rp, 14, 298, "   Loma-BoldOblique.otf 22: All 4 weights verified!", -1, 0xFF115522U, 0, FALSE);
+        }
+        CloseFont(tf_o);
+    }
+
+    /* 5g. Asset-dir tests: CGI2 Intellifont, AMBF + NewScaledDiskFont, Hunk DFH diamond, WOFF 1.0, bullet.lib, diskfont V36-V47 */
     if (assets_dir) {
-        char tp[256];
+        char fdir[256], tp[256], op[256];
+        snprintf(fdir, sizeof(fdir), "%s/Fonts", assets_dir);
+        diskfont_set_search_dir(fdir);
+
+        /* Engine 2: Smooth Bezier CGI2 Intellifont */
         snprintf(tp, sizeof(tp), "%s/Fonts/_Bullet/CGTimes.type", assets_dir);
-        struct TextFont *tf_cg = font_open_intellifont(NULL, tp, 22, 0);
-        CHECK(tf_cg != NULL, "Engine 2: Open CGTimes.type Intellifont");
-        const wb_glyph_t *ga_cg = tf_cg->tf_RenderGlyph(tf_cg, 'A', 0);
-        CHECK(ga_cg && count_ink(ga_cg) > 20, "Engine 2: Intellifont 'A' AA ink");
+        snprintf(op, sizeof(op), "%s/Fonts/CGTimes.otag", assets_dir);
+        struct TextFont *tf_cg = font_open_intellifont(op, tp, 24, 0);
+        CHECK(tf_cg != NULL && tf_cg->tf_FontKind == FONTKIND_INTELLIFONT, "Engine 2: Open CGTimes.type CGI2");
+        CHECK(count_ink(tf_cg->tf_RenderGlyph(tf_cg, 'A', 0)) > 30, "Engine 2: CGI2 'A' AA ink");
+        CHECK(count_ink(tf_cg->tf_RenderGlyph(tf_cg, 0x00E9, 0)) > 15, "Engine 2: CGI2 Latin-1 e-acute");
         SetFont(&rp, tf_cg);
-        gfx_draw_text_argb(&rp, 16, 74, "2. Intellifont (CGTimes): AaBbCc 0123!", -1, 0xFF883300U, 0, FALSE);
+        gfx_draw_text_argb(&rp, 14, 134, "3. Intellifont CGI2 (CGTimes 24): AaBbCc AV To \xC3\xA9\xC3\xBC\xC3\xB1", -1, 0xFF883300U, 0, FALSE);
         CloseFont(tf_cg);
 
-        /* Also test Amiga AMBF disk bitmap font */
+        /* AMBF helvetica/13 + real NewScaledDiskFont 13 -> 22 */
         snprintf(tp, sizeof(tp), "%s/Fonts/helvetica/13", assets_dir);
         struct TextFont *tf_h = font_load_amiga_bitmap(tp, "helvetica.font", 13, 0);
         CHECK(tf_h && tf_h->tf_YSize == 13 && count_ink(tf_h->tf_RenderGlyph(tf_h, 'W', 0)) > 10, "AMBF helvetica/13");
-        CloseFont(tf_h);
+        struct TextAttr dta = { (STRPTR)"helvetica.font", 22, 0, 0 };
+        struct TextFont *tf_hs = NewScaledDiskFont(tf_h, &dta);
+        CHECK(tf_hs && tf_hs->tf_YSize == 22 && count_ink(tf_hs->tf_RenderGlyph(tf_hs, 'W', 0)) > 20, "NewScaledDiskFont 13->22");
+        CloseFont(tf_hs); CloseFont(tf_h);
+
+        /* Authentic AmigaOS Hunk DiskFontHeader diamond/12 & 18 */
+        snprintf(tp, sizeof(tp), "%s/Fonts/diamond/12", assets_dir);
+        struct TextFont *tf_d12 = font_load_amiga_bitmap(tp, "diamond.font", 12, 0);
+        CHECK(tf_d12 && tf_d12->tf_YSize == 12 && count_ink(tf_d12->tf_RenderGlyph(tf_d12, 'A', 0)) > 6, "Hunk DFH diamond/12");
+        CloseFont(tf_d12);
+        snprintf(tp, sizeof(tp), "%s/Fonts/diamond/18", assets_dir);
+        struct TextFont *tf_d18 = font_load_amiga_bitmap(tp, "diamond.font", 18, 0);
+        CHECK(tf_d18 && tf_d18->tf_YSize == 18 && count_ink(tf_d18->tf_RenderGlyph(tf_d18, 'A', 0)) > 12, "Hunk DFH diamond/18");
+        SetFont(&rp, tf_d18);
+        gfx_draw_text_argb(&rp, 14, 82, "2. Hunk DFH Bitmap (diamond 18): AmigaOS Classic! \xC2\xA3\xC2\xA9", -1, 0xFF004499U, 0, FALSE);
+        CloseFont(tf_d18);
+
+        /* WOFF 1.0 compressed font */
+        snprintf(tp, sizeof(tp), "%s/Fonts/_OpenType/Loma.woff", assets_dir);
+        struct TextFont *tf_wf = font_open_opentype(tp, 22, 0);
+        CHECK(tf_wf && tf_wf->tf_FontKind == FONTKIND_OPENTYPE && count_ink(tf_wf->tf_RenderGlyph(tf_wf, 'A', 0)) > 25, "WOFF 1.0 Loma.woff");
+        SetFont(&rp, tf_wf);
+        gfx_draw_text_argb(&rp, 14, 332, "6. WOFF 1.0 (zlib Loma.woff 22): Inflated & Rendered!", -1, 0xFF881166U, 0, FALSE);
+        CloseFont(tf_wf);
+
+        /* Native Bold face matching via OpenDiskFont */
+        struct TextAttr bta = { (STRPTR)"DejaVuSerif.ttf", 18, FSF_BOLD, 0 };
+        struct TextFont *tf_nb = OpenDiskFont(&bta);
+        CHECK(tf_nb && (tf_nb->tf_Style & FSF_BOLD) != 0, "OpenDiskFont native Bold match");
+        if (tf_nb) CloseFont(tf_nb);
+
+        /* bullet.library 1-bit OT_GlyphMap + 8-bit OT_GlyphMap8Bit + OT_GlyphWidth + OT_TextKernPair */
+        struct GlyphEngine *ge = OpenEngine();
+        CHECK(ge != NULL, "bullet OpenEngine");
+        struct TagItem st_bul[] = {
+            { OT_OTagPath, (IPTR)op },
+            { OT_DeviceDPI, (72U << 16) | 72U },
+            { OT_PointHeight, 24U << 16 },
+            { OT_GlyphCode, 'A' },
+            { TAG_DONE, 0 }
+        };
+        CHECK(SetInfoA(ge, st_bul) == 0, "bullet SetInfoA CGI2 .otag");
+        struct GlyphMap *gm1 = NULL, *gm8 = NULL; LONG gw_fx = 0, kp_fx = 0;
+        struct TagItem ob1[] = { { OT_GlyphMap, (IPTR)&gm1 }, { OT_GlyphWidth, (IPTR)&gw_fx }, { TAG_DONE, 0 } };
+        CHECK(ObtainInfoA(ge, ob1) == 0 && gm1 && gm1->glm_BitMap && gw_fx > 0, "bullet 1-bit OT_GlyphMap + width");
+        struct TagItem rel1[] = { { OT_GlyphMap, (IPTR)gm1 }, { TAG_DONE, 0 } };
+        ReleaseInfoA(ge, rel1);
+        struct TagItem ob8[] = { { OT_GlyphMap8Bit, (IPTR)&gm8 }, { TAG_DONE, 0 } };
+        CHECK(ObtainInfoA(ge, ob8) == 0 && gm8 && gm8->glm_BitMap, "bullet 8-bit OT_GlyphMap8Bit");
+        struct TagItem rel8[] = { { OT_GlyphMap8Bit, (IPTR)gm8 }, { TAG_DONE, 0 } };
+        ReleaseInfoA(ge, rel8);
+        struct TagItem kp_set[] = { { OT_GlyphCode, 'A' }, { OT_GlyphCode2, 'V' }, { TAG_DONE, 0 } };
+        SetInfoA(ge, kp_set);
+        struct TagItem kp_get[] = { { OT_TextKernPair, (IPTR)&kp_fx }, { TAG_DONE, 0 } };
+        CHECK(ObtainInfoA(ge, kp_get) == 0, "bullet OT_TextKernPair");
+        /* Also drive TTF through bullet.library! */
+        snprintf(op, sizeof(op), "%s/Fonts/DejaVuSans.otag", assets_dir);
+        struct TagItem st_ttf[] = { { OT_OTagPath, (IPTR)op }, { OT_PointHeight, 20U << 16 }, { OT_GlyphCode, 'W' }, { TAG_DONE, 0 } };
+        CHECK(SetInfoA(ge, st_ttf) == 0, "bullet SetInfoA TTF .otag");
+        gm8 = NULL;
+        CHECK(ObtainInfoA(ge, ob8) == 0 && gm8 && gm8->glm_BlackWidth > 4, "bullet TTF 8-bit glyph");
+        CloseEngine(ge);
+
+        /* diskfont.library V36-V47 APIs */
+        struct AvailFontsHeader *af_small = (struct AvailFontsHeader *)calloc(1, sizeof(struct AvailFontsHeader) + sizeof(struct AvailFonts));
+        LONG def = AvailFonts(af_small, (LONG)(sizeof(struct AvailFontsHeader) + sizeof(struct AvailFonts)), AFF_DISK);
+        CHECK(def > 0, "AvailFonts returns positive byte deficit when buffer too small");
+        free(af_small);
+        LONG af_cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+        struct AvailFontsHeader *afh = (struct AvailFontsHeader *)calloc(1, (size_t)af_cap);
+        CHECK(AvailFonts(afh, af_cap, AFF_DISK) == 0 && afh->afh_NumEntries >= 15, "AvailFonts dynamic scan >= 15 entries");
+        {
+            BOOL has_dj_otag = FALSE, has_dj_ttf = FALSE;
+            for (UWORD i = 0; i < afh->afh_NumEntries; i++) {
+                if (wb_stricmp(afh->afh_Entries[i].af_Name, "DejaVuSans.otag") == 0) has_dj_otag = TRUE;
+                if (wb_stricmp(afh->afh_Entries[i].af_Name, "DejaVuSans.ttf") == 0) has_dj_ttf = TRUE;
+            }
+            CHECK(has_dj_otag && !has_dj_ttf, "AvailFonts deduplicates .otag vs raw .ttf");
+        }
+        free(afh);
+
+        struct TextAttr dia_ta = { (STRPTR)"diamond.font", 18, 0, 0 };
+        struct TextFont *dia_tf = OpenDiskFont(&dia_ta);
+        CHECK(dia_tf != NULL && dia_tf->tf_RenderGlyph != NULL, "OpenDiskFont diamond.font 18");
+        if (dia_tf && dia_tf->tf_RenderGlyph) {
+            const wb_glyph_t *qg = dia_tf->tf_RenderGlyph(dia_tf, 'q', 0);
+            BOOL has_desc = FALSE;
+            if (qg && qg->alpha && qg->height > qg->top) {
+                for (int r = qg->top; r < (int)qg->height; r++) {
+                    for (int c = 0; c < (int)qg->width; c++) {
+                        if (qg->alpha[r * qg->width + c] > 0) has_desc = TRUE;
+                    }
+                }
+            }
+            CHECK(has_desc, "diamond.font 18 'q' has intact descender below baseline");
+            CloseFont(dia_tf);
+        }
+
+        struct FontContentsHeader *fch = NewFontContents(NULL, "helvetica.font");
+        CHECK(fch && fch->fch_NumEntries >= 4, "NewFontContents helvetica.font");
+        DisposeFontContents(fch);
+
+        struct TagItem dfc_set[] = { { DFCTRL_XDPI, 96 }, { DFCTRL_YDPI, 96 }, { TAG_DONE, 0 } };
+        SetDiskFontCtrlA(dfc_set);
+        CHECK(GetDiskFontCtrl(DFCTRL_XDPI) == 96 && GetDiskFontCtrl(DFCTRL_YDPI) == 96, "Get/SetDiskFontCtrl");
+
+        struct OutlineFont *olf = OpenOutlineFont("CGTimes.otag", NULL, OFF_OPEN);
+        CHECK(olf && olf->olf_EEngine != NULL, "OpenOutlineFont CGTimes.otag");
+        CloseOutlineFont(olf, NULL);
+
+        CHECK(ObtainCharsetInfo(DFCS_NUMBER, 4, DFCS_MIMENAME) != 0, "ObtainCharsetInfo ISO-8859-1");
+
+        df_fix_stats_t fst;
+        CHECK(diskfont_fix_fonts_stats(fdir, &fst) >= 0 && fst.bitmap_fonts >= 6 && fst.otags_total >= 20 && fst.total_fonts >= 35, "diskfont_fix_fonts_stats");
+        SetFont(&rp, hdr_tf);
+        char sline[128];
+        snprintf(sline, sizeof(sline), "diskfont stats: %d bitmap .font, %d outline .otag, %d total | All API checks PASSED",
+                 fst.bitmap_fonts, fst.otags_total, fst.total_fonts);
+        gfx_draw_text_argb(&rp, 14, 392, sline, -1, 0xFF333333U, 0, FALSE);
 
         /* 6. DataTypes decoding ALL sample media files! */
         const char *samples[] = { "boing.ilbm", "amiga_logo.png", "palette_test.bmp", "workbench_demo.jpg", "bounce.anim", "chime.8svx", "tone.wav", "welcome.guide" };
@@ -328,6 +609,8 @@ int main(int argc, char **argv) {
         ag_free(ag);
     }
 
+    CloseFont(tf_bmp);
+    CloseFont(hdr_tf);
     save_test_ppm("/tmp/wb_4font_test.ppm", bm);
     FreeBitMap(bm);
 

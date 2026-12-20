@@ -42,7 +42,7 @@ struct TagItem *FindTagItem(Tag tagVal, const struct TagItem *tagList) {
     return NULL;
 }
 
-ULONG GetTagData(Tag tagVal, ULONG defaultVal, const struct TagItem *tagList) {
+IPTR GetTagData(Tag tagVal, IPTR defaultVal, const struct TagItem *tagList) {
     struct TagItem *ti = FindTagItem(tagVal, tagList);
     return ti ? ti->ti_Data : defaultVal;
 }

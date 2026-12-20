@@ -6,6 +6,7 @@
 #include "libraries/asl.h"
 #include "libraries/gadtools.h"
 #include "libraries/diskfont.h"
+#include "graphics/layers.h"
 #include "intuition/intuition.h"
 #include "utility/date.h"
 
@@ -380,12 +381,365 @@ void wb_app_hdtoolbox(void) {
 }
 
 void wb_app_fixfonts(void) {
-    diskfont_fix_fonts("SYS:Fonts");
-    struct EasyStruct es = { sizeof(es), 0, "FixFonts",
-        "Reindexed SYS:Fonts/ (Bitmap .font, Intellifont .otag, TrueType .ttf, OpenType .otf).", "OK" };
+    df_fix_stats_t fst;
+    diskfont_fix_fonts_stats("SYS:Fonts", &fst);
+    char msg[192];
+    wb_snprintf(msg, sizeof(msg),
+        "Reindexed SYS:Fonts/:\n%d bitmap .font file(s)\n%d outline .otag file(s) (%d new)\n%d total font(s) indexed.",
+        fst.bitmap_fonts, fst.otags_total, fst.otags_created, fst.total_fonts);
+    struct EasyStruct es = { sizeof(es), 0, "FixFonts", msg, "OK" };
     EasyRequestArgs(NULL, &es, NULL, NULL);
 }
 
+/* ==================== Intellifont (Outline Font Manager & Bitmap Baker) ==================== */
+typedef struct if_state {
+    struct AvailFontsHeader *afh;
+    int map[64];
+    const char *names[64];
+    int n_out;
+    int sel;
+    UWORD sz;
+    struct GlyphEngine *ge;
+    struct TextFont *hdr_tf;
+    struct Gadget *glist;
+    struct Gadget *g_list;
+    char status[96];
+} if_state_t;
+
+static void if_scan(if_state_t *st) {
+    if (st->afh) { wb_free(st->afh); st->afh = NULL; }
+    st->n_out = 0;
+    LONG cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+    st->afh = (struct AvailFontsHeader *)wb_zalloc((size_t)cap);
+    if (!st->afh) return;
+    LONG def = AvailFonts(st->afh, cap, AFF_DISK);
+    if (def > 0) {
+        LONG ncap = cap + def + (LONG)sizeof(struct AvailFonts);
+        struct AvailFontsHeader *big = (struct AvailFontsHeader *)wb_zalloc((size_t)ncap);
+        if (big) { wb_free(st->afh); st->afh = big; (void)AvailFonts(st->afh, ncap, AFF_DISK); }
+    }
+    int nf = (int)st->afh->afh_NumEntries;
+    for (int i = 0; i < nf && st->n_out < 63; i++) {
+        UBYTE k = st->afh->afh_Entries[i].af_FontKind;
+        if (k == FONTKIND_INTELLIFONT || k == FONTKIND_TRUETYPE || k == FONTKIND_OPENTYPE) {
+            const char *nm = st->afh->afh_Entries[i].af_Name;
+            BOOL dup = FALSE;
+            for (int j = 0; j < st->n_out; j++) {
+                if (wb_stricmp(st->names[j], nm) == 0) { dup = TRUE; break; }
+            }
+            if (dup) continue;
+            int ins = st->n_out;
+            while (ins > 0 && wb_stricmp(st->names[ins - 1], nm) > 0) {
+                st->names[ins] = st->names[ins - 1];
+                st->map[ins] = st->map[ins - 1];
+                ins--;
+            }
+            st->map[ins] = i;
+            st->names[ins] = nm;
+            st->n_out++;
+        }
+    }
+    st->names[st->n_out] = NULL;
+    if (st->sel >= st->n_out) st->sel = 0;
+}
+
+static char *if_last_dot(char *s) {
+    char *last = NULL;
+    while (s && *s) { if (*s == '.') last = s; s++; }
+    return last;
+}
+
+static void if_draw_bullet_preview(if_state_t *st, struct RastPort *rp, LONG x0, LONG y0, LONG w, LONG h) {
+    gfx_fill_rect_argb(rp, x0, y0, w, h, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, x0, y0, w, h, TRUE, 0xFFFFFFFFU, 0xFF444444U);
+    if (!st->ge || !st->afh || st->n_out == 0) return;
+    struct AvailFonts *af = &st->afh->afh_Entries[st->map[st->sel]];
+    char otag[128];
+    if (wb_strstr(af->af_Name, ".otag") || wb_strstr(af->af_Name, ".OTAG"))
+        wb_snprintf(otag, sizeof(otag), "SYS:Fonts/%s", af->af_Name);
+    else {
+        char stem[64]; wb_strncpy(stem, af->af_Name, 63); stem[63] = 0;
+        char *dot = if_last_dot(stem); if (dot) *dot = 0;
+        wb_snprintf(otag, sizeof(otag), "SYS:Fonts/%s.otag", stem);
+    }
+    LONG xdpi = GetDiskFontCtrl(DFCTRL_XDPI); if (xdpi <= 0) xdpi = 72;
+    LONG ydpi = GetDiskFontCtrl(DFCTRL_YDPI); if (ydpi <= 0) ydpi = 72;
+    struct TagItem set_tags[] = {
+        { OT_OTagPath,   (ULONG)(uintptr_t)otag },
+        { OT_DeviceDPI,  (((ULONG)xdpi << 16) | (ULONG)(ydpi & 0xFFFFU)) },
+        { OT_PointHeight,(ULONG)((ULONG)st->sz << 16) },
+        { TAG_DONE, 0 }
+    };
+    if (SetInfoA(st->ge, set_tags) != 0) {
+        if (st->hdr_tf) SetFont(rp, st->hdr_tf);
+        gfx_draw_text_argb(rp, x0 + 8, y0 + 24, "bullet.library: no .otag for font", -1, 0xFF883333U, 0, FALSE);
+        return;
+    }
+    const char *sample = "Amiga Bullet 0123 AV To";
+    LONG pen_x = x0 + 10;
+    LONG base_y = y0 + h - 18;
+    ULONG prev_cp = 0;
+    for (int i = 0; sample[i] && pen_x < x0 + w - 12; i++) {
+        ULONG cp = (UBYTE)sample[i];
+        struct TagItem ctag[] = { { OT_GlyphCode, cp }, { TAG_DONE, 0 } };
+        SetInfoA(st->ge, ctag);
+        if (prev_cp) {
+            LONG kp = 0;
+            struct TagItem kpair[] = { { OT_GlyphCode, prev_cp }, { OT_GlyphCode2, cp }, { OT_TextKernPair, (ULONG)(uintptr_t)&kp }, { TAG_DONE, 0 } };
+            ObtainInfoA(st->ge, kpair);
+            pen_x += (kp >> 16);
+        }
+        struct GlyphMap *gm = NULL;
+        struct TagItem otag_gm[] = { { OT_GlyphMap8Bit, (ULONG)(uintptr_t)&gm }, { TAG_DONE, 0 } };
+        if (ObtainInfoA(st->ge, otag_gm) == 0 && gm) {
+            if (gm->glm_BitMap && gm->glm_BlackWidth > 0 && gm->glm_BlackHeight > 0 && rp->BitMap && rp->BitMap->bm_ARGB) {
+                LONG bx0 = rp->OriginX + x0 + 2;
+                LONG by0 = rp->OriginY + y0 + 2;
+                LONG bx1 = rp->OriginX + x0 + w - 3;
+                LONG by1 = rp->OriginY + y0 + h - 3;
+                LONG gx0 = pen_x + (LONG)gm->glm_X0 + rp->OriginX;
+                LONG gy0 = base_y - (LONG)gm->glm_Y0 + rp->OriginY;
+                for (UWORD r = 0; r < gm->glm_BlackHeight; r++) {
+                    LONG dy = gy0 + r;
+                    if (dy < 0 || dy >= (LONG)rp->BitMap->bm_Height) continue;
+                    if (dy < by0 || dy > by1) continue;
+                    ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * rp->BitMap->bm_Stride;
+                    const UBYTE *srow = gm->glm_BitMap + (ULONG)r * gm->glm_BMModulo;
+                    for (UWORD c = 0; c < gm->glm_BlackWidth; c++) {
+                        UBYTE a = srow[c];
+                        if (!a) continue;
+                        LONG dx = gx0 + c;
+                        if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
+                        if (dx < bx0 || dx > bx1) continue;
+                        if (rp->Layer && !Layer_PointVisible(rp->Layer, dx, dy)) continue;
+                        ULONG bg = drow[dx];
+                        ULONG inv = 255U - a;
+                        ULONG rb = (((bg >> 16) & 0xFFU) * inv) / 255U;
+                        ULONG gb = (((bg >> 8)  & 0xFFU) * inv) / 255U;
+                        ULONG bb = ((bg & 0xFFU) * inv) / 255U;
+                        drow[dx] = 0xFF000000U | (rb << 16) | (gb << 8) | bb;
+                    }
+                }
+            }
+            pen_x += (LONG)(gm->glm_Width >> 16);
+            struct TagItem rtag[] = { { OT_GlyphMap8Bit, (ULONG)(uintptr_t)gm }, { TAG_DONE, 0 } };
+            ReleaseInfoA(st->ge, rtag);
+        } else {
+            pen_x += (LONG)st->sz / 2;
+        }
+        prev_cp = cp;
+    }
+}
+
+static void if_bake_bitmap(if_state_t *st) {
+    if (!st->afh || st->n_out == 0) return;
+    struct AvailFonts *af = &st->afh->afh_Entries[st->map[st->sel]];
+    char stem[48]; wb_strncpy(stem, af->af_Name, 47); stem[47] = 0;
+    char *dot = if_last_dot(stem); if (dot) *dot = 0;
+    struct TextAttr ta = { af->af_Name, st->sz, 0, 0 };
+    struct TextFont *tf = OpenDiskFont(&ta);
+    if (!tf || !tf->tf_RenderGlyph) { wb_strcpy(st->status, "Bake failed: OpenDiskFont error."); return; }
+
+    UWORD ys = st->sz;
+    UWORD lo = 32, hi = 126, nch = hi - lo + 1;
+    UWORD bl = tf->tf_Baseline ? tf->tf_Baseline : (UWORD)(ys * 3 / 4);
+    ULONG total_bits = 0;
+    UWORD widths[95], advs[95];
+    ULONG boffs[95];
+    const wb_glyph_t *gl;
+    for (UWORD i = 0; i < nch; i++) {
+        gl = tf->tf_RenderGlyph(tf, lo + i, 0);
+        UWORD gw = (gl && gl->width > 0) ? gl->width : 1;
+        UWORD ad = (gl && gl->advance_x > 0) ? (UWORD)gl->advance_x : (UWORD)(ys / 2);
+        boffs[i] = total_bits; widths[i] = gw; advs[i] = ad; total_bits += gw;
+    }
+    UWORD modulo = (UWORD)(((total_bits + 15U) / 16U) * 2U);
+    ULONG cd_sz = (ULONG)modulo * ys;
+    ULONG cl_sz = (ULONG)nch * 4U;
+    ULONG cs_sz = (ULONG)nch * 2U;
+    ULONG ck_sz = (ULONG)nch * 2U;
+    ULONG total_sz = 32U + cd_sz + cl_sz + cs_sz + ck_sz;
+    UBYTE *buf = (UBYTE *)wb_zalloc(total_sz);
+    if (!buf) { CloseFont(tf); wb_strcpy(st->status, "Bake failed: out of memory."); return; }
+    ULONG cd_off = 32U, cl_off = cd_off + cd_sz, cs_off = cl_off + cl_sz, ck_off = cs_off + cs_sz;
+    wb_memcpy(buf, "AMBF", 4);
+    wb_wbe16(buf + 4, ys); wb_wbe16(buf + 6, tf->tf_XSize ? tf->tf_XSize : (UWORD)(ys / 2));
+    wb_wbe16(buf + 8, bl); buf[10] = (UBYTE)lo; buf[11] = (UBYTE)hi;
+    wb_wbe16(buf + 12, modulo); wb_wbe16(buf + 14, (UWORD)tf->tf_Flags);
+    wb_wbe32(buf + 16, cd_off); wb_wbe32(buf + 20, cl_off);
+    wb_wbe32(buf + 24, cs_off); wb_wbe32(buf + 28, ck_off);
+    for (UWORD i = 0; i < nch; i++) {
+        gl = tf->tf_RenderGlyph(tf, lo + i, 0);
+        if (gl && gl->alpha && gl->width > 0 && gl->height > 0) {
+            LONG gy0 = (LONG)bl - (LONG)gl->top;
+            for (UWORD r = 0; r < gl->height; r++) {
+                LONG dy = gy0 + r;
+                if (dy < 0 || dy >= (LONG)ys) continue;
+                for (UWORD c = 0; c < gl->width; c++) {
+                    if (gl->alpha[r * gl->width + c] >= 110) {
+                        ULONG bx = boffs[i] + c;
+                        buf[cd_off + (ULONG)dy * modulo + (bx >> 3)] |= (UBYTE)(0x80U >> (bx & 7U));
+                    }
+                }
+            }
+        }
+        wb_wbe16(buf + cl_off + i * 4U, (UWORD)boffs[i]);
+        wb_wbe16(buf + cl_off + i * 4U + 2U, widths[i]);
+        wb_wbe16(buf + cs_off + i * 2U, advs[i]);
+    }
+    CloseFont(tf);
+    char dirp[128], pathp[160];
+    wb_snprintf(dirp, sizeof(dirp), "SYS:Fonts/%s", stem);
+#ifdef PFS3_FREESTANDING
+    fs_stat_t fst;
+    if (vfs_stat(dirp, &fst) != 0) (void)vfs_mkdir(dirp);
+#endif
+    wb_snprintf(pathp, sizeof(pathp), "%s/%u", dirp, (unsigned)ys);
+    int rc = wb_file_write_all(pathp, buf, total_sz);
+    wb_free(buf);
+    if (rc == 0) {
+        diskfont_fix_fonts("SYS:Fonts");
+        if_scan(st);
+        wb_snprintf(st->status, sizeof(st->status), "Baked %s/%u (AMBF, %u B) & indexed.", stem, (unsigned)ys, (unsigned)total_sz);
+    } else {
+        wb_snprintf(st->status, sizeof(st->status), "Bake write failed: %s", pathp);
+    }
+}
+
+static void if_install_font(if_state_t *st) {
+    struct FileRequester *fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, NULL);
+    if (!fr) return;
+    wb_strcpy(fr->fr_Title, "Install Outline Font (.ttf/.otf/.woff/.type)");
+    wb_strcpy(fr->fr_Drawer, "SYS:Fonts");
+    if (AslRequest(fr, NULL) && fr->fr_File[0]) {
+        char src[256];
+        size_t dl = wb_strlen(fr->fr_Drawer);
+        if (dl && (fr->fr_Drawer[dl - 1] == ':' || fr->fr_Drawer[dl - 1] == '/'))
+            wb_snprintf(src, sizeof(src), "%s%s", fr->fr_Drawer, fr->fr_File);
+        else
+            wb_snprintf(src, sizeof(src), "%s/%s", fr->fr_Drawer, fr->fr_File);
+        UBYTE *data = NULL; ULONG len = 0;
+        if (wb_file_read_all(src, &data, &len) == 0 && len > 16) {
+            const char *sub = "_TrueType";
+            if (wb_strstr(fr->fr_File, ".otf") || wb_strstr(fr->fr_File, ".OTF") ||
+                wb_strstr(fr->fr_File, ".woff") || wb_strstr(fr->fr_File, ".WOFF")) sub = "_OpenType";
+            else if (wb_strstr(fr->fr_File, ".type") || wb_strstr(fr->fr_File, ".TYPE")) sub = "_Bullet";
+            char dst[256];
+            wb_snprintf(dst, sizeof(dst), "SYS:Fonts/%s/%s", sub, fr->fr_File);
+            if (wb_file_write_all(dst, data, len) == 0) {
+                diskfont_fix_fonts("SYS:Fonts");
+                if_scan(st);
+                wb_snprintf(st->status, sizeof(st->status), "Installed %s -> %s", fr->fr_File, sub);
+            } else wb_strcpy(st->status, "Install failed: write error.");
+            wb_free(data);
+        } else {
+            if (data) wb_free(data);
+            wb_strcpy(st->status, "Install failed: cannot read file.");
+        }
+    }
+    FreeAslRequest(fr);
+}
+
+static void if_draw(struct Window *w, struct RastPort *rp) {
+    if_state_t *st = (if_state_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFDDDDDDU);
+    if (!st) return;
+    if (st->hdr_tf) SetFont(rp, st->hdr_tf);
+    char hdr[96];
+    LONG xdpi = GetDiskFontCtrl(DFCTRL_XDPI); if (xdpi <= 0) xdpi = 72;
+    LONG ydpi = GetDiskFontCtrl(DFCTRL_YDPI); if (ydpi <= 0) ydpi = 72;
+    wb_snprintf(hdr, sizeof(hdr), "Outline Fonts (%d)  DPI: %ldx%ld  Size: %upt",
+                st->n_out, (long)xdpi, (long)ydpi, (unsigned)st->sz);
+    gfx_draw_text_argb(rp, 10, 14, hdr, -1, 0xFF003388U, 0, FALSE);
+    if_draw_bullet_preview(st, rp, 206, 24, iw - 216, 84);
+    if (st->hdr_tf) SetFont(rp, st->hdr_tf);
+    gfx_draw_text_argb(rp, 10, ih - 12, st->status, -1, 0xFF222222U, 0, FALSE);
+}
+
+static void if_close(struct Window *w) {
+    if_state_t *st = (if_state_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) {
+        if (st->ge) CloseEngine(st->ge);
+        if (st->hdr_tf) CloseFont(st->hdr_tf);
+        if (st->afh) wb_free(st->afh);
+        wb_free(st);
+    }
+}
+
+static void if_event(struct Window *w, struct IntuiMessage *m) {
+    if_state_t *st = (if_state_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { if_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { st->sel = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { st->sz = (UWORD)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) {
+            if_install_font(st);
+            if (st->g_list) {
+                struct TagItem lt[] = { { GTLV_Labels, (ULONG)(uintptr_t)st->names }, { GTLV_Selected, (ULONG)st->sel }, { TAG_DONE, 0 } };
+                GT_SetGadgetAttrsA(st->g_list, w, NULL, lt);
+            }
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 4) {
+            if_bake_bitmap(st);
+            if (st->g_list) {
+                struct TagItem lt[] = { { GTLV_Labels, (ULONG)(uintptr_t)st->names }, { GTLV_Selected, (ULONG)st->sel }, { TAG_DONE, 0 } };
+                GT_SetGadgetAttrsA(st->g_list, w, NULL, lt);
+            }
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 5) { wb_app_fixfonts(); if_scan(st); intuition_redraw_window(w); }
+        else if (g->GadgetID == 6) { if_close(w); }
+    }
+}
+
 void wb_app_intellifont(void) {
-    wb_app_fontviewer();
+    if_state_t *st = (if_state_t *)wb_zalloc(sizeof(if_state_t));
+    if (!st) return;
+    st->sz = 20;
+    st->hdr_tf = font_builtin_topaz(8);
+    st->ge = OpenEngine();
+    wb_strcpy(st->status, "Ready - bullet.library outline engine active.");
+    if_scan(st);
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngl = { 12, 44, 188, 156, NULL, NULL, 1, 0, NULL, NULL };
+    struct TagItem lt[] = { { GTLV_Labels, (ULONG)(uintptr_t)st->names }, { GTLV_Selected, 0 }, { TAG_DONE, 0 } };
+    g = st->g_list = CreateGadgetA(LISTVIEW_KIND, g, &ngl, lt);
+    struct NewGadget ngs = { 272, 136, 226, 18, (STRPTR)"Size", NULL, 2, 0, NULL, NULL };
+    struct TagItem slt[] = { { GTSL_Min, 8 }, { GTSL_Max, 48 }, { GTSL_Level, st->sz }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &ngs, slt);
+    struct NewGadget ngi = { 210, 164, 92, 24, (STRPTR)"Install...", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngi, NULL);
+    struct NewGadget ngb = { 310, 164, 102, 24, (STRPTR)"Bake Bitmap", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngb, NULL);
+    struct NewGadget ngf = { 420, 164, 82, 24, (STRPTR)"FixFonts", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngf, NULL);
+    struct NewGadget ngc = { 420, 194, 82, 22, (STRPTR)"Close", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    st->glist = glist;
+
+    struct TagItem wt[] = {
+        { WA_Left, 180 }, { WA_Top, 170 }, { WA_Width, 520 }, { WA_Height, 248 },
+        { WA_Title, (ULONG)(uintptr_t)"Intellifont - Outline Font Manager (bullet.library)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = if_draw; w->OnEvent = if_event; w->OnClose = if_close; }
+    else {
+        FreeGadgets(glist);
+        if (st->ge) CloseEngine(st->ge);
+        if (st->hdr_tf) CloseFont(st->hdr_tf);
+        if (st->afh) wb_free(st->afh);
+        wb_free(st);
+    }
+    intuition_redraw_all();
 }

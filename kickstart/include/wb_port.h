@@ -161,4 +161,85 @@ static inline void wb_memmove(void *d, const void *s, size_t n) {
     else { for (size_t i = n; i > 0; i--) dst[i - 1] = src[i - 1]; }
 }
 
+typedef struct wb_dirent {
+    char     name[128];
+    bool     is_dir;
+    uint32_t size;
+} wb_dirent_t;
+
+#ifdef PFS3_FREESTANDING
+static inline int wb_dir_list(const char *dir_path, wb_dirent_t *out, int max_e) {
+    if (!dir_path || !out || max_e <= 0) return -1;
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc((size_t)max_e * sizeof(fs_dirent_t));
+    if (!ents) return -1;
+    int got = vfs_readdir(dir_path, ents, max_e);
+    if (got < 0) { k68_free(ents); return -1; }
+    int n = 0;
+    for (int i = 0; i < got && n < max_e; i++) {
+        if (ents[i].name[0] == 0) continue;
+        if (k68_strcmp(ents[i].name, ".") == 0 || k68_strcmp(ents[i].name, "..") == 0) continue;
+        k68_strncpy(out[n].name, ents[i].name, sizeof(out[n].name) - 1);
+        out[n].name[sizeof(out[n].name) - 1] = 0;
+        out[n].is_dir = (ents[i].is_dir != 0);
+        out[n].size = (uint32_t)ents[i].size;
+        n++;
+    }
+    k68_free(ents);
+    return n;
+}
+#elif defined(_WIN32)
+#include <io.h>
+static inline int wb_dir_list(const char *dir_path, wb_dirent_t *out, int max_e) {
+    if (!dir_path || !out || max_e <= 0) return -1;
+    char pat[512];
+    wb_snprintf(pat, sizeof(pat), "%s\\*", dir_path);
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(pat, &fd);
+    if (h == -1) return -1;
+    int n = 0;
+    do {
+        if (strcmp(fd.name, ".") == 0 || strcmp(fd.name, "..") == 0) continue;
+        if (n >= max_e) break;
+        wb_strncpy(out[n].name, fd.name, sizeof(out[n].name) - 1);
+        out[n].name[sizeof(out[n].name) - 1] = 0;
+        out[n].is_dir = (fd.attrib & _A_SUBDIR) != 0;
+        out[n].size = (uint32_t)fd.size;
+        n++;
+    } while (_findnext(h, &fd) == 0);
+    _findclose(h);
+    return n;
+}
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+static inline int wb_dir_list(const char *dir_path, wb_dirent_t *out, int max_e) {
+    if (!dir_path || !out || max_e <= 0) return -1;
+    DIR *dp = opendir(dir_path);
+    if (!dp) return -1;
+    int n = 0;
+    struct dirent *de;
+    while ((de = readdir(dp)) != NULL && n < max_e) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        wb_strncpy(out[n].name, de->d_name, sizeof(out[n].name) - 1);
+        out[n].name[sizeof(out[n].name) - 1] = 0;
+        char full[512];
+        wb_snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        struct stat st;
+        if (stat(full, &st) == 0) {
+            out[n].is_dir = S_ISDIR(st.st_mode);
+            out[n].size = (uint32_t)st.st_size;
+        } else {
+            out[n].is_dir = false;
+            out[n].size = 0;
+        }
+        n++;
+    }
+    closedir(dp);
+    return n;
+}
+#endif
+
+/* Shared clean-room zlib/DEFLATE inflater (implemented in datatypes_lib.c) */
+int wb_inflate_zlib(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len);
+
 #endif /* WB_PORT_H */

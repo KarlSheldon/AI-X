@@ -404,6 +404,7 @@ void vfs_init(void) {
     vfs_assign_set("S",      "/sys/S", NULL);
     vfs_assign_set("L",      "/sys/L", NULL);
     vfs_assign_set("LIBS",   "/sys/LIBS", NULL);
+    vfs_assign_set("FONTS",  "/sys/Fonts", NULL);
     vfs_assign_set("DEVS",   "/sys/DEVS", NULL);
     vfs_assign_set("REXX",   "/sys/REXX", NULL);
     vfs_assign_set("PLUGINS","/sys/Plugins", NULL);

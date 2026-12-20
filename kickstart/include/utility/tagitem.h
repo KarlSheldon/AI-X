@@ -11,7 +11,7 @@
 
 struct TagItem *NextTagItem(struct TagItem **tagListPtr);
 struct TagItem *FindTagItem(Tag tagVal, const struct TagItem *tagList);
-ULONG GetTagData(Tag tagVal, ULONG defaultVal, const struct TagItem *tagList);
+IPTR GetTagData(Tag tagVal, IPTR defaultVal, const struct TagItem *tagList);
 BOOL TagInArray(Tag tagVal, const Tag *tagArray);
 ULONG FilterTagItems(struct TagItem *tagList, const Tag *filterArray, ULONG logic);
 LONG Util_Stricmp(const char *s1, const char *s2);

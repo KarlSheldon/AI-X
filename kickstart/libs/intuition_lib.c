@@ -464,13 +464,34 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             int vis = (int)(gh - 4) / row_h;
             const char **items = (const char **)g->gt_ListData;
             if (items) {
-                for (int i = 0; i < vis && g->gt_ListTop + i < g->gt_ListCount; i++) {
-                    int idx = g->gt_ListTop + i;
-                    LONG ry = gy + 2 + i * row_h;
-                    BOOL is_sel = (idx == (int)g->gt_Value);
-                    if (is_sel) gfx_fill_rect_argb(rp, gx + 2, ry, gw - 16, row_h, blue);
-                    gfx_draw_text_argb(rp, gx + 6, ry + row_h - 4, items[idx], -1, is_sel ? shine : shadow, 0, FALSE);
+                BOOL old_clip = rp->HasClip;
+                struct Rectangle old_bounds = rp->ClipBounds;
+                LONG cx0 = rp->OriginX + gx + 2;
+                LONG cy0 = rp->OriginY + gy + 2;
+                LONG cx1 = rp->OriginX + gx + gw - 16;
+                LONG cy1 = rp->OriginY + gy + gh - 3;
+                if (old_clip) {
+                    if (old_bounds.MinX > cx0) cx0 = old_bounds.MinX;
+                    if (old_bounds.MinY > cy0) cy0 = old_bounds.MinY;
+                    if (old_bounds.MaxX < cx1) cx1 = old_bounds.MaxX;
+                    if (old_bounds.MaxY < cy1) cy1 = old_bounds.MaxY;
                 }
+                if (cx1 >= cx0 && cy1 >= cy0) {
+                    rp->HasClip = TRUE;
+                    rp->ClipBounds.MinX = (WORD)cx0;
+                    rp->ClipBounds.MinY = (WORD)cy0;
+                    rp->ClipBounds.MaxX = (WORD)cx1;
+                    rp->ClipBounds.MaxY = (WORD)cy1;
+                    for (int i = 0; i < vis && g->gt_ListTop + i < g->gt_ListCount; i++) {
+                        int idx = g->gt_ListTop + i;
+                        LONG ry = gy + 2 + i * row_h;
+                        BOOL is_sel = (idx == (int)g->gt_Value);
+                        if (is_sel) gfx_fill_rect_argb(rp, gx + 2, ry, gw - 16, row_h, blue);
+                        gfx_draw_text_argb(rp, gx + 6, ry + row_h - 4, items[idx], -1, is_sel ? shine : shadow, 0, FALSE);
+                    }
+                }
+                rp->HasClip = old_clip;
+                rp->ClipBounds = old_bounds;
             }
             /* Mini right scrollbar track */
             gfx_fill_rect_argb(rp, gx + gw - 14, gy + 1, 13, gh - 2, 0xFF888888U);

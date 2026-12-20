@@ -344,44 +344,77 @@ static void fr_event(struct Window *w, struct IntuiMessage *m) {
     }
 }
 
-/* Font Requester State (live preview across all 4 engines!) */
+/* Font Requester State (live preview across all font engines!) */
 typedef struct fo_modal {
     struct FontRequester *fo;
     BOOL done, ok;
     struct AvailFontsHeader *afh;
-    const char *names[32];
+    int map[96];
+    const char *names[96];
+    int n_names;
     int sel;
     UWORD sz;
-    BOOL bold, italic;
+    BOOL bold, italic, under;
     struct TextFont *preview_tf;
 } fo_modal_t;
 
+static UBYTE fo_cur_style(const fo_modal_t *fm) {
+    return (UBYTE)((fm->bold ? FSF_BOLD : 0) | (fm->italic ? FSF_ITALIC : 0) | (fm->under ? FSF_UNDERLINED : 0));
+}
+
 static void fo_update_preview(fo_modal_t *fm) {
     if (fm->preview_tf) { CloseFont(fm->preview_tf); fm->preview_tf = NULL; }
-    if (!fm->afh || fm->sel < 0 || fm->sel >= fm->afh->afh_NumEntries) return;
-    struct AvailFonts *af = &fm->afh->afh_Entries[fm->sel];
+    if (!fm->afh || fm->sel < 0 || fm->sel >= fm->n_names) return;
+    struct AvailFonts *af = &fm->afh->afh_Entries[fm->map[fm->sel]];
     struct TextAttr ta;
     ta.ta_Name = af->af_Name;
     ta.ta_YSize = fm->sz;
-    ta.ta_Style = (UBYTE)((fm->bold ? FSF_BOLD : 0) | (fm->italic ? FSF_ITALIC : 0));
+    ta.ta_Style = fo_cur_style(fm);
     ta.ta_Flags = 0;
     fm->preview_tf = OpenDiskFont(&ta);
 }
+
 static void fo_draw(struct Window *w, struct RastPort *rp) {
     fo_modal_t *fm = (fo_modal_t *)w->UserData;
     if (!fm) return;
-    gfx_fill_rect_argb(rp, 12, 198, 376, 56, 0xFFFFFFFFU);
-    gfx_draw_bevel(rp, 12, 198, 376, 56, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    gfx_fill_rect_argb(rp, 12, 174, 392, 56, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 12, 174, 392, 56, TRUE, 0xFFFFFFFFU, 0xFF000000U);
     if (fm->preview_tf) {
-        SetFont(rp, fm->preview_tf);
-        const char *tag = (fm->preview_tf->tf_FontKind == FONTKIND_TRUETYPE) ? "TrueType" :
-                          (fm->preview_tf->tf_FontKind == FONTKIND_OPENTYPE) ? "OpenType CFF" :
-                          (fm->preview_tf->tf_FontKind == FONTKIND_INTELLIFONT) ? "Intellifont" : "Amiga Bitmap";
-        char line[96];
-        wb_snprintf(line, sizeof(line), "[%s %upt] AaBbCc 0123", tag, (unsigned)fm->sz);
-        gfx_draw_text_argb(rp, 20, 232, line, -1, 0xFF000000U, 0, FALSE);
+        BOOL old_clip = rp->HasClip;
+        struct Rectangle old_bounds = rp->ClipBounds;
+        LONG cx0 = rp->OriginX + 14;
+        LONG cy0 = rp->OriginY + 176;
+        LONG cx1 = rp->OriginX + 402;
+        LONG cy1 = rp->OriginY + 228;
+        if (old_clip) {
+            if (old_bounds.MinX > cx0) cx0 = old_bounds.MinX;
+            if (old_bounds.MinY > cy0) cy0 = old_bounds.MinY;
+            if (old_bounds.MaxX < cx1) cx1 = old_bounds.MaxX;
+            if (old_bounds.MaxY < cy1) cy1 = old_bounds.MaxY;
+        }
+        if (cx1 >= cx0 && cy1 >= cy0) {
+            rp->HasClip = TRUE;
+            rp->ClipBounds.MinX = (WORD)cx0;
+            rp->ClipBounds.MinY = (WORD)cy0;
+            rp->ClipBounds.MaxX = (WORD)cx1;
+            rp->ClipBounds.MaxY = (WORD)cy1;
+            SetFont(rp, fm->preview_tf);
+            SetSoftStyle(rp, fo_cur_style(fm), FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED);
+            const char *tag = (fm->preview_tf->tf_FontKind == FONTKIND_TRUETYPE)    ? "TrueType" :
+                              (fm->preview_tf->tf_FontKind == FONTKIND_OPENTYPE)    ? "OpenType CFF" :
+                              (fm->preview_tf->tf_FontKind == FONTKIND_INTELLIFONT) ? "Intellifont" :
+                              (fm->preview_tf->tf_FontKind == FONTKIND_BDF_PSF)     ? "BDF/PSF" : "Amiga Bitmap";
+            char line[128];
+            wb_snprintf(line, sizeof(line), "[%s %upt] AaBbCc 0123 \xC2\xA3\xC2\xA9\xC2\xAE \xC3\xA9\xC3\xBC\xC3\xB1",
+                        tag, (unsigned)fm->sz);
+            gfx_draw_text_argb(rp, 20, 208, line, -1, 0xFF000000U, 0, FALSE);
+            SetSoftStyle(rp, 0, FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED);
+        }
+        rp->HasClip = old_clip;
+        rp->ClipBounds = old_bounds;
     }
 }
+
 static void fo_event(struct Window *w, struct IntuiMessage *m) {
     fo_modal_t *fm = (fo_modal_t *)w->UserData;
     if (!fm) return;
@@ -390,12 +423,13 @@ static void fo_event(struct Window *w, struct IntuiMessage *m) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
         if (g->GadgetID == 1) {
-            if (fm->afh && fm->sel >= 0 && fm->sel < fm->afh->afh_NumEntries) {
-                wb_strncpy(fm->fo->fo_Name, fm->afh->afh_Entries[fm->sel].af_Name, sizeof(fm->fo->fo_Name) - 1);
+            if (fm->afh && fm->sel >= 0 && fm->sel < fm->n_names) {
+                struct AvailFonts *af = &fm->afh->afh_Entries[fm->map[fm->sel]];
+                wb_strncpy(fm->fo->fo_Name, af->af_Name, sizeof(fm->fo->fo_Name) - 1);
                 fm->fo->fo_Attr.ta_Name = fm->fo->fo_Name;
                 fm->fo->fo_Attr.ta_YSize = fm->sz;
-                fm->fo->fo_Attr.ta_Style = (UBYTE)((fm->bold ? FSF_BOLD : 0) | (fm->italic ? FSF_ITALIC : 0));
-                fm->fo->fo_FontKind = fm->afh->afh_Entries[fm->sel].af_FontKind;
+                fm->fo->fo_Attr.ta_Style = fo_cur_style(fm);
+                fm->fo->fo_FontKind = af->af_FontKind;
             }
             fm->done = TRUE; fm->ok = TRUE;
         } else if (g->GadgetID == 2) { fm->done = TRUE; fm->ok = FALSE; }
@@ -403,6 +437,7 @@ static void fo_event(struct Window *w, struct IntuiMessage *m) {
         else if (g->GadgetID == 4) { fm->sz = (UWORD)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
         else if (g->GadgetID == 5) { fm->bold = (BOOL)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
         else if (g->GadgetID == 6) { fm->italic = (BOOL)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
+        else if (g->GadgetID == 7) { fm->under = (BOOL)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
     }
 }
 
@@ -448,48 +483,107 @@ BOOL AslRequest(APTR req, const struct TagItem *tags) {
     }
 
     if (aw->type == ASL_FontRequest) {
-        fo_modal_t fm; wb_memset(&fm, 0, sizeof(fm)); fm.fo = &aw->u.fo;
-        fm.sz = fm.fo->fo_Attr.ta_YSize ? fm.fo->fo_Attr.ta_YSize : 14;
-        fm.afh = (struct AvailFontsHeader *)wb_zalloc(sizeof(struct AvailFontsHeader) + 32 * sizeof(struct AvailFonts));
-        LONG nf = AvailFonts(fm.afh, (LONG)(sizeof(struct AvailFontsHeader) + 32 * sizeof(struct AvailFonts)), AFF_DISK);
-        for (int i = 0; i < nf && i < 31; i++) {
-            fm.names[i] = fm.afh->afh_Entries[i].af_Name;
-            if (wb_stricmp(fm.names[i], fm.fo->fo_Name) == 0) fm.sel = i;
+        fo_modal_t *fm = (fo_modal_t *)wb_zalloc(sizeof(fo_modal_t));
+        if (!fm) return FALSE;
+        fm->fo = &aw->u.fo;
+        fm->sz = fm->fo->fo_Attr.ta_YSize ? fm->fo->fo_Attr.ta_YSize : 14;
+        if (fm->sz < 8) fm->sz = 8;
+        if (fm->sz > 48) fm->sz = 48;
+        fm->bold = (fm->fo->fo_Attr.ta_Style & FSF_BOLD) != 0;
+        fm->italic = (fm->fo->fo_Attr.ta_Style & FSF_ITALIC) != 0;
+        fm->under = (fm->fo->fo_Attr.ta_Style & FSF_UNDERLINED) != 0;
+
+        LONG af_cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+        fm->afh = (struct AvailFontsHeader *)wb_zalloc((size_t)af_cap);
+        if (fm->afh) {
+            LONG deficit = AvailFonts(fm->afh, af_cap, AFF_DISK | AFF_MEMORY);
+            if (deficit > 0) {
+                LONG new_cap = af_cap + deficit + (LONG)sizeof(struct AvailFonts);
+                struct AvailFontsHeader *bigger = (struct AvailFontsHeader *)wb_zalloc((size_t)new_cap);
+                if (bigger) {
+                    wb_free(fm->afh);
+                    fm->afh = bigger;
+                    af_cap = new_cap;
+                    (void)AvailFonts(fm->afh, af_cap, AFF_DISK | AFF_MEMORY);
+                }
+            }
+            int nf = (int)fm->afh->afh_NumEntries;
+            fm->n_names = 0;
+            for (int i = 0; i < nf && fm->n_names < 95; i++) {
+                const char *nm = fm->afh->afh_Entries[i].af_Name;
+                BOOL dup = FALSE;
+                for (int j = 0; j < fm->n_names; j++) {
+                    if (wb_stricmp(fm->names[j], nm) == 0) { dup = TRUE; break; }
+                }
+                if (dup) continue;
+                int ins = fm->n_names;
+                while (ins > 0 && wb_stricmp(fm->names[ins - 1], nm) > 0) {
+                    fm->names[ins] = fm->names[ins - 1];
+                    fm->map[ins] = fm->map[ins - 1];
+                    ins--;
+                }
+                fm->names[ins] = nm;
+                fm->map[ins] = i;
+                fm->n_names++;
+            }
+            fm->names[fm->n_names] = NULL;
+            char req_stem[64];
+            wb_strncpy(req_stem, fm->fo->fo_Name, 63); req_stem[63] = 0;
+            for (char *p = req_stem; *p; p++) { if (*p == '.') { *p = 0; break; } }
+            fm->sel = 0;
+            BOOL matched = FALSE;
+            for (int i = 0; i < fm->n_names; i++) {
+                if (wb_stricmp(fm->names[i], fm->fo->fo_Name) == 0) { fm->sel = i; matched = TRUE; break; }
+            }
+            if (!matched && req_stem[0]) {
+                for (int i = 0; i < fm->n_names; i++) {
+                    char ent_stem[64];
+                    wb_strncpy(ent_stem, fm->names[i], 63); ent_stem[63] = 0;
+                    for (char *p = ent_stem; *p; p++) { if (*p == '.') { *p = 0; break; } }
+                    if (wb_stricmp(ent_stem, req_stem) == 0) { fm->sel = i; break; }
+                }
+            }
         }
-        fm.names[nf < 31 ? nf : 31] = NULL;
-        fo_update_preview(&fm);
+        fo_update_preview(fm);
 
         struct Gadget *glist = NULL, *g = CreateContext(&glist);
-        struct NewGadget ngl = { 16, 26, 376, 130, NULL, NULL, 3, 0, NULL, NULL };
-        struct TagItem ltags[] = { { GTLV_Labels, (ULONG)(uintptr_t)fm.names }, { GTLV_Selected, (ULONG)fm.sel }, { TAG_DONE, 0 } };
+        struct NewGadget ngl = { 16, 28, 392, 126, NULL, NULL, 3, 0, NULL, NULL };
+        struct TagItem ltags[] = { { GTLV_Labels, (ULONG)(uintptr_t)fm->names }, { GTLV_Selected, (ULONG)fm->sel }, { TAG_DONE, 0 } };
         g = CreateGadgetA(LISTVIEW_KIND, g, &ngl, ltags);
-        struct NewGadget ngs = { 76, 166, 160, 18, (STRPTR)"Size", NULL, 4, 0, NULL, NULL };
-        struct TagItem stags[] = { { GTSL_Min, 8 }, { GTSL_Max, 36 }, { GTSL_Level, fm.sz }, { TAG_DONE, 0 } };
+        struct NewGadget ngs = { 76, 164, 120, 18, (STRPTR)"Size", NULL, 4, 0, NULL, NULL };
+        struct TagItem stags[] = { { GTSL_Min, 8 }, { GTSL_Max, 48 }, { GTSL_Level, fm->sz }, { TAG_DONE, 0 } };
         g = CreateGadgetA(SLIDER_KIND, g, &ngs, stags);
-        struct NewGadget ngb = { 252, 166, 20, 18, (STRPTR)"Bold", NULL, 5, 0, NULL, NULL };
-        g = CreateGadgetA(CHECKBOX_KIND, g, &ngb, NULL);
-        struct NewGadget ngi = { 324, 166, 20, 18, (STRPTR)"Ital", NULL, 6, 0, NULL, NULL };
-        g = CreateGadgetA(CHECKBOX_KIND, g, &ngi, NULL);
-        struct NewGadget ngo = { 16, 264, 90, 22, (STRPTR)"OK", NULL, 1, 0, NULL, NULL };
+        struct NewGadget ngb = { 208, 164, 18, 18, (STRPTR)"Bold", NULL, 5, 0, NULL, NULL };
+        struct TagItem btags[] = { { GTCB_Checked, fm->bold ? 1U : 0U }, { TAG_DONE, 0 } };
+        g = CreateGadgetA(CHECKBOX_KIND, g, &ngb, btags);
+        struct NewGadget ngi = { 272, 164, 18, 18, (STRPTR)"Ital", NULL, 6, 0, NULL, NULL };
+        struct TagItem itags[] = { { GTCB_Checked, fm->italic ? 1U : 0U }, { TAG_DONE, 0 } };
+        g = CreateGadgetA(CHECKBOX_KIND, g, &ngi, itags);
+        struct NewGadget ngu = { 334, 164, 18, 18, (STRPTR)"Under", NULL, 7, 0, NULL, NULL };
+        struct TagItem utags[] = { { GTCB_Checked, fm->under ? 1U : 0U }, { TAG_DONE, 0 } };
+        g = CreateGadgetA(CHECKBOX_KIND, g, &ngu, utags);
+        struct NewGadget ngo = { 16, 270, 90, 22, (STRPTR)"OK", NULL, 1, 0, NULL, NULL };
         g = CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
-        struct NewGadget ngc = { 302, 264, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+        struct NewGadget ngc = { 318, 270, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
         CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
 
         struct TagItem wt[] = {
-            { WA_Left, (ULONG)((scr->Width - 408) / 2) }, { WA_Top, (ULONG)((scr->Height - 296) / 2) },
-            { WA_Width, 408 }, { WA_Height, 296 }, { WA_Title, (ULONG)(uintptr_t)fm.fo->fo_Title },
+            { WA_Left, (ULONG)((scr->Width - 424) / 2) }, { WA_Top, (ULONG)((scr->Height - 308) / 2) },
+            { WA_Width, 424 }, { WA_Height, 308 }, { WA_Title, (ULONG)(uintptr_t)fm->fo->fo_Title },
             { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
-            { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&fm }, { TAG_DONE, 0 }
+            { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)fm }, { TAG_DONE, 0 }
         };
         struct Window *w = OpenWindowTagList(NULL, wt);
         w->OnRedraw = fo_draw; w->OnEvent = fo_event;
         intuition_redraw_all();
-        while (!fm.done) intuition_poll_input();
+        while (!fm->done) intuition_poll_input();
+        BOOL ok = fm->ok;
         CloseWindow(w);
         FreeGadgets(glist);
-        if (fm.preview_tf) CloseFont(fm.preview_tf);
-        wb_free(fm.afh);
-        return fm.ok;
+        if (fm->preview_tf) CloseFont(fm->preview_tf);
+        if (fm->afh) wb_free(fm->afh);
+        wb_free(fm);
+        return ok;
     }
 
     return TRUE;

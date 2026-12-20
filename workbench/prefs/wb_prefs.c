@@ -2,6 +2,7 @@
 #include "k68_kernel.h"
 #include "workbench_apps.h"
 #include "libraries/asl.h"
+#include "libraries/diskfont.h"
 #include "libraries/gadtools.h"
 #include "libraries/iffparse.h"
 #include "libraries/locale.h"
@@ -12,8 +13,71 @@
  *   Font, Palette, ScreenMode, WBPattern, Pointer, Time, Input, Locale,
  *   IControl, Printer, Overscan, Sound, Serial */
 
+typedef struct font_prefs_disk {
+    char  icon_name[64];
+    UWORD icon_size;
+    UBYTE icon_style;
+    UBYTE pad0;
+    char  sys_name[64];
+    UWORD sys_size;
+    UWORD pad1;
+    char  scr_name[64];
+    UWORD scr_size;
+    UWORD pad2;
+} font_prefs_disk_t;
+
+static void ensure_pref_dirs(const char *path) {
+#ifdef PFS3_FREESTANDING
+    fs_stat_t st;
+    if (wb_strnicmp(path, "ENVARC:", 7) == 0) {
+        if (vfs_stat("ENVARC:Sys", &st) != 0) (void)vfs_mkdir("ENVARC:Sys");
+    } else if (wb_strnicmp(path, "ENV:", 4) == 0) {
+        if (vfs_stat("ENV:Sys", &st) != 0) (void)vfs_mkdir("ENV:Sys");
+    }
+#else
+    (void)path;
+#endif
+}
+
+static BOOL load_font_pref_iff(const char *path) {
+    BOOL ok = FALSE;
+    struct IFFHandle *iff = AllocIFF();
+    if (!iff) return FALSE;
+    if (InitIFFasFile(iff, path, FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
+        if (StopChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('F','O','N','T')) == 0 &&
+            ParseIFF(iff, IFFPARSE_SCAN) == 0) {
+            font_prefs_disk_t fp;
+            wb_memset(&fp, 0, sizeof(fp));
+            LONG got = ReadChunkBytes(iff, &fp, (LONG)sizeof(fp));
+            if (got >= (LONG)sizeof(fp)) {
+                if (fp.icon_name[0] && fp.icon_size) {
+                    wb_strncpy(g_wb_prefs.icon_font_name, fp.icon_name, 63);
+                    g_wb_prefs.icon_font_size = fp.icon_size;
+                    g_wb_prefs.icon_font_style = fp.icon_style;
+                }
+                if (fp.sys_name[0] && fp.sys_size) {
+                    wb_strncpy(g_wb_prefs.sys_font_name, fp.sys_name, 63);
+                    g_wb_prefs.sys_font_size = fp.sys_size;
+                }
+                if (fp.scr_name[0] && fp.scr_size) {
+                    wb_strncpy(g_wb_prefs.scr_font_name, fp.scr_name, 63);
+                    g_wb_prefs.scr_font_size = fp.scr_size;
+                }
+                ok = TRUE;
+            }
+        }
+        CloseIFF(iff);
+    }
+    FreeIFF(iff);
+    return ok;
+}
+
 void wb_prefs_apply_all(void) {
-    /* Load palette/font/printer prefs from ENVARC:Sys/ if present */
+    /* Load palette/font/printer prefs from ENV:Sys/ (fallback ENVARC:Sys/) */
+    if (!load_font_pref_iff("ENV:Sys/font.prefs")) {
+        (void)load_font_pref_iff("ENVARC:Sys/font.prefs");
+    }
+
     struct IFFHandle *iff = AllocIFF();
     if (iff && InitIFFasFile(iff, "ENVARC:Sys/palette.prefs", FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
         if (ParseIFF(iff, IFFPARSE_SCAN) == 0) { /* defaults remain if empty */ }
@@ -38,10 +102,7 @@ void wb_prefs_apply_all(void) {
 }
 
 static void save_pref_iff(const char *path, ULONG chunk_id, const void *data, ULONG sz) {
-#ifdef PFS3_FREESTANDING
-    fs_stat_t st;
-    if (vfs_stat("ENVARC:Sys", &st) != 0) (void)vfs_mkdir("ENVARC:Sys");
-#endif
+    ensure_pref_dirs(path);
     struct IFFHandle *iff = AllocIFF();
     if (!iff) return;
     if (InitIFFasFile(iff, path, TRUE) && OpenIFF(iff, IFFF_WRITE) == 0) {
@@ -57,61 +118,191 @@ static void save_pref_iff(const char *path, ULONG chunk_id, const void *data, UL
     FreeIFF(iff);
 }
 
-/* ==================== Font Prefs (Amiga Bitmap / Intellifont / TTF / OTF) ==================== */
+static void save_font_prefs_disk(const char *path) {
+    font_prefs_disk_t fp;
+    wb_memset(&fp, 0, sizeof(fp));
+    wb_strncpy(fp.icon_name, g_wb_prefs.icon_font_name, 63);
+    fp.icon_size = g_wb_prefs.icon_font_size;
+    fp.icon_style = g_wb_prefs.icon_font_style;
+    wb_strncpy(fp.sys_name, g_wb_prefs.sys_font_name, 63);
+    fp.sys_size = g_wb_prefs.sys_font_size;
+    wb_strncpy(fp.scr_name, g_wb_prefs.scr_font_name, 63);
+    fp.scr_size = g_wb_prefs.scr_font_size;
+    save_pref_iff(path, MAKE_ID('F','O','N','T'), &fp, (ULONG)sizeof(fp));
+}
+
+/* ==================== Font Prefs (Icon / System / Screen Fonts) ==================== */
+typedef struct fp_ui_state {
+    char  orig_icon_name[64];
+    UWORD orig_icon_size;
+    UBYTE orig_icon_style;
+    char  orig_sys_name[64];
+    UWORD orig_sys_size;
+    char  orig_scr_name[64];
+    UWORD orig_scr_size;
+    struct Gadget *glist;
+    struct TextFont *hdr_tf;
+    struct TextFont *pv_tf[3];
+} fp_ui_state_t;
+
+static void fp_reload_previews(fp_ui_state_t *st) {
+    for (int i = 0; i < 3; i++) {
+        if (st->pv_tf[i]) { CloseFont(st->pv_tf[i]); st->pv_tf[i] = NULL; }
+    }
+    struct TextAttr ta0 = { g_wb_prefs.icon_font_name, g_wb_prefs.icon_font_size, g_wb_prefs.icon_font_style, 0 };
+    struct TextAttr ta1 = { g_wb_prefs.sys_font_name,  g_wb_prefs.sys_font_size,  0, 0 };
+    struct TextAttr ta2 = { g_wb_prefs.scr_font_name,  g_wb_prefs.scr_font_size,  0, 0 };
+    st->pv_tf[0] = OpenDiskFont(&ta0);
+    st->pv_tf[1] = OpenDiskFont(&ta1);
+    st->pv_tf[2] = OpenDiskFont(&ta2);
+}
+
+static void fp_cleanup_close(struct Window *w) {
+    fp_ui_state_t *st = (fp_ui_state_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) {
+        if (st->hdr_tf) CloseFont(st->hdr_tf);
+        for (int i = 0; i < 3; i++) if (st->pv_tf[i]) CloseFont(st->pv_tf[i]);
+        wb_free(st);
+    }
+}
+
+static void fp_revert(fp_ui_state_t *st) {
+    if (!st) return;
+    wb_strncpy(g_wb_prefs.icon_font_name, st->orig_icon_name, 63);
+    g_wb_prefs.icon_font_size = st->orig_icon_size;
+    g_wb_prefs.icon_font_style = st->orig_icon_style;
+    wb_strncpy(g_wb_prefs.sys_font_name, st->orig_sys_name, 63);
+    g_wb_prefs.sys_font_size = st->orig_sys_size;
+    wb_strncpy(g_wb_prefs.scr_font_name, st->orig_scr_name, 63);
+    g_wb_prefs.scr_font_size = st->orig_scr_size;
+    wb_desktop_apply_prefs();
+    wb_desktop_redraw_all();
+}
+
 static void font_prefs_ev(struct Window *w, struct IntuiMessage *m) {
-    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); return; }
+    fp_ui_state_t *st = (fp_ui_state_t *)w->UserData;
+    if (m->Class == IDCMP_CLOSEWINDOW) { fp_revert(st); fp_cleanup_close(w); return; }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
-        if (!g) return;
-        if (g->GadgetID == 1 || g->GadgetID == 2) {
+        if (!g || !st) return;
+        if (g->GadgetID >= 1 && g->GadgetID <= 3) {
             struct FontRequester *fo = (struct FontRequester *)AllocAslRequest(ASL_FontRequest, NULL);
             if (fo) {
+                if (g->GadgetID == 1) {
+                    wb_strncpy(fo->fo_Name, g_wb_prefs.icon_font_name, sizeof(fo->fo_Name) - 1);
+                    fo->fo_Attr.ta_YSize = g_wb_prefs.icon_font_size;
+                    fo->fo_Attr.ta_Style = g_wb_prefs.icon_font_style;
+                } else if (g->GadgetID == 2) {
+                    wb_strncpy(fo->fo_Name, g_wb_prefs.sys_font_name, sizeof(fo->fo_Name) - 1);
+                    fo->fo_Attr.ta_YSize = g_wb_prefs.sys_font_size;
+                } else {
+                    wb_strncpy(fo->fo_Name, g_wb_prefs.scr_font_name, sizeof(fo->fo_Name) - 1);
+                    fo->fo_Attr.ta_YSize = g_wb_prefs.scr_font_size;
+                }
                 if (AslRequest(fo, NULL)) {
                     if (g->GadgetID == 1) {
                         wb_strncpy(g_wb_prefs.icon_font_name, fo->fo_Name, 63);
                         g_wb_prefs.icon_font_size = fo->fo_Attr.ta_YSize;
                         g_wb_prefs.icon_font_style = fo->fo_Attr.ta_Style;
+                    } else if (g->GadgetID == 2) {
+                        wb_strncpy(g_wb_prefs.sys_font_name, fo->fo_Name, 63);
+                        g_wb_prefs.sys_font_size = fo->fo_Attr.ta_YSize;
                     } else {
                         wb_strncpy(g_wb_prefs.scr_font_name, fo->fo_Name, 63);
                         g_wb_prefs.scr_font_size = fo->fo_Attr.ta_YSize;
                     }
+                    fp_reload_previews(st);
                     wb_desktop_apply_prefs();
                     wb_desktop_redraw_all();
                 }
                 FreeAslRequest(fo);
             }
-        } else if (g->GadgetID == 3) {
-            save_pref_iff("ENVARC:Sys/font.prefs", MAKE_ID('F','O','N','T'), &g_wb_prefs.icon_font_name, 128);
-            CloseWindow(w);
-        } else if (g->GadgetID == 4) { CloseWindow(w); }
+        } else if (g->GadgetID == 4) { /* Save */
+            save_font_prefs_disk("ENV:Sys/font.prefs");
+            save_font_prefs_disk("ENVARC:Sys/font.prefs");
+            fp_cleanup_close(w);
+        } else if (g->GadgetID == 5) { /* Use */
+            save_font_prefs_disk("ENV:Sys/font.prefs");
+            fp_cleanup_close(w);
+        } else if (g->GadgetID == 6) { /* Cancel */
+            fp_revert(st);
+            fp_cleanup_close(w);
+        }
     }
 }
+
 static void font_prefs_draw(struct Window *w, struct RastPort *rp) {
-    (void)w;
-    char b[96];
-    wb_snprintf(b, sizeof(b), "Icon Font:   %s %upx", g_wb_prefs.icon_font_name, (unsigned)g_wb_prefs.icon_font_size);
-    gfx_draw_text_argb(rp, 14, 24, b, -1, 0xFF000000U, 0, FALSE);
-    wb_snprintf(b, sizeof(b), "Screen Font: %s %upx", g_wb_prefs.scr_font_name, (unsigned)g_wb_prefs.scr_font_size);
-    gfx_draw_text_argb(rp, 14, 58, b, -1, 0xFF000000U, 0, FALSE);
+    fp_ui_state_t *st = (fp_ui_state_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFDDDDDDU);
+    const char *lbls[3] = { "Workbench Icon Text:", "System Default Text:", "Screen Title Text:" };
+    const char *names[3] = { g_wb_prefs.icon_font_name, g_wb_prefs.sys_font_name, g_wb_prefs.scr_font_name };
+    UWORD sizes[3] = { g_wb_prefs.icon_font_size, g_wb_prefs.sys_font_size, g_wb_prefs.scr_font_size };
+    for (int i = 0; i < 3; i++) {
+        LONG y = 10 + i * 56;
+        if (st && st->hdr_tf) SetFont(rp, st->hdr_tf);
+        char b[112];
+        wb_snprintf(b, sizeof(b), "%s %s %upx", lbls[i], names[i], (unsigned)sizes[i]);
+        gfx_draw_text_argb(rp, 12, y + 8, b, -1, 0xFF002255U, 0, FALSE);
+        gfx_fill_rect_argb(rp, 12, y + 14, 296, 32, 0xFFFFFFFFU);
+        gfx_draw_bevel(rp, 12, y + 14, 296, 32, TRUE, 0xFFFFFFFFU, 0xFF444444U);
+        if (st && st->pv_tf[i]) {
+            SetFont(rp, st->pv_tf[i]);
+            gfx_draw_text_argb(rp, 20, y + 36, "AaBbCc 0123 \xC3\xA9\xC3\xBC\xC3\xB1", -1, 0xFF000000U, 0, FALSE);
+        }
+    }
 }
+
 void wb_app_prefs_font(void) {
+    fp_ui_state_t *st = (fp_ui_state_t *)wb_zalloc(sizeof(fp_ui_state_t));
+    if (!st) return;
+    wb_strncpy(st->orig_icon_name, g_wb_prefs.icon_font_name, 63);
+    st->orig_icon_size = g_wb_prefs.icon_font_size;
+    st->orig_icon_style = g_wb_prefs.icon_font_style;
+    wb_strncpy(st->orig_sys_name, g_wb_prefs.sys_font_name, 63);
+    st->orig_sys_size = g_wb_prefs.sys_font_size;
+    wb_strncpy(st->orig_scr_name, g_wb_prefs.scr_font_name, 63);
+    st->orig_scr_size = g_wb_prefs.scr_font_size;
+    st->hdr_tf = font_builtin_topaz(8);
+    fp_reload_previews(st);
+
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget ng1 = { 260, 28, 110, 22, (STRPTR)"Select Icon...", NULL, 1, 0, NULL, NULL };
+    struct NewGadget ng1 = { 322, 48, 122, 24, (STRPTR)"Select Icon...", NULL, 1, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ng1, NULL);
-    struct NewGadget ng2 = { 260, 62, 110, 22, (STRPTR)"Select Scr...", NULL, 2, 0, NULL, NULL };
+    struct NewGadget ng2 = { 322, 104, 122, 24, (STRPTR)"Select Sys...", NULL, 2, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ng2, NULL);
-    struct NewGadget ngs = { 16, 108, 90, 22, (STRPTR)"Save", NULL, 3, 0, NULL, NULL };
+    struct NewGadget ng3 = { 322, 160, 122, 24, (STRPTR)"Select Scr...", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ng3, NULL);
+    struct NewGadget ngs = { 16, 208, 90, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngs, NULL);
-    struct NewGadget ngc = { 280, 108, 90, 22, (STRPTR)"Close", NULL, 4, 0, NULL, NULL };
+    struct NewGadget ngu = { 184, 208, 90, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngu, NULL);
+    struct NewGadget ngc = { 354, 208, 90, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    st->glist = glist;
+
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 180 }, { WA_Width, 386 }, { WA_Height, 144 },
+        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 460 }, { WA_Height, 248 },
         { WA_Title, (ULONG)(uintptr_t)"Font Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
-        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnRedraw = font_prefs_draw; w->OnEvent = font_prefs_ev; }
+    if (w) {
+        w->OnRedraw = font_prefs_draw;
+        w->OnEvent = font_prefs_ev;
+        w->OnClose = fp_cleanup_close;
+    } else {
+        FreeGadgets(glist);
+        if (st->hdr_tf) CloseFont(st->hdr_tf);
+        for (int i = 0; i < 3; i++) if (st->pv_tf[i]) CloseFont(st->pv_tf[i]);
+        wb_free(st);
+    }
     intuition_redraw_all();
 }
 

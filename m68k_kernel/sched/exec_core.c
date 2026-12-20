@@ -155,6 +155,12 @@ extern void lvo2_gfx_getcm(void), lvo2_gfx_freecm(void), lvo2_gfx_setrgb32(void)
 extern void lvo2_gfx_getrgb4(void), lvo2_gfx_loadrgb4(void), lvo2_gfx_obtbest(void), lvo2_gfx_relpen(void);
 extern void lvo2_gfx_initrp(void), lvo2_gfx_setbpen(void), lvo2_gfx_setdrmd(void), lvo2_gfx_setfont(void);
 extern void lvo2_gfx_move(void), lvo2_gfx_draw(void), lvo2_gfx_text(void), lvo2_gfx_textlen(void), lvo2_gfx_bestmode(void);
+extern void lvo2_gfx_asksoft(void), lvo2_gfx_setsoft(void), lvo2_gfx_addfont(void), lvo2_gfx_remfont(void);
+extern void lvo2_gfx_textext(void), lvo2_gfx_textfit(void), lvo2_gfx_fontext(void), lvo2_gfx_extfont(void), lvo2_gfx_stripfnt(void);
+extern void lvo2_df_newfc(void), lvo2_df_dispfc(void), lvo2_df_scaled(void), lvo2_df_getctrl(void), lvo2_df_setctrl(void);
+extern void lvo2_df_eopen(void), lvo2_df_eclose(void), lvo2_df_eset(void), lvo2_df_eobtain(void), lvo2_df_erelease(void);
+extern void lvo2_df_openout(void), lvo2_df_closeout(void), lvo2_df_writefc(void), lvo2_df_charset(void);
+extern void lvo2_bul_setinfo(void), lvo2_bul_obtain(void), lvo2_bul_release(void);
 extern void lvo2_lay_dispose(void), lvo2_lay_del(void), lvo2_lay_upfront(void), lvo2_lay_behind(void);
 extern void lvo2_lay_which(void), lvo2_lay_lockinfo(void), lvo2_lay_unlockinf(void);
 extern void lvo2_int_lockpub(void), lvo2_int_unlockpub(void), lvo2_int_getdri(void), lvo2_int_freedri(void);
@@ -946,6 +952,28 @@ static const lvo_ent_t g_gfx_lvos[] = {
     { 924, (APTR)lvo2_gfx_freebm },  { 942, (APTR)lvo2_gfx_obtbest },
     { 948, (APTR)lvo2_gfx_relpen },  { 960, (APTR)lvo2_gfx_getbmattr },
     { 1050, (APTR)lvo2_gfx_bestmode },
+    { 84, (APTR)lvo2_gfx_asksoft },  { 90, (APTR)lvo2_gfx_setsoft },
+    { 480, (APTR)lvo2_gfx_addfont }, { 486, (APTR)lvo2_gfx_remfont },
+    { 690, (APTR)lvo2_gfx_textext }, { 696, (APTR)lvo2_gfx_textfit },
+    { 762, (APTR)lvo2_gfx_fontext }, { 816, (APTR)lvo2_gfx_extfont },
+    { 822, (APTR)lvo2_gfx_stripfnt },
+};
+
+static const lvo_ent_t g_df_lvos[] = {
+    { 30, (APTR)lvo_df_open },       { 36, (APTR)lvo_df_avail },
+    { 42, (APTR)lvo2_df_newfc },     { 48, (APTR)lvo2_df_dispfc },
+    { 54, (APTR)lvo2_df_scaled },    { 60, (APTR)lvo2_df_getctrl },
+    { 66, (APTR)lvo2_df_setctrl },    { 72, (APTR)lvo2_df_eopen },
+    { 78, (APTR)lvo2_df_eclose },    { 84, (APTR)lvo2_df_eset },
+    { 90, (APTR)lvo2_df_eobtain },   { 96, (APTR)lvo2_df_erelease },
+    { 102, (APTR)lvo2_df_openout },  { 108, (APTR)lvo2_df_closeout },
+    { 114, (APTR)lvo2_df_writefc },  { 126, (APTR)lvo2_df_charset },
+};
+
+static const lvo_ent_t g_bullet_lvos[] = {
+    { 30, (APTR)lvo_bullet_open },   { 36, (APTR)lvo_bullet_close },
+    { 42, (APTR)lvo2_bul_setinfo },  { 48, (APTR)lvo2_bul_obtain },
+    { 54, (APTR)lvo2_bul_release },
 };
 
 static const lvo_ent_t g_layers_lvos[] = {
@@ -1105,8 +1133,8 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
     else if (k68_stricmp(name, "intuition.library") == 0)         SET_LVOS(b, nsz, g_int_lvos);
     else if (k68_stricmp(name, "gadtools.library") == 0)          SET_LVOS(b, nsz, g_gt_lvos);
     else if (k68_stricmp(name, "asl.library") == 0)               { set_lvo(b,48,(APTR)lvo_asl_alloc); set_lvo(b,54,(APTR)lvo_asl_free); set_lvo(b,60,(APTR)lvo2_asl_req); }
-    else if (k68_stricmp(name, "diskfont.library") == 0)          { set_lvo(b,30,(APTR)lvo_df_open); set_lvo(b,36,(APTR)lvo_df_avail); }
-    else if (k68_stricmp(name, "bullet.library") == 0)            { set_lvo(b,30,(APTR)lvo_bullet_open); set_lvo(b,36,(APTR)lvo_bullet_close); }
+    else if (k68_stricmp(name, "diskfont.library") == 0)          SET_LVOS(b, nsz, g_df_lvos);
+    else if (k68_stricmp(name, "bullet.library") == 0)            SET_LVOS(b, nsz, g_bullet_lvos);
     else if (k68_stricmp(name, "icon.library") == 0)              SET_LVOS(b, nsz, g_icon_lvos);
     else if (k68_stricmp(name, "iffparse.library") == 0)          SET_LVOS(b, nsz, g_iff_lvos);
     else if (k68_stricmp(name, "datatypes.library") == 0)         { set_lvo(b,36,(APTR)lvo_dt_obtain); set_lvo(b,42,(APTR)lvo2_dt_release); set_lvo(b,48,(APTR)lvo2_dt_newobj); set_lvo(b,54,(APTR)lvo2_dt_dispose); set_lvo(b,66,(APTR)lvo2_dt_getattrs); }

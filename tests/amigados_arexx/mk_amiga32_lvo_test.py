@@ -977,6 +977,114 @@ _start:
     bra.s   .Lrx_loop
 .Lrx_done:
 
+    /* ==================== Font Subsystem LVOs (graphics / diskfont / bullet) ==================== */
+    /* graphics.library font LVOs */
+    movea.l %a5, %a6
+    lea     s_gfx_lib, %a1
+    moveq   #0, %d0
+    jsr     -552(%a6)               /* OpenLibrary("graphics.library") */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA0
+1:  movea.l %d0, %a3                /* %a3 = GfxBase */
+    movea.l %a3, %a6
+    lea     64(%sp), %a1            /* struct RastPort scratch (~350B w/ AreaInfo) */
+    moveq   #111, %d0
+2:  clr.l   (%a1)+
+    dbra    %d0, 2b
+    lea     64(%sp), %a1
+    jsr     -198(%a6)               /* InitRastPort(rp) */
+    lea     64(%sp), %a1
+    jsr     -84(%a6)                /* AskSoftStyle(rp) */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA1
+1:  lea     64(%sp), %a1
+    moveq   #6, %d0                 /* FSF_BOLD | FSF_ITALIC */
+    moveq   #6, %d1
+    jsr     -90(%a6)                /* SetSoftStyle(rp, style, enable) */
+    cmp.l   #6, %d0
+    beq.s   1f
+    FAIL    0xA2
+1:  /* TextExtent(rp, "Hello", 5, te) -> te at 520(%sp) */
+    lea     64(%sp), %a1
+    lea     s_font_txt, %a0
+    moveq   #5, %d0
+    lea     520(%sp), %a2
+    jsr     -690(%a6)               /* TextExtent */
+    tst.w   520(%sp)                /* te_Width > 0 */
+    bne.s   1f
+    FAIL    0xA3
+1:  /* TextFit(rp, "Hello", 5, te, NULL, 1, 24, 16) */
+    lea     64(%sp), %a1
+    lea     s_font_txt, %a0
+    moveq   #5, %d0
+    lea     520(%sp), %a2
+    move.l  %a6, 560(%sp)           /* save GfxBase */
+    suba.l  %a3, %a3                /* constrainingExtent = NULL */
+    moveq   #1, %d1
+    moveq   #24, %d2
+    moveq   #16, %d3
+    jsr     -696(%a6)               /* TextFit */
+    movea.l 560(%sp), %a3           /* restore %a3 = GfxBase */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA4
+1:  /* Close graphics.library */
+    movea.l %a3, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
+
+    /* diskfont.library V36-V47 LVOs */
+    movea.l %a5, %a6
+    lea     s_df_lib, %a1
+    moveq   #0, %d0
+    jsr     -552(%a6)               /* OpenLibrary("diskfont.library") */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA5
+1:  movea.l %d0, %a3                /* %a3 = DiskfontBase */
+    movea.l %a3, %a6
+    move.l  #0x8B000001, %d0        /* DFCTRL_XDPI = TAG_USER + 0x0B000001 */
+    jsr     -60(%a6)                /* GetDiskFontCtrl */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA6
+1:  moveq   #1, %d0                 /* DFCS_NUMBER */
+    moveq   #4, %d1                 /* ISO-8859-1 MIBenum */
+    moveq   #3, %d2                 /* DFCS_MIMENAME */
+    jsr     -126(%a6)               /* ObtainCharsetInfo */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA7
+1:  movea.l %a3, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
+
+    /* bullet.library LVOs */
+    movea.l %a5, %a6
+    lea     s_bul_lib, %a1
+    moveq   #0, %d0
+    jsr     -552(%a6)               /* OpenLibrary("bullet.library") */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA8
+1:  movea.l %d0, %a3                /* %a3 = BulletBase */
+    movea.l %a3, %a6
+    jsr     -30(%a6)                /* OpenEngine() */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xA9
+1:  movea.l %d0, %a2                /* %a2 = GlyphEngine */
+    movea.l %a2, %a0
+    lea     s_tag_done, %a1
+    jsr     -42(%a6)                /* SetInfoA(ge, [TAG_DONE]) */
+    movea.l %a2, %a0
+    jsr     -36(%a6)                /* CloseEngine(ge) */
+    movea.l %a3, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
+
     /* ==================== PASS ==================== */
     movea.l %a4, %a6
     lea     s_pass, %a0
@@ -1044,6 +1152,8 @@ s_icon_lib:  .asciz "icon.library"
 s_ag_lib:    .asciz "amigaguide.library"
 s_int_lib:   .asciz "intuition.library"
 s_gfx_lib:   .asciz "graphics.library"
+s_df_lib:    .asciz "diskfont.library"
+s_bul_lib:   .asciz "bullet.library"
 s_lay_lib:   .asciz "layers.library"
 s_exp_lib:   .asciz "expansion.library"
 s_ll_lib:    .asciz "lowlevel.library"
@@ -1069,6 +1179,7 @@ s_rx_btn:    .asciz "gadgets/button.gadget"
 s_rx_lb:     .asciz "gadgets/listbrowser.gadget"
 s_rx_bev:    .asciz "images/bevel.image"
 s_ok:        .asciz "OK"
+s_font_txt:  .asciz "Hello"
 s_rdf_fmt:   .asciz "A=%ld %s"
 s_rdf_exp:   .asciz "A=42 OK"
 s_tmpfile:   .asciz "RAM:lvo32.tmp"
@@ -1083,7 +1194,10 @@ s_nvapp:     .asciz "LVO32"
 s_nvitem:    .asciz "Cfg"
 s_hex:       .ascii "0123456789ABCDEF"
 s_fail_msg:  .asciz "[AMIGA32-LVO] FAIL step=00\n"
-s_pass:      .asciz "[AMIGA32-LVO] PASS (Exec v47 + DOS + 6 Math + Sys/Dev/Res + 6 ReAction LVOs!)\n"
+s_pass:      .asciz "[AMIGA32-LVO] PASS (Exec v47 + DOS + 6 Math + Sys/Dev/Res + 6 ReAction + Font LVOs!)\n"
+    .even
+s_tag_done:
+    .long 0, 0
 
     .even
 s_res_tbl:

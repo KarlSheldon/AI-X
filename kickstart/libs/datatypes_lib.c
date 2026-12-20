@@ -839,3 +839,7 @@ void dt_stop_sound(void) {
     pv_w32(KPV_AUD_BASE + 0x00, 4); /* stop / abort active DMA immediately */
 #endif
 }
+
+int wb_inflate_zlib(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len) {
+    return inflate_zlib(src, slen, dst, dcap, out_len);
+}

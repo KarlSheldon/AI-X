@@ -18,6 +18,7 @@ typedef int32_t         BOOL;
 typedef uint32_t        BPTR;   /* AmigaDOS longword-aligned pointer >> 2 */
 typedef uint32_t        BSTR;   /* BPTR to length-prefixed string */
 typedef uint32_t        Tag;
+typedef uintptr_t       IPTR;
 
 #ifndef TRUE
 #define TRUE  1
@@ -179,7 +180,7 @@ struct Resident {
 
 struct TagItem {
     Tag   ti_Tag;
-    ULONG ti_Data;
+    IPTR  ti_Data;
 };
 #define TAG_DONE 0U
 #define TAG_END  0U

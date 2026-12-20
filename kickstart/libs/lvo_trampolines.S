@@ -94,6 +94,24 @@
     rts
 .endm
 
+.macro LVO8 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7
+.global \name
+\name:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  \r7, -(%sp)
+    move.l  \r6, -(%sp)
+    move.l  \r5, -(%sp)
+    move.l  \r4, -(%sp)
+    move.l  \r3, -(%sp)
+    move.l  \r2, -(%sp)
+    move.l  \r1, -(%sp)
+    move.l  \r0, -(%sp)
+    jsr     \cfunc
+    lea     32(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+.endm
+
 /* ==================== Exec v47 LVOs ==================== */
 LVO1 lvo2_exec_findres,    exec_find_resident,     %a1
 LVO2 lvo2_exec_initres,    exec_init_resident,     %a1, %d1
@@ -419,6 +437,32 @@ LVO3 lvo2_gfx_draw,      Draw,              %a1, %d0, %d1
 LVO3 lvo2_gfx_text,      GfxText,           %a1, %a0, %d0
 LVO3 lvo2_gfx_textlen,   TextLength,        %a1, %a0, %d0
 LVO1 lvo2_gfx_bestmode,  BestModeIDA,       %a0
+LVO1 lvo2_gfx_asksoft,   AskSoftStyle,      %a1
+LVO3 lvo2_gfx_setsoft,   SetSoftStyle,      %a1, %d0, %d1
+LVO1 lvo2_gfx_addfont,   AddFont,           %a1
+LVO1 lvo2_gfx_remfont,   RemFont,           %a1
+LVO4 lvo2_gfx_textext,   TextExtent,        %a1, %a0, %d0, %a2
+LVO8 lvo2_gfx_textfit,   TextFit,           %a1, %a0, %d0, %a2, %a3, %d1, %d2, %d3
+LVO2 lvo2_gfx_fontext,   FontExtent,        %a0, %a1
+LVO2 lvo2_gfx_extfont,   ExtendFont,        %a0, %a1
+LVO1 lvo2_gfx_stripfnt,  StripFont,         %a0
+LVO2 lvo2_df_newfc,      NewFontContents,   %a0, %a1
+LVO1 lvo2_df_dispfc,     DisposeFontContents, %a1
+LVO2 lvo2_df_scaled,     NewScaledDiskFont, %a0, %a1
+LVO1 lvo2_df_getctrl,    GetDiskFontCtrl,   %d0
+LVO1 lvo2_df_setctrl,    SetDiskFontCtrlA,  %a0
+LVO1 lvo2_df_eopen,      EOpenEngine,       %a0
+LVO1 lvo2_df_eclose,     ECloseEngine,      %a0
+LVO2 lvo2_df_eset,       ESetInfoA,         %a0, %a1
+LVO2 lvo2_df_eobtain,    EObtainInfoA,      %a0, %a1
+LVO2 lvo2_df_erelease,   EReleaseInfoA,     %a0, %a1
+LVO3 lvo2_df_openout,    OpenOutlineFont,   %a0, %a1, %d0
+LVO2 lvo2_df_closeout,   CloseOutlineFont,  %a0, %a1
+LVO3 lvo2_df_writefc,    WriteFontContents, %a0, %a1, %a2
+LVO3 lvo2_df_charset,    ObtainCharsetInfo, %d0, %d1, %d2
+LVO2 lvo2_bul_setinfo,   SetInfoA,          %a0, %a1
+LVO2 lvo2_bul_obtain,    ObtainInfoA,       %a0, %a1
+LVO2 lvo2_bul_release,   ReleaseInfoA,      %a0, %a1
 LVO1 lvo2_lay_dispose,   DisposeLayerInfo,  %a0
 LVO2 lvo2_lay_del,       DeleteLayer,       %a0, %a1
 LVO2 lvo2_lay_upfront,   UpfrontLayer,      %a0, %a1
