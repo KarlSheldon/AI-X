@@ -53,6 +53,8 @@ WB_SRCS=(
   kickstart/libs/font_amiga_bullet.c
   kickstart/libs/font_ttf_otf.c
   kickstart/libs/graphics_layers.c
+  m68k_kernel/rtg/rtg_cgx_p96.c
+  m68k_kernel/audio/ahi_device.c
   kickstart/libs/printer_pdf.c
   kickstart/libs/datatypes_lib.c
   kickstart/libs/dt_audio_codecs.c
@@ -144,6 +146,8 @@ host_files = [
     "kickstart/libs/font_amiga_bullet.c",
     "kickstart/libs/font_ttf_otf.c",
     "kickstart/libs/graphics_layers.c",
+    "m68k_kernel/rtg/rtg_cgx_p96.c",
+    "m68k_kernel/audio/ahi_device.c",
     "kickstart/libs/printer_pdf.c",
     "kickstart/libs/datatypes_lib.c",
     "kickstart/libs/dt_audio_codecs.c",

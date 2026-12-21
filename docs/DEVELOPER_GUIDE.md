@@ -16,7 +16,8 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 |   exec, dos, intuition, graphics, layers, utility, datatypes v47.2,  |
 |   icon, diskfont, bullet (CGI2/TTF/OTF/WOFF), gadtools, asl,         |
 |   commodities, amigaguide, locale, keymap, iffparse, workbench,      |
-|   rexxsyslib, bsdsocket, cybergraphics, printer PDF 1.4 driver       |
+|   rexxsyslib, bsdsocket, cybergraphics v41, Picasso96API v2/PicassoIV, |
+|   rtg.library v40, ahi.device v6.6 (intelhda.audio), printer PDF 1.4   |
 +----------------------------------------------------------------------+
 |  Multi-FS & Container VFS (PFS3, OFS/FFS, ISO9660+Joliet/RR, FAT,    |
 |   exFAT, NTFS, ext2/3/4, HFS+, ArchiveFS, raw 2352B Mode1/2 BIN/CUE) |
@@ -75,7 +76,7 @@ Boot `S:Startup-Sequence` sets:
 | `NDK:Tools/` | `ndk-gcc`, `elf2hunk`, `FlexCat` |
 | `NDK:FlexCat/` | All 35 `.sd` source description templates from `AmigaSDK-gcc` |
 | `NDK:Docs/` | Developer guides (`.md` + `.guide`), `INDEX.guide`, and `DevKits/` (Warp3D, Installer, NSDPatch, NDK 3.9 tutorials) |
-| `NDK:Examples/AmigaOS68k/` | 5 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, and POSIX-hybrid demos |
+| `NDK:Examples/AmigaOS68k/` | 7 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, and AHI audio demos |
 
 ## Quick Start
 
@@ -87,6 +88,12 @@ RAM:hello world
 # Build a hybrid POSIX/glibc + AmigaOS LVO ELF32 executable
 ndk-gcc --posix -o RAM:hybrid NDK:Examples/AmigaOS68k/05_posix_amiga_hybrid.c
 RAM:hybrid
+
+# Build & run CyberGraphX + Picasso96 + PicassoIV RTG and AHI v6.6 audio demos
+ndk-gcc -o RAM:rtg_demo NDK:Examples/AmigaOS68k/06_rtg_picasso96_demo.c
+ndk-gcc -o RAM:ahi_demo NDK:Examples/AmigaOS68k/07_ahi_audio_demo.c
+RAM:rtg_demo
+RAM:ahi_demo
 
 # Compile a localization catalog with FlexCat
 FlexCat demo.cd demo_de.ct CATALOG=Catalogs/deutsch/demo.catalog \

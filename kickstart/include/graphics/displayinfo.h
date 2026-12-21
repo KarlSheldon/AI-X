@@ -67,6 +67,7 @@
 #define RTG_MONITOR_ID       0x50001000U
 #define RTG_DEFAULT_MODE_ID  0x50001300U /* 1024x768 ARGB32 */
 #define VESA_MONITOR_ID      0x50011000U
+#define PICASSOIV_MONITOR_ID 0x50021000U
 
 typedef APTR DisplayInfoHandle;
 
@@ -158,5 +159,20 @@ int  gfx_set_display_mode(ULONG mode_id, ULONG w, ULONG h, UBYTE depth, ULONG mo
 void gfx_get_active_mode(ULONG *mode_id, ULONG *w, ULONG *h, UBYTE *depth, ULONG *mode_flags, WORD *oscan_x, WORD *oscan_y);
 void gfx_set_border_color(ULONG argb);
 const char *gfx_active_monitor_name(void);
+int  gfx_mode_count(void);
+BOOL gfx_mode_get_by_index(int idx, ULONG *id, char *name, UWORD *w, UWORD *h,
+                           UBYTE *depth, UBYTE *pixfmt, ULONG *prop_flags,
+                           ULONG *emu_flags, char *mon_name);
+BOOL gfx_mode_get_by_id(ULONG id, char *name, UWORD *w, UWORD *h,
+                        UBYTE *depth, UBYTE *pixfmt, ULONG *prop_flags,
+                        ULONG *emu_flags, char *mon_name);
+void gfx_register_rtg_mode(ULONG id, const char *name, UWORD w, UWORD h,
+                           UBYTE depth, UBYTE pixfmt, ULONG emu_flags,
+                           const char *mon_name, ULONG mon_id);
+struct ColorMap *gfx_get_global_colormap(void);
+void LoadRGB32(struct ViewPort *vp, const ULONG *table);
+void InitRastPort_NDK(APTR rp_raw);
+struct RastPort;
+BOOL intuition_is_internal_rp(const struct RastPort *rp);
 
 #endif

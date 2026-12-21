@@ -2565,6 +2565,9 @@ int dcmd_showconfig_cli(const char *args) {
                             ms->ms_Name, (unsigned)ms->ms_MonitorID, ms->ms_Chipset,
                             ms->ms_HScanKHz, ms->ms_VScanHz, (unsigned)ms->ms_MaxDepth, ms->ms_Aspect);
     }
+    kcon_puts("Expansion: PicassoIV (Zorro III, Manuf 2167 / Prod 24, 16 MiB @ 0x40000000, RTG)\n");
+    kcon_puts("RTG APIs:  cybergraphics.library v41.20 | Picasso96API.library v2.40 | rtg.library v40.3994\n");
+    kcon_puts("Audio/AHI: ahi.device v6.6 (DEVS:AHI/intelhda.audio AHIsub, 32ch stereo HiFi)\n");
     kcon_printf("Keymap: %s | Volumes: %d | Plugins: %d\n", keymap_current_name(), vfs_mount_count(), plugins_count());
     return 0;
 }
@@ -3042,3 +3045,60 @@ int dcmd_dtinfo(const char *args) {
     DisposeDTObject(dto);
     return 0;
 }
+
+int dcmd_ahi_cli(const char *args) {
+    char tok[32]; const char *p = args; dos_tok(&p, tok, sizeof(tok));
+    if (k68_stricmp(tok, "INFO") == 0 || k68_stricmp(tok, "LIST") == 0) {
+        extern int ahi_mode_count(void);
+        extern BOOL ahi_mode_get_by_index(int idx, ULONG *id, char *name, char *driver, ULONG *bits, ULONG *max_ch, BOOL *stereo, BOOL *hifi);
+        extern int ahi_load_prefs(void);
+        (void)ahi_load_prefs();
+        int mc = ahi_mode_count();
+        kcon_printf("AHI v6.6 (ahi.device) - %d audio mode(s):\n", mc);
+        for (int i = 0; i < mc; i++) {
+            ULONG id = 0, bits = 0, mch = 0; BOOL st = 0, hf = 0;
+            char nm[48], drv[32];
+            if (ahi_mode_get_by_index(i, &id, nm, drv, &bits, &mch, &st, &hf)) {
+                kcon_printf("  0x%08X  %-30s  drv=%-9s %2ubit %2uch %s%s\n",
+                            (unsigned)id, nm, drv, (unsigned)bits, (unsigned)mch,
+                            st ? "STEREO" : "MONO", hf ? " HiFi" : "");
+            }
+        }
+        return 0;
+    }
+    if (k68_stricmp(tok, "TEST") == 0) {
+        extern void ahi_play_test_chord(ULONG mode_id, ULONG freq, LONG out_vol);
+        ahi_play_test_chord(0x001E0001UL, 44100UL, 0x10000L);
+        kcon_puts("AHI: played test chord on 0x001E0001 (44100 Hz)\n");
+        return 0;
+    }
+    wb_app_prefs_ahi();
+    return 0;
+}
+
+int dcmd_picasso96mode_cli(const char *args) {
+    char tok[32]; const char *p = args; dos_tok(&p, tok, sizeof(tok));
+    if (k68_stricmp(tok, "INFO") == 0 || k68_stricmp(tok, "LIST") == 0) {
+        extern void rtg_seed_picasso_modes(void);
+        rtg_seed_picasso_modes();
+        kcon_puts("Picasso96 RTG (Picasso96API.library v2.40 / rtg.library v40.3994)\n");
+        kcon_puts("Board 0: PicassoIV (GD5446 RTG-GOP) | Z3 Manuf 2167 / Prod 24 | 16 MiB @ 0x40000000\n");
+        int mc = gfx_mode_count();
+        int shown = 0;
+        for (int i = 0; i < mc; i++) {
+            ULONG id = 0, pf_f = 0, ef = 0; UWORD mw = 0, mh = 0; UBYTE md = 0, pfmt = 0;
+            char nm[48], mn[32];
+            if (gfx_mode_get_by_index(i, &id, nm, &mw, &mh, &md, &pfmt, &pf_f, &ef, mn) &&
+                (id & 0xFFFF0000UL) >= 0x50000000UL) {
+                kcon_printf("  0x%08X  %-28s %ux%ux%u (pf=%u, %s)\n",
+                            (unsigned)id, nm, (unsigned)mw, (unsigned)mh, (unsigned)md, (unsigned)pfmt, mn);
+                shown++;
+            }
+        }
+        kcon_printf("Total RTG modes: %d\n", shown);
+        return 0;
+    }
+    wb_app_prefs_picasso96mode();
+    return 0;
+}
+

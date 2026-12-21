@@ -31,12 +31,13 @@ static LONG g_dx0 = 0, g_dy0 = 0, g_dx1 = 0, g_dy1 = 0;
 
 /* MonitorSpec & DisplayInfo mode registry */
 #define GFX_MAX_MONITORS 16
-#define GFX_MAX_MODES    64
+#define GFX_MAX_MODES    128
 typedef struct gfx_mode_ent {
     ULONG id;
     char  name[DISPLAYNAMELEN];
     UWORD w, h;
     UBYTE max_depth;
+    UBYTE pixfmt;
     ULONG prop_flags;
     ULONG emu_flags;
     int   mon_idx;
@@ -47,6 +48,14 @@ static int g_monitor_cnt = 0;
 static gfx_mode_ent_t g_modes[GFX_MAX_MODES];
 static int g_mode_cnt = 0;
 static BOOL g_di_seeded = FALSE;
+
+static UBYTE gfx_default_pixfmt_for_depth(UBYTE depth) {
+    if (depth >= 32) return 6;  /* RGBFB_A8R8G8B8 */
+    if (depth >= 24) return 2;  /* RGBFB_R8G8B8 */
+    if (depth >= 16) return 4;  /* RGBFB_R5G6B5PC */
+    if (depth >= 15) return 5;  /* RGBFB_R5G5B5PC */
+    return 1;                   /* RGBFB_CLUT */
+}
 
 static int gfx_find_mon_by_id(ULONG mon_id) {
     for (int i = 0; i < g_monitor_cnt; i++) {
@@ -96,7 +105,9 @@ static ULONG gfx_calc_prop_flags(const struct MonitorSpec *ms, ULONG emu_flags) 
         wb_strnicmp(ms->ms_Name, "Euro", 4) == 0) pf |= DIPF_IS_PAL;
     if (wb_stricmp(ms->ms_Chipset, "ECS") == 0) pf |= DIPF_IS_ECS;
     else if (wb_stricmp(ms->ms_Chipset, "AGA") == 0) pf |= (DIPF_IS_ECS | DIPF_IS_AA);
-    else if (wb_stricmp(ms->ms_Chipset, "RTG") == 0 || wb_stricmp(ms->ms_Chipset, "VESA") == 0) pf |= DIPF_IS_FOREIGN;
+    else if (wb_stricmp(ms->ms_Chipset, "RTG") == 0 || wb_stricmp(ms->ms_Chipset, "VESA") == 0 ||
+             wb_stricmp(ms->ms_Chipset, "PICASSO96") == 0 || wb_stricmp(ms->ms_Chipset, "PICASSOIV") == 0)
+        pf |= DIPF_IS_FOREIGN;
     return pf;
 }
 
@@ -128,6 +139,7 @@ static void gfx_ensure_di_seeded(void) {
         me.w = def_modes[i].w;
         me.h = def_modes[i].h;
         me.max_depth = 32;
+        me.pixfmt = gfx_default_pixfmt_for_depth(32);
         me.emu_flags = GFX_MF_VESA_NATIVE;
         me.prop_flags = gfx_calc_prop_flags(&g_monitors[mi], me.emu_flags);
         me.mon_idx = mi;
@@ -221,14 +233,15 @@ int gfx_load_monitor_file(const char *path) {
         line[n] = 0;
         while (*p == '\r' || *p == '\n') p++;
         if (wb_strncmp(line, "MODE=", 5) == 0) {
-            char f_id[24], f_name[48], f_w[16], f_h[16], f_d[16], f_f[24];
+            char f_id[24], f_name[48], f_w[16], f_h[16], f_d[16], f_f[24], f_pf[16];
             const char *q = line + 5;
             q = gfx_csv_field(q, f_id, sizeof(f_id));
             q = gfx_csv_field(q, f_name, sizeof(f_name));
             q = gfx_csv_field(q, f_w, sizeof(f_w));
             q = gfx_csv_field(q, f_h, sizeof(f_h));
             q = gfx_csv_field(q, f_d, sizeof(f_d));
-            (void)gfx_csv_field(q, f_f, sizeof(f_f));
+            q = gfx_csv_field(q, f_f, sizeof(f_f));
+            (void)gfx_csv_field(q, f_pf, sizeof(f_pf));
             gfx_mode_ent_t me;
             wb_memset(&me, 0, sizeof(me));
             me.id = gfx_parse_u32(f_id);
@@ -236,6 +249,7 @@ int gfx_load_monitor_file(const char *path) {
             me.w = (UWORD)gfx_parse_u32(f_w);
             me.h = (UWORD)gfx_parse_u32(f_h);
             me.max_depth = (UBYTE)(f_d[0] ? gfx_parse_u32(f_d) : ms.ms_MaxDepth);
+            me.pixfmt = (UBYTE)(f_pf[0] ? gfx_parse_u32(f_pf) : gfx_default_pixfmt_for_depth(me.max_depth));
             me.emu_flags = f_f[0] ? gfx_parse_u32(f_f) : ms.ms_Flags;
             me.prop_flags = gfx_calc_prop_flags(&g_monitors[mon_idx], me.emu_flags);
             me.mon_idx = mon_idx;
@@ -380,8 +394,9 @@ LONG ObtainBestPenA(struct ColorMap *cm, ULONG r, ULONG g, ULONG b, const struct
 
 void ReleasePen(struct ColorMap *cm, ULONG n) { (void)cm; (void)n; }
 
+extern void rtg_attach_bitmap_from_alloc(struct BitMap *bm, ULONG flags, struct BitMap *friend_bm);
+
 struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct BitMap *friend_bm) {
-    (void)friend_bm;
     struct BitMap *bm = (struct BitMap *)wb_zalloc(sizeof(struct BitMap));
     if (!bm) return NULL;
     bm->bm_Width = sx;
@@ -390,9 +405,10 @@ struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct 
     bm->Rows = (UWORD)sy;
     bm->BytesPerRow = (UWORD)(sx * 4U);
     bm->Depth = (UBYTE)(depth ? depth : 32);
-    bm->Flags = (UBYTE)(flags | BMF_RTG_ARGB32);
+    bm->Flags = (UBYTE)((flags & 0xFFU) | BMF_RTG_ARGB32);
     bm->bm_ARGB = (ULONG *)wb_zalloc((size_t)sx * (size_t)sy * 4U);
     bm->bm_OwnsARGB = TRUE;
+    rtg_attach_bitmap_from_alloc(bm, flags, friend_bm);
     return bm;
 }
 
@@ -1441,12 +1457,116 @@ struct Region *InstallClipRegion(struct Layer *l, struct Region *r) {
 ULONG GetBitMapAttr(const struct BitMap *bm, ULONG attrnum) {
     if (!bm) return 0;
     switch (attrnum) {
-        case 0: return bm->bm_Height ? bm->bm_Height : (ULONG)bm->Rows; /* BMA_HEIGHT */
-        case 4: return bm->bm_Width ? bm->bm_Width : (ULONG)(bm->BytesPerRow * 8U); /* BMA_WIDTH */
-        case 8: return (ULONG)bm->Depth; /* BMA_DEPTH */
-        case 12: return (ULONG)bm->Flags; /* BMA_FLAGS */
+        case 0:  return bm->bm_Height ? bm->bm_Height : (ULONG)bm->Rows; /* BMA_HEIGHT */
+        case 4:  return (ULONG)bm->Depth;                                /* BMA_DEPTH  */
+        case 8:  return bm->bm_Width ? bm->bm_Width : (ULONG)(bm->BytesPerRow * 8U); /* BMA_WIDTH */
+        case 12: return (ULONG)bm->Flags;                                /* BMA_FLAGS  */
         default: return 0;
     }
+}
+
+void InitRastPort_NDK(APTR rp_raw) {
+    if (!rp_raw) return;
+    UBYTE *b = (UBYTE *)rp_raw;
+    wb_memset(b, 0, 100); /* Exact NDK 3.2 sizeof(struct RastPort) */
+    b[24] = 0xFF;         /* Mask */
+    b[25] = 1;            /* FgPen */
+    b[26] = 0;            /* BgPen */
+    b[28] = JAM1;         /* DrawMode */
+}
+
+void LoadRGB32(struct ViewPort *vp, const ULONG *table) {
+    if (!vp || !table) return;
+    const ULONG *p = table;
+    for (;;) {
+        ULONG hdr = *p++;
+        ULONG count = hdr >> 16;
+        ULONG first = hdr & 0xFFFFU;
+        if (count == 0) break;
+        for (ULONG i = 0; i < count; i++) {
+            ULONG r = *p++, g = *p++, b = *p++;
+            SetRGB32(vp, first + i, r, g, b);
+        }
+    }
+}
+
+struct ColorMap *gfx_get_global_colormap(void) {
+    if (!g_global_cm) g_global_cm = GetColorMap(256);
+    return g_global_cm;
+}
+
+int gfx_mode_count(void) {
+    gfx_ensure_di_seeded();
+    return g_mode_cnt;
+}
+
+BOOL gfx_mode_get_by_index(int idx, ULONG *id, char *name, UWORD *w, UWORD *h,
+                           UBYTE *depth, UBYTE *pixfmt, ULONG *prop_flags,
+                           ULONG *emu_flags, char *mon_name) {
+    gfx_ensure_di_seeded();
+    if (idx < 0 || idx >= g_mode_cnt) return FALSE;
+    const gfx_mode_ent_t *me = &g_modes[idx];
+    if (id) *id = me->id;
+    if (name) { wb_strncpy(name, me->name, DISPLAYNAMELEN - 1); name[DISPLAYNAMELEN - 1] = 0; }
+    if (w) *w = me->w;
+    if (h) *h = me->h;
+    if (depth) *depth = me->max_depth;
+    if (pixfmt) *pixfmt = me->pixfmt ? me->pixfmt : gfx_default_pixfmt_for_depth(me->max_depth);
+    if (prop_flags) *prop_flags = me->prop_flags;
+    if (emu_flags) *emu_flags = me->emu_flags;
+    if (mon_name) {
+        const char *mn = (me->mon_idx >= 0 && me->mon_idx < g_monitor_cnt) ? g_monitors[me->mon_idx].ms_Name : "RTG_GOP";
+        wb_strncpy(mon_name, mn, 31);
+        mon_name[31] = 0;
+    }
+    return TRUE;
+}
+
+BOOL gfx_mode_get_by_id(ULONG id, char *name, UWORD *w, UWORD *h,
+                        UBYTE *depth, UBYTE *pixfmt, ULONG *prop_flags,
+                        ULONG *emu_flags, char *mon_name) {
+    gfx_ensure_di_seeded();
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if (g_modes[i].id == id) {
+            return gfx_mode_get_by_index(i, NULL, name, w, h, depth, pixfmt, prop_flags, emu_flags, mon_name);
+        }
+    }
+    return FALSE;
+}
+
+void gfx_register_rtg_mode(ULONG id, const char *name, UWORD w, UWORD h,
+                           UBYTE depth, UBYTE pixfmt, ULONG emu_flags,
+                           const char *mon_name, ULONG mon_id) {
+    gfx_ensure_di_seeded();
+    int mi = -1;
+    if (mon_name && mon_name[0]) mi = gfx_find_mon_by_name(mon_name);
+    if (mi < 0 && mon_id) mi = gfx_find_mon_by_id(mon_id);
+    if (mi < 0) {
+        struct MonitorSpec ms;
+        wb_memset(&ms, 0, sizeof(ms));
+        wb_strncpy(ms.ms_Name, mon_name ? mon_name : "PicassoIV", 31);
+        ms.ms_MonitorID = mon_id ? mon_id : PICASSOIV_MONITOR_ID;
+        wb_strcpy(ms.ms_Chipset, "PICASSO96");
+        wb_strcpy(ms.ms_HScanKHz, "31-95");
+        wb_strcpy(ms.ms_VScanHz, "60-85");
+        ms.ms_MaxDepth = 32;
+        wb_strcpy(ms.ms_Aspect, "1:1");
+        ms.ms_Flags = GFX_MF_VESA_NATIVE;
+        mi = gfx_upsert_monitor(&ms);
+    }
+    if (mi < 0) return;
+    gfx_mode_ent_t me;
+    wb_memset(&me, 0, sizeof(me));
+    me.id = id;
+    if (name) wb_strncpy(me.name, name, DISPLAYNAMELEN - 1);
+    me.w = w;
+    me.h = h;
+    me.max_depth = depth ? depth : 32;
+    me.pixfmt = pixfmt ? pixfmt : gfx_default_pixfmt_for_depth(me.max_depth);
+    me.emu_flags = emu_flags;
+    me.prop_flags = gfx_calc_prop_flags(&g_monitors[mi], emu_flags) | DIPF_IS_FOREIGN;
+    me.mon_idx = mi;
+    gfx_upsert_mode(&me);
 }
 
 void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height) {

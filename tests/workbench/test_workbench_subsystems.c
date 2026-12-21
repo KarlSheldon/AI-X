@@ -19,6 +19,8 @@
 #include "libraries/keymap.h"
 #include "libraries/locale.h"
 #include "libraries/printer_pdf.h"
+#include "rtg/rtg_api.h"
+#include "devices/ahi_api.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
 
@@ -192,6 +194,20 @@ static void save_test_ppm(const char *path, struct BitMap *bm) {
         }
     }
     fclose(fp);
+}
+
+static int g_cdraw_calls = 0;
+static ULONG test_cdraw_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj;
+    struct CDrawMsg *dm = (struct CDrawMsg *)msg;
+    if (dm && dm->cdm_MemPtr && dm->cdm_xsize > 0 && dm->cdm_ysize > 0) g_cdraw_calls++;
+    return 0;
+}
+static int g_ahi_sndfunc_calls = 0;
+static ULONG test_ahi_sound_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg;
+    g_ahi_sndfunc_calls++;
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -1360,6 +1376,335 @@ int main(int argc, char **argv) {
             }
             DisposeDTObject(d);
         }
+    }
+
+    /* ==================== CyberGraphX v41.20 (all 22 APIs) ==================== */
+    {
+        rtg_seed_picasso_modes();
+        ULONG mid = CGX_BestCModeIDTagList((const struct TagItem[]){
+            { CYBRBIDTG_Depth, 32 },
+            { CYBRBIDTG_NominalWidth, 800 },
+            { CYBRBIDTG_NominalHeight, 600 },
+            { TAG_DONE, 0 }
+        });
+        CHECK(mid != 0 && CGX_IsCyberModeID(mid), "CGX BestCModeID + IsCyberModeID");
+        CHECK(CGX_GetCyberIDAttr(CYBRIDATTR_WIDTH, mid) == 800, "CGX GetCyberIDAttr WIDTH");
+        CHECK(CGX_GetCyberIDAttr(CYBRIDATTR_HEIGHT, mid) == 600, "CGX GetCyberIDAttr HEIGHT");
+        CHECK(CGX_GetCyberIDAttr(CYBRIDATTR_DEPTH, mid) == 32, "CGX GetCyberIDAttr DEPTH");
+        CHECK(CGX_GetCyberIDAttr(CYBRIDATTR_BPPIX, mid) == 4, "CGX GetCyberIDAttr BPPIX");
+        CHECK(CGX_CModeRequestTagList(NULL, NULL) != 0, "CGX CModeRequestTagList");
+
+        struct List *cl = CGX_AllocCModeListTagList(NULL);
+        CHECK(cl != NULL && cl->lh_Head != (struct Node *)&cl->lh_Tail, "CGX AllocCModeListTagList");
+        if (cl) CGX_FreeCModeList(cl);
+
+        struct BitMap *bm = P96_AllocBitMap(64, 48, 32, BMF_CLEAR, NULL, RGBFB_A8R8G8B8);
+        CHECK(bm != NULL, "P96_AllocBitMap A8R8G8B8");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_ISCYBERGFX) == TRUE, "CGX GetCyberMapAttr ISCYBERGFX");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_WIDTH) == 64, "CGX GetCyberMapAttr WIDTH");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_HEIGHT) == 48, "CGX GetCyberMapAttr HEIGHT");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_BPPIX) == 4, "CGX GetCyberMapAttr BPPIX");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_PIXFMT) == PIXFMT_ARGB32, "CGX GetCyberMapAttr PIXFMT");
+
+        struct RastPort rp;
+        memset(&rp, 0, sizeof(rp));
+        InitRastPort(&rp);
+        rp.BitMap = bm;
+
+        CHECK(CGX_WriteRGBPixel(&rp, 3, 4, 0xFF112233UL) == 0, "CGX WriteRGBPixel");
+        CHECK((CGX_ReadRGBPixel(&rp, 3, 4) & 0x00FFFFFFUL) == 0x00112233UL, "CGX ReadRGBPixel");
+        CHECK(CGX_FillPixelArray(&rp, 0, 0, 16, 16, 0xFF204060UL) == 256, "CGX FillPixelArray");
+        CHECK(CGX_InvertPixelArray(&rp, 0, 0, 8, 8) == 64, "CGX InvertPixelArray");
+        CHECK((CGX_ReadRGBPixel(&rp, 2, 2) & 0x00FFFFFFUL) == 0x00DFBF9FUL, "CGX InvertPixelArray result");
+        CHECK(CGX_MovePixelArray(0, 0, &rp, 16, 0, 8, 8) == 64, "CGX MovePixelArray");
+        CHECK((CGX_ReadRGBPixel(&rp, 18, 2) & 0x00FFFFFFUL) == 0x00DFBF9FUL, "CGX MovePixelArray result");
+
+        UBYTE src_argb[16 * 16 * 4], dst_argb[16 * 16 * 4];
+        UBYTE src_rgb[16 * 16 * 3], src_lut[16 * 16];
+        ULONG ctab[256];
+        for (int i = 0; i < 256; i++) {
+            src_argb[i * 4 + 0] = 0xFF;
+            src_argb[i * 4 + 1] = (UBYTE)i;
+            src_argb[i * 4 + 2] = (UBYTE)(255 - i);
+            src_argb[i * 4 + 3] = 0x80;
+            src_rgb[i * 3 + 0] = (UBYTE)i;
+            src_rgb[i * 3 + 1] = (UBYTE)(255 - i);
+            src_rgb[i * 3 + 2] = 0x40;
+            src_lut[i] = (UBYTE)i;
+            ctab[i] = 0xFF000000UL | ((ULONG)i << 16) | ((ULONG)i << 8) | (ULONG)i;
+        }
+        CHECK(CGX_WritePixelArray(src_argb, 0, 0, 64, &rp, 0, 0, 16, 16, RECTFMT_ARGB) == 256, "CGX WritePixelArray ARGB");
+        memset(dst_argb, 0, sizeof(dst_argb));
+        CHECK(CGX_ReadPixelArray(dst_argb, 0, 0, 64, &rp, 0, 0, 16, 16, RECTFMT_ARGB) == 256, "CGX ReadPixelArray ARGB");
+        CHECK(memcmp(dst_argb + 42 * 4, src_argb + 42 * 4, 4) == 0, "CGX PixelArray round-trip");
+        CHECK(CGX_WritePixelArray(src_rgb, 0, 0, 48, &rp, 20, 0, 16, 16, RECTFMT_RGB) == 256, "CGX WritePixelArray RGB24");
+        CHECK((CGX_ReadRGBPixel(&rp, 25, 0) & 0x00FFFFFFUL) == 0x0005FA40UL, "CGX RGB24 pixel value");
+        CHECK(CGX_ScalePixelArray(src_argb, 16, 16, 64, &rp, 0, 16, 32, 32, RECTFMT_ARGB) == 0, "CGX ScalePixelArray");
+        CHECK(CGX_WriteLUTPixelArray(src_lut, 0, 0, 16, &rp, ctab, 32, 16, 16, 16, CTABFMT_XRGB8) == 256, "CGX WriteLUTPixelArray");
+        CHECK((CGX_ReadRGBPixel(&rp, 37, 16) & 0x00FFFFFFUL) == 0x00050505UL, "CGX WriteLUTPixelArray pixel");
+
+        CHECK(CGX_ExtractColor(&rp, bm, 0xFF050505UL, 32, 16, 16, 16) == 1, "CGX ExtractColor");
+
+        g_cdraw_calls = 0;
+        struct Hook hk;
+        memset(&hk, 0, sizeof(hk));
+        hk.h_Entry = test_cdraw_cb;
+        CGX_DoCDrawMethodTagList(&hk, &rp, NULL);
+        CHECK(g_cdraw_calls == 1, "CGX DoCDrawMethodTagList hook called");
+        CGX_CVideoCtrlTagList(NULL, NULL);
+
+        APTR baddr = NULL;
+        ULONG bpr = 0;
+        APTR lh = CGX_LockBitMapTagList(bm, (const struct TagItem[]){
+            { LBMI_BASEADDRESS, (IPTR)&baddr },
+            { LBMI_BYTESPERROW, (IPTR)&bpr },
+            { TAG_DONE, 0 }
+        });
+        CHECK(lh != NULL && baddr != NULL && bpr == 256, "CGX LockBitMapTagList");
+        CGX_UnLockBitMapTagList(lh, NULL);
+        CGX_UnLockBitMap(lh);
+        P96_FreeBitMap(bm);
+    }
+
+    /* ==================== Picasso96API v2.40 (all 28 APIs) ==================== */
+    {
+        ULONG nb = 0, vtot = 0, vfree = 0, rfmts = 0;
+        const char *bname = NULL, *cname = NULL;
+        CHECK(P96_GetRTGDataTagList((const struct TagItem[]){
+            { P96RD_NumberOfBoards, (IPTR)&nb }, { TAG_DONE, 0 }
+        }) == 1 && nb >= 1, "P96 GetRTGDataTagList NumberOfBoards");
+        CHECK(P96_GetBoardDataTagList(0, (const struct TagItem[]){
+            { P96BD_BoardName, (IPTR)&bname },
+            { P96BD_ChipName, (IPTR)&cname },
+            { P96BD_TotalMemory, (IPTR)&vtot },
+            { P96BD_FreeMemory, (IPTR)&vfree },
+            { P96BD_RGBFormats, (IPTR)&rfmts },
+            { TAG_DONE, 0 }
+        }) == 5 && bname && strcmp(bname, "PicassoIV") == 0 && vtot == PICASSOIV_VRAM_SIZE,
+        "P96 GetBoardDataTagList PicassoIV 16MiB");
+
+        ULONG p96id = P96_BestModeIDTagList((const struct TagItem[]){
+            { P96BIDTAG_NominalWidth, 1024 },
+            { P96BIDTAG_NominalHeight, 768 },
+            { P96BIDTAG_Depth, 32 },
+            { P96BIDTAG_FormatsAllowed, RGBFF_A8R8G8B8 },
+            { TAG_DONE, 0 }
+        });
+        CHECK(p96id != 0 && P96_GetModeIDAttr(p96id, P96IDA_WIDTH) == 1024 &&
+              P96_GetModeIDAttr(p96id, P96IDA_RGBFORMAT) == RGBFB_A8R8G8B8, "P96 BestModeID + GetModeIDAttr");
+        CHECK(P96_RequestModeIDTagList(NULL) != 0, "P96 RequestModeIDTagList");
+        struct List *pl = P96_AllocModeListTagList(NULL);
+        CHECK(pl != NULL && pl->lh_Head != (struct Node *)&pl->lh_Tail, "P96 AllocModeListTagList");
+        if (pl) P96_FreeModeList(pl);
+
+        CHECK(P96_EncodeColor(RGBFB_A8R8G8B8, 0xFF123456UL) == 0x00123456UL, "P96 EncodeColor ARGB32");
+        CHECK(P96_EncodeColor(RGBFB_R5G6B5PC, 0xFFFF0000UL) != 0, "P96 EncodeColor R5G6B5PC");
+        CHECK(P96_EncodeColor(RGBFB_R8G8B8, 0xFF334455UL) == 0x00334455UL, "P96 EncodeColor R8G8B8");
+
+        RGBFTYPE fmts[5] = { RGBFB_CLUT, RGBFB_R5G6B5PC, RGBFB_R8G8B8, RGBFB_A8R8G8B8, RGBFB_YUV422 };
+        ULONG depths[5]  = { 8, 16, 24, 32, 16 };
+        for (int i = 0; i < 5; i++) {
+            struct BitMap *bm = P96_AllocBitMap(32, 24, depths[i], BMF_CLEAR, NULL, fmts[i]);
+            CHECK(bm != NULL && P96_GetBitMapAttr(bm, P96BMA_ISP96) == TRUE &&
+                  P96_GetBitMapAttr(bm, P96BMA_RGBFORMAT) == (ULONG)fmts[i], "P96 AllocBitMap multi-format");
+            struct RenderInfo ri;
+            memset(&ri, 0, sizeof(ri));
+            LONG lk = P96_LockBitMap(bm, (UBYTE *)&ri, sizeof(ri));
+            CHECK(lk != 0 && ri.Memory != NULL && ri.BytesPerRow > 0, "P96 LockBitMap");
+            P96_UnlockBitMap(bm, lk);
+            P96_FreeBitMap(bm);
+        }
+
+        struct BitMap *pbm = P96_AllocBitMap(64, 64, 32, BMF_CLEAR, NULL, RGBFB_A8R8G8B8);
+        struct RastPort prp;
+        memset(&prp, 0, sizeof(prp));
+        InitRastPort(&prp);
+        prp.BitMap = pbm;
+        P96_WritePixel(&prp, 4, 5, 0xFF44AA88UL);
+        CHECK((P96_ReadPixel(&prp, 4, 5) & 0x00FFFFFFUL) == 0x0044AA88UL, "P96 Write/ReadPixel");
+        P96_RectFill(&prp, 10, 10, 20, 20, 0xFF993355UL);
+        CHECK((P96_ReadPixel(&prp, 15, 15) & 0x00FFFFFFUL) == 0x00993355UL, "P96 RectFill");
+        UBYTE pa_in[16 * 16 * 4], pa_out[16 * 16 * 4];
+        for (int i = 0; i < 256; i++) {
+            pa_in[i * 4 + 0] = 0xFF; pa_in[i * 4 + 1] = 0x00;
+            pa_in[i * 4 + 2] = (UBYTE)i; pa_in[i * 4 + 3] = 0x33;
+        }
+        struct RenderInfo ri_in = { pa_in, 64, 0, RGBFB_A8R8G8B8 };
+        struct RenderInfo ri_out = { pa_out, 64, 0, RGBFB_A8R8G8B8 };
+        P96_WritePixelArray(&ri_in, 0, 0, &prp, 0, 0, 16, 16);
+        P96_ReadPixelArray(&ri_out, 0, 0, &prp, 0, 0, 16, 16);
+        CHECK(memcmp(pa_out + 19 * 4, pa_in + 19 * 4, 4) == 0, "P96 PixelArray round-trip");
+
+        UBYTE tc_r[16 * 16], tc_g[16 * 16], tc_b[16 * 16];
+        UBYTE tc_r2[16 * 16], tc_g2[16 * 16], tc_b2[16 * 16];
+        for (int i = 0; i < 256; i++) {
+            tc_r[i] = (UBYTE)i; tc_g[i] = (UBYTE)(255 - i); tc_b[i] = 0x77;
+        }
+        struct TrueColorInfo tci_w = { 1UL, 16UL, tc_r, tc_g, tc_b };
+        struct TrueColorInfo tci_r = { 1UL, 16UL, tc_r2, tc_g2, tc_b2 };
+        P96_WriteTrueColorData(&tci_w, 0, 0, &prp, 32, 0, 16, 16);
+        P96_ReadTrueColorData(&tci_r, 0, 0, &prp, 32, 0, 16, 16);
+        CHECK(tc_r2[20] == tc_r[20] && tc_g2[20] == tc_g[20] && tc_b2[20] == tc_b[20], "P96 TrueColorData round-trip");
+        P96_FreeBitMap(pbm);
+
+        struct Screen *pscr = P96_OpenScreenTagList((const struct TagItem[]){
+            { P96SA_Width, 800 }, { P96SA_Height, 600 }, { P96SA_Depth, 32 },
+            { P96SA_DisplayID, p96id }, { P96SA_Title, (IPTR)"P96Test" }, { TAG_DONE, 0 }
+        });
+        CHECK(pscr != NULL, "P96 OpenScreenTagList");
+        if (pscr) CHECK(P96_CloseScreen(pscr) == TRUE, "P96 CloseScreen");
+
+        struct Window *pip = P96_PIP_OpenTagList((const struct TagItem[]){
+            { P96PIP_SourceFormat, RGBFB_A8R8G8B8 },
+            { P96PIP_SourceWidth, 64 }, { P96PIP_SourceHeight, 48 },
+            { P96PIP_Width, 64 }, { P96PIP_Height, 48 }, { TAG_DONE, 0 }
+        });
+        CHECK(pip != NULL, "P96 PIP_OpenTagList");
+        if (pip) {
+            struct RastPort *srp = NULL;
+            ULONG sw = 0;
+            CHECK(P96_PIP_SetTagList(pip, (const struct TagItem[]){
+                { P96PIP_Brightness, 10 }, { TAG_DONE, 0 }
+            }) == 1, "P96 PIP_SetTagList");
+            CHECK(P96_PIP_GetTagList(pip, (const struct TagItem[]){
+                { P96PIP_SourceRPort, (IPTR)&srp },
+                { P96PIP_SourceWidth, (IPTR)&sw },
+                { TAG_DONE, 0 }
+            }) == 2 && srp != NULL && sw == 64, "P96 PIP_GetTagList");
+            CHECK(P96_PIP_GetIMsg(NULL) == NULL, "P96 PIP_GetIMsg");
+            P96_PIP_ReplyIMsg(NULL);
+            CHECK(P96_PIP_Close(pip) == TRUE, "P96 PIP_Close");
+        }
+    }
+
+    /* ==================== AHI v6.6 (Device, Low-level, AHIsub, IFF AHIM/Prefs) ==================== */
+    {
+        CHECK(ahi_mode_count() >= 6, "AHI seeded modes >= 6");
+        if (assets_dir) {
+            char mpath[512];
+            snprintf(mpath, sizeof(mpath), "%s/Devs/AudioModes/INTELHDA", assets_dir);
+            ULONG lm = AHI_LoadModeFile(mpath);
+            CHECK(lm >= 5, "AHI_LoadModeFile binary IFF FORM AHIM INTELHDA");
+        }
+        ULONG best = AHI_BestAudioIDA((const struct TagItem[]){
+            { AHIDB_Stereo, TRUE }, { AHIDB_HiFi, TRUE }, { AHIDB_Bits, 16 }, { TAG_DONE, 0 }
+        });
+        CHECK(best != AHI_INVALID_ID, "AHI_BestAudioIDA");
+        char mnm[48]; mnm[0] = 0;
+        CHECK(AHI_GetAudioAttrsA(best, NULL, (const struct TagItem[]){
+            { AHIDB_Name, (IPTR)mnm }, { AHIDB_BufferLen, sizeof(mnm) }, { TAG_DONE, 0 }
+        }) == TRUE && mnm[0] != 0, "AHI_GetAudioAttrsA");
+        CHECK(AHI_NextAudioID(AHI_INVALID_ID) != AHI_INVALID_ID, "AHI_NextAudioID");
+        CHECK(AHI_SampleFrameSize(AHIST_M8S) == 1 && AHI_SampleFrameSize(AHIST_S8S) == 2 &&
+              AHI_SampleFrameSize(AHIST_M16S) == 2 && AHI_SampleFrameSize(AHIST_S16S) == 4 &&
+              AHI_SampleFrameSize(AHIST_M32S) == 4 && AHI_SampleFrameSize(AHIST_S32S) == 8,
+              "AHI_SampleFrameSize all types");
+
+        /* Add/Remove custom audio mode */
+        ULONG cid = AHI_AddAudioMode((const struct TagItem[]){
+            { AHIDB_AudioID, 0x00AA0001UL }, { AHIDB_Name, (IPTR)"TestMode" },
+            { AHIDB_Bits, 16 }, { AHIDB_Stereo, TRUE }, { TAG_DONE, 0 }
+        });
+        CHECK(cid == 0x00AA0001UL && AHI_RemoveAudioMode(0x00AA0001UL) == TRUE, "AHI Add/RemoveAudioMode");
+
+        /* Device-level CMD_WRITE across M8S, S8S, M16S, S16S, M32S, S32S */
+        struct AHIRequest areq;
+        memset(&areq, 0, sizeof(areq));
+        areq.ahir_Std.io_Message.mn_Length = (UWORD)sizeof(areq);
+        areq.ahir_Version = 4;
+        CHECK(ahi_dev_open(0, (struct IORequest *)&areq, 0) == 0, "AHI dev open unit 0");
+        static BYTE  b_m8[64], b_s8[128];
+        static WORD  b_m16[64], b_s16[128];
+        static LONG  b_m32[64], b_s32[128];
+        for (int i = 0; i < 64; i++) {
+            b_m8[i] = (BYTE)((i & 1) ? 80 : -80);
+            b_s8[i * 2] = 60; b_s8[i * 2 + 1] = -60;
+            b_m16[i] = (WORD)((i & 1) ? 12000 : -12000);
+            b_s16[i * 2] = 15000; b_s16[i * 2 + 1] = -15000;
+            b_m32[i] = (LONG)((i & 1) ? 800000000 : -800000000);
+            b_s32[i * 2] = 700000000; b_s32[i * 2 + 1] = -700000000;
+        }
+        const struct { ULONG ty; APTR data; ULONG len; } fmts_t[6] = {
+            { AHIST_M8S,  b_m8,  sizeof(b_m8) },
+            { AHIST_S8S,  b_s8,  sizeof(b_s8) },
+            { AHIST_M16S, b_m16, sizeof(b_m16) },
+            { AHIST_S16S, b_s16, sizeof(b_s16) },
+            { AHIST_M32S, b_m32, sizeof(b_m32) },
+            { AHIST_S32S, b_s32, sizeof(b_s32) },
+        };
+        for (int i = 0; i < 6; i++) {
+            ahi_host_reset_capture();
+            areq.ahir_Std.io_Command = CMD_WRITE;
+            areq.ahir_Std.io_Data = fmts_t[i].data;
+            areq.ahir_Std.io_Length = fmts_t[i].len;
+            areq.ahir_Type = fmts_t[i].ty;
+            areq.ahir_Frequency = 44100UL;
+            areq.ahir_Volume = 0x10000L;
+            areq.ahir_Position = 0x8000L;
+            CHECK(ahi_dev_dispatch((struct IORequest *)&areq) == 0, "AHI CMD_WRITE dispatch");
+            ULONG cap_frames = 0, cap_rate = 0;
+            const short *cap = ahi_host_get_capture(&cap_frames, &cap_rate);
+            int peak = 0;
+            for (ULONG k = 0; k < cap_frames * 2UL; k++) {
+                int av = cap[k] < 0 ? -cap[k] : cap[k];
+                if (av > peak) peak = av;
+            }
+            CHECK(cap != NULL && cap_frames >= 64 && cap_rate == 44100UL && peak > 1000, "AHI CMD_WRITE non-silent PCM");
+        }
+        ahi_dev_close((struct IORequest *)&areq);
+
+        /* Low-level mixer + DSP Echo + MasterVol + SoundFunc hook + AHIsub */
+        g_ahi_sndfunc_calls = 0;
+        struct Hook shk;
+        memset(&shk, 0, sizeof(shk));
+        shk.h_Entry = test_ahi_sound_cb;
+        struct AHIAudioCtrl *ac = AHI_AllocAudioA((const struct TagItem[]){
+            { AHIA_AudioID, best }, { AHIA_MixFreq, 44100 }, { AHIA_Channels, 4 },
+            { AHIA_Sounds, 2 }, { AHIA_SoundFunc, (IPTR)&shk }, { TAG_DONE, 0 }
+        });
+        CHECK(ac != NULL, "AHI_AllocAudioA");
+        if (ac) {
+            struct AHISampleInfo si = { AHIST_M16S, b_m16, 64 };
+            CHECK(AHI_LoadSound(0, AHIST_SAMPLE, &si, ac) == AHIE_OK, "AHI_LoadSound");
+            struct AHIEffMasterVolume mv = { AHIET_MASTERVOLUME, 0x10000L };
+            struct AHIEffDSPEcho ec;
+            memset(&ec, 0, sizeof(ec));
+            ec.ahie_Effect = AHIET_DSPECHO;
+            ec.ahiede_Delay = 20; ec.ahiede_Feedback = 0x4000L; ec.ahiede_Mix = 0x4000L;
+            CHECK(AHI_SetEffect(&mv, ac) == AHIE_OK && AHI_SetEffect(&ec, ac) == AHIE_OK, "AHI_SetEffect");
+            ahi_host_reset_capture();
+            AHI_PlayA(ac, (const struct TagItem[]){
+                { AHIP_BeginChannel, 0 }, { AHIP_Freq, 44100 }, { AHIP_Vol, 0x10000L },
+                { AHIP_Pan, 0x8000L }, { AHIP_Sound, 0 }, { AHIP_EndChannel, 0 }, { TAG_DONE, 0 }
+            });
+            AHI_ControlAudioA(ac, (const struct TagItem[]){ { AHIC_Play, TRUE }, { TAG_DONE, 0 } });
+            ULONG cf = 0, cr = 0;
+            const short *cp = ahi_host_get_capture(&cf, &cr);
+            CHECK(cp != NULL && cf > 0 && g_ahi_sndfunc_calls >= 1, "AHI mixer produced PCM + SoundFunc called");
+            AHI_ControlAudioA(ac, (const struct TagItem[]){ { AHIC_Play, FALSE }, { TAG_DONE, 0 } });
+            AHI_UnloadSound(0, ac);
+            AHI_FreeAudio(ac);
+        }
+
+        /* AHIsub 15-function sanity */
+        struct AHIAudioCtrlDrv drvc;
+        memset(&drvc, 0, sizeof(drvc));
+        CHECK((AHIsub_AllocAudio(NULL, &drvc) & AHISF_MIXING) != 0, "AHIsub_AllocAudio");
+        AHIsub_Disable(&drvc); AHIsub_Enable(&drvc);
+        CHECK(AHIsub_GetAttr(AHIDB_Stereo, 0, 0, NULL, &drvc) != 0, "AHIsub_GetAttr");
+        CHECK(AHIsub_HardwareControl(0, 0, &drvc) == 0, "AHIsub_HardwareControl");
+        AHIsub_FreeAudio(&drvc);
+
+        /* Prefs set/get sanity */
+        struct AHIUnitPrefs up_in, up_out;
+        memset(&up_in, 0, sizeof(up_in));
+        up_in.ahiup_Unit = 1; up_in.ahiup_Channels = 12;
+        up_in.ahiup_AudioMode = 0x001E0002UL; up_in.ahiup_Frequency = 22050UL;
+        up_in.ahiup_OutputVolume = 0x0C000L;
+        ahi_set_unit_prefs(1, &up_in);
+        ahi_get_unit_prefs(1, &up_out);
+        CHECK(up_out.ahiup_Channels == 12 && up_out.ahiup_Frequency == 22050UL &&
+              up_out.ahiup_AudioMode == 0x001E0002UL, "AHI unit prefs round-trip");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

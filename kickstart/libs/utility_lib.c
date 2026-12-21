@@ -113,9 +113,17 @@ ULONG Util_UDivMod32(ULONG dividend, ULONG divisor, ULONG *rem) {
     return dividend / divisor;
 }
 
+#ifdef __m68k__
+extern ULONG k68_call_hook_abi(struct Hook *hook, APTR object, APTR paramPacket);
+#endif
+
 ULONG CallHookPkt(struct Hook *hook, APTR object, APTR paramPacket) {
     if (!hook || !hook->h_Entry) return 0;
+#ifdef __m68k__
+    return k68_call_hook_abi(hook, object, paramPacket);
+#else
     return hook->h_Entry(hook, object, paramPacket);
+#endif
 }
 
 /* Amiga epoch: January 1, 1978 00:00:00 */

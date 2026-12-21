@@ -10,6 +10,8 @@
 #include "intuition/classusr.h"
 #include "libraries/locale.h"
 #include "libraries/keymap.h"
+#include "devices/ahi_api.h"
+#include "rtg/rtg_api.h"
 
 /* ==================== Shared Clipboard Storage (clipboard.device + iffparse) ==================== */
 #define CLIP_MAX_UNITS 4
@@ -235,6 +237,45 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             }
             ior->io_Error = -1;
             return -1;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "ahi.device") == 0) {
+        return ahi_dev_dispatch(ior);
+    }
+
+    if (k68_stricmp(devName, "audio.device") == 0) {
+        if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Length > 0) {
+            const signed char *s8 = (const signed char *)io->io_Data;
+            ULONG len = io->io_Length;
+            if (len > 65536U) len = 65536U;
+            UBYTE *u8 = (UBYTE *)k68_malloc(len);
+            if (u8) {
+                for (ULONG i = 0; i < len; i++) u8[i] = (UBYTE)((int)s8[i] + 128);
+                /* Classic IOAudio period (UWORD at offset 54) -> PAL clock / period */
+                UWORD period = 0;
+                if (ior->io_Message.mn_Length >= 56) {
+                    const UBYTE *raw = (const UBYTE *)ior;
+                    period = (UWORD)(((UWORD)raw[54] << 8) | raw[55]);
+                }
+                ULONG rate = (period >= 74 && period <= 886) ? (3546895U / (ULONG)period) : 11025U;
+                if (rate < 4000U) rate = 4000U;
+                if (rate > 48000U) rate = 48000U;
+                pv_w32(KPV_AUD_BASE + 0x04, rate);
+                pv_w32(KPV_AUD_BASE + 0x08, (1U << 8) | 8U);
+                pv_w32(KPV_AUD_BASE + 0x00, 1);
+                pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(u8));
+                pv_w32(KPV_AUD_BASE + 0x10, len);
+                pv_w32(KPV_AUD_BASE + 0x00, 2);
+                pv_w32(KPV_AUD_BASE + 0x00, 3);
+                k68_free(u8);
+            }
+            io->io_Actual = io->io_Length;
+            return 0;
+        } else if (ior->io_Command == CMD_STOP || ior->io_Command == CMD_FLUSH || ior->io_Command == CMD_RESET) {
+            pv_w32(KPV_AUD_BASE + 0x00, 4);
+            return 0;
         }
         return 0;
     }
@@ -544,6 +585,18 @@ void sys_libs_register_all(void) {
         cd[19] = 0xDB;
         exp_AddConfigDev(cd);
     }
+    /* Register PicassoIV Zorro III RTG board (Village Tronic: Manuf 2167, Prod 24, 16 MiB VRAM) */
+    uint8_t *piv = (uint8_t *)exp_AllocConfigDev();
+    if (piv) {
+        piv[16] = 0x80;   /* er_Type = ERT_ZORROIII */
+        piv[17] = (uint8_t)PICASSOIV_PROD_ID;
+        piv[18] = (uint8_t)(PICASSOIV_MANUF_ID >> 8);
+        piv[19] = (uint8_t)(PICASSOIV_MANUF_ID & 0xFF);
+        fs_wr32be(piv + 32, PICASSOIV_VRAM_BASE);
+        fs_wr32be(piv + 36, PICASSOIV_VRAM_SIZE);
+        exp_AddConfigDev(piv);
+    }
+    rtg_seed_picasso_modes();
     /* Pre-register all 16 OS 3.2 ReAction/BOOPSI class libraries */
     for (int i = 0; i < 16; i++) {
         exec_register_library(g_reaction_names[i], 47, 10, g_reaction_names[i], NULL, 60);

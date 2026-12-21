@@ -81,6 +81,8 @@ void wb_app_prefs_serial(void);
 void wb_app_prefs_asl(void);
 void wb_app_prefs_workbench(void);
 void wb_app_prefs_reaction(void);
+void wb_app_prefs_ahi(void);
+void wb_app_prefs_picasso96mode(void);
 
 /* Global active Workbench font/theme/display config */
 typedef struct wb_prefs_state {

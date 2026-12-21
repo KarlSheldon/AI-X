@@ -94,6 +94,23 @@
     rts
 .endm
 
+.macro LVO7 name, cfunc, r0, r1, r2, r3, r4, r5, r6
+.global \name
+\name:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  \r6, -(%sp)
+    move.l  \r5, -(%sp)
+    move.l  \r4, -(%sp)
+    move.l  \r3, -(%sp)
+    move.l  \r2, -(%sp)
+    move.l  \r1, -(%sp)
+    move.l  \r0, -(%sp)
+    jsr     \cfunc
+    lea     28(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+.endm
+
 .macro LVO8 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7
 .global \name
 \name:
@@ -108,6 +125,47 @@
     move.l  \r0, -(%sp)
     jsr     \cfunc
     lea     32(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+.endm
+
+.macro LVO10 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9
+.global \name
+\name:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  \r9, -(%sp)
+    move.l  \r8, -(%sp)
+    move.l  \r7, -(%sp)
+    move.l  \r6, -(%sp)
+    move.l  \r5, -(%sp)
+    move.l  \r4, -(%sp)
+    move.l  \r3, -(%sp)
+    move.l  \r2, -(%sp)
+    move.l  \r1, -(%sp)
+    move.l  \r0, -(%sp)
+    jsr     \cfunc
+    lea     40(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+.endm
+
+.macro LVO11 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10
+.global \name
+\name:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  \r10, -(%sp)
+    move.l  \r9, -(%sp)
+    move.l  \r8, -(%sp)
+    move.l  \r7, -(%sp)
+    move.l  \r6, -(%sp)
+    move.l  \r5, -(%sp)
+    move.l  \r4, -(%sp)
+    move.l  \r3, -(%sp)
+    move.l  \r2, -(%sp)
+    move.l  \r1, -(%sp)
+    move.l  \r0, -(%sp)
+    jsr     \cfunc
+    lea     44(%sp), %sp
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
 .endm
@@ -428,7 +486,7 @@ LVO2 lvo2_gfx_getrgb4,   GetRGB4,           %a0, %d0
 LVO3 lvo2_gfx_loadrgb4,  LoadRGB4,          %a0, %a1, %d0
 LVO5 lvo2_gfx_obtbest,   ObtainBestPenA,    %a0, %d1, %d2, %d3, %a1
 LVO2 lvo2_gfx_relpen,    ReleasePen,        %a0, %d0
-LVO1 lvo2_gfx_initrp,    InitRastPort,      %a1
+LVO1 lvo2_gfx_initrp,    InitRastPort_NDK,  %a1
 LVO2 lvo2_gfx_setbpen,   SetBPen,           %a1, %d0
 LVO2 lvo2_gfx_setdrmd,   SetDrMd,           %a1, %d0
 LVO2 lvo2_gfx_setfont,   SetFont,           %a1, %a0
@@ -701,5 +759,143 @@ k68_exec_hunk_entry:
     jsr     (%a1)
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
+
+.macro LVO9 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7, r8
+.global \name
+\name:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  \r8, -(%sp)
+    move.l  \r7, -(%sp)
+    move.l  \r6, -(%sp)
+    move.l  \r5, -(%sp)
+    move.l  \r4, -(%sp)
+    move.l  \r3, -(%sp)
+    move.l  \r2, -(%sp)
+    move.l  \r1, -(%sp)
+    move.l  \r0, -(%sp)
+    jsr     \cfunc
+    lea     36(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+.endm
+
+/* Dual-ABI Hook dispatcher: sets A0=hook, A2=object, A1=msg AND pushes C args (hook, object, msg) */
+.global k68_call_hook_abi
+k68_call_hook_abi:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a0
+    move.l  52(%sp), %a2
+    move.l  56(%sp), %a1
+    move.l  8(%a0), %a3
+    move.l  %a1, -(%sp)
+    move.l  %a2, -(%sp)
+    move.l  %a0, -(%sp)
+    jsr     (%a3)
+    lea     12(%sp), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+/* ==================== Additional graphics.library RTG/Blit LVOs ==================== */
+LVO9 lvo2_gfx_bltbm,     BltBitMap,          %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6
+LVO3 lvo2_gfx_writepx,   WritePixel,         %a1, %d0, %d1
+LVO3 lvo2_gfx_readpx,    ReadPixel,          %a1, %d0, %d1
+LVO9 lvo2_gfx_bltbmrp,   BltBitMapRastPort,  %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6
+LVO9 lvo2_gfx_clipblit,  ClipBlit,           %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6
+LVO4 lvo2_gfx_getrgb32,  GetRGB32,           %a0, %d0, %d1, %a1
+LVO2 lvo2_gfx_loadrgb32, LoadRGB32,          %a0, %a1
+LVO7 lvo2_gfx_wrchunky,  WriteChunkyPixels,  %a0, %d0, %d1, %d2, %d3, %a2, %d4
+
+/* ==================== cybergraphics.library v41.20 (22 LVOs) ==================== */
+LVO1  lvo2_cgx_iscyber,   CGX_IsCyberModeID,        %d0
+LVO1  lvo2_cgx_bestid,    CGX_BestCModeIDTagList,   %a0
+LVO2  lvo2_cgx_modereq,   CGX_CModeRequestTagList,  %a0, %a1
+LVO1  lvo2_cgx_alloclist, CGX_AllocCModeListTagList,%a1
+LVO1  lvo2_cgx_freelist,  CGX_FreeCModeList,        %a0
+LVO10 lvo2_cgx_scale,     CGX_ScalePixelArray,      %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO2  lvo2_cgx_mapattr,   CGX_GetCyberMapAttr,      %a0, %d0
+LVO2  lvo2_cgx_idattr,    CGX_GetCyberIDAttr,       %d0, %d1
+LVO3  lvo2_cgx_readrgb,   CGX_ReadRGBPixel,         %a1, %d0, %d1
+LVO4  lvo2_cgx_writergb,  CGX_WriteRGBPixel,        %a1, %d0, %d1, %d2
+LVO10 lvo2_cgx_readpa,    CGX_ReadPixelArray,       %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO10 lvo2_cgx_writepa,   CGX_WritePixelArray,      %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO7  lvo2_cgx_movepa,    CGX_MovePixelArray,       %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO5  lvo2_cgx_invertpa,  CGX_InvertPixelArray,     %a1, %d0, %d1, %d2, %d3
+LVO6  lvo2_cgx_fillpa,    CGX_FillPixelArray,       %a1, %d0, %d1, %d2, %d3, %d4
+LVO3  lvo2_cgx_cdraw,     CGX_DoCDrawMethodTagList, %a0, %a1, %a2
+LVO2  lvo2_cgx_vidctrl,   CGX_CVideoCtrlTagList,    %a0, %a1
+LVO2  lvo2_cgx_lockbm,    CGX_LockBitMapTagList,    %a0, %a1
+LVO1  lvo2_cgx_unlockbm,  CGX_UnLockBitMap,         %a0
+LVO2  lvo2_cgx_unlockbmt, CGX_UnLockBitMapTagList,  %a0, %a1
+LVO7  lvo2_cgx_extract,   CGX_ExtractColor,         %a0, %a1, %d0, %d1, %d2, %d3, %d4
+LVO11 lvo2_cgx_writelut,  CGX_WriteLUTPixelArray,   %a0, %d0, %d1, %d2, %a1, %a2, %d3, %d4, %d5, %d6, %d7
+
+/* ==================== Picasso96API.library v2.40 (28 LVOs) ==================== */
+LVO6 lvo2_p96_allocbm,    P96_AllocBitMap,          %d0, %d1, %d2, %d3, %a0, %d7
+LVO1 lvo2_p96_freebm,     P96_FreeBitMap,           %a0
+LVO2 lvo2_p96_getbmattr,  P96_GetBitMapAttr,        %a0, %d0
+LVO3 lvo2_p96_lockbm,     P96_LockBitMap,           %a0, %a1, %d0
+LVO2 lvo2_p96_unlockbm,   P96_UnlockBitMap,         %a0, %d0
+LVO1 lvo2_p96_bestid,     P96_BestModeIDTagList,    %a0
+LVO1 lvo2_p96_reqid,      P96_RequestModeIDTagList, %a0
+LVO1 lvo2_p96_alloclist,  P96_AllocModeListTagList, %a0
+LVO1 lvo2_p96_freelist,   P96_FreeModeList,         %a0
+LVO2 lvo2_p96_idattr,     P96_GetModeIDAttr,        %d0, %d1
+LVO1 lvo2_p96_openscr,    P96_OpenScreenTagList,    %a0
+LVO1 lvo2_p96_closescr,   P96_CloseScreen,          %a0
+LVO8 lvo2_p96_writepa,    P96_WritePixelArray,      %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO8 lvo2_p96_readpa,     P96_ReadPixelArray,       %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO4 lvo2_p96_writepx,    P96_WritePixel,           %a1, %d0, %d1, %d2
+LVO3 lvo2_p96_readpx,     P96_ReadPixel,            %a1, %d0, %d1
+LVO6 lvo2_p96_rectfill,   P96_RectFill,             %a1, %d0, %d1, %d2, %d3, %d4
+LVO8 lvo2_p96_writetc,    P96_WriteTrueColorData,   %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO8 lvo2_p96_readtc,     P96_ReadTrueColorData,    %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO1 lvo2_p96_pipopen,    P96_PIP_OpenTagList,      %a0
+LVO1 lvo2_p96_pipclose,   P96_PIP_Close,            %a0
+LVO2 lvo2_p96_pipset,     P96_PIP_SetTagList,       %a0, %a1
+LVO2 lvo2_p96_pipget,     P96_PIP_GetTagList,       %a0, %a1
+LVO1 lvo2_p96_pipgetmsg,  P96_PIP_GetIMsg,          %a0
+LVO1 lvo2_p96_piprepmsg,  P96_PIP_ReplyIMsg,        %a1
+LVO1 lvo2_p96_getrtg,     P96_GetRTGDataTagList,    %a0
+LVO2 lvo2_p96_getboard,   P96_GetBoardDataTagList,  %d0, %a0
+LVO2 lvo2_p96_encode,     P96_EncodeColor,          %d0, %d1
+
+/* ==================== ahi.device v6.6 Low-Level Library (20 LVOs) ==================== */
+LVO1 lvo2_ahi_alloc,      AHI_AllocAudioA,          %a1
+LVO1 lvo2_ahi_free,       AHI_FreeAudio,            %a2
+LVO2 lvo2_ahi_ctrl,       AHI_ControlAudioA,        %a2, %a1
+LVO5 lvo2_ahi_setvol,     AHI_SetVol,               %d0, %d1, %d2, %a2, %d3
+LVO4 lvo2_ahi_setfreq,    AHI_SetFreq,              %d0, %d1, %a2, %d2
+LVO6 lvo2_ahi_setsnd,     AHI_SetSound,             %d0, %d1, %d2, %d3, %a2, %d4
+LVO2 lvo2_ahi_seteff,     AHI_SetEffect,            %a0, %a2
+LVO4 lvo2_ahi_loadsnd,    AHI_LoadSound,            %d0, %d1, %a0, %a2
+LVO2 lvo2_ahi_unloadsnd,  AHI_UnloadSound,          %d0, %a2
+LVO1 lvo2_ahi_nextid,     AHI_NextAudioID,          %d0
+LVO3 lvo2_ahi_getattrs,   AHI_GetAudioAttrsA,       %d0, %a2, %a1
+LVO1 lvo2_ahi_bestid,     AHI_BestAudioIDA,         %a1
+LVO1 lvo2_ahi_allocreq,   AHI_AllocAudioRequestA,   %a0
+LVO2 lvo2_ahi_req,        AHI_AudioRequestA,        %a0, %a1
+LVO1 lvo2_ahi_freereq,    AHI_FreeAudioRequest,     %a0
+LVO2 lvo2_ahi_play,       AHI_PlayA,                %a2, %a1
+LVO1 lvo2_ahi_framesz,    AHI_SampleFrameSize,      %d0
+LVO1 lvo2_ahi_addmode,    AHI_AddAudioMode,         %a0
+LVO1 lvo2_ahi_remmode,    AHI_RemoveAudioMode,      %d0
+LVO1 lvo2_ahi_loadfile,   AHI_LoadModeFile,         %a0
+
+/* ==================== DEVS:AHI/intelhda.audio AHIsub v6.6 (15 LVOs) ==================== */
+LVO2 lvo2_ahisub_alloc,   AHIsub_AllocAudio,        %a1, %a2
+LVO1 lvo2_ahisub_free,    AHIsub_FreeAudio,         %a2
+LVO1 lvo2_ahisub_dis,     AHIsub_Disable,           %a2
+LVO1 lvo2_ahisub_en,      AHIsub_Enable,            %a2
+LVO2 lvo2_ahisub_start,   AHIsub_Start,             %d0, %a2
+LVO2 lvo2_ahisub_upd,     AHIsub_Update,            %d0, %a2
+LVO2 lvo2_ahisub_stop,    AHIsub_Stop,              %d0, %a2
+LVO5 lvo2_ahisub_setvol,  AHIsub_SetVol,            %d0, %d1, %d2, %a2, %d3
+LVO4 lvo2_ahisub_setfreq, AHIsub_SetFreq,           %d0, %d1, %a2, %d2
+LVO6 lvo2_ahisub_setsnd,  AHIsub_SetSound,          %d0, %d1, %d2, %d3, %a2, %d4
+LVO2 lvo2_ahisub_seteff,  AHIsub_SetEffect,         %a0, %a2
+LVO4 lvo2_ahisub_load,    AHIsub_LoadSound,         %d0, %d1, %a0, %a2
+LVO2 lvo2_ahisub_unload,  AHIsub_UnloadSound,       %d0, %a2
+LVO5 lvo2_ahisub_getattr, AHIsub_GetAttr,           %d0, %d1, %d2, %a1, %a2
+LVO3 lvo2_ahisub_hwctrl,  AHIsub_HardwareControl,   %d0, %d1, %a2
 
 .section .note.GNU-stack,"",@progbits

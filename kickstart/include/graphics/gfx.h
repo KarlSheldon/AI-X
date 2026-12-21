@@ -51,5 +51,6 @@ struct Region {
 
 struct BitMap *AllocBitMap(ULONG sizex, ULONG sizey, ULONG depth, ULONG flags, struct BitMap *friend_bm);
 void FreeBitMap(struct BitMap *bm);
+void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height);
 
 #endif

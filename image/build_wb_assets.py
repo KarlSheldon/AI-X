@@ -641,11 +641,11 @@ def build_wav_tone(path):
 def main():
     sys_dir = sys.argv[1]
     dirs = [
-        "C", "S", "L", "Libs", "Rexxc", "Expansion",
+        "C", "S", "L", "Libs", "Libs/Picasso96", "Rexxc", "Expansion",
         "Fonts", "Fonts/_Bullet", "Fonts/_TrueType", "Fonts/_OpenType",
         "Prefs", "Prefs/Presets", "Prefs/Env-Archive/Sys",
         "System", "Tools", "Tools/Commodities", "Utilities", "WBStartup",
-        "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers",
+        "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes",
         "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers",
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
@@ -795,7 +795,7 @@ def main():
             f.write(build_info_bytes(4, (100,140,200)))
 
     # 5b. Real Amiga Monitor Definitions (DEVS:Monitors/ active + Storage/Monitors/ optional)
-    def write_monitor(folder, name, mon_id, chipset, hscan, vscan, max_depth, aspect, scanlines, interlace, mono, modes, col):
+    def write_monitor(folder, name, mon_id, chipset, hscan, vscan, max_depth, aspect, scanlines, interlace, mono, modes, col, extra_tooltypes=None):
         p = os.path.join(sys_dir, folder, "Monitors", name)
         lines = [
             f"$VER: {name} 47.1 (20.12.2026) AmigaOS68k Monitor Driver",
@@ -810,8 +810,13 @@ def main():
             f"INTERLACE={1 if interlace else 0}",
             f"MONO={1 if mono else 0}",
         ]
-        for mid, mname, mw, mh, mdep, mflg in modes:
-            lines.append(f"MODE=0x{mid:08X},{mname},{mw},{mh},{mdep},0x{mflg:X}")
+        for entry in modes:
+            if len(entry) == 7:
+                mid, mname, mw, mh, mdep, mflg, mpfmt = entry
+                lines.append(f"MODE=0x{mid:08X},{mname},{mw},{mh},{mdep},0x{mflg:X},{mpfmt}")
+            else:
+                mid, mname, mw, mh, mdep, mflg = entry
+                lines.append(f"MODE=0x{mid:08X},{mname},{mw},{mh},{mdep},0x{mflg:X}")
         with open(p, "w") as f:
             f.write("\n".join(lines) + "\n")
         tts = [
@@ -825,10 +830,41 @@ def main():
             f"INTERLACE={'YES' if interlace else 'NO'}",
             f"MONO={'YES' if mono else 'NO'}",
         ]
+        if extra_tooltypes:
+            tts.extend(extra_tooltypes)
         with open(p + ".info", "wb") as f:
             f.write(build_info_bytes(3, col, tooltypes=tts))
 
     # Active monitors loaded at boot by LoadMonDrvs (flag bits: 1=ASPECT_4_3, 2=SCANLINES, 4=INTERLACE, 8=OCS_12BIT, 16=MONO_A2024, 32=OVERSCAN, 64=VESA_NATIVE)
+    write_monitor("Devs", "PicassoIV", 0x50021000, "PICASSO96", "31-95", "60-85", 32, "1:1", False, False, False, [
+        (0x50021000, "PicassoIV:320x240 8bit",     320,  240,  8, 0x00, 1),
+        (0x50021001, "PicassoIV:320x240 16bit",    320,  240, 16, 0x00, 4),
+        (0x50021002, "PicassoIV:320x240 32bit",    320,  240, 32, 0x00, 6),
+        (0x50021100, "PicassoIV:640x480 8bit",     640,  480,  8, 0x40, 1),
+        (0x50021101, "PicassoIV:640x480 16bit",    640,  480, 16, 0x40, 4),
+        (0x50021102, "PicassoIV:640x480 24bit",    640,  480, 24, 0x40, 2),
+        (0x50021103, "PicassoIV:640x480 32bit",    640,  480, 32, 0x40, 6),
+        (0x50021200, "PicassoIV:800x600 8bit",     800,  600,  8, 0x40, 1),
+        (0x50021201, "PicassoIV:800x600 16bit",    800,  600, 16, 0x40, 4),
+        (0x50021202, "PicassoIV:800x600 24bit",    800,  600, 24, 0x40, 2),
+        (0x50021203, "PicassoIV:800x600 32bit",    800,  600, 32, 0x40, 6),
+        (0x50021300, "PicassoIV:1024x768 8bit",   1024,  768,  8, 0x40, 1),
+        (0x50021301, "PicassoIV:1024x768 16bit",  1024,  768, 16, 0x40, 4),
+        (0x50021302, "PicassoIV:1024x768 24bit",  1024,  768, 24, 0x40, 2),
+        (0x50021303, "PicassoIV:1024x768 32bit",  1024,  768, 32, 0x40, 6),
+        (0x50021400, "PicassoIV:1280x720 16bit",  1280,  720, 16, 0x40, 4),
+        (0x50021401, "PicassoIV:1280x720 32bit",  1280,  720, 32, 0x40, 6),
+        (0x50021402, "PicassoIV:1280x1024 32bit", 1280, 1024, 32, 0x40, 6),
+        (0x50021500, "PicassoIV:1600x1200 32bit", 1600, 1200, 32, 0x40, 6),
+        (0x50021501, "PicassoIV:1920x1080 32bit", 1920, 1080, 32, 0x40, 6),
+    ], (35, 95, 195), extra_tooltypes=[
+        "BOARDTYPE=PicassoIV", "DISPLAYCHAIN=YES", "MEMORYCLOCK=50", "NOPLANAR2CHUNKYBLITS=NO"
+    ])
+    with open(os.path.join(sys_dir, "Devs", "Picasso96Settings"), "w") as f:
+        f.write("$VER: Picasso96Settings 2.40 (20.12.2026)\n"
+                "BOARD=PicassoIV\nMANUF=2167\nPROD=24\nVRAM_BASE=0x40000000\nVRAM_MB=16\n"
+                "MEMORYCLOCK=50\nDISPLAYCHAIN=YES\n"
+                "FORMATS=CLUT,R5G6B5PC,R8G8B8,A8R8G8B8,YUV422\n")
     write_monitor("Devs", "RTG_GOP", 0x50001000, "RTG", "48.3", "60", 32, "1:1", False, False, False, [
         (0x50001100, "RTG 640x480",   640,  480, 32, 0x40),
         (0x50001200, "RTG 800x600",   800,  600, 32, 0x40),
@@ -975,9 +1011,63 @@ def main():
     for lf in ["FastFileSystem", "CrossDOSFileSystem", "CDFileSystem", "Port-Handler", "Queue-Handler", "Aux-Handler", "Speak-Handler", "Con-Handler", "Ram-Handler", "Shell-Seg"]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
             f.write(f"$VER: {lf} 47.1 (20.12.2026) AmigaOS68k Handler\n")
-    for libf in ["68060.library", "mmu.library", "version.library", "cybergraphics.library", "screennotify.library", "icon.library", "diskfont.library", "bullet.library", "datatypes.library", "asl.library", "gadtools.library", "commodities.library", "amigaguide.library", "locale.library", "keymap.library", "iffparse.library", "rexxsyslib.library", "bsdsocket.library"]:
+    for libf in ["68060.library", "mmu.library", "version.library", "cybergraphics.library", "Picasso96API.library", "rtg.library", "screennotify.library", "icon.library", "diskfont.library", "bullet.library", "datatypes.library", "asl.library", "gadtools.library", "commodities.library", "amigaguide.library", "locale.library", "keymap.library", "iffparse.library", "rexxsyslib.library", "bsdsocket.library"]:
         with open(os.path.join(sys_dir, "Libs", libf), "w") as f:
             f.write(f"$VER: {libf} 47.1 (20.12.2026) ROM-resident\n")
+
+    for p96f, ver in [("rtg.library", "40.3994"), ("emulation.library", "41.400"),
+                      ("PicassoIV.card", "7.47"), ("uaegfx.card", "3.10"), ("fastlayers.library", "40.1")]:
+        with open(os.path.join(sys_dir, "Libs", "Picasso96", p96f), "w") as f:
+            f.write(f"$VER: {p96f} {ver} (20.12.2026) AmigaOS68k Picasso96 ROM-resident\n")
+
+    with open(os.path.join(sys_dir, "Devs", "ahi.device"), "w") as f:
+        f.write("$VER: ahi.device 6.6 (20.12.2026) AmigaOS68k AHI Audio System ROM-resident\n")
+    for ahid in ["intelhda.audio", "filesave.audio"]:
+        with open(os.path.join(sys_dir, "Devs", "AHI", ahid), "w") as f:
+            f.write(f"$VER: {ahid} 6.6 (20.12.2026) AmigaOS68k AHIsub driver ROM-resident\n")
+
+    def build_ahim_iff(drv_name, mode_defs):
+        def iff_chunk(cid, payload):
+            pad = b"\x00" if (len(payload) & 1) else b""
+            return cid + wbe32(len(payload)) + payload + pad
+        chunks = iff_chunk(b"AUDN", drv_name.encode("ascii") + b"\x00")
+        for mid, mname, bits, max_ch, stereo, hifi, min_f, max_f, realtime in mode_defs:
+            pairs = [
+                (0x80000064, mid),                    # AHIDB_AudioID
+                (0x80000067, 1),                      # AHIDB_Volume
+                (0x80000068, 1),                      # AHIDB_Panning
+                (0x80000069, 1 if stereo else 0),     # AHIDB_Stereo
+                (0x8000006A, 1 if hifi else 0),       # AHIDB_HiFi
+                (0x8000006E, bits),                   # AHIDB_Bits
+                (0x8000006F, max_ch),                 # AHIDB_MaxChannels
+                (0x80000070, min_f),                  # AHIDB_MinMixFreq
+                (0x80000071, max_f),                  # AHIDB_MaxMixFreq
+                (0x8000007D, 1 if realtime else 0),   # AHIDB_Realtime
+            ]
+            name_off = (len(pairs) + 2) * 8  # +1 for AHIDB_Name, +1 for TAG_DONE
+            pairs.append((0x8000806D, name_off))      # AHIDB_Name
+            buf = bytearray()
+            for tg, dt in pairs:
+                buf += wbe32(tg) + wbe32(dt)
+            buf += wbe32(0) + wbe32(0)                # TAG_DONE
+            buf += mname.encode("ascii") + b"\x00"
+            chunks += iff_chunk(b"AUDM", bytes(buf))
+        return b"FORM" + wbe32(4 + len(chunks)) + b"AHIM" + chunks
+
+    intelhda_ahim = build_ahim_iff("intelhda", [
+        (0x001E0001, "IntelHDA:HiFi 16 bit stereo++", 16, 32, True,  True,  8000, 48000, True),
+        (0x001E0002, "IntelHDA:16 bit stereo++",      16, 32, True,  False, 8000, 48000, True),
+        (0x001E0003, "IntelHDA:HiFi 16 bit mono",     16, 32, False, True,  8000, 48000, True),
+        (0x001E0004, "IntelHDA:16 bit mono",          16, 32, False, False, 8000, 48000, True),
+        (0x001E0005, "IntelHDA:HiFi 32 bit stereo++", 32, 32, True,  True,  8000, 96000, True),
+    ])
+    with open(os.path.join(sys_dir, "Devs", "AudioModes", "INTELHDA"), "wb") as f:
+        f.write(intelhda_ahim)
+    filesave_ahim = build_ahim_iff("filesave", [
+        (0x001F0001, "Filesave:HiFi 16 bit stereo++", 16, 32, True,  True,  8000, 48000, False),
+    ])
+    with open(os.path.join(sys_dir, "Devs", "AudioModes", "FILESAVE"), "wb") as f:
+        f.write(filesave_ahim)
 
     for dfi, wt, col in [("def_disk", 1, (46,105,181)), ("def_RAM", 1, (185,155,40)), ("def_drawer", 2, (95,125,175)),
                          ("def_tool", 3, (150,150,155)), ("def_project", 4, (70,120,190)), ("def_trashcan", 5, (130,130,135)),
@@ -1555,6 +1645,7 @@ def main():
         ("Fonts", (110,110,190)), ("Samples", (60,150,170)), ("Trashcan", (130,130,135)),
         ("WBStartup", (80,160,120)), ("Devs", (95,120,165)), ("Devs/Monitors", (60,120,195)),
         ("Devs/DOSDrivers", (105,130,165)), ("Devs/Keymaps", (130,100,175)), ("Devs/Printers", (135,145,160)),
+        ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Libs/Picasso96", (55,115,205)),
         ("Devs/DataTypes", (100,140,200)), ("Storage", (115,125,135)), ("Storage/Monitors", (85,115,160)),
         ("Storage/DOSDrivers", (110,125,150)), ("Storage/Keymaps", (125,100,155)), ("Storage/Printers", (130,135,145)),
         ("Locale", (60,145,100)), ("Classes", (125,95,150)), ("Expansion", (115,115,125)),
@@ -1589,10 +1680,10 @@ def main():
             ("FKey",(200,140,40)), ("CrossDOS",(70,150,110)), ("DefIcons",(145,120,190)),
         ],
         "Prefs": [
-            ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Overscan",(110,120,160)),
+            ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
-            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
+            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)),
         ],
     }

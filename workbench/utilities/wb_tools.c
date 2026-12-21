@@ -447,7 +447,7 @@ static void showcfg_draw(struct Window *w, struct RastPort *rp) {
     gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFEEEEEEU);
     ULONG mid = 0, mw = 0, mh = 0, mf = 0; UBYTE md = 32; WORD ox = 0, oy = 0;
     gfx_get_active_mode(&mid, &mw, &mh, &md, &mf, &ox, &oy);
-    char lines[12][96];
+    char lines[14][96];
     wb_snprintf(lines[0], 96, "PROCESSOR:  MC68060 + 68060FPU + 68060MMU (PCR=68060)");
     wb_snprintf(lines[1], 96, "DISPLAY:    %s %ux%ux%ubpp ID=0x%08X F=0x%X",
                 gfx_active_monitor_name(), (unsigned)mw, (unsigned)mh, (unsigned)md, (unsigned)mid, (unsigned)mf);
@@ -469,15 +469,17 @@ static void showcfg_draw(struct Window *w, struct RastPort *rp) {
     }
     wb_snprintf(lines[10], 96, "%s (%d)", mlist, mc);
     wb_snprintf(lines[11], 96, "OVERSCAN:   X=%d Y=%d | BORDER: #%06X", (int)ox, (int)oy, (unsigned)(g_wb_prefs.border_color & 0xFFFFFFU));
+    wb_snprintf(lines[12], 96, "RTG/BOARD:  PicassoIV (Z3 Manuf 2167 / Prod 24, 16 MiB RTG)");
+    wb_snprintf(lines[13], 96, "AUDIO/AHI:  ahi.device v6.6 (intelhda.audio AHIsub, 32ch)");
     LONG y = 20;
-    for (int i = 0; i < 12; i++) {
-        gfx_draw_text_argb(rp, 12, y, lines[i], -1, i < 4 ? 0xFF003388U : 0xFF000000U, 0, FALSE);
+    for (int i = 0; i < 14; i++) {
+        gfx_draw_text_argb(rp, 12, y, lines[i], -1, i < 4 || i >= 12 ? 0xFF003388U : 0xFF000000U, 0, FALSE);
         y += 16;
     }
 }
 void wb_app_showconfig(void) {
     struct TagItem wt[] = {
-        { WA_Left, 160 }, { WA_Top, 130 }, { WA_Width, 512 }, { WA_Height, 240 },
+        { WA_Left, 150 }, { WA_Top, 115 }, { WA_Width, 530 }, { WA_Height, 272 },
         { WA_Title, (IPTR)"ShowConfig" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE },
         { TAG_DONE, 0 }

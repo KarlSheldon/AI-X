@@ -11,6 +11,8 @@
 #include "graphics/displayinfo.h"
 #include "libraries/keymap.h"
 #include "datatypes/datatypes.h"
+#include "rtg/rtg_api.h"
+#include "devices/ahi_api.h"
 
 /* Clean-room Workbench 3.1/3.2 Preferences Editors (ENV:/ENVARC:Sys/<name>.prefs IFF PREF):
  *   Font, Palette, ScreenMode, WBPattern, Pointer, Time, Input, Locale,
@@ -194,6 +196,8 @@ void wb_prefs_apply_all(void) {
         g_wb_prefs.reaction_style = (int)reac.style;
         g_wb_prefs.title_gradient = reac.title_grad != 0;
     }
+
+    (void)ahi_load_prefs();
 
 #ifdef PFS3_FREESTANDING
     {
@@ -1878,3 +1882,381 @@ void wb_app_prefs_reaction(void) {
     else { FreeGadgets(glist); wb_free(st); }
     intuition_redraw_all();
 }
+
+/* ==================== AHI v6.6 Preferences ==================== */
+static const char *const g_ahi_units[6] = { "Music Unit", "Unit 0", "Unit 1", "Unit 2", "Unit 3", NULL };
+static const char *const g_ahi_freqs[6] = { "8000 Hz", "11025 Hz", "22050 Hz", "44100 Hz", "48000 Hz", NULL };
+static const ULONG g_ahi_freq_vals[5] = { 8000UL, 11025UL, 22050UL, 44100UL, 48000UL };
+
+typedef struct ahi_pref_st {
+    int unit;
+    int mode_idx;
+    int mode_cnt;
+    ULONG mode_ids[16];
+    char mode_names[16][48];
+    char mode_drvs[16][24];
+    ULONG mode_bits[16];
+    ULONG mode_mch[16];
+    BOOL mode_st[16];
+    BOOL mode_hf[16];
+    int freq_idx;
+    int channels;
+    int vol_pct;
+    struct Gadget *glist;
+} ahi_pref_st_t;
+
+static int ahi_freq_to_idx(ULONG f) {
+    int best = 3;
+    ULONG bdiff = 0xFFFFFFFFUL;
+    for (int i = 0; i < 5; i++) {
+        ULONG d = (f > g_ahi_freq_vals[i]) ? (f - g_ahi_freq_vals[i]) : (g_ahi_freq_vals[i] - f);
+        if (d < bdiff) { bdiff = d; best = i; }
+    }
+    return best;
+}
+static void ahi_load_unit_into_st(ahi_pref_st_t *st, int u) {
+    struct AHIUnitPrefs up;
+    ahi_get_unit_prefs(u, &up);
+    st->unit = u;
+    st->freq_idx = ahi_freq_to_idx(up.ahiup_Frequency ? up.ahiup_Frequency : 44100UL);
+    st->channels = (up.ahiup_Channels >= 1 && up.ahiup_Channels <= 32) ? (int)up.ahiup_Channels : 16;
+    LONG vp = (LONG)((up.ahiup_OutputVolume * 100L) / 0x10000L);
+    if (vp < 0) vp = 0;
+    if (vp > 100) vp = 100;
+    st->vol_pct = (int)vp;
+    st->mode_idx = 0;
+    for (int i = 0; i < st->mode_cnt; i++) {
+        if (st->mode_ids[i] == up.ahiup_AudioMode) { st->mode_idx = i; break; }
+    }
+}
+static void ahi_sync_gadgets(ahi_pref_st_t *st, struct Window *w) {
+    if (!w || !st) return;
+    struct TagItem t3[] = { { GTCY_Active, (IPTR)st->freq_idx }, { TAG_DONE, 0 } };
+    struct TagItem t4[] = { { GTSL_Level, (IPTR)st->channels }, { TAG_DONE, 0 } };
+    struct TagItem t5[] = { { GTSL_Level, (IPTR)st->vol_pct }, { TAG_DONE, 0 } };
+    for (struct Gadget *g = w->FirstGadget; g; g = g->NextGadget) {
+        if (g->GadgetID == 3) GT_SetGadgetAttrsA(g, w, NULL, t3);
+        else if (g->GadgetID == 4) GT_SetGadgetAttrsA(g, w, NULL, t4);
+        else if (g->GadgetID == 5) GT_SetGadgetAttrsA(g, w, NULL, t5);
+    }
+}
+static void ahi_pref_close(struct Window *w) {
+    ahi_pref_st_t *st = (ahi_pref_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void ahi_pref_draw(struct Window *w, struct RastPort *rp) {
+    ahi_pref_st_t *st = (ahi_pref_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    if (!st) return;
+    /* Mode list box in inner coords (y=30..128) */
+    gfx_fill_rect_argb(rp, 10, 30, iw - 20, 96, 0xFF99999AU);
+    gfx_fill_rect_argb(rp, 12, 32, iw - 24, 92, 0xFFFFFFFFU);
+    int rows = st->mode_cnt < 6 ? st->mode_cnt : 6;
+    for (int i = 0; i < rows; i++) {
+        LONG ry = 33 + i * 15;
+        BOOL sel = (i == st->mode_idx);
+        if (sel) gfx_fill_rect_argb(rp, 13, ry, iw - 26, 14, 0xFF0055AAU);
+        char row[96];
+        wb_snprintf(row, sizeof(row), "0x%08X  %-26s %2ubit %s%s",
+                    (unsigned)st->mode_ids[i], st->mode_names[i], (unsigned)st->mode_bits[i],
+                    st->mode_st[i] ? "ST" : "MO", st->mode_hf[i] ? " HiFi" : "");
+        gfx_draw_text_argb(rp, 16, ry + 11, row, -1, sel ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+    }
+    /* Selected mode details */
+    int mi = (st->mode_idx >= 0 && st->mode_idx < st->mode_cnt) ? st->mode_idx : 0;
+    char info[96];
+    if (st->mode_cnt > 0) {
+        wb_snprintf(info, sizeof(info), "Drv: %s.audio | Max %u ch | %u Hz | %u ch | Vol %d%%",
+                    st->mode_drvs[mi], (unsigned)st->mode_mch[mi],
+                    (unsigned)g_ahi_freq_vals[st->freq_idx], st->channels, st->vol_pct);
+    } else {
+        wb_strcpy(info, "No AHI audio modes registered");
+    }
+    gfx_draw_text_argb(rp, 12, 142, info, -1, 0xFF002255U, 0, FALSE);
+    gfx_draw_text_argb(rp, 12, 224, "Driver: DEVS:AHI/intelhda.audio  |  ahi.device v6.6", -1, 0xFF333333U, 0, FALSE);
+}
+static void ahi_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    ahi_pref_st_t *st = (ahi_pref_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { ahi_pref_close(w); return; }
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        LONG ix = m->MouseX - w->BorderLeft, iy = m->MouseY - w->BorderTop;
+        if (ix >= 12 && ix < w->Width - w->BorderLeft - w->BorderRight - 12 && iy >= 33 && iy < 33 + 6 * 15) {
+            int row = (int)((iy - 33) / 15);
+            if (row >= 0 && row < st->mode_cnt) {
+                st->mode_idx = row;
+                intuition_redraw_window(w);
+            }
+        }
+        return;
+    }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) {
+            ahi_load_unit_into_st(st, (int)(g->gt_Value % 5U));
+            ahi_sync_gadgets(st, w);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 3) {
+            st->freq_idx = (int)(g->gt_Value % 5U);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 4) {
+            st->channels = (int)g->gt_Value;
+            if (st->channels < 1) st->channels = 1;
+            if (st->channels > 32) st->channels = 32;
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 5) {
+            st->vol_pct = (int)g->gt_Value;
+            if (st->vol_pct < 0) st->vol_pct = 0;
+            if (st->vol_pct > 100) st->vol_pct = 100;
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 6) {
+            ULONG mid = st->mode_cnt > 0 ? st->mode_ids[st->mode_idx] : 0x001E0001UL;
+            Fixed vol = (Fixed)(((ULONG)st->vol_pct * 0x10000UL) / 100UL);
+            ahi_play_test_chord(mid, g_ahi_freq_vals[st->freq_idx], vol);
+        } else if (g->GadgetID == 7 || g->GadgetID == 8) {
+            BOOL save_arc = (g->GadgetID == 7);
+            struct AHIUnitPrefs up;
+            ahi_get_unit_prefs(st->unit, &up);
+            up.ahiup_Unit = (UBYTE)st->unit;
+            up.ahiup_Channels = (UWORD)st->channels;
+            up.ahiup_AudioMode = st->mode_cnt > 0 ? st->mode_ids[st->mode_idx] : 0x001E0001UL;
+            up.ahiup_Frequency = g_ahi_freq_vals[st->freq_idx];
+            up.ahiup_OutputVolume = (Fixed)(((ULONG)st->vol_pct * 0x10000UL) / 100UL);
+            ahi_set_unit_prefs(st->unit, &up);
+            (void)ahi_save_prefs(save_arc);
+            ahi_pref_close(w);
+        } else if (g->GadgetID == 9) {
+            ahi_pref_close(w);
+        }
+    }
+}
+void wb_app_prefs_ahi(void) {
+    (void)ahi_load_prefs();
+    ahi_pref_st_t *st = (ahi_pref_st_t *)wb_zalloc(sizeof(ahi_pref_st_t));
+    if (!st) return;
+    int mc = ahi_mode_count();
+    if (mc > 16) mc = 16;
+    for (int i = 0; i < mc; i++) {
+        if (ahi_mode_get_by_index(i, &st->mode_ids[st->mode_cnt], st->mode_names[st->mode_cnt],
+                                  st->mode_drvs[st->mode_cnt], &st->mode_bits[st->mode_cnt],
+                                  &st->mode_mch[st->mode_cnt], &st->mode_st[st->mode_cnt],
+                                  &st->mode_hf[st->mode_cnt])) {
+            st->mode_cnt++;
+        }
+    }
+    ahi_load_unit_into_st(st, 0);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 66, 22, 160, 20, (STRPTR)"Unit:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_ahi_units }, { GTCY_Active, (IPTR)st->unit }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n3 = { 66, 168, 130, 20, (STRPTR)"Freq:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTCY_Labels, (IPTR)g_ahi_freqs }, { GTCY_Active, (IPTR)st->freq_idx }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 268, 169, 174, 18, (STRPTR)"Ch:", NULL, 4, 0, NULL, NULL };
+    struct TagItem t4[] = { { GTSL_Min, 1 }, { GTSL_Max, 32 }, { GTSL_Level, (IPTR)st->channels }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 66, 198, 376, 18, (STRPTR)"Vol:", NULL, 5, 0, NULL, NULL };
+    struct TagItem t5[] = { { GTSL_Min, 0 }, { GTSL_Max, 100 }, { GTSL_Level, (IPTR)st->vol_pct }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n5, t5);
+    struct NewGadget n6 = { 16, 254, 132, 22, (STRPTR)"Play Test Sound", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    struct NewGadget n7 = { 180, 254, 80, 22, (STRPTR)"Save", NULL, 7, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
+    struct NewGadget n8 = { 270, 254, 80, 22, (STRPTR)"Use", NULL, 8, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n8, NULL);
+    struct NewGadget n9 = { 360, 254, 84, 22, (STRPTR)"Cancel", NULL, 9, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n9, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 464 }, { WA_Height, 294 },
+        { WA_Title, (IPTR)"AHI Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = ahi_pref_draw; w->OnEvent = ahi_pref_ev; w->OnClose = ahi_pref_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Picasso96Mode Preferences ==================== */
+#define P96M_MAX_MODES 64
+#define P96M_PAGE_ROWS 8
+typedef struct p96m_st {
+    int count;
+    int sel;
+    int page;
+    ULONG ids[P96M_MAX_MODES];
+    char names[P96M_MAX_MODES][40];
+    UWORD ws[P96M_MAX_MODES], hs[P96M_MAX_MODES];
+    UBYTE depths[P96M_MAX_MODES], pfmts[P96M_MAX_MODES];
+    ULONG eflags[P96M_MAX_MODES];
+    char board_name[32];
+    char chip_name[32];
+    ULONG vram_total, vram_free;
+    struct Gadget *glist;
+} p96m_st_t;
+
+static void p96m_close(struct Window *w) {
+    p96m_st_t *st = (p96m_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void p96m_draw(struct Window *w, struct RastPort *rp) {
+    p96m_st_t *st = (p96m_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    if (!st) return;
+    /* Board summary box */
+    gfx_fill_rect_argb(rp, 10, 6, iw - 20, 38, 0xFFE6ECF5U);
+    char hdr1[96], hdr2[96];
+    wb_snprintf(hdr1, sizeof(hdr1), "Board 0: %s (%s)  %u MiB VRAM  Z3 2167/24",
+                st->board_name, st->chip_name, (unsigned)(st->vram_total / (1024U * 1024U)));
+    wb_snprintf(hdr2, sizeof(hdr2), "Formats: CLUT, R5G6B5PC, R8G8B8, A8R8G8B8, YUV422  (Free: %u MiB)",
+                (unsigned)(st->vram_free / (1024U * 1024U)));
+    gfx_draw_text_argb(rp, 16, 20, hdr1, -1, 0xFF002266U, 0, FALSE);
+    gfx_draw_text_argb(rp, 16, 36, hdr2, -1, 0xFF223344U, 0, FALSE);
+    /* Mode list box (inner y=50..186) */
+    gfx_fill_rect_argb(rp, 10, 50, iw - 20, 136, 0xFF88888AU);
+    gfx_fill_rect_argb(rp, 12, 52, iw - 24, 132, 0xFFFFFFFFU);
+    int start = st->page * P96M_PAGE_ROWS;
+    for (int r = 0; r < P96M_PAGE_ROWS; r++) {
+        int idx = start + r;
+        if (idx >= st->count) break;
+        LONG ry = 54 + r * 16;
+        BOOL sel = (idx == st->sel);
+        if (sel) gfx_fill_rect_argb(rp, 13, ry, iw - 26, 15, 0xFF0055AAU);
+        char line[96];
+        wb_snprintf(line, sizeof(line), "0x%08X  %-24s %4ux%-4u %2ub  %s",
+                    (unsigned)st->ids[idx], st->names[idx],
+                    (unsigned)st->ws[idx], (unsigned)st->hs[idx], (unsigned)st->depths[idx],
+                    rtg_rgbformat_name((RGBFTYPE)st->pfmts[idx]));
+        gfx_draw_text_argb(rp, 16, ry + 11, line, -1, sel ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+    }
+    int pages = (st->count + P96M_PAGE_ROWS - 1) / P96M_PAGE_ROWS;
+    if (pages < 1) pages = 1;
+    if (st->count > 0 && st->sel < st->count) {
+        ULONG bpp = rtg_rgbfb_bpp((RGBFTYPE)st->pfmts[st->sel]);
+        ULONG bpr = (ULONG)st->ws[st->sel] * bpp;
+        char det[96];
+        wb_snprintf(det, sizeof(det), "%ux%u %ubpp Row=%uB 50MHz %s",
+                    (unsigned)st->ws[st->sel], (unsigned)st->hs[st->sel],
+                    (unsigned)st->depths[st->sel], (unsigned)bpr,
+                    rtg_rgbformat_name((RGBFTYPE)st->pfmts[st->sel]));
+        gfx_draw_text_argb(rp, 148, 210, det, -1, 0xFF002255U, 0, FALSE);
+    }
+    char pgl[88];
+    wb_snprintf(pgl, sizeof(pgl), "Page %d/%d (%d RTG modes) | CyberGraphX v41 + Picasso96API v2",
+                st->page + 1, pages, st->count);
+    gfx_draw_text_argb(rp, 12, 232, pgl, -1, 0xFF333333U, 0, FALSE);
+}
+static void p96m_ev(struct Window *w, struct IntuiMessage *m) {
+    p96m_st_t *st = (p96m_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { p96m_close(w); return; }
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        LONG ix = m->MouseX - w->BorderLeft, iy = m->MouseY - w->BorderTop;
+        if (ix >= 12 && ix < w->Width - w->BorderLeft - w->BorderRight - 12 && iy >= 54 && iy < 54 + P96M_PAGE_ROWS * 16) {
+            int idx = st->page * P96M_PAGE_ROWS + (int)((iy - 54) / 16);
+            if (idx >= 0 && idx < st->count) { st->sel = idx; intuition_redraw_window(w); }
+        }
+        return;
+    }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        int pages = (st->count + P96M_PAGE_ROWS - 1) / P96M_PAGE_ROWS;
+        if (pages < 1) pages = 1;
+        if (g->GadgetID == 1) { if (st->page > 0) st->page--; intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { if (st->page + 1 < pages) st->page++; intuition_redraw_window(w); }
+        else if (g->GadgetID == 3 || g->GadgetID == 4 || g->GadgetID == 5) {
+            if (st->count > 0 && st->sel < st->count) {
+                int i = st->sel;
+                if (g->GadgetID == 4 || g->GadgetID == 5) {
+                    sm_disk_t sd;
+                    wb_memset(&sd, 0, sizeof(sd));
+                    sd.mode_id = st->ids[i];
+                    sd.w = st->ws[i];
+                    sd.h = st->hs[i];
+                    sd.flags = st->eflags[i];
+                    sd.depth = st->depths[i];
+                    save_pref_iff("ENV:Sys/screenmode.prefs", MAKE_ID('S','C','R','M'), &sd, sizeof(sd));
+                    if (g->GadgetID == 4) save_pref_iff("ENVARC:Sys/screenmode.prefs", MAKE_ID('S','C','R','M'), &sd, sizeof(sd));
+                }
+                wb_reconfigure_screen(st->ids[i], st->ws[i], st->hs[i], st->depths[i],
+                                      st->eflags[i], g_wb_prefs.oscan_x, g_wb_prefs.oscan_y);
+            }
+            if (g->GadgetID == 4 || g->GadgetID == 5) p96m_close(w);
+        } else if (g->GadgetID == 6) {
+            p96m_close(w);
+        }
+    }
+}
+void wb_app_prefs_picasso96mode(void) {
+    rtg_seed_picasso_modes();
+    p96m_st_t *st = (p96m_st_t *)wb_zalloc(sizeof(p96m_st_t));
+    if (!st) return;
+    const char *bn = NULL, *cn = NULL;
+    struct TagItem bt[] = {
+        { P96BD_BoardName, (IPTR)&bn },
+        { P96BD_ChipName, (IPTR)&cn },
+        { P96BD_TotalMemory, (IPTR)&st->vram_total },
+        { P96BD_FreeMemory, (IPTR)&st->vram_free },
+        { TAG_DONE, 0 }
+    };
+    (void)P96_GetBoardDataTagList(0, bt);
+    wb_strncpy(st->board_name, bn ? bn : "PicassoIV", 31);
+    wb_strncpy(st->chip_name, cn ? cn : "GD5446/RTG-GOP", 31);
+    if (!st->vram_total) st->vram_total = PICASSOIV_VRAM_SIZE;
+    int mc = gfx_mode_count();
+    for (int i = 0; i < mc && st->count < P96M_MAX_MODES; i++) {
+        ULONG id = 0, pf_f = 0, ef = 0;
+        UWORD mw = 0, mh = 0;
+        UBYTE md = 0, pfmt = 0;
+        char nm[DISPLAYNAMELEN], mn[32];
+        if (gfx_mode_get_by_index(i, &id, nm, &mw, &mh, &md, &pfmt, &pf_f, &ef, mn) &&
+            (id & 0xFFFF0000UL) >= 0x50000000UL) {
+            int k = st->count++;
+            st->ids[k] = id;
+            wb_strncpy(st->names[k], nm, 39);
+            st->ws[k] = mw; st->hs[k] = mh; st->depths[k] = md; st->pfmts[k] = pfmt; st->eflags[k] = ef;
+            if (id == g_wb_prefs.mode_id) { st->sel = k; st->page = k / P96M_PAGE_ROWS; }
+        }
+    }
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 16, 212, 60, 20, (STRPTR)"Prev", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n1, NULL);
+    struct NewGadget n2 = { 82, 212, 60, 20, (STRPTR)"Next", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 16, 274, 108, 22, (STRPTR)"Apply Mode", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 172, 274, 92, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 274, 274, 92, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 376, 274, 98, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 180 }, { WA_Top, 92 }, { WA_Width, 492 }, { WA_Height, 316 },
+        { WA_Title, (IPTR)"Picasso96Mode Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = p96m_draw; w->OnEvent = p96m_ev; w->OnClose = p96m_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+

@@ -8,7 +8,7 @@ POSIX_FLAGS ?=
 
 .PHONY: all clean
 
-all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid
+all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo
 
 01_hello_hunk: 01_hello_hunk.c
 	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
@@ -25,6 +25,12 @@ all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_ami
 05_posix_amiga_hybrid: 05_posix_amiga_hybrid.c
 	$(NDK_GCC) --posix --ndk=$(NDK) --cc=$(CC) $(POSIX_FLAGS) -o $@ $<
 
+06_rtg_picasso96_demo: 06_rtg_picasso96_demo.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
+07_ahi_audio_demo: 07_ahi_audio_demo.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
 clean:
-	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid
+	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo
 	$(MAKE) -C 03_flexcat_locale clean

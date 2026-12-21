@@ -159,6 +159,26 @@ extern void lvo2_gfx_openmon(void), lvo2_gfx_closemon(void), lvo2_gfx_finddi(voi
 extern void lvo2_gfx_getdid(void), lvo2_gfx_getvpmid(void), lvo2_gfx_modena(void);
 extern void lvo2_gfx_asksoft(void), lvo2_gfx_setsoft(void), lvo2_gfx_addfont(void), lvo2_gfx_remfont(void);
 extern void lvo2_gfx_textext(void), lvo2_gfx_textfit(void), lvo2_gfx_fontext(void), lvo2_gfx_extfont(void), lvo2_gfx_stripfnt(void);
+extern void lvo2_gfx_bltbm(void), lvo2_gfx_writepx(void), lvo2_gfx_readpx(void), lvo2_gfx_bltbmrp(void);
+extern void lvo2_gfx_clipblit(void), lvo2_gfx_getrgb32(void), lvo2_gfx_loadrgb32(void), lvo2_gfx_wrchunky(void);
+extern void lvo2_cgx_iscyber(void), lvo2_cgx_bestid(void), lvo2_cgx_modereq(void), lvo2_cgx_alloclist(void), lvo2_cgx_freelist(void);
+extern void lvo2_cgx_scale(void), lvo2_cgx_mapattr(void), lvo2_cgx_idattr(void), lvo2_cgx_readrgb(void), lvo2_cgx_writergb(void);
+extern void lvo2_cgx_readpa(void), lvo2_cgx_writepa(void), lvo2_cgx_movepa(void), lvo2_cgx_invertpa(void), lvo2_cgx_fillpa(void);
+extern void lvo2_cgx_cdraw(void), lvo2_cgx_vidctrl(void), lvo2_cgx_lockbm(void), lvo2_cgx_unlockbm(void), lvo2_cgx_unlockbmt(void);
+extern void lvo2_cgx_extract(void), lvo2_cgx_writelut(void);
+extern void lvo2_p96_allocbm(void), lvo2_p96_freebm(void), lvo2_p96_getbmattr(void), lvo2_p96_lockbm(void), lvo2_p96_unlockbm(void);
+extern void lvo2_p96_bestid(void), lvo2_p96_reqid(void), lvo2_p96_alloclist(void), lvo2_p96_freelist(void), lvo2_p96_idattr(void);
+extern void lvo2_p96_openscr(void), lvo2_p96_closescr(void), lvo2_p96_writepa(void), lvo2_p96_readpa(void), lvo2_p96_writepx(void);
+extern void lvo2_p96_readpx(void), lvo2_p96_rectfill(void), lvo2_p96_writetc(void), lvo2_p96_readtc(void);
+extern void lvo2_p96_pipopen(void), lvo2_p96_pipclose(void), lvo2_p96_pipset(void), lvo2_p96_pipget(void);
+extern void lvo2_p96_pipgetmsg(void), lvo2_p96_piprepmsg(void), lvo2_p96_getrtg(void), lvo2_p96_getboard(void), lvo2_p96_encode(void);
+extern void lvo2_ahi_alloc(void), lvo2_ahi_free(void), lvo2_ahi_ctrl(void), lvo2_ahi_setvol(void), lvo2_ahi_setfreq(void);
+extern void lvo2_ahi_setsnd(void), lvo2_ahi_seteff(void), lvo2_ahi_loadsnd(void), lvo2_ahi_unloadsnd(void), lvo2_ahi_nextid(void);
+extern void lvo2_ahi_getattrs(void), lvo2_ahi_bestid(void), lvo2_ahi_allocreq(void), lvo2_ahi_req(void), lvo2_ahi_freereq(void);
+extern void lvo2_ahi_play(void), lvo2_ahi_framesz(void), lvo2_ahi_addmode(void), lvo2_ahi_remmode(void), lvo2_ahi_loadfile(void);
+extern void lvo2_ahisub_alloc(void), lvo2_ahisub_free(void), lvo2_ahisub_dis(void), lvo2_ahisub_en(void), lvo2_ahisub_start(void);
+extern void lvo2_ahisub_upd(void), lvo2_ahisub_stop(void), lvo2_ahisub_setvol(void), lvo2_ahisub_setfreq(void), lvo2_ahisub_setsnd(void);
+extern void lvo2_ahisub_seteff(void), lvo2_ahisub_load(void), lvo2_ahisub_unload(void), lvo2_ahisub_getattr(void), lvo2_ahisub_hwctrl(void);
 extern void lvo2_df_newfc(void), lvo2_df_dispfc(void), lvo2_df_scaled(void), lvo2_df_getctrl(void), lvo2_df_setctrl(void);
 extern void lvo2_df_eopen(void), lvo2_df_eclose(void), lvo2_df_eset(void), lvo2_df_eobtain(void), lvo2_df_erelease(void);
 extern void lvo2_df_openout(void), lvo2_df_closeout(void), lvo2_df_writefc(void), lvo2_df_charset(void);
@@ -224,7 +244,7 @@ struct ExecBase *g_sysbase = NULL;
 static struct Task g_root_task;
 static struct List g_sem_list;
 
-#define MAX_RESIDENTS 48
+#define MAX_RESIDENTS 96
 static struct Resident g_residents[MAX_RESIDENTS];
 static int g_resident_cnt = 0;
 
@@ -585,20 +605,34 @@ APTR exec_init_resident(struct Resident *res, ULONG segList) {
     return exec_find_name(&g_sysbase->LibList, res->rt_Name);
 }
 
+extern LONG ahi_dev_open(ULONG unit, struct IORequest *ior, ULONG flags);
+extern void ahi_dev_close(struct IORequest *ior);
+extern LONG ahi_dev_abort(struct IORequest *ior);
+
 LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior, ULONG flags) {
-    (void)unitNum; (void)flags;
     if (!devName || !ior) return -1;
-    struct Node *n = exec_find_name(&g_sysbase->DeviceList, devName);
+    const char *lookup = devName;
+    if (k68_strnicmp(lookup, "DEVS:", 5) == 0) lookup += 5;
+    struct Node *n = exec_find_name(&g_sysbase->DeviceList, lookup);
     if (!n) return -1;
+    if (k68_stricmp(lookup, "ahi.device") == 0) {
+        if (ahi_dev_open(unitNum, ior, flags) != 0) return -1;
+    } else {
+        ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
+        ior->io_Error = 0;
+    }
     struct Device *dev = (struct Device *)n;
     dev->dd_Library.lib_OpenCnt++;
     ior->io_Device = dev;
-    ior->io_Error = 0;
     return 0;
 }
 
 void exec_close_device(struct IORequest *ior) {
     if (!ior || !ior->io_Device) return;
+    if (ior->io_Device->dd_Library.lib_Node.ln_Name &&
+        k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
+        ahi_dev_close(ior);
+    }
     if (ior->io_Device->dd_Library.lib_OpenCnt > 0) ior->io_Device->dd_Library.lib_OpenCnt--;
     ior->io_Device = NULL;
 }
@@ -618,7 +652,13 @@ void exec_send_io(struct IORequest *ior) {
 
 struct IORequest *exec_check_io(struct IORequest *ior) { return ior; }
 LONG exec_wait_io(struct IORequest *ior) { return ior ? (LONG)ior->io_Error : -1; }
-LONG exec_abort_io(struct IORequest *ior) { (void)ior; return 0; }
+LONG exec_abort_io(struct IORequest *ior) {
+    if (ior && ior->io_Device && ior->io_Device->dd_Library.lib_Node.ln_Name &&
+        k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
+        return ahi_dev_abort(ior);
+    }
+    return 0;
+}
 
 APTR exec_open_resource(const char *resName) {
     if (!resName) return NULL;
@@ -963,6 +1003,65 @@ static const lvo_ent_t g_gfx_lvos[] = {
     { 690, (APTR)lvo2_gfx_textext }, { 696, (APTR)lvo2_gfx_textfit },
     { 762, (APTR)lvo2_gfx_fontext }, { 816, (APTR)lvo2_gfx_extfont },
     { 822, (APTR)lvo2_gfx_stripfnt },
+    { 30,  (APTR)lvo2_gfx_bltbm },   { 318, (APTR)lvo2_gfx_readpx },
+    { 324, (APTR)lvo2_gfx_writepx }, { 552, (APTR)lvo2_gfx_clipblit },
+    { 606, (APTR)lvo2_gfx_bltbmrp }, { 882, (APTR)lvo2_gfx_loadrgb32 },
+    { 900, (APTR)lvo2_gfx_getrgb32 },{ 1056,(APTR)lvo2_gfx_wrchunky },
+};
+
+static const lvo_ent_t g_cgx_lvos[] = {
+    { 54,  (APTR)lvo2_cgx_iscyber },   { 60,  (APTR)lvo2_cgx_bestid },
+    { 66,  (APTR)lvo2_cgx_modereq },   { 72,  (APTR)lvo2_cgx_alloclist },
+    { 78,  (APTR)lvo2_cgx_freelist },  { 90,  (APTR)lvo2_cgx_scale },
+    { 96,  (APTR)lvo2_cgx_mapattr },   { 102, (APTR)lvo2_cgx_idattr },
+    { 108, (APTR)lvo2_cgx_readrgb },   { 114, (APTR)lvo2_cgx_writergb },
+    { 120, (APTR)lvo2_cgx_readpa },    { 126, (APTR)lvo2_cgx_writepa },
+    { 132, (APTR)lvo2_cgx_movepa },    { 144, (APTR)lvo2_cgx_invertpa },
+    { 150, (APTR)lvo2_cgx_fillpa },    { 156, (APTR)lvo2_cgx_cdraw },
+    { 162, (APTR)lvo2_cgx_vidctrl },   { 168, (APTR)lvo2_cgx_lockbm },
+    { 174, (APTR)lvo2_cgx_unlockbm },  { 180, (APTR)lvo2_cgx_unlockbmt },
+    { 186, (APTR)lvo2_cgx_extract },   { 192, (APTR)lvo2_cgx_writelut },
+};
+
+static const lvo_ent_t g_p96_lvos[] = {
+    { 30,  (APTR)lvo2_p96_allocbm },   { 36,  (APTR)lvo2_p96_freebm },
+    { 42,  (APTR)lvo2_p96_getbmattr }, { 48,  (APTR)lvo2_p96_lockbm },
+    { 54,  (APTR)lvo2_p96_unlockbm },  { 60,  (APTR)lvo2_p96_bestid },
+    { 66,  (APTR)lvo2_p96_reqid },     { 72,  (APTR)lvo2_p96_alloclist },
+    { 78,  (APTR)lvo2_p96_freelist },  { 84,  (APTR)lvo2_p96_idattr },
+    { 90,  (APTR)lvo2_p96_openscr },   { 96,  (APTR)lvo2_p96_closescr },
+    { 102, (APTR)lvo2_p96_writepa },   { 108, (APTR)lvo2_p96_readpa },
+    { 114, (APTR)lvo2_p96_writepx },   { 120, (APTR)lvo2_p96_readpx },
+    { 126, (APTR)lvo2_p96_rectfill },  { 132, (APTR)lvo2_p96_writetc },
+    { 138, (APTR)lvo2_p96_readtc },    { 144, (APTR)lvo2_p96_pipopen },
+    { 150, (APTR)lvo2_p96_pipclose },  { 156, (APTR)lvo2_p96_pipset },
+    { 162, (APTR)lvo2_p96_pipget },    { 168, (APTR)lvo2_p96_pipgetmsg },
+    { 174, (APTR)lvo2_p96_piprepmsg }, { 180, (APTR)lvo2_p96_getrtg },
+    { 186, (APTR)lvo2_p96_getboard },  { 192, (APTR)lvo2_p96_encode },
+};
+
+static const lvo_ent_t g_ahi_lvos[] = {
+    { 42,  (APTR)lvo2_ahi_alloc },     { 48,  (APTR)lvo2_ahi_free },
+    { 60,  (APTR)lvo2_ahi_ctrl },      { 66,  (APTR)lvo2_ahi_setvol },
+    { 72,  (APTR)lvo2_ahi_setfreq },   { 78,  (APTR)lvo2_ahi_setsnd },
+    { 84,  (APTR)lvo2_ahi_seteff },    { 90,  (APTR)lvo2_ahi_loadsnd },
+    { 96,  (APTR)lvo2_ahi_unloadsnd }, { 102, (APTR)lvo2_ahi_nextid },
+    { 108, (APTR)lvo2_ahi_getattrs },  { 114, (APTR)lvo2_ahi_bestid },
+    { 120, (APTR)lvo2_ahi_allocreq },  { 126, (APTR)lvo2_ahi_req },
+    { 132, (APTR)lvo2_ahi_freereq },   { 138, (APTR)lvo2_ahi_play },
+    { 144, (APTR)lvo2_ahi_framesz },   { 150, (APTR)lvo2_ahi_addmode },
+    { 156, (APTR)lvo2_ahi_remmode },   { 162, (APTR)lvo2_ahi_loadfile },
+};
+
+static const lvo_ent_t g_ahisub_lvos[] = {
+    { 30,  (APTR)lvo2_ahisub_alloc },   { 36,  (APTR)lvo2_ahisub_free },
+    { 42,  (APTR)lvo2_ahisub_dis },     { 48,  (APTR)lvo2_ahisub_en },
+    { 54,  (APTR)lvo2_ahisub_start },   { 60,  (APTR)lvo2_ahisub_upd },
+    { 66,  (APTR)lvo2_ahisub_stop },    { 72,  (APTR)lvo2_ahisub_setvol },
+    { 78,  (APTR)lvo2_ahisub_setfreq }, { 84,  (APTR)lvo2_ahisub_setsnd },
+    { 90,  (APTR)lvo2_ahisub_seteff },  { 96,  (APTR)lvo2_ahisub_load },
+    { 102, (APTR)lvo2_ahisub_unload },  { 108, (APTR)lvo2_ahisub_getattr },
+    { 114, (APTR)lvo2_ahisub_hwctrl },
 };
 
 static const lvo_ent_t g_df_lvos[] = {
@@ -1157,6 +1256,12 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
     else if (k68_stricmp(name, "translator.library") == 0)        { set_lvo(b,30,(APTR)lvo2_trans_xlate); }
     else if (k68_stricmp(name, "bsdsocket.library") == 0)         SET_LVOS(b, nsz, g_bsd_lvos);
     else if (k68_stricmp(name, "rexxsyslib.library") == 0)        SET_LVOS(b, nsz, g_rxs_lvos);
+    else if (k68_stricmp(name, "cybergraphics.library") == 0)     SET_LVOS(b, nsz, g_cgx_lvos);
+    else if (k68_stricmp(name, "Picasso96API.library") == 0 ||
+             k68_stricmp(name, "rtg.library") == 0 ||
+             k68_stricmp(name, "Picasso96/rtg.library") == 0)     SET_LVOS(b, nsz, g_p96_lvos);
+    else if (k68_stricmp(name, "DEVS:AHI/intelhda.audio") == 0 ||
+             k68_stricmp(name, "ahi/intelhda.audio") == 0)        SET_LVOS(b, nsz, g_ahisub_lvos);
     else {
         for (int i = 0; i < 16; i++) {
             if (k68_stricmp(name, g_rx_names[i]) == 0) { set_lvo(b, 30, g_rx_getters[i].fn); break; }
@@ -1167,7 +1272,9 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
 }
 
 void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id) {
-    UWORD nsz = (k68_stricmp(name, "timer.device") == 0) ? 72 : 60;
+    UWORD nsz = 60;
+    if (k68_stricmp(name, "timer.device") == 0) nsz = 72;
+    else if (k68_stricmp(name, "ahi.device") == 0) nsz = 180;
     struct Library *dev = alloc_lib_with_lvos(name, ver, rev, id, nsz, NT_DEVICE);
     if (!dev) return;
     uint8_t *b = (uint8_t *)dev;
@@ -1179,6 +1286,8 @@ void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id
         set_lvo(b, 66, (APTR)lvo2_tmr_getsystm);
     } else if (k68_stricmp(name, "console.device") == 0) {
         set_lvo(b, 48, (APTR)lvo2_con_rawkey);
+    } else if (k68_stricmp(name, "ahi.device") == 0) {
+        SET_LVOS(b, nsz, g_ahi_lvos);
     }
     exec_add_tail(&g_sysbase->DeviceList, &dev->lib_Node);
 }
@@ -1215,20 +1324,23 @@ void exec_rem_resource(APTR res)           { if (res) exec_remove((struct Node *
 
 struct Library *exec_open_library(const char *name, ULONG ver) {
     if (!name) return NULL;
-    struct Node *n = exec_find_name(&g_sysbase->LibList, name);
+    const char *lookup = name;
+    if (k68_strnicmp(lookup, "LIBS:", 5) == 0) lookup += 5;
+    struct Node *n = exec_find_name(&g_sysbase->LibList, lookup);
+    if (!n && lookup != name) n = exec_find_name(&g_sysbase->LibList, name);
     if (!n) {
         /* ramlib-style on-demand check for LIBS:<name> or SYS:Classes/<name> */
         char probe[128];
         fs_stat_t st;
-        k68_snprintf(probe, sizeof(probe), "LIBS:%s", name);
+        k68_snprintf(probe, sizeof(probe), "LIBS:%s", lookup);
         if (vfs_stat(probe, &st) == 0) {
-            exec_register_library(name, 40, 1, name, NULL, 120);
-            n = exec_find_name(&g_sysbase->LibList, name);
+            exec_register_library(lookup, 40, 1, lookup, NULL, 120);
+            n = exec_find_name(&g_sysbase->LibList, lookup);
         } else {
-            k68_snprintf(probe, sizeof(probe), "SYS:Classes/%s", name);
+            k68_snprintf(probe, sizeof(probe), "SYS:Classes/%s", lookup);
             if (vfs_stat(probe, &st) == 0) {
-                exec_register_library(name, 47, 1, name, NULL, 60);
-                n = exec_find_name(&g_sysbase->LibList, name);
+                exec_register_library(lookup, 47, 1, lookup, NULL, 60);
+                n = exec_find_name(&g_sysbase->LibList, lookup);
             }
         }
     }
@@ -1293,6 +1405,15 @@ void kickstart_register_all_modules(void) {
     exec_register_library("bullet.library",            40, 1,  "bullet 40.1 (Intellifont)", NULL, 120);
     exec_register_library("colorwheel.library",        40, 1,  "colorwheel 40.1",        NULL, 60);
     exec_register_library("bsdsocket.library",         4,  307,"bsdsocket 4.307 (TCP/IP)",NULL, 420);
+    exec_register_library("cybergraphics.library",     41, 20, "cybergraphics 41.20 (RTG)", NULL, 210);
+    exec_register_library("Picasso96API.library",      2,  40, "Picasso96API 2.40 (RTG)",   NULL, 210);
+    exec_register_library("rtg.library",               40, 3994,"rtg 40.3994 (Picasso96)",  NULL, 210);
+    exec_register_library("Picasso96/rtg.library",     40, 3994,"rtg 40.3994 (Picasso96)",  NULL, 210);
+    exec_register_library("Picasso96/emulation.library",41,400,"emulation 41.400 (Picasso96)", NULL, 120);
+    exec_register_library("Picasso96/PicassoIV.card",  7,  47, "PicassoIV.card 7.47 (GD5446/GOP)", NULL, 120);
+    exec_register_library("Picasso96/uaegfx.card",     3,  10, "uaegfx.card 3.10 (RTG-GOP)", NULL, 120);
+    exec_register_library("DEVS:AHI/intelhda.audio",   6,  6,  "intelhda.audio 6.6 (AHIsub)", NULL, 132);
+    exec_register_library("ahi/intelhda.audio",        6,  6,  "intelhda.audio 6.6 (AHIsub)", NULL, 132);
 
     exec_register_device("timer.device",     40, 1, "timer 40.1");
     exec_register_device("scsi.device",      40, 12,"scsi 40.12 (NVMe/SATA/USB TD64)");
@@ -1305,6 +1426,7 @@ void kickstart_register_all_modules(void) {
     exec_register_device("keyboard.device",  40, 1, "keyboard 40.1 (USB HID)");
     exec_register_device("gameport.device",  40, 1, "gameport 40.1 (USB HID Mouse/Pad)");
     exec_register_device("audio.device",     40, 1, "audio 40.1 (Intel HDA)");
+    exec_register_device("ahi.device",       6,  6, "ahi 6.6 (Intel HDA AHIsub)");
     exec_register_device("printer.device",   40, 2, "printer 40.2 (PDF/Spooler)");
     exec_register_device("serial.device",    40, 1, "serial 40.1 (COM1)");
     exec_register_device("parallel.device",  40, 1, "parallel 40.1");

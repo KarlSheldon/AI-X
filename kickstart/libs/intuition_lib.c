@@ -1867,3 +1867,12 @@ struct Window *OpenWindow(const struct NewWindow *nw) {
     return OpenWindowTagList(nw, NULL);
 }
 
+BOOL intuition_is_internal_rp(const struct RastPort *rp) {
+    if (!rp || !g_wb_screen) return FALSE;
+    if (rp == &g_wb_screen->RastPort) return TRUE;
+    for (struct Window *w = g_wb_screen->FirstWindow; w; w = w->NextWindow) {
+        if (rp == w->RPort) return TRUE;
+        if (w->WLayer && rp == w->WLayer->rp) return TRUE;
+    }
+    return FALSE;
+}

@@ -22,6 +22,9 @@ All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-
 | `iffparse.library` | EA IFF-85 streaming parser & writer (`FORM`, `PREF`, `PRNT`, `CTLG`, `ILBM`, `8SVX`) |
 | `workbench.library` / `rexxsyslib.library` | AppIcons, AppWindows, ARexx `RexxMsg` & `Argstring` IPC |
 | `bsdsocket.library` | BSD TCP/IP sockets (`socket`, `connect`, `send`, `recv`, `WaitSelect`) |
+| `cybergraphics.library` v41.20 | All 22 CyberGraphX RTG LVOs (`IsCyberModeID`, `BestCModeIDTagList`, `AllocCModeListTagList`, `LockBitMapTagList`, `ReadPixelArray`/`WritePixelArray`, `ScalePixelArray`, `WriteLUTPixelArray`, `DoCDrawMethodTagList`, `ExtractColor`) |
+| `Picasso96API.library` v2.40 / `rtg.library` v40.3994 | All 28 Picasso96 RTG LVOs (`p96AllocBitMap`, `p96LockBitMap`, `p96OpenScreenTagList`, `p96WritePixelArray`/`p96ReadPixelArray`, `p96PIP_OpenTagList` live Workbench PIP windows, `p96GetRTGDataTagList`, `p96GetBoardDataTagList`, `p96EncodeColor`); PicassoIV Zorro III Autoconfig (`2167`/`24`, 16 MiB @ `0x40000000`) |
+| `ahi.device` v6.6 / `DEVS:AHI/intelhda.audio` | Device-level (`CMD_WRITE` M8S/M8U/S8S/M16S/S16S/M32S/S32S) & all 20 Low-level LVOs (32-ch fixed-point mixer, pan/vol, master volume/echo DSP, `FORM AHIM` `AHI_LoadModeFile`), plus 15 AHIsub driver LVOs & `ENV:/ENVARC:Sys/ahi.prefs` (`AHIU`/`AHIG`) |
 | `mathieeedoub*` / `mathffp` | IEEE 754 & Motorola FFP math |
 
 ## DataTypes v47.2 Extensions (`<amigaos68k/datatypes_ext.h>`)

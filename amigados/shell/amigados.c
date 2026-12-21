@@ -1223,6 +1223,10 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "PRINTERPREFS") == 0 ||
         k68_stricmp(cmd, "PRINTER") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);
+    /* RTG / Picasso96 & AHI Commands */
+    if (k68_stricmp(cmd, "AHI") == 0)          return dcmd_ahi_cli(args);
+    if (k68_stricmp(cmd, "PICASSO96MODE") == 0 ||
+        k68_stricmp(cmd, "PICASSO96") == 0)    return dcmd_picasso96mode_cli(args);
     /* ARexx / REXX Commands */
     if (k68_stricmp(cmd, "RX") == 0)           return rx_cli_rx(args);
     if (k68_stricmp(cmd, "RXC") == 0)          return rx_cli_rxc(args);

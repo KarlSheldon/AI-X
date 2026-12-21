@@ -704,6 +704,8 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "PrintPreview") == 0) { wb_app_print_preview(NULL, NULL, NULL, 0, 0); return; }
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
     if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }
+    if (wb_stricmp(base, "AHI") == 0) { wb_app_prefs_ahi(); return; }
+    if (wb_stricmp(base, "Picasso96Mode") == 0 || wb_stricmp(base, "Picasso96") == 0) { wb_app_prefs_picasso96mode(); return; }
     if (wb_stricmp(base, "Serial") == 0) { wb_app_prefs_serial(); return; }
 
     /* Inspect file header for #!AMIGACMD, WBAPP=, MONITOR_NAME=, ELF, or Amiga Hunk */

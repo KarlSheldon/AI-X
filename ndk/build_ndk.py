@@ -360,33 +360,82 @@ def gen_headers_for_sfd(stem, sfd_info, inline_dir, proto_dir, lvo_dir):
                 parsed_params.append(sp)
 
         if has_dots and len(parsed_params) >= 2 and len(regs) >= len(parsed_params) - 1:
-            # Build inline varargs trampoline passing va_list in the final register
+            # Build inline varargs trampoline preserving tag1 / first variadic argument
             sig_str = ", ".join(p[0] for p in parsed_params)
-            last_named = parsed_params[-2][1]
-            hdr.append(f"static inline {ret} {fn}({sig_str}) {{")
+            last_decl, last_named, _ = parsed_params[-2]
+            last_reg = regs[len(parsed_params) - 2] if len(regs) >= len(parsed_params) - 1 else regs[-1]
+            is_tag_va = (
+                "tag" in last_decl.lower()
+                or "tag" in fn.lower()
+                or fn in (
+                    "BestModeID", "AHI_AllocAudio", "AHI_ControlAudio",
+                    "AHI_GetAudioAttrs", "AHI_BestAudioID",
+                    "AHI_AllocAudioRequest", "AHI_AudioRequest", "AHI_Play",
+                )
+            )
+            if not is_tag_va and last_named != "dummy":
+                hdr.append(f"static __attribute__((noinline)) {ret} {fn}({sig_str}) {{")
+            else:
+                hdr.append(f"static inline {ret} {fn}({sig_str}) {{")
             hdr.append("    unsigned long _r[14] = {0};")
-            for pi in range(len(parsed_params) - 1):
+            for pi in range(len(parsed_params) - 2):
                 if pi >= len(regs):
                     break
                 pname = parsed_params[pi][1]
                 rspec = regs[pi]
                 if rspec in REG_MAP:
                     hdr.append(f"    _r[{REG_MAP[rspec]}] = (unsigned long)(uintptr_t)({pname});")
-            last_reg = regs[len(parsed_params) - 1] if len(regs) >= len(parsed_params) else regs[-1]
-            hdr.append("    va_list _va;")
-            hdr.append(f"    va_start(_va, {last_named});")
-            if last_reg in REG_MAP:
-                hdr.append(f"    _r[{REG_MAP[last_reg]}] = (unsigned long)(uintptr_t)_va;")
-            if is_void:
-                hdr.append(f"    (void)__amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+            if is_tag_va:
+                hdr.append("    unsigned long _tv[66];")
+                hdr.append("    unsigned long _ti = 0;")
+                hdr.append("    va_list _va;")
+                hdr.append(f"    va_start(_va, {last_named});")
+                hdr.append(f"    unsigned long _t = (unsigned long)({last_named});")
+                hdr.append("    while (_ti < 64UL) {")
+                hdr.append("        _tv[_ti++] = _t;")
+                hdr.append("        if (_t == 0UL) break;")
+                hdr.append("        _tv[_ti++] = va_arg(_va, unsigned long);")
+                hdr.append("        if (_t == 2UL) break;")
+                hdr.append("        _t = va_arg(_va, unsigned long);")
+                hdr.append("    }")
+                hdr.append("    _tv[64] = 0UL; _tv[65] = 0UL;")
                 hdr.append("    va_end(_va);")
-            else:
-                hdr.append(f"    unsigned long _rv = __amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
-                hdr.append("    va_end(_va);")
-                if "*" in ret or ret in ("APTR", "STRPTR", "CONST_STRPTR", "Object", "Class"):
-                    hdr.append(f"    return ({ret})(uintptr_t)_rv;")
+                if last_reg in REG_MAP:
+                    hdr.append(f"    _r[{REG_MAP[last_reg]}] = (unsigned long)(uintptr_t)_tv;")
+                if is_void:
+                    hdr.append(f"    (void)__amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
                 else:
-                    hdr.append(f"    return ({ret})_rv;")
+                    hdr.append(f"    unsigned long _rv = __amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    if "*" in ret or ret in ("APTR", "STRPTR", "CONST_STRPTR", "Object", "Class"):
+                        hdr.append(f"    return ({ret})(uintptr_t)_rv;")
+                    else:
+                        hdr.append(f"    return ({ret})_rv;")
+            elif last_named != "dummy":
+                if last_reg in REG_MAP:
+                    hdr.append(f"    _r[{REG_MAP[last_reg]}] = (unsigned long)(uintptr_t)(&{last_named});")
+                if is_void:
+                    hdr.append(f"    (void)__amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                else:
+                    hdr.append(f"    unsigned long _rv = __amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    if "*" in ret or ret in ("APTR", "STRPTR", "CONST_STRPTR", "Object", "Class"):
+                        hdr.append(f"    return ({ret})(uintptr_t)_rv;")
+                    else:
+                        hdr.append(f"    return ({ret})_rv;")
+            else:
+                hdr.append("    va_list _va;")
+                hdr.append(f"    va_start(_va, {last_named});")
+                if last_reg in REG_MAP:
+                    hdr.append(f"    _r[{REG_MAP[last_reg]}] = (unsigned long)(uintptr_t)_va;")
+                if is_void:
+                    hdr.append(f"    (void)__amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    hdr.append("    va_end(_va);")
+                else:
+                    hdr.append(f"    unsigned long _rv = __amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    hdr.append("    va_end(_va);")
+                    if "*" in ret or ret in ("APTR", "STRPTR", "CONST_STRPTR", "Object", "Class"):
+                        hdr.append(f"    return ({ret})(uintptr_t)_rv;")
+                    else:
+                        hdr.append(f"    return ({ret})_rv;")
             hdr.append("}")
             hdr.append("")
             continue
@@ -522,7 +571,7 @@ def run_header_selftest(stage_dir, m68k_gcc):
         "icon", "diskfont", "gadtools", "asl", "commodities", "amigaguide",
         "locale", "keymap", "iffparse", "layers", "workbench", "rexxsyslib",
         "bullet", "expansion", "timer", "mathieeedoubbas", "bsdsocket",
-        "cybergraphics", "colorwheel", "arexx",
+        "cybergraphics", "Picasso96", "Picasso96API", "ahi", "ahi_sub", "colorwheel", "arexx",
     ]
     inc_h = os.path.join(stage_dir, "Include_H")
     lines = ["#include <amiga_compiler.h>"]
@@ -530,6 +579,10 @@ def run_header_selftest(stage_dir, m68k_gcc):
         if os.path.isfile(os.path.join(inc_h, "proto", f"{h}.h")):
             lines.append(f"#include <proto/{h}.h>")
     lines += [
+        "#include <cybergraphx/cybergraphics.h>",
+        "#include <libraries/Picasso96.h>",
+        "#include <devices/ahi.h>",
+        "#include <libraries/ahi_sub.h>",
         "#include <amigaos68k/amiga_lvo.h>",
         "#include <amigaos68k/datatypes_ext.h>",
         "#include <amigaos68k/mount_container.h>",
@@ -622,7 +675,7 @@ def stage_docs(repo_root, stage_dir):
         "  NDK:Include_I/lvo/      MC68060 assembly _LVO equates",
         "  NDK:Autodocs/AG/        AmigaOS 3.2R4 Autodocs (AmigaGuide)",
         "  NDK:FlexCat/            35 FlexCat .sd source description templates",
-        "  NDK:Examples/AmigaOS68k/ 5 compilable Hunk & POSIX-hybrid examples",
+        "  NDK:Examples/AmigaOS68k/ 7 compilable Hunk & POSIX-hybrid examples",
         "  NDK:Docs/DevKits/       Warp3D, Installer & NSDPatch documentation",
         "@endnode",
     ]
@@ -720,11 +773,43 @@ def main():
     if os.path.isfile(tt_hdr):
         os.makedirs(os.path.join(stage, "Include_H", "libraries"), exist_ok=True)
         shutil.copy2(tt_hdr, os.path.join(stage, "Include_H", "libraries", "ttengine.h"))
+    for rel_hdr in [
+        ("devices", "ahi.h"),
+        ("libraries", "ahi_sub.h"),
+        ("clib", "ahi_protos.h"),
+        ("clib", "ahi_sub_protos.h"),
+        ("clib", "cybergraphics_protos.h"),
+        ("clib", "Picasso96_protos.h"),
+    ]:
+        sp = os.path.join(asdk_inc, *rel_hdr)
+        dp = os.path.join(stage, "Include_H", *rel_hdr)
+        if os.path.isfile(sp):
+            os.makedirs(os.path.dirname(dp), exist_ok=True)
+            shutil.copy2(sp, dp)
     copy_missing_tree(os.path.join(asdk, "m68k-amigaos", "fd"), os.path.join(stage, "FD"))
     copy_missing_tree(os.path.join(asdk, "m68k-amigaos", "sfd"), os.path.join(stage, "SFD"))
 
-    # 5. Clean-room AmigaOS68k extension headers (overlay on top)
+    # 5. Clean-room AmigaOS68k extension headers & SFDs (overlay on top)
     copy_overwrite_tree(os.path.join(repo, "ndk", "include_ext"), os.path.join(stage, "Include_H"))
+    sfd_ext_dir = os.path.join(repo, "ndk", "sfd_ext")
+    if os.path.isdir(sfd_ext_dir):
+        dst_sfd_dir = os.path.join(stage, "SFD")
+        os.makedirs(dst_sfd_dir, exist_ok=True)
+        for fn in sorted(os.listdir(sfd_ext_dir)):
+            if not fn.lower().endswith(".sfd"):
+                continue
+            ext_stem = fn[:-4]
+            if ext_stem.lower().endswith("_lib"):
+                ext_stem = ext_stem[:-4]
+            for existing in list(os.listdir(dst_sfd_dir)):
+                if not existing.lower().endswith(".sfd"):
+                    continue
+                ex_stem = existing[:-4]
+                if ex_stem.lower().endswith("_lib"):
+                    ex_stem = ex_stem[:-4]
+                if ex_stem.lower() == ext_stem.lower():
+                    os.unlink(os.path.join(dst_sfd_dir, existing))
+            shutil.copy2(os.path.join(sfd_ext_dir, fn), os.path.join(dst_sfd_dir, fn))
 
     # 6. Regenerate GCC 13.3.0-compatible inline/*.h, proto/*.h, Include_I/lvo/*_lib.i from ALL SFDs
     sfd_dir = os.path.join(stage, "SFD")
@@ -785,7 +870,7 @@ def main():
                         f"--sysroot={sr} -B{sr}/usr/lib -L{sr}/usr/lib -L{sr}/lib "
                         f"-isystem {sr}/usr/include -U_TIME_BITS -U_FILE_OFFSET_BITS"
                     )
-                print("[build_ndk] Prebuilding 5 NDK examples into SYS:NDK/Examples/AmigaOS68k/...")
+                print("[build_ndk] Prebuilding 7 NDK examples into SYS:NDK/Examples/AmigaOS68k/...")
                 subprocess.check_call([
                     "make", "-C", ex_dst,
                     f"NDK={stage}",

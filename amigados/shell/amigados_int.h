@@ -128,6 +128,8 @@ int dcmd_bzip2(const char *args);
 int dcmd_bunzip2(const char *args);
 int dcmd_xz(const char *args);
 int dcmd_unxz(const char *args);
+int dcmd_ahi_cli(const char *args);
+int dcmd_picasso96mode_cli(const char *args);
 int dcmd_tar(const char *args);
 int dcmd_unarc_cli(const char *args);
 
