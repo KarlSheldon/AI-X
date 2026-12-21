@@ -2405,3 +2405,151 @@ void wb_app_prefs_picasso96mode(void) {
     intuition_redraw_all();
 }
 
+/* ==================== MIDI Preferences (USB-MIDI / CAMD v40.1) ==================== */
+#include "devices/midi_api.h"
+
+typedef struct midip_st {
+    struct Gadget *glist;
+    struct Gadget *g_thru, *g_loop, *g_sxthru, *g_in, *g_out;
+    midi_prefs_t ed;
+    char status[80];
+} midip_st_t;
+
+static void midip_sync_from_gads(midip_st_t *st) {
+    if (!st) return;
+    st->ed.thru_enable = st->g_thru && (st->g_thru->Flags & GFLG_SELECTED) ? 1U : 0U;
+    st->ed.loopback_enable = st->g_loop && (st->g_loop->Flags & GFLG_SELECTED) ? 1U : 0U;
+    st->ed.sysex_thru = st->g_sxthru && (st->g_sxthru->Flags & GFLG_SELECTED) ? 1U : 0U;
+    if (st->g_in && st->g_in->SpecialInfo) st->ed.in_cable = (uint8_t)(((struct StringInfo *)st->g_in->SpecialInfo)->LongInt & 0x0FU);
+    if (st->g_out && st->g_out->SpecialInfo) st->ed.out_cable = (uint8_t)(((struct StringInfo *)st->g_out->SpecialInfo)->LongInt & 0x0FU);
+}
+
+static void midip_draw(struct Window *w, struct RastPort *rp) {
+    midip_st_t *st = (midip_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFAAAAAAU);
+    gfx_draw_bevel(rp, 8, 8, iw - 16, 62, TRUE, 0xFFFFFFFFU, 0xFF555555U);
+    gfx_draw_text_argb(rp, 16, 24, "USB-MIDI 1.0 / CAMD v40.1 / midi.device", -1, 0xFF003366U, 0, FALSE);
+    if (st) {
+        midi_stats_t ms;
+        midi_get_stats(&ms);
+        char l1[96], l2[96];
+        const char *dev = ms.dev_info[0] ? ms.dev_info : "Virtual-USB-MIDI";
+        const char *nm_p = wb_strstr(dev, "name=");
+        if (nm_p) {
+            char dnm[32];
+            int k = 0;
+            nm_p += 5;
+            while (nm_p[k] && nm_p[k] != '|' && k < 31) { dnm[k] = nm_p[k]; k++; }
+            dnm[k] = '\0';
+            wb_snprintf(l1, sizeof(l1), "Backend: %s (%s)", dnm, ms.usb_hw ? "USB xHCI" : "Virtual");
+        } else {
+            wb_snprintf(l1, sizeof(l1), "Backend: %.38s", dev);
+        }
+        wb_snprintf(l2, sizeof(l2), "TX: %u pkts | RX: %u pkts | THRU: %u pkts (%s)",
+                    (unsigned)ms.tx_packets, (unsigned)ms.rx_packets, (unsigned)ms.thru_packets,
+                    ms.thru_on ? "ON" : "OFF");
+        gfx_draw_text_argb(rp, 16, 42, l1, -1, 0xFF111111U, 0, FALSE);
+        gfx_draw_text_argb(rp, 16, 58, l2, -1, 0xFF004422U, 0, FALSE);
+        gfx_fill_rect_argb(rp, 8, ih - 24, iw - 16, 18, 0xFF2B4C7EU);
+        gfx_draw_text_argb(rp, 14, ih - 11, st->status[0] ? st->status : "Ready.", -1, 0xFFFFFFFFU, 0, FALSE);
+    }
+}
+
+static void midip_close(struct Window *w) {
+    midip_st_t *st = (midip_st_t *)w->UserData;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (st) { if (st->glist) FreeGadgets(st->glist); wb_free(st); }
+}
+
+static void midip_ev(struct Window *w, struct IntuiMessage *m) {
+    midip_st_t *st = (midip_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { midip_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        midip_sync_from_gads(st);
+        if (gid == 1 || gid == 2 || gid == 3) {
+            midi_prefs_set(&st->ed);
+            wb_strcpy(st->status, "Applied routing toggles live.");
+            intuition_redraw_window(w);
+        } else if (gid == 10) {
+            midi_prefs_set(&st->ed);
+            midi_send_test_note(st->ed.out_cable, 0U, 60U, 100U);
+            wb_strcpy(st->status, "Sent Middle-C (Note 60) On/Off.");
+            intuition_redraw_window(w);
+        } else if (gid == 11) {
+            midi_prefs_set(&st->ed);
+            midi_send_test_sysex(st->ed.out_cable);
+            wb_strcpy(st->status, "Sent 6-byte Universal Test SysEx.");
+            intuition_redraw_window(w);
+        } else if (gid == 20) {
+            midi_prefs_set(&st->ed);
+            midi_prefs_save(TRUE);
+            wb_strcpy(st->status, "Saved ENV:/ENVARC:Sys/midi.prefs.");
+            midip_close(w);
+        } else if (gid == 21) {
+            midi_prefs_set(&st->ed);
+            midi_prefs_save(FALSE);
+            midip_close(w);
+        } else if (gid == 22) {
+            midip_close(w);
+        }
+    }
+}
+
+void wb_app_prefs_midi(void) {
+    midip_st_t *st = (midip_st_t *)wb_zalloc(sizeof(midip_st_t));
+    if (!st) return;
+    midi_prefs_get(&st->ed);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+
+    struct NewGadget nt = { 18, 92, 20, 16, (STRPTR)"Enable Hardware MIDI THRU (IN -> OUT)", NULL, 1, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem tt[] = { { GTCB_Checked, st->ed.thru_enable ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_thru = CreateGadgetA(CHECKBOX_KIND, g, &nt, tt);
+
+    struct NewGadget nl = { 18, 118, 20, 16, (STRPTR)"Enable Soft Loopback (OUT -> IN)", NULL, 2, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem tl[] = { { GTCB_Checked, st->ed.loopback_enable ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_loop = CreateGadgetA(CHECKBOX_KIND, g, &nl, tl);
+
+    struct NewGadget ns = { 18, 144, 20, 16, (STRPTR)"Forward SysEx on THRU", NULL, 3, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ts[] = { { GTCB_Checked, st->ed.sysex_thru ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_sxthru = CreateGadgetA(CHECKBOX_KIND, g, &ns, ts);
+
+    struct NewGadget ni = { 106, 174, 64, 20, (STRPTR)"In Cable", NULL, 4, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem ti[] = { { GTIN_Number, st->ed.in_cable }, { GTIN_MaxChars, 2 }, { TAG_DONE, 0 } };
+    g = st->g_in = CreateGadgetA(INTEGER_KIND, g, &ni, ti);
+
+    struct NewGadget no = { 286, 174, 64, 20, (STRPTR)"Out Cable", NULL, 5, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem to[] = { { GTIN_Number, st->ed.out_cable }, { GTIN_MaxChars, 2 }, { TAG_DONE, 0 } };
+    g = st->g_out = CreateGadgetA(INTEGER_KIND, g, &no, to);
+
+    struct NewGadget bn = { 18, 210, 110, 22, (STRPTR)"Test Note", NULL, 10, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bn, NULL);
+    struct NewGadget bx = { 138, 210, 110, 22, (STRPTR)"Test SysEx", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bx, NULL);
+
+    struct NewGadget bs = { 18, 244, 90, 22, (STRPTR)"Save", NULL, 20, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
+    struct NewGadget bu = { 174, 244, 90, 22, (STRPTR)"Use", NULL, 21, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bu, NULL);
+    struct NewGadget bc = { 330, 244, 90, 22, (STRPTR)"Cancel", NULL, 22, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bc, NULL);
+
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 444 }, { WA_Height, 316 },
+        { WA_Title, (IPTR)"MIDI Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = midip_draw; w->OnEvent = midip_ev; w->OnClose = midip_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+

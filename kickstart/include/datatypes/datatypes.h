@@ -42,6 +42,10 @@
 #define DIDTA_SectorSize     (DT_Dummy + 805U)
 #define DIDTA_Partitions     (DT_Dummy + 806U)
 #define DIDTA_MountedDev     (DT_Dummy + 807U)
+#define MDTA_MidiFormat      (DT_Dummy + 901U)
+#define MDTA_MidiTracks      (DT_Dummy + 902U)
+#define MDTA_MidiBPM         (DT_Dummy + 903U)
+#define MDTA_MidiEvents      (DT_Dummy + 904U)
 
 #define DT_ANIM_MAX_FRAMES  48
 #define DT_VIDEO_MAX_BYTES  2400000U
@@ -130,6 +134,13 @@ typedef struct dt_object {
     ULONG           disk_sector_size;
     int             disk_partitions;
     char            mounted_dev[16];
+    /* Standard MIDI File (SMF / RMID) */
+    UBYTE          *midi_raw;
+    ULONG           midi_raw_len;
+    UWORD           midi_format;
+    UWORD           midi_tracks;
+    UWORD           midi_bpm;
+    ULONG           midi_events;
 } dt_object_t;
 
 void datatypes_init(void);

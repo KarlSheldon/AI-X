@@ -705,6 +705,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
     if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }
     if (wb_stricmp(base, "AHI") == 0) { wb_app_prefs_ahi(); return; }
+    if (wb_stricmp(base, "MIDI") == 0 || wb_stricmp(base, "MidiPrefs") == 0) { wb_app_prefs_midi(); return; }
     if (wb_stricmp(base, "Picasso96Mode") == 0 || wb_stricmp(base, "Picasso96") == 0) { wb_app_prefs_picasso96mode(); return; }
     if (wb_stricmp(base, "Serial") == 0) { wb_app_prefs_serial(); return; }
 
@@ -1167,6 +1168,7 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"Print...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Printer Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Print Preview", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"MIDI Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ShowConfig", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ScreenMode Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Overscan Prefs", NULL, 0, 0, NULL },
@@ -1305,13 +1307,14 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 9) wb_app_printfiles(NULL);
         else if (it == 10) wb_app_prefs_printer();
         else if (it == 11) wb_app_print_preview(NULL, NULL, NULL, 0, 0);
-        else if (it == 12) wb_app_showconfig();
-        else if (it == 13) wb_app_prefs_screenmode();
-        else if (it == 14) wb_app_prefs_overscan();
-        else if (it == 15) wb_app_keyshow();
-        else if (it == 16) wb_app_colors();
-        else if (it == 17) wb_app_find();
-        else if (it == 18) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 12) wb_app_prefs_midi();
+        else if (it == 13) wb_app_showconfig();
+        else if (it == 14) wb_app_prefs_screenmode();
+        else if (it == 15) wb_app_prefs_overscan();
+        else if (it == 16) wb_app_keyshow();
+        else if (it == 17) wb_app_colors();
+        else if (it == 18) wb_app_find();
+        else if (it == 19) { populate_desktop_icons(); intuition_redraw_all(); }
     }
 }
 

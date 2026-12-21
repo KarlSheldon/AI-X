@@ -245,6 +245,11 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         return ahi_dev_dispatch(ior);
     }
 
+    if (k68_stricmp(devName, "midi.device") == 0) {
+        extern LONG midi_dev_dispatch(struct IORequest *ior);
+        return midi_dev_dispatch(ior);
+    }
+
     if (k68_stricmp(devName, "audio.device") == 0) {
         if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Length > 0) {
             const signed char *s8 = (const signed char *)io->io_Data;

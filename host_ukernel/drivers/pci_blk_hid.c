@@ -187,6 +187,12 @@ void uk_audio_poll(void) {
 }
 void uk_printer_register(const uk_printer_ops_t *ops) { g_printer_ops = ops; }
 const uk_printer_ops_t *uk_printer_get(void) { return g_printer_ops; }
+static const uk_midi_ops_t *g_midi_ops = NULL;
+void uk_midi_register(const uk_midi_ops_t *ops) { g_midi_ops = ops; }
+const uk_midi_ops_t *uk_midi_get(void) { return g_midi_ops; }
+void uk_midi_poll(void) {
+    if (g_midi_ops && g_midi_ops->poll) g_midi_ops->poll();
+}
 
 /* Non-inline port I/O wrappers exported to loadable .kmod drivers */
 uint8_t  uk_inb(uint16_t port) { return inb(port); }

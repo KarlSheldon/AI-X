@@ -25,12 +25,13 @@ All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-
 | `cybergraphics.library` v41.20 | All 22 CyberGraphX RTG LVOs (`IsCyberModeID`, `BestCModeIDTagList`, `AllocCModeListTagList`, `LockBitMapTagList`, `ReadPixelArray`/`WritePixelArray`, `ScalePixelArray`, `WriteLUTPixelArray`, `DoCDrawMethodTagList`, `ExtractColor`) |
 | `Picasso96API.library` v2.40 / `rtg.library` v40.3994 | All 28 Picasso96 RTG LVOs (`p96AllocBitMap`, `p96LockBitMap`, `p96OpenScreenTagList`, `p96WritePixelArray`/`p96ReadPixelArray`, `p96PIP_OpenTagList` live Workbench PIP windows, `p96GetRTGDataTagList`, `p96GetBoardDataTagList`, `p96EncodeColor`); PicassoIV Zorro III Autoconfig (`2167`/`24`, 16 MiB @ `0x40000000`) |
 | `ahi.device` v6.6 / `DEVS:AHI/intelhda.audio` | Device-level (`CMD_WRITE` M8S/M8U/S8S/M16S/S16S/M32S/S32S) & all 20 Low-level LVOs (32-ch fixed-point mixer, pan/vol, master volume/echo DSP, `FORM AHIM` `AHI_LoadModeFile`), plus 15 AHIsub driver LVOs & `ENV:/ENVARC:Sys/ahi.prefs` (`AHIU`/`AHIG`) |
+| `camd.library` v40.1 / `midi.device` v40.1 | All 34 CAMD LVOs (`-30..-228`), USB-MIDI 1.0 clusters (`usbmidi.in.0`/`out.0`/`thru.0`, `in.0`/`out.0`), `PutMidi`/`GetMidi`/`PutSysEx`/`GetSysEx`, IN→THRU→OUT routing, `MidiCtl`/`MidiPlay`/`MidiPrefs` |
 | `mathieeedoub*` / `mathffp` | IEEE 754 & Motorola FFP math |
 
 ## DataTypes v47.2 Extensions (`<amigaos68k/datatypes_ext.h>`)
 
 - **Pictures (`GID_PICTURE`):** `ilbm`, `png` (incl. indexed+tRNS), `bmp`, `jpeg` (baseline & progressive), `gif` (animated GIF89a → `GID_ANIMATION`), `webp` (VP8L lossless), `tga`, `pnm`, `qoi`, `ico`, `pdf`.
-- **Audio (`GID_SOUND`):** `8svx`, `wav` (PCM 8/16/Float, IMA ADPCM), `aiff`, `au`, `mp3` (ID3v2 + ISO 11172-3 Layer III), `mp2`, `flac` (Vorbis comments).
+- **Audio (`GID_SOUND`):** `8svx`, `wav` (PCM 8/16/Float, IMA ADPCM), `aiff`, `au`, `mp3` (ID3v2 + ISO 11172-3 Layer III), `mp2`, `flac` (Vorbis comments), `midi` (SMF Format 0/1/2 + RIFF-RMID integer polyphonic GM synth & USB-MIDI streaming; attrs `MDTA_MidiFormat`, `MDTA_MidiTracks`, `MDTA_MidiBPM`, `MDTA_MidiEvents`).
 - **Video (`GID_MOVIE`):** `anim`, `avi` (MJPEG+PCM), `mpg` (MPEG-1 Video + MP2 Audio), `mp4` (H.264 Constrained Baseline + MP3).
 - **Archives (`GID_ARCHIVE` = `'arch'`):** `zip` (Deflate method 8), `7z`/`.7zip` (LZMA/LZMA2 + Copy writer), `gzip`, `bzip2`, `xz`, `tar` (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`), `lha` (`-lh0-`, `-lh5-`), `lhz`, `rar` (RAR4/RAR5 Store + RAR5 writer).
 - **Disk Images (`GID_DISKIMAGE` = `'disk'`):** `adf` (OFS/FFS), `adz` (gzip ADF), `hdf` (FFS/PFS3/RDB with `T_LIST` > 36 KiB support), `iso` (ISO 9660 + Joliet UCS-2BE + Rock Ridge), `bincue` (raw 2352-byte Mode 1 / Mode 2 XA), `diskimg` (`.img` FAT12/16/32, MBR/GPT).
@@ -71,9 +72,11 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 ## Public Extension Headers (`NDK:Include_H/amigaos68k/`)
 
 - `amiga_lvo.h` — `__amiga_lvo_call()`, `amiga_dt_info_t`, hybrid helpers
-- `datatypes_ext.h` — `GID_ARCHIVE`, `GID_DISKIMAGE`, `DIDTA_*`
+- `datatypes_ext.h` — `GID_ARCHIVE`, `GID_DISKIMAGE`, `DIDTA_*`, `MDTA_Midi*`
 - `mount_container.h` — Container mount CLI & `FS_TYPE_ARCHIVE` (`16`)
 - `printer_pdf.h` — `amiga_prn_prefs_t`, paper/color/dither constants
+- `printer_vendors.h` — Epson/HP/Canon USB & WiFi printer drivers & pre-print preview/requester API
+- `midi_usb.h` — USB-MIDI 1.0 packetizer/parser, `midi.device` commands, CAMD v40.1 structs/tags
 - `plugin.h` — AMPL `.plugin` manifest constants
 - `kmod.h` — Host x86_64 `.kmod` module descriptor ABI
 - `vesa.h` — VESA (`0x5001xxxx`), RTG (`0x5000xxxx`), PAL/NTSC/Multiscan/A2024 ModeIDs

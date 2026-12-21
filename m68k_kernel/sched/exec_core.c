@@ -179,6 +179,15 @@ extern void lvo2_ahi_play(void), lvo2_ahi_framesz(void), lvo2_ahi_addmode(void),
 extern void lvo2_ahisub_alloc(void), lvo2_ahisub_free(void), lvo2_ahisub_dis(void), lvo2_ahisub_en(void), lvo2_ahisub_start(void);
 extern void lvo2_ahisub_upd(void), lvo2_ahisub_stop(void), lvo2_ahisub_setvol(void), lvo2_ahisub_setfreq(void), lvo2_ahisub_setsnd(void);
 extern void lvo2_ahisub_seteff(void), lvo2_ahisub_load(void), lvo2_ahisub_unload(void), lvo2_ahisub_getattr(void), lvo2_ahisub_hwctrl(void);
+extern void lvo2_camd_lock(void), lvo2_camd_unlock(void), lvo2_camd_createmidi(void), lvo2_camd_delmidi(void);
+extern void lvo2_camd_setmidi(void), lvo2_camd_getmidi(void), lvo2_camd_nextmidi(void), lvo2_camd_findmidi(void);
+extern void lvo2_camd_flushmidi(void), lvo2_camd_addlink(void), lvo2_camd_remlink(void), lvo2_camd_setlink(void);
+extern void lvo2_camd_getlink(void), lvo2_camd_nextcllk(void), lvo2_camd_nextmdlk(void), lvo2_camd_lkconn(void);
+extern void lvo2_camd_nextcl(void), lvo2_camd_findcl(void), lvo2_camd_putmidi(void), lvo2_camd_getmidi_m(void);
+extern void lvo2_camd_waitmidi(void), lvo2_camd_putsysex(void), lvo2_camd_getsysex(void), lvo2_camd_qsysex(void);
+extern void lvo2_camd_skipsysex(void), lvo2_camd_geterr(void), lvo2_camd_msgtype(void), lvo2_camd_msglen(void);
+extern void lvo2_camd_parsemidi(void), lvo2_camd_opendev(void), lvo2_camd_closedev(void), lvo2_camd_rethink(void);
+extern void lvo2_camd_startnot(void), lvo2_camd_endnot(void);
 extern void lvo2_df_newfc(void), lvo2_df_dispfc(void), lvo2_df_scaled(void), lvo2_df_getctrl(void), lvo2_df_setctrl(void);
 extern void lvo2_df_eopen(void), lvo2_df_eclose(void), lvo2_df_eset(void), lvo2_df_eobtain(void), lvo2_df_erelease(void);
 extern void lvo2_df_openout(void), lvo2_df_closeout(void), lvo2_df_writefc(void), lvo2_df_charset(void);
@@ -1064,6 +1073,26 @@ static const lvo_ent_t g_ahisub_lvos[] = {
     { 114, (APTR)lvo2_ahisub_hwctrl },
 };
 
+static const lvo_ent_t g_camd_lvos[] = {
+    { 30,  (APTR)lvo2_camd_lock },       { 36,  (APTR)lvo2_camd_unlock },
+    { 42,  (APTR)lvo2_camd_createmidi }, { 48,  (APTR)lvo2_camd_delmidi },
+    { 54,  (APTR)lvo2_camd_setmidi },    { 60,  (APTR)lvo2_camd_getmidi },
+    { 66,  (APTR)lvo2_camd_nextmidi },   { 72,  (APTR)lvo2_camd_findmidi },
+    { 78,  (APTR)lvo2_camd_flushmidi },  { 84,  (APTR)lvo2_camd_addlink },
+    { 90,  (APTR)lvo2_camd_remlink },    { 96,  (APTR)lvo2_camd_setlink },
+    { 102, (APTR)lvo2_camd_getlink },    { 108, (APTR)lvo2_camd_nextcllk },
+    { 114, (APTR)lvo2_camd_nextmdlk },   { 120, (APTR)lvo2_camd_lkconn },
+    { 126, (APTR)lvo2_camd_nextcl },     { 132, (APTR)lvo2_camd_findcl },
+    { 138, (APTR)lvo2_camd_putmidi },    { 144, (APTR)lvo2_camd_getmidi_m },
+    { 150, (APTR)lvo2_camd_waitmidi },   { 156, (APTR)lvo2_camd_putsysex },
+    { 162, (APTR)lvo2_camd_getsysex },   { 168, (APTR)lvo2_camd_qsysex },
+    { 174, (APTR)lvo2_camd_skipsysex },  { 180, (APTR)lvo2_camd_geterr },
+    { 186, (APTR)lvo2_camd_msgtype },    { 192, (APTR)lvo2_camd_msglen },
+    { 198, (APTR)lvo2_camd_parsemidi },  { 204, (APTR)lvo2_camd_opendev },
+    { 210, (APTR)lvo2_camd_closedev },   { 216, (APTR)lvo2_camd_rethink },
+    { 222, (APTR)lvo2_camd_startnot },   { 228, (APTR)lvo2_camd_endnot },
+};
+
 static const lvo_ent_t g_df_lvos[] = {
     { 30, (APTR)lvo_df_open },       { 36, (APTR)lvo_df_avail },
     { 42, (APTR)lvo2_df_newfc },     { 48, (APTR)lvo2_df_dispfc },
@@ -1262,6 +1291,7 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
              k68_stricmp(name, "Picasso96/rtg.library") == 0)     SET_LVOS(b, nsz, g_p96_lvos);
     else if (k68_stricmp(name, "DEVS:AHI/intelhda.audio") == 0 ||
              k68_stricmp(name, "ahi/intelhda.audio") == 0)        SET_LVOS(b, nsz, g_ahisub_lvos);
+    else if (k68_stricmp(name, "camd.library") == 0)               SET_LVOS(b, nsz, g_camd_lvos);
     else {
         for (int i = 0; i < 16; i++) {
             if (k68_stricmp(name, g_rx_names[i]) == 0) { set_lvo(b, 30, g_rx_getters[i].fn); break; }
@@ -1414,6 +1444,7 @@ void kickstart_register_all_modules(void) {
     exec_register_library("Picasso96/uaegfx.card",     3,  10, "uaegfx.card 3.10 (RTG-GOP)", NULL, 120);
     exec_register_library("DEVS:AHI/intelhda.audio",   6,  6,  "intelhda.audio 6.6 (AHIsub)", NULL, 132);
     exec_register_library("ahi/intelhda.audio",        6,  6,  "intelhda.audio 6.6 (AHIsub)", NULL, 132);
+    exec_register_library("camd.library",              40, 1,  "camd 40.1 (USB-MIDI)", NULL, 240);
 
     exec_register_device("timer.device",     40, 1, "timer 40.1");
     exec_register_device("scsi.device",      40, 12,"scsi 40.12 (NVMe/SATA/USB TD64)");
@@ -1427,6 +1458,7 @@ void kickstart_register_all_modules(void) {
     exec_register_device("gameport.device",  40, 1, "gameport 40.1 (USB HID Mouse/Pad)");
     exec_register_device("audio.device",     40, 1, "audio 40.1 (Intel HDA)");
     exec_register_device("ahi.device",       6,  6, "ahi 6.6 (Intel HDA AHIsub)");
+    exec_register_device("midi.device",      40, 1, "midi 40.1 (USB-MIDI)");
     exec_register_device("printer.device",   40, 2, "printer 40.2 (PDF/Spooler)");
     exec_register_device("serial.device",    40, 1, "serial 40.1 (COM1)");
     exec_register_device("parallel.device",  40, 1, "parallel 40.1");

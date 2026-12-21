@@ -80,6 +80,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/graphics_layers.c
         m68k_kernel/rtg/rtg_cgx_p96.c
         m68k_kernel/audio/ahi_device.c
+        m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/printer_pdf.c
         m68k_kernel/printer/printer_vendors.c
         kickstart/libs/datatypes_lib.c
@@ -194,6 +195,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/xhci_usb.c
         host_ukernel/drivers/ps2_hid.c
         host_ukernel/drivers/hda_printer.c
+        host_ukernel/drivers/usb_midi.c
         host_ukernel/drivers/net_e1000_virtio.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c
@@ -256,6 +258,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/graphics_layers.c
         m68k_kernel/rtg/rtg_cgx_p96.c
         m68k_kernel/audio/ahi_device.c
+        m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/intuition_lib.c
         kickstart/libs/gadtools_asl.c
         kickstart/libs/printer_pdf.c

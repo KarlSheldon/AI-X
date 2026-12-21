@@ -2,6 +2,7 @@
 #include "datatypes/datatypes.h"
 #include "libraries/iffparse.h"
 #include "libraries/printer_pdf.h"
+#include "devices/midi_api.h"
 
 /* Clean-room AmigaOS datatypes.library v47.2:
  *   Pictures:  IFF ILBM, PNG (1-16bpp, tRNS, Adam7), BMP (1/4/8/24/32),
@@ -71,6 +72,7 @@ void datatypes_init(void) {
     reg_dt("ISO 9660 CD Image", "iso",        "*.iso",                  GID_DISKIMAGE, MAKE_ID('I','S','O',' ')); /* 36 */
     reg_dt("BIN/CUE CD Image",  "bincue",     "*.bin|*.cue",            GID_DISKIMAGE, MAKE_ID('C','U','E',' ')); /* 37 */
     reg_dt("PC Disk Image",     "diskimg",    "*.img|*.ima|*.raw",      GID_DISKIMAGE, MAKE_ID('I','M','G',' ')); /* 38 */
+    reg_dt("Standard MIDI",     "midi",       "*.mid|*.midi|*.smf|*.rmi", GID_SOUND,   MAKE_ID('M','I','D','I')); /* 39 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -2297,6 +2299,7 @@ struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *
     if (ext_is(nm, ".iso")) return &g_dts[36];
     if (ext_is(nm, ".bin") || ext_is(nm, ".cue")) return &g_dts[37];
     if (ext_is(nm, ".img") || ext_is(nm, ".ima") || ext_is(nm, ".raw")) return &g_dts[38];
+    if (ext_is(nm, ".mid") || ext_is(nm, ".midi") || ext_is(nm, ".smf") || ext_is(nm, ".rmi")) return &g_dts[39];
     return &g_dts[4];
 }
 void ReleaseDataType(struct DataType *dt) { (void)dt; }
@@ -2419,6 +2422,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         if (wb_memcmp(buf + 8, "WAVE", 4) == 0 && dt_decode_wav(buf, len, o) == 0) { dt_finish(o, "wav", MAKE_ID('W','A','V','E')); return o; }
         if (wb_memcmp(buf + 8, "AVI ", 4) == 0 && dt_decode_avi(buf, len, o) == 0) { dt_finish(o, "avi", MAKE_ID('A','V','I',' ')); return o; }
         if (wb_memcmp(buf + 8, "WEBP", 4) == 0 && dt_decode_webp(buf, len, o) == 0) { dt_finish(o, "webp", MAKE_ID('W','E','B','P')); return o; }
+        if (wb_memcmp(buf + 8, "RMID", 4) == 0 && dt_decode_midi(buf, len, o) == 0) { dt_finish(o, "midi", MAKE_ID('M','I','D','I')); return o; }
+    }
+    if (len >= 14 && wb_memcmp(buf, "MThd", 4) == 0) {
+        if (dt_decode_midi(buf, len, o) == 0) { dt_finish(o, "midi", MAKE_ID('M','I','D','I')); return o; }
     }
     if (len >= 54 && buf[0] == 'B' && buf[1] == 'M') {
         if (dt_decode_bmp(buf, len, o) == 0) { dt_finish(o, "bmp", MAKE_ID('B','M','P',' ')); return o; }
@@ -2582,6 +2589,7 @@ void DisposeDTObject(dt_object_t *o) {
     if (o->pcm_samples) wb_free(o->pcm_samples);
     if (o->pcm16) wb_free(o->pcm16);
     if (o->arc_entries) wb_free(o->arc_entries);
+    if (o->midi_raw) wb_free(o->midi_raw);
     wb_free(o);
 }
 
@@ -2601,6 +2609,10 @@ ULONG GetDTAttrsA(dt_object_t *o, struct TagItem *attrs) {
         else if (ti->ti_Tag == MDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_w ? o->orig_w : o->pic_w; n++; }
         else if (ti->ti_Tag == MDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_h ? o->orig_h : o->pic_h; n++; }
         else if (ti->ti_Tag == MDTA_FPS && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == MDTA_MidiFormat && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_format; n++; }
+        else if (ti->ti_Tag == MDTA_MidiTracks && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_tracks; n++; }
+        else if (ti->ti_Tag == MDTA_MidiBPM && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_bpm; n++; }
+        else if (ti->ti_Tag == MDTA_MidiEvents && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->midi_events; n++; }
         else if (ti->ti_Tag == ARDTA_EntryCount && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->arc_count; n++; }
         else if (ti->ti_Tag == ARDTA_Entries && ti->ti_Data) { *(dt_arc_entry_t **)(uintptr_t)ti->ti_Data = o->arc_entries; n++; }
         else if (ti->ti_Tag == DIDTA_DiskFormat && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->disk_format; n++; }

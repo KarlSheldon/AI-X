@@ -27,6 +27,7 @@ typedef struct {
     uint32_t aud_rate, aud_fmt, aud_buf_pa, aud_len, aud_status;
     uint32_t prn_buf_pa, prn_len, prn_res;
     uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
+    uint32_t midi_arg0, midi_buf_pa, midi_len, midi_res;
 
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
@@ -159,6 +160,21 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
         if (off == PV_NET_RX_MAX) return s->net_rx_max;
         if (off == PV_NET_RX_LEN) return s->net_rx_len;
         if (off == PV_NET_RESULT) return s->net_res;
+    } else if (page == PV_MIDI_BASE) {
+        const uk_midi_ops_t *m = uk_midi_get();
+        if (off == PV_MIDI_STATUS)   return (m && m->get_status) ? (uint32_t)m->get_status() : 0U;
+        if (off == PV_MIDI_RX_PKT) {
+            uint32_t pkt = 0;
+            if (m && m->recv_packet && m->recv_packet(&pkt) == 1) return pkt;
+            return 0U;
+        }
+        if (off == PV_MIDI_ARG0)     return s->midi_arg0;
+        if (off == PV_MIDI_BUF_PA)   return s->midi_buf_pa;
+        if (off == PV_MIDI_LEN)      return s->midi_len;
+        if (off == PV_MIDI_RES)      return s->midi_res;
+        if (off == PV_MIDI_TX_CNT)   return (m && m->tx_count) ? m->tx_count() : 0U;
+        if (off == PV_MIDI_RX_CNT)   return (m && m->rx_count) ? m->rx_count() : 0U;
+        if (off == PV_MIDI_THRU_CNT) return (m && m->thru_count) ? m->thru_count() : 0U;
     }
     return 0;
 }
@@ -397,6 +413,63 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 }
             }
         }
+    } else if (page == PV_MIDI_BASE) {
+        const uk_midi_ops_t *m = uk_midi_get();
+        if (off == PV_MIDI_TX_PKT) {
+            if (m && m->send_packet) {
+                s->midi_res = (uint32_t)(m->send_packet(val) == 0 ? 0 : 1);
+            } else s->midi_res = 1;
+        } else if (off == PV_MIDI_ARG0) {
+            s->midi_arg0 = val;
+        } else if (off == PV_MIDI_BUF_PA) {
+            s->midi_buf_pa = val;
+        } else if (off == PV_MIDI_LEN) {
+            s->midi_len = val;
+        } else if (off == PV_MIDI_CMD) {
+            if (!m) { s->midi_res = 1; return; }
+            if (val == 1) { /* RESET */
+                s->midi_res = (uint32_t)(m->reset ? m->reset() : 0);
+            } else if (val == 2) { /* FLUSH_RX */
+                uint32_t tmp = 0;
+                while (m->recv_packet && m->recv_packet(&tmp) == 1) {}
+                s->midi_res = 0;
+            } else if (val == 3) { /* SET_THRU */
+                if (m->set_thru) m->set_thru(s->midi_arg0 != 0);
+                s->midi_res = 0;
+            } else if (val == 4) { /* GET_DEV_INFO */
+                uint32_t maxb = (s->midi_len > 256U) ? 256U : s->midi_len;
+                if (maxb == 0 || (uint64_t)s->midi_buf_pa + maxb > s->ram_size) s->midi_res = 0;
+                else if (m->get_device_info) {
+                    int rc = m->get_device_info((char *)(s->ram + s->midi_buf_pa), maxb);
+                    s->midi_res = (rc > 0) ? (uint32_t)rc : 0U;
+                } else s->midi_res = 0;
+            } else if (val == 5) { /* INJECT_RX_PKT */
+                s->midi_res = (uint32_t)((m->inject_rx && m->inject_rx(s->midi_arg0) == 0) ? 0 : 1);
+            } else if (val == 6) { /* SET_LOOPBACK */
+                if (m->set_loopback) m->set_loopback(s->midi_arg0 != 0);
+                s->midi_res = 0;
+            } else if (val == 7) { /* READ_TX_CAPTURE */
+                uint32_t maxp = s->midi_len / 4U;
+                if (maxp > 256U) maxp = 256U;
+                if (maxp == 0 || (uint64_t)s->midi_buf_pa + (uint64_t)maxp * 4ULL > s->ram_size) s->midi_res = 0;
+                else if (m->read_tx_capture) {
+                    uint32_t *dst = (uint32_t *)(s->ram + s->midi_buf_pa);
+                    uint32_t got = m->read_tx_capture(dst, maxp);
+                    /* Store big-endian for 68060 guest */
+                    for (uint32_t i = 0; i < got; i++) {
+                        uint32_t p = dst[i];
+                        uint8_t *b = (uint8_t *)&dst[i];
+                        b[0] = (uint8_t)((p >> 24) & 0xFFU);
+                        b[1] = (uint8_t)((p >> 16) & 0xFFU);
+                        b[2] = (uint8_t)((p >> 8) & 0xFFU);
+                        b[3] = (uint8_t)(p & 0xFFU);
+                    }
+                    s->midi_res = got;
+                } else s->midi_res = 0;
+            } else {
+                s->midi_res = 1;
+            }
+        }
     }
 }
 
@@ -488,6 +561,7 @@ void m68060_boot_and_run(const BootInfo *bi) {
     while (!g_cpu.halted) {
         m68060_run(&g_cpu, 25000);
         uk_audio_poll();
+        uk_midi_poll();
         if (g_pv.tmr_period_ms > 0) {
             uint64_t now = timer_ms();
             if ((now - g_pv.tmr_last_ms) >= g_pv.tmr_period_ms) {

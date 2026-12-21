@@ -139,12 +139,21 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
                         ms->dto->meta_title);
             int ll = 0; while (lbl[ll]) ll++;
             const char *src = (ll > 17 && ms->dto->meta_title[0]) ? ms->dto->meta_title : lbl;
-            wb_snprintf(si, sizeof(si), "%.17s (%uHz)", src, (unsigned)ms->dto->pcm_rate);
+            if (ms->dto->dt_Type.dtn_Header.dth_ID == MAKE_ID('M','I','D','I')) {
+                wb_snprintf(si, sizeof(si), "%.14s", src);
+            } else {
+                wb_snprintf(si, sizeof(si), "%.17s (%uHz)", src, (unsigned)ms->dto->pcm_rate);
+            }
         } else {
             wb_snprintf(si, sizeof(si), "%u Hz, %u-bit, %u smp",
                         (unsigned)ms->dto->pcm_rate, (unsigned)ms->dto->pcm_bits, (unsigned)ms->dto->pcm_len);
         }
         gfx_draw_text_argb(rp, 10, 35, si, -1, 0xFF000000U, 0, FALSE);
+        if (ms->dto->dt_Type.dtn_Header.dth_ID == MAKE_ID('M','I','D','I') && iw > 260) {
+            gfx_fill_rect_argb(rp, iw - 202, 22, 76, 18, 0xFFCCCCCCU);
+            gfx_draw_bevel(rp, iw - 202, 22, 76, 18, FALSE, 0xFFFFFFFFU, 0xFF000000U);
+            gfx_draw_text_argb(rp, iw - 196, 35, "MIDI Out", -1, 0xFF000000U, 0, FALSE);
+        }
         gfx_fill_rect_argb(rp, iw - 118, 22, 50, 18, 0xFFCCCCCCU);
         gfx_draw_bevel(rp, iw - 118, 22, 50, 18, FALSE, 0xFFFFFFFFU, 0xFF000000U);
         gfx_draw_text_argb(rp, iw - 109, 35, "Play", -1, 0xFF000000U, 0, FALSE);
@@ -161,6 +170,16 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
                 LONG py = wy + wh / 2 - (s * (wh / 2 - 4)) / 128;
                 gfx_draw_line_argb(rp, 12 + x, wy + wh / 2, 12 + x, py, 0xFF55FF88U);
             }
+        }
+        if (ms->dto->dt_Type.dtn_Header.dth_ID == MAKE_ID('M','I','D','I')) {
+            char mi[96];
+            if (ms->status[0]) wb_strncpy(mi, ms->status, sizeof(mi) - 1);
+            else wb_snprintf(mi, sizeof(mi), "SMF%u %utrk %uBPM %u evs %ums",
+                             (unsigned)ms->dto->midi_format, (unsigned)ms->dto->midi_tracks,
+                             (unsigned)ms->dto->midi_bpm, (unsigned)ms->dto->midi_events,
+                             (unsigned)ms->dto->duration_ms);
+            mi[sizeof(mi) - 1] = '\0';
+            gfx_draw_text_argb(rp, 12, ih - 3, mi, -1, 0xFF003366U, 0, FALSE);
         }
     } else if (ms->dto->dt_GroupID == GID_ARCHIVE || ms->dto->dt_GroupID == GID_DISKIMAGE) {
         char info[140];
@@ -244,7 +263,19 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
         if (ms->ag && ag_click(ms->ag, ix, iy)) {
             intuition_redraw_window(w);
         } else if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) {
-            if (ix >= iw - 62 && ix < iw - 12 && iy >= 22 && iy < 40) {
+            if (ms->dto->dt_Type.dtn_Header.dth_ID == MAKE_ID('M','I','D','I') &&
+                iw > 260 && ix >= iw - 202 && ix < iw - 126 && iy >= 22 && iy < 40) {
+                if (ms->dto->midi_raw && ms->dto->midi_raw_len > 0) {
+                    extern int midi_play_smf_to_usb(const UBYTE *data, ULONG len, uint8_t cable, uint32_t *out_events);
+                    uint32_t evs = 0;
+                    if (midi_play_smf_to_usb(ms->dto->midi_raw, ms->dto->midi_raw_len, 0U, &evs) == 0) {
+                        wb_snprintf(ms->status, sizeof(ms->status), "USB-MIDI Out: sent %u event(s)", (unsigned)evs);
+                    } else {
+                        wb_strcpy(ms->status, "USB-MIDI Out failed.");
+                    }
+                    intuition_redraw_window(w);
+                }
+            } else if (ix >= iw - 62 && ix < iw - 12 && iy >= 22 && iy < 40) {
                 dt_stop_sound();
             } else if ((ix >= iw - 118 && ix < iw - 68 && iy >= 22 && iy < 40) || iy >= 48) {
                 dt_play_sound(ms->dto);

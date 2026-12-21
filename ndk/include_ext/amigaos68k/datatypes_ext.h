@@ -20,9 +20,17 @@
 #define DIDTA_MountedDev  (0x80001000UL + 0x206UL)
 #endif
 
+/* Extended MIDI DataType attributes queried via GetDTAttrsA() (relative to DTA_Dummy 0x80001000) */
+#ifndef MDTA_MidiFormat
+#define MDTA_MidiFormat   (0x80001000UL + 901UL)
+#define MDTA_MidiTracks   (0x80001000UL + 902UL)
+#define MDTA_MidiBPM      (0x80001000UL + 903UL)
+#define MDTA_MidiEvents   (0x80001000UL + 904UL)
+#endif
+
 /* Supported modern DataType base names (SYS:Devs/DataTypes/):
  * Pictures:  ilbm, png, bmp, jpeg, gif, webp, tga, pnm, qoi, ico, pdf
- * Audio:     8svx, wav, aiff, au, mp3, mp2, flac
+ * Audio:     8svx, wav, aiff, au, mp3, mp2, flac, midi (SMF 0/1/2 + RIFF-RMID)
  * Video:     anim, avi (MJPEG+PCM), mpg (MPEG-1+MP2), mp4 (H.264+MP3)
  * Archives:  zip, 7z, gzip, bzip2, xz, tar, lha, lhz, rar
  * Containers: adf, adz, hdf, iso (ISO9660+Joliet+RockRidge), bincue, diskimg

@@ -45,6 +45,7 @@ typedef struct {
     uint32_t ep_idx[32];
     uint32_t ep_cycle[32];
     uint8_t  ep_armed[32];
+    uint16_t ep_armed_len[32];
     uint8_t *intr_page; uint64_t intr_page_phys;
     uint8_t *dma_buf; uint64_t dma_phys;
 } xhci_dev_t;
@@ -483,6 +484,8 @@ static void usb_hid_process_report(usb_hid_dev_t *h, const uint8_t *rep, uint32_
     }
 }
 
+static void xhci_dispatch_bulk_in(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev);
+
 static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
     for (int i = 0; i < g_hid_count; i++) {
         usb_hid_dev_t *h = &g_hid_devs[i];
@@ -501,10 +504,52 @@ static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t
             return;
         }
     }
+    xhci_dispatch_bulk_in(slot_id, ep_id, ev);
 }
 
-static void usb_hid_poll_all(void) {
-    for (int i = 0; i < g_hid_count; i++) usb_hid_arm(&g_hid_devs[i]);
+static void (*g_bulk_in_cb)(uint8_t slot_id, uint8_t ep_id, const uint8_t *buf, uint32_t len) = NULL;
+
+void xhci_register_bulk_in_cb(void (*cb)(uint8_t slot_id, uint8_t ep_id, const uint8_t *buf, uint32_t len)) {
+    g_bulk_in_cb = cb;
+}
+
+void xhci_bulk_in_arm(uk_usb_iface_t *u) {
+    if (!u || !u->ep_in || !u->ctrl_priv) return;
+    xhci_dev_t *d = (xhci_dev_t *)u->ctrl_priv;
+    uint32_t dci = ep_to_dci(u->ep_in);
+    if (dci >= 32 || !d->ep_rings[dci] || d->ep_armed[dci] || !d->intr_page) return;
+    uint16_t mps = u->ep_in_maxpkt ? u->ep_in_maxpkt : 64U;
+    if (mps > 64U) mps = 64U;
+    uint64_t buf_pa = d->intr_page_phys + (uint64_t)dci * 64ULL;
+    trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
+                (uint32_t)buf_pa, (uint32_t)(buf_pa >> 32), mps,
+                (TRB_NORMAL << 10) | (1U << 5)); /* IOC=1 */
+    d->ep_armed[dci] = 1;
+    d->ep_armed_len[dci] = mps;
+    d->ctrl->db[d->slot_id] = dci;
+}
+
+static void xhci_dispatch_bulk_in(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
+    if (!g_bulk_in_cb) return;
+    for (int i = 0; i < g_xhci_dev_count; i++) {
+        xhci_dev_t *d = &g_xhci_devs[i];
+        if (d->slot_id == slot_id && ep_id < 32) {
+            d->ep_armed[ep_id] = 0;
+            uint32_t cc = (ev->d2 >> 24) & 0xFFU;
+            uint32_t rem = ev->d2 & 0xFFFFFFU;
+            uint32_t maxp = d->ep_armed_len[ep_id] ? d->ep_armed_len[ep_id] : 64U;
+            uint32_t act = (maxp >= rem) ? (maxp - rem) : 0U;
+            if ((cc == 1 || cc == 13) && d->intr_page) {
+                g_bulk_in_cb(slot_id, ep_id, d->intr_page + (uint32_t)ep_id * 64U, act);
+            } else {
+                g_bulk_in_cb(slot_id, ep_id, NULL, 0U);
+            }
+            return;
+        }
+    }
+}
+
+void xhci_poll_events(void) {
     xhci_ctrl_t *x = &g_xhci;
     if (!x->evt_ring) return;
     for (int n = 0; n < 16; n++) {
@@ -517,6 +562,11 @@ static void usb_hid_poll_all(void) {
             usb_hid_on_transfer(slot_id, ep_id, &ev);
         }
     }
+}
+
+static void usb_hid_poll_all(void) {
+    for (int i = 0; i < g_hid_count; i++) usb_hid_arm(&g_hid_devs[i]);
+    xhci_poll_events();
 }
 
 void usb_hid_bind(uk_usb_iface_t *u) {
@@ -747,6 +797,7 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
                 if (cur.iface_class == 0x03) usb_hid_bind(&cur);
                 else if (cur.iface_class == 0x08 && cur.iface_proto == 0x50) usb_msc_bind(&cur);
                 else if (cur.iface_class == 0x07) usb_printer_bind(&cur);
+                else if (cur.iface_class == 0x01 && cur.iface_subclass == 0x03) usb_midi_bind(&cur);
             }
             kmemset(&cur, 0, sizeof(cur));
             cur.slot_id = slot_id;
@@ -775,6 +826,7 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
         if (cur.iface_class == 0x03) usb_hid_bind(&cur);
         else if (cur.iface_class == 0x08 && cur.iface_proto == 0x50) usb_msc_bind(&cur);
         else if (cur.iface_class == 0x07) usb_printer_bind(&cur);
+        else if (cur.iface_class == 0x01 && cur.iface_subclass == 0x03) usb_midi_bind(&cur);
     }
 }
 

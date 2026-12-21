@@ -22,6 +22,7 @@
 #include "libraries/printer_vendors.h"
 #include "rtg/rtg_api.h"
 #include "devices/ahi_api.h"
+#include "devices/midi_api.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
 
@@ -2046,6 +2047,231 @@ int main(int argc, char **argv) {
                   "PRN preview text document");
             wb_free(ot); ot = NULL;
         }
+    }
+
+    /* ==================== 20. USB-MIDI 1.0, CAMD v40.1 & SMF/RMID DataType ==================== */
+    {
+        midi_host_reset();
+
+        /* 20a. USB-MIDI 1.0 packetizer / depacketizer incl. running status, SysEx & interleaved RT */
+        midi_stream_parser_t mp;
+        uint32_t pkt = 0;
+        midi_parser_init(&mp, 0);
+        CHECK(midi_parser_feed(&mp, 0x90, &pkt) == 0 &&
+              midi_parser_feed(&mp, 60, &pkt) == 0 &&
+              midi_parser_feed(&mp, 100, &pkt) == 1 &&
+              pkt == usb_midi_pack_pkt(0, USB_MIDI_CIN_NOTE_ON, 0x90, 60, 100) &&
+              usb_midi_packet_len(pkt) == 3,
+              "MIDI Note On USB packet");
+        CHECK(midi_parser_feed(&mp, 64, &pkt) == 0 &&
+              midi_parser_feed(&mp, 96, &pkt) == 1 &&
+              pkt == usb_midi_pack_pkt(0, USB_MIDI_CIN_NOTE_ON, 0x90, 64, 96),
+              "MIDI running status Note On");
+        CHECK(midi_parser_feed(&mp, 0x80, &pkt) == 0 &&
+              midi_parser_feed(&mp, 60, &pkt) == 0 &&
+              midi_parser_feed(&mp, 0, &pkt) == 1 &&
+              pkt == usb_midi_pack_pkt(0, USB_MIDI_CIN_NOTE_OFF, 0x80, 60, 0),
+              "MIDI Note Off USB packet");
+        CHECK(midi_parser_feed(&mp, 0xB1, &pkt) == 0 &&
+              midi_parser_feed(&mp, 7, &pkt) == 0 &&
+              midi_parser_feed(&mp, 110, &pkt) == 1 &&
+              pkt == usb_midi_pack_pkt(0, USB_MIDI_CIN_CTRL_CHANGE, 0xB1, 7, 110),
+              "MIDI CC USB packet");
+        CHECK(midi_parser_feed(&mp, 0xC2, &pkt) == 0 &&
+              midi_parser_feed(&mp, 33, &pkt) == 1 &&
+              pkt == usb_midi_pack_pkt(0, USB_MIDI_CIN_PROG_CHANGE, 0xC2, 33, 0) &&
+              usb_midi_packet_len(pkt) == 2,
+              "MIDI Program Change USB packet");
+        CHECK(midi_parser_feed(&mp, 0xE0, &pkt) == 0 &&
+              midi_parser_feed(&mp, 0x00, &pkt) == 0 &&
+              midi_parser_feed(&mp, 0x60, &pkt) == 1 &&
+              pkt == usb_midi_pack_pkt(0, USB_MIDI_CIN_PITCH_BEND, 0xE0, 0x00, 0x60),
+              "MIDI Pitch Bend USB packet");
+
+        /* Multi-packet 8-byte SysEx with interleaved F8 Timing Clock */
+        const uint8_t sysex_seq[9] = { 0xF0, 0x7D, 0x01, 0xF8, 0x02, 0x03, 0x04, 0x05, 0xF7 };
+        uint32_t spkts[4];
+        int nsp = 0;
+        for (int i = 0; i < 9; i++) {
+            if (midi_parser_feed(&mp, sysex_seq[i], &pkt) == 1 && nsp < 4) spkts[nsp++] = pkt;
+        }
+        CHECK(nsp == 4 &&
+              spkts[0] == usb_midi_pack_pkt(0, USB_MIDI_CIN_SYSEX_START, 0xF0, 0x7D, 0x01) &&
+              spkts[1] == usb_midi_pack_pkt(0, USB_MIDI_CIN_SINGLE_BYTE, 0xF8, 0x00, 0x00) &&
+              spkts[2] == usb_midi_pack_pkt(0, USB_MIDI_CIN_SYSEX_START, 0x02, 0x03, 0x04) &&
+              spkts[3] == usb_midi_pack_pkt(0, USB_MIDI_CIN_SYSEX_END2, 0x05, 0xF7, 0x00) &&
+              usb_midi_packet_len(spkts[3]) == 2,
+              "MIDI multi-packet SysEx with interleaved RT clock");
+        CHECK(usb_midi_pack_msg(1, 0xC0, 12, 0) == usb_midi_pack_pkt(1, USB_MIDI_CIN_PROG_CHANGE, 0xC0, 12, 0),
+              "usb_midi_pack_msg cable+CIN");
+
+        /* 20b. IN -> THRU -> OUT routing and soft loopback */
+        midi_stats_t ms;
+        midi_set_thru(TRUE);
+        uint32_t in_p = usb_midi_pack_pkt(0, USB_MIDI_CIN_NOTE_ON, 0x90, 67, 100);
+        CHECK(midi_usb_inject_rx(in_p) == 0, "MIDI inject RX");
+        uint32_t cap[8];
+        uint32_t ncap = midi_usb_read_tx_capture(cap, 8);
+        midi_get_stats(&ms);
+        CHECK(ncap == 1 && cap[0] == in_p && ms.thru_packets == 1 && ms.rx_packets == 1,
+              "MIDI IN->THRU->OUT forwarding");
+        uint32_t rxp = 0;
+        CHECK(midi_usb_recv_packet(&rxp) == 1 && rxp == in_p, "MIDI RX FIFO preserved after THRU");
+
+        midi_set_thru(FALSE);
+        uint32_t in_p2 = usb_midi_pack_pkt(0, USB_MIDI_CIN_NOTE_OFF, 0x80, 67, 0);
+        CHECK(midi_usb_inject_rx(in_p2) == 0, "MIDI inject RX with THRU off");
+        ncap = midi_usb_read_tx_capture(cap, 8);
+        CHECK(ncap == 0, "MIDI THRU off blocks TX forwarding");
+        CHECK(midi_usb_recv_packet(&rxp) == 1 && rxp == in_p2, "MIDI RX FIFO receives when THRU off");
+
+        midi_set_loopback(TRUE);
+        uint32_t out_p = usb_midi_pack_pkt(0, USB_MIDI_CIN_CTRL_CHANGE, 0xB0, 64, 127);
+        CHECK(midi_usb_send_packet(out_p) == 0 && midi_usb_recv_packet(&rxp) == 1 && rxp == out_p,
+              "MIDI soft loopback TX->RX");
+        midi_set_loopback(FALSE);
+        (void)midi_usb_read_tx_capture(cap, 8);
+
+        /* 20c. CAMD v40.1 nodes, links, clusters, Note & SysEx routing */
+        APTR clk = LockCAMD(CD_Linkages);
+        CHECK(clk != NULL, "CAMD LockCAMD");
+        CHECK(FindCluster("usbmidi.in.0") != NULL &&
+              FindCluster("usbmidi.out.0") != NULL &&
+              FindCluster("usbmidi.thru.0") != NULL,
+              "CAMD default USB-MIDI clusters");
+        UnlockCAMD(clk);
+        CHECK(MidiMsgLen(0x90) == 3 && MidiMsgLen(0xC0) == 2 && MidiMsgLen(0xF8) == 1,
+              "CAMD MidiMsgLen");
+
+        struct TagItem mn_tags[] = {
+            { MIDI_Name, (IPTR)"UnitTestMidi" },
+            { MIDI_MsgQueue, 32 },
+            { MIDI_SysExSize, 128 },
+            { TAG_DONE, 0 }
+        };
+        struct MidiNode *cmn = CreateMidiA(mn_tags);
+        CHECK(cmn != NULL && FindMidi("UnitTestMidi") == cmn, "CAMD CreateMidiA/FindMidi");
+        if (cmn) {
+            struct TagItem rx_tags[] = {
+                { MLINK_Location, (IPTR)"test.camd.loop" },
+                { MLINK_Name, (IPTR)"ut.rx" },
+                { TAG_DONE, 0 }
+            };
+            struct TagItem tx_tags[] = {
+                { MLINK_Location, (IPTR)"test.camd.loop" },
+                { MLINK_Name, (IPTR)"ut.tx" },
+                { TAG_DONE, 0 }
+            };
+            struct TagItem utx_tags[] = {
+                { MLINK_Location, (IPTR)"usbmidi.out.0" },
+                { MLINK_Name, (IPTR)"ut.usbout" },
+                { TAG_DONE, 0 }
+            };
+            struct MidiLink *lrx = AddMidiLinkA(cmn, MLTYPE_Receiver, rx_tags);
+            struct MidiLink *ltx = AddMidiLinkA(cmn, MLTYPE_Sender, tx_tags);
+            struct MidiLink *lutx = AddMidiLinkA(cmn, MLTYPE_Sender, utx_tags);
+            CHECK(lrx != NULL && ltx != NULL && lutx != NULL && MidiLinkConnected(ltx),
+                  "CAMD AddMidiLinkA & connected");
+            if (lrx && ltx && lutx) {
+                PutMidi(ltx, (LONG)0x903C6400UL);
+                MidiMsg mm;
+                memset(&mm, 0, sizeof(mm));
+                CHECK(GetMidi(cmn, &mm) && mm.b[0] == 0x90 && mm.b[1] == 60 && mm.b[2] == 100,
+                      "CAMD PutMidi/GetMidi cluster routing");
+                UBYTE sx[6] = { 0xF0, 0x7D, 0x11, 0x22, 0x33, 0xF7 };
+                UBYTE sx_in[16];
+                PutSysEx(ltx, sx);
+                ULONG ql = QuerySysEx(cmn);
+                ULONG gl = GetSysEx(cmn, sx_in, sizeof(sx_in));
+                CHECK(ql == 6 && gl == 6 && memcmp(sx, sx_in, 6) == 0, "CAMD PutSysEx/GetSysEx");
+
+                UBYTE pbuf[3] = { 0xB0, 0x0A, 0x40 };
+                ParseMidi(lutx, pbuf, 3);
+                ncap = midi_usb_read_tx_capture(cap, 8);
+                CHECK(ncap == 1 && cap[0] == usb_midi_pack_pkt(0, USB_MIDI_CIN_CTRL_CHANGE, 0xB0, 0x0A, 0x40),
+                      "CAMD ParseMidi -> USB-MIDI TX");
+                RemoveMidiLink(lutx);
+                RemoveMidiLink(ltx);
+                RemoveMidiLink(lrx);
+            }
+            DeleteMidi(cmn);
+        }
+
+        /* 20d. SMF Format 0, Format 1 & RIFF-RMID DataType + integer polyphonic GM synth */
+        static const uint8_t smf0_ok[] = {
+            'M','T','h','d', 0,0,0,6, 0,0, 0,1, 0x01,0xE0,
+            'M','T','r','k', 0,0,0,20,
+            0x00, 0xFF,0x51,0x03, 0x07,0xA1,0x20, /* 120 BPM */
+            0x00, 0x90,60,100, 0x83,0x60, 0x80,60,0,
+            0x00, 0xFF,0x2F,0x00
+        };
+        dt_object_t *dmid0 = dt_open_memory("test0.mid", smf0_ok, (ULONG)sizeof(smf0_ok));
+        CHECK(dmid0 != NULL && dmid0->dt_GroupID == GID_SOUND &&
+              dmid0->dt_Type.dtn_Header.dth_ID == MAKE_ID('M','I','D','I') &&
+              dmid0->midi_format == 0 && dmid0->midi_tracks == 1 &&
+              dmid0->midi_bpm == 120 && dmid0->midi_events >= 2 &&
+              dmid0->pcm16 != NULL && dmid0->pcm16_frames > 0,
+              "MIDI DataType SMF0 parse + GM synth PCM");
+        if (dmid0) {
+            ULONG mf = 0, mt = 0, mb = 0, me = 0;
+            struct TagItem mtg[] = {
+                { MDTA_MidiFormat, (IPTR)&mf },
+                { MDTA_MidiTracks, (IPTR)&mt },
+                { MDTA_MidiBPM,    (IPTR)&mb },
+                { MDTA_MidiEvents, (IPTR)&me },
+                { TAG_DONE, 0 }
+            };
+            ULONG got_a = GetDTAttrsA(dmid0, mtg);
+            int energy = 0;
+            for (ULONG i = 0; i < dmid0->pcm16_frames * dmid0->pcm16_ch; i++) {
+                if (dmid0->pcm16[i] != 0) { energy = 1; break; }
+            }
+            CHECK(got_a == 4 && mf == 0 && mt == 1 && mb == 120 && me >= 2 && energy == 1,
+                  "MIDI DataType GetDTAttrsA + nonzero PCM energy");
+            DisposeDTObject(dmid0);
+        }
+
+        /* SMF Format 1 (2 tracks: tempo + melody) */
+        static const uint8_t smf1_clean[] = {
+            'M','T','h','d', 0,0,0,6, 0,1, 0,2, 0x01,0xE0,
+            'M','T','r','k', 0,0,0,11,
+            0x00, 0xFF,0x51,0x03, 0x06,0x1A,0x80, /* 150 BPM (400000 us) */
+            0x00, 0xFF,0x2F,0x00,
+            'M','T','r','k', 0,0,0,25,
+            0x00, 0xC0,0x00,
+            0x00, 0x90,64,100, 0x81,0x60, 0x80,64,0,
+            0x00, 0x90,67,100, 0x81,0x60, 0x80,67,0,
+            0x00, 0xFF,0x2F,0x00
+        };
+        dt_object_t *dmid1 = dt_open_memory("test1.mid", smf1_clean, (ULONG)sizeof(smf1_clean));
+        CHECK(dmid1 != NULL && dmid1->midi_format == 1 && dmid1->midi_tracks == 2 &&
+              dmid1->midi_bpm == 150 && dmid1->midi_events >= 4 && dmid1->pcm16_frames > 0,
+              "MIDI DataType SMF1 multi-track parse");
+        if (dmid1) DisposeDTObject(dmid1);
+
+        /* RIFF-RMID wrapping smf0_ok */
+        uint8_t rmid[20 + sizeof(smf0_ok)];
+        uint32_t riff_sz = 12U + (uint32_t)sizeof(smf0_ok);
+        uint32_t data_sz = (uint32_t)sizeof(smf0_ok);
+        memcpy(rmid, "RIFF", 4);
+        rmid[4] = (uint8_t)(riff_sz & 0xFF); rmid[5] = (uint8_t)((riff_sz >> 8) & 0xFF);
+        rmid[6] = (uint8_t)((riff_sz >> 16) & 0xFF); rmid[7] = (uint8_t)((riff_sz >> 24) & 0xFF);
+        memcpy(rmid + 8, "RMIDdata", 8);
+        rmid[16] = (uint8_t)(data_sz & 0xFF); rmid[17] = (uint8_t)((data_sz >> 8) & 0xFF);
+        rmid[18] = (uint8_t)((data_sz >> 16) & 0xFF); rmid[19] = (uint8_t)((data_sz >> 24) & 0xFF);
+        memcpy(rmid + 20, smf0_ok, sizeof(smf0_ok));
+        dt_object_t *drmi = dt_open_memory("wrap.rmi", rmid, (ULONG)sizeof(rmid));
+        CHECK(drmi != NULL && drmi->dt_Type.dtn_Header.dth_ID == MAKE_ID('M','I','D','I') && drmi->midi_bpm == 120,
+              "MIDI DataType RIFF-RMID container parse");
+        if (drmi) DisposeDTObject(drmi);
+
+        /* Stream SMF1 to USB-MIDI */
+        midi_host_reset();
+        uint32_t sent_ev = 0;
+        CHECK(midi_play_smf_to_usb(smf1_clean, (uint32_t)sizeof(smf1_clean), 0, &sent_ev) == 0 && sent_ev >= 5,
+              "midi_play_smf_to_usb streams events");
+        ncap = midi_usb_read_tx_capture(cap, 8);
+        CHECK(ncap >= 5, "midi_play_smf_to_usb TX capture populated");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

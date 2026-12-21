@@ -638,6 +638,56 @@ def build_wav_tone(path):
     riff = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(pcm)) + bytes(pcm)
     with open(path, "wb") as f: f.write(b"RIFF" + struct.pack("<I", len(riff)) + riff)
 
+def _smf_vlq(v):
+    out = [v & 0x7F]
+    v >>= 7
+    while v > 0:
+        out.append((v & 0x7F) | 0x80)
+        v >>= 7
+    return bytes(reversed(out))
+
+def build_demo_midi(path):
+    """Build a valid multi-track Standard MIDI File (Format 1, 120 BPM, 480 PPQ)."""
+    ppq = 480
+    # Track 0: tempo & metadata (500,000 us/quarter = 120 BPM)
+    t0 = bytearray()
+    name0 = b"AmigaOS68k Demo"
+    t0 += _smf_vlq(0) + b"\xFF\x03" + _smf_vlq(len(name0)) + name0
+    t0 += _smf_vlq(0) + b"\xFF\x51\x03" + bytes([0x07, 0xA1, 0x20])
+    t0 += _smf_vlq(0) + b"\xFF\x58\x04\x04\x02\x18\x08"
+    t0 += _smf_vlq(0) + b"\xFF\x2F\x00"
+
+    # Track 1: Melody (Channel 0, Program 0 Acoustic Grand Piano)
+    t1 = bytearray()
+    name1 = b"Melody"
+    t1 += _smf_vlq(0) + b"\xFF\x03" + _smf_vlq(len(name1)) + name1
+    t1 += _smf_vlq(0) + bytes([0xC0, 0x00])
+    melody = [(60, 240), (64, 240), (67, 240), (72, 480),
+              (71, 240), (69, 240), (67, 480),
+              (65, 240), (64, 240), (62, 240), (60, 720)]
+    for note, dur in melody:
+        t1 += _smf_vlq(0) + bytes([0x90, note, 100])
+        t1 += _smf_vlq(dur) + bytes([0x80, note, 0])
+    t1 += _smf_vlq(0) + b"\xFF\x2F\x00"
+
+    # Track 2: Bassline (Channel 1, Program 33 Fingered Bass)
+    t2 = bytearray()
+    name2 = b"Bassline"
+    t2 += _smf_vlq(0) + b"\xFF\x03" + _smf_vlq(len(name2)) + name2
+    t2 += _smf_vlq(0) + bytes([0xC1, 33])
+    bass = [(48, 720), (43, 720), (45, 720), (41, 480), (43, 480), (48, 720)]
+    for note, dur in bass:
+        t2 += _smf_vlq(0) + bytes([0x91, note, 92])
+        t2 += _smf_vlq(dur) + bytes([0x81, note, 0])
+    t2 += _smf_vlq(0) + b"\xFF\x2F\x00"
+
+    hdr = b"MThd" + wbe32(6) + wbe16(1) + wbe16(3) + wbe16(ppq)
+    blob = hdr
+    for trk in (t0, t1, t2):
+        blob += b"MTrk" + wbe32(len(trk)) + bytes(trk)
+    with open(path, "wb") as f:
+        f.write(blob)
+
 def main():
     sys_dir = sys.argv[1]
     dirs = [
@@ -645,7 +695,7 @@ def main():
         "Fonts", "Fonts/_Bullet", "Fonts/_TrueType", "Fonts/_OpenType",
         "Prefs", "Prefs/Presets", "Prefs/Env-Archive/Sys",
         "System", "Tools", "Tools/Commodities", "Utilities", "WBStartup",
-        "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes",
+        "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes", "Devs/MIDI",
         "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers",
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
@@ -786,7 +836,7 @@ def main():
 
     # 5. DataType descriptors in SYS:Devs/DataTypes/
     for dt in ["ILBM", "PNG", "BMP", "JPEG", "GIF", "WEBP", "TGA", "PNM", "QOI", "ICO",
-               "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU",
+               "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU", "MIDI",
                "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
                "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG"]:
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
@@ -1009,7 +1059,7 @@ def main():
         f.write("@database Workbench.guide\n@node MAIN \"Workbench 3.2 Reference\"\nUse ScreenMode Prefs and DEVS:Monitors/ to switch display modes.\n@endnode\n")
 
     for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "webp", "tga", "pnm", "qoi", "ico",
-                 "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au",
+                 "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au", "midi",
                  "anim", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
                  "rar", "bzip2", "xz", "lhz", "adf", "adz", "hdf", "iso", "bincue", "diskimg",
                  "picture", "sound", "text", "movie", "archive", "diskimage"]:
@@ -1028,7 +1078,7 @@ def main():
     for lf in ["FastFileSystem", "CrossDOSFileSystem", "CDFileSystem", "Port-Handler", "Queue-Handler", "Aux-Handler", "Speak-Handler", "Con-Handler", "Ram-Handler", "Shell-Seg"]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
             f.write(f"$VER: {lf} 47.1 (20.12.2026) AmigaOS68k Handler\n")
-    for libf in ["68060.library", "mmu.library", "version.library", "cybergraphics.library", "Picasso96API.library", "rtg.library", "screennotify.library", "icon.library", "diskfont.library", "bullet.library", "datatypes.library", "asl.library", "gadtools.library", "commodities.library", "amigaguide.library", "locale.library", "keymap.library", "iffparse.library", "rexxsyslib.library", "bsdsocket.library"]:
+    for libf in ["68060.library", "mmu.library", "version.library", "cybergraphics.library", "Picasso96API.library", "rtg.library", "screennotify.library", "icon.library", "diskfont.library", "bullet.library", "datatypes.library", "asl.library", "gadtools.library", "commodities.library", "amigaguide.library", "locale.library", "keymap.library", "iffparse.library", "rexxsyslib.library", "bsdsocket.library", "camd.library"]:
         with open(os.path.join(sys_dir, "Libs", libf), "w") as f:
             f.write(f"$VER: {libf} 47.1 (20.12.2026) ROM-resident\n")
 
@@ -1042,6 +1092,15 @@ def main():
     for ahid in ["intelhda.audio", "filesave.audio"]:
         with open(os.path.join(sys_dir, "Devs", "AHI", ahid), "w") as f:
             f.write(f"$VER: {ahid} 6.6 (20.12.2026) AmigaOS68k AHIsub driver ROM-resident\n")
+    with open(os.path.join(sys_dir, "Devs", "midi.device"), "w") as f:
+        f.write("$VER: midi.device 40.1 (21.12.2026) AmigaOS68k USB-MIDI 1.0 ROM-resident\n")
+    with open(os.path.join(sys_dir, "Devs", "MIDI", "usbmidi"), "w") as f:
+        f.write("$VER: usbmidi 40.1 (21.12.2026) AmigaOS68k CAMD USB-MIDI Driver\n"
+                "DRIVER=usbmidi\nCLASS=0x01\nSUBCLASS=0x03\n"
+                "CLUSTERS=usbmidi.in.0,usbmidi.out.0,usbmidi.thru.0,in.0,out.0\n"
+                "IN=YES\nOUT=YES\nTHRU=YES\n")
+    with open(os.path.join(sys_dir, "Devs", "MIDI", "usbmidi.info"), "wb") as f:
+        f.write(build_info_bytes(4, (65, 165, 115)))
 
     def build_ahim_iff(drv_name, mode_defs):
         def iff_chunk(cid, payload):
@@ -1152,6 +1211,7 @@ def main():
 
     build_8svx_chime(os.path.join(samp, "chime.8svx"))
     build_wav_tone(os.path.join(samp, "tone.wav"))
+    build_demo_midi(os.path.join(samp, "demo_song.mid"))
     f1 = encode_ilbm_bytes(make_boing_frame(160, 120, -20), 4)
     f2 = encode_ilbm_bytes(make_boing_frame(160, 120, 0), 4)
     f3 = encode_ilbm_bytes(make_boing_frame(160, 120, 20), 4)
@@ -1662,7 +1722,7 @@ def main():
         ("Fonts", (110,110,190)), ("Samples", (60,150,170)), ("Trashcan", (130,130,135)),
         ("WBStartup", (80,160,120)), ("Devs", (95,120,165)), ("Devs/Monitors", (60,120,195)),
         ("Devs/DOSDrivers", (105,130,165)), ("Devs/Keymaps", (130,100,175)), ("Devs/Printers", (135,145,160)),
-        ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Libs/Picasso96", (55,115,205)),
+        ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Devs/MIDI", (65,165,115)), ("Libs/Picasso96", (55,115,205)),
         ("Devs/DataTypes", (100,140,200)), ("Storage", (115,125,135)), ("Storage/Monitors", (85,115,160)),
         ("Storage/DOSDrivers", (110,125,150)), ("Storage/Keymaps", (125,100,155)), ("Storage/Printers", (130,135,145)),
         ("Locale", (60,145,100)), ("Classes", (125,95,150)), ("Expansion", (115,115,125)),
@@ -1700,7 +1760,7 @@ def main():
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
-            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
+            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)),
         ],
     }
@@ -1731,7 +1791,7 @@ def main():
         ("boing.ilbm",(210,50,50)), ("amiga_logo.png",(210,50,50)), ("palette_test.bmp",(210,110,40)),
         ("workbench_demo.jpg",(200,70,90)), ("mono_schematic.bmp",(120,120,120)), ("mono_1bit.ilbm",(60,60,60)),
         ("welcome.guide",(220,170,40)), ("chime.8svx",(60,170,90)),
-        ("tone.wav",(60,170,90)), ("bounce.anim",(210,110,40)), ("readme.txt",(70,120,190)),
+        ("tone.wav",(60,170,90)), ("demo_song.mid",(65,165,115)), ("bounce.anim",(210,110,40)), ("readme.txt",(70,120,190)),
         ("anim_boing.gif",(210,70,70)), ("modern_lossless.webp",(195,65,95)),
         ("progressive.jpg",(200,75,90)), ("pal_alpha.png",(200,60,80)),
         ("sample.tga",(190,80,70)), ("sample.qoi",(185,70,100)),

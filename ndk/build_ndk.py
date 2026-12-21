@@ -571,7 +571,7 @@ def run_header_selftest(stage_dir, m68k_gcc):
         "icon", "diskfont", "gadtools", "asl", "commodities", "amigaguide",
         "locale", "keymap", "iffparse", "layers", "workbench", "rexxsyslib",
         "bullet", "expansion", "timer", "mathieeedoubbas", "bsdsocket",
-        "cybergraphics", "Picasso96", "Picasso96API", "ahi", "ahi_sub", "colorwheel", "arexx",
+        "cybergraphics", "Picasso96", "Picasso96API", "ahi", "ahi_sub", "camd", "colorwheel", "arexx",
     ]
     inc_h = os.path.join(stage_dir, "Include_H")
     lines = ["#include <amiga_compiler.h>"]
@@ -587,6 +587,8 @@ def run_header_selftest(stage_dir, m68k_gcc):
         "#include <amigaos68k/datatypes_ext.h>",
         "#include <amigaos68k/mount_container.h>",
         "#include <amigaos68k/printer_pdf.h>",
+        "#include <amigaos68k/printer_vendors.h>",
+        "#include <amigaos68k/midi_usb.h>",
         "#include <amigaos68k/plugin.h>",
         "#include <amigaos68k/kmod.h>",
         "#include <amigaos68k/vesa.h>",
@@ -642,6 +644,8 @@ def stage_docs(repo_root, stage_dir):
         ("DEVELOPER_GUIDE.md",       "DeveloperGuide.guide",       "AmigaOS68k Developer Guide"),
         ("API_REFERENCE.md",         "APIReference.guide",         "AmigaOS68k API Reference"),
         ("DRIVERS_AND_PLUGINS.md",   "DriversAndPlugins.guide",    "Drivers, Plugins & Filesystems"),
+        ("PRINTER_DRIVERS.md",       "PrinterDrivers.guide",       "Epson/HP/Canon Printers & Preview"),
+        ("MIDI_DRIVER.md",           "MidiDriver.guide",           "USB-MIDI 1.0, CAMD & MIDI DataType"),
         ("TOOLCHAIN_AND_TESTING.md", "ToolchainAndTesting.guide",  "Toolchain, FlexCat & Testing"),
     ]
     present = []
@@ -675,7 +679,7 @@ def stage_docs(repo_root, stage_dir):
         "  NDK:Include_I/lvo/      MC68060 assembly _LVO equates",
         "  NDK:Autodocs/AG/        AmigaOS 3.2R4 Autodocs (AmigaGuide)",
         "  NDK:FlexCat/            35 FlexCat .sd source description templates",
-        "  NDK:Examples/AmigaOS68k/ 7 compilable Hunk & POSIX-hybrid examples",
+        "  NDK:Examples/AmigaOS68k/ 8 compilable Hunk & POSIX-hybrid examples",
         "  NDK:Docs/DevKits/       Warp3D, Installer & NSDPatch documentation",
         "@endnode",
     ]
@@ -780,6 +784,11 @@ def main():
         ("clib", "ahi_sub_protos.h"),
         ("clib", "cybergraphics_protos.h"),
         ("clib", "Picasso96_protos.h"),
+        ("clib", "camd_protos.h"),
+        ("midi", "camd.h"),
+        ("midi", "camdbase.h"),
+        ("midi", "mididefs.h"),
+        ("midi", "midiprefs.h"),
     ]:
         sp = os.path.join(asdk_inc, *rel_hdr)
         dp = os.path.join(stage, "Include_H", *rel_hdr)
@@ -870,7 +879,7 @@ def main():
                         f"--sysroot={sr} -B{sr}/usr/lib -L{sr}/usr/lib -L{sr}/lib "
                         f"-isystem {sr}/usr/include -U_TIME_BITS -U_FILE_OFFSET_BITS"
                     )
-                print("[build_ndk] Prebuilding 7 NDK examples into SYS:NDK/Examples/AmigaOS68k/...")
+                print("[build_ndk] Prebuilding 8 NDK examples into SYS:NDK/Examples/AmigaOS68k/...")
                 subprocess.check_call([
                     "make", "-C", ex_dst,
                     f"NDK={stage}",

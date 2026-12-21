@@ -42,6 +42,11 @@ Configured via `SYS:Prefs/Printer` (persisted as EA IFF-85 `FORM PREF / PRNT` in
 - Outputs named PDF 1.4 files (default `/tmp/PrintSpool/output.pdf`) with integrated `PrintPreview`.
 - CLI tools: `PrintFiles`, `GraphicDump`, `InitPrinter`, `PrintPreview`, `PrinterPrefs`.
 
+## USB-MIDI 1.0 & CAMD (`DEVS:MIDI/usbmidi`)
+
+Class `0x01`/SubClass `0x03` USB-MIDI 1.0 host driver with `virtual-usb-midi` fallback under QEMU, bridged via `PV_MIDI` (`0xFF00A000`) to `midi.device` v40.1 and `camd.library` v40.1 (clusters `usbmidi.in.0`, `usbmidi.out.0`, `usbmidi.thru.0`, `in.0`, `out.0`).
+- Supports MIDI IN/OUT/THROUGH routing, SysEx, loopback, `SYS:Prefs/MIDI`, `MidiCtl`, `MidiPlay`, and the `MIDI` DataType (`MThd`/`RMID`). See `docs/MIDI_DRIVER.md`.
+
 ## Filesystems & Virtual Mountable Containers
 
 Native partition/filesystem drivers:

@@ -898,4 +898,40 @@ LVO2 lvo2_ahisub_unload,  AHIsub_UnloadSound,       %d0, %a2
 LVO5 lvo2_ahisub_getattr, AHIsub_GetAttr,           %d0, %d1, %d2, %a1, %a2
 LVO3 lvo2_ahisub_hwctrl,  AHIsub_HardwareControl,   %d0, %d1, %a2
 
+/* ==================== camd.library v40.1 (34 LVOs -30..-228) ==================== */
+LVO1 lvo2_camd_lock,       LockCAMD,           %d0
+LVO1 lvo2_camd_unlock,     UnlockCAMD,         %a0
+LVO1 lvo2_camd_createmidi, CreateMidiA,        %a0
+LVO1 lvo2_camd_delmidi,    DeleteMidi,         %a0
+LVO2 lvo2_camd_setmidi,    SetMidiAttrsA,      %a0, %a1
+LVO2 lvo2_camd_getmidi,    GetMidiAttrsA,      %a0, %a1
+LVO1 lvo2_camd_nextmidi,   NextMidi,           %a0
+LVO1 lvo2_camd_findmidi,   FindMidi,           %a1
+LVO1 lvo2_camd_flushmidi,  FlushMidi,          %a0
+LVO3 lvo2_camd_addlink,    AddMidiLinkA,       %a0, %d0, %a1
+LVO1 lvo2_camd_remlink,    RemoveMidiLink,     %a0
+LVO2 lvo2_camd_setlink,    SetMidiLinkAttrsA,  %a0, %a1
+LVO2 lvo2_camd_getlink,    GetMidiLinkAttrsA,  %a0, %a1
+LVO3 lvo2_camd_nextcllk,   NextClusterLink,    %a0, %a1, %d0
+LVO3 lvo2_camd_nextmdlk,   NextMidiLink,       %a0, %a1, %d0
+LVO1 lvo2_camd_lkconn,     MidiLinkConnected,  %a0
+LVO1 lvo2_camd_nextcl,     NextCluster,        %a0
+LVO1 lvo2_camd_findcl,     FindCluster,        %a1
+LVO2 lvo2_camd_putmidi,    PutMidi,            %a0, %d0
+LVO2 lvo2_camd_getmidi_m,  GetMidi,            %a0, %a1
+LVO2 lvo2_camd_waitmidi,   WaitMidi,           %a0, %a1
+LVO2 lvo2_camd_putsysex,   PutSysEx,           %a0, %a1
+LVO3 lvo2_camd_getsysex,   GetSysEx,           %a0, %a1, %d0
+LVO1 lvo2_camd_qsysex,     QuerySysEx,         %a0
+LVO1 lvo2_camd_skipsysex,  SkipSysEx,          %a0
+LVO1 lvo2_camd_geterr,     GetMidiErr,         %a0
+LVO1 lvo2_camd_msgtype,    MidiMsgType,        %a0
+LVO1 lvo2_camd_msglen,     MidiMsgLen,         %d0
+LVO3 lvo2_camd_parsemidi,  ParseMidi,          %a0, %a1, %d0
+LVO1 lvo2_camd_opendev,    OpenMidiDevice,     %a0
+LVO1 lvo2_camd_closedev,   CloseMidiDevice,    %a0
+LVO0 lvo2_camd_rethink,    RethinkCAMD
+LVO1 lvo2_camd_startnot,   StartClusterNotify, %a0
+LVO1 lvo2_camd_endnot,     EndClusterNotify,   %a0
+
 .section .note.GNU-stack,"",@progbits

@@ -17,7 +17,8 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 |   icon, diskfont, bullet (CGI2/TTF/OTF/WOFF), gadtools, asl,         |
 |   commodities, amigaguide, locale, keymap, iffparse, workbench,      |
 |   rexxsyslib, bsdsocket, cybergraphics v41, Picasso96API v2/PicassoIV, |
-|   rtg.library v40, ahi.device v6.6 (intelhda.audio), printer PDF 1.4   |
+|   rtg.library v40, ahi.device v6.6 (intelhda.audio), printer PDF 1.4,  |
+|   camd.library v40.1, midi.device v40.1 (USB-MIDI 1.0)                 |
 +----------------------------------------------------------------------+
 |  Multi-FS & Container VFS (PFS3, OFS/FFS, ISO9660+Joliet/RR, FAT,    |
 |   exFAT, NTFS, ext2/3/4, HFS+, ArchiveFS, raw 2352B Mode1/2 BIN/CUE) |
@@ -54,7 +55,7 @@ AmigaOS68k natively executes two binary formats via `exec_any_binary()`:
 | `0x01000000`–`0xBFFFFFFF` | POSIX user VA space (stack top `0xBFF00000`, `mmap` at `0x40000000`) |
 | `0xD0000000`–`0xD0FFFFFF` | Shared Exec window (`PA 0x01000000..0x01FFFFFF`) |
 | `0xE0000000`+ | Supervisor linear physical RAM window (`PA >= 0x02000000`) |
-| `0xFF000000`–`0xFF009FFF` | Paravirtualized hardware bridge MMIO |
+| `0xFF000000`–`0xFF00AFFF` | Paravirtualized hardware bridge MMIO (incl. `PV_MIDI` at `0xFF00A000`) |
 
 > **Important for hybrid apps:** Kernel `SYS_AMIGA_LVO` automatically translates user pointers in `[0x01000000, 0xC0000000)` through the process MMU table and `k68_phys_to_kva()`.
 
@@ -71,12 +72,12 @@ Boot `S:Startup-Sequence` sets:
 | `NDK:Include_H/` | GNU GCC 13.3.0-adapted NDK 3.2R4 headers, regenerated `inline/*.h` & `proto/*.h`, `SDI_*.h`, Warp3D/CyberGraphX/MUI extras, and `amigaos68k/*.h` OS extension headers |
 | `NDK:Include_I/` | MC68060 assembly includes and regenerated `lvo/*_lib.i` equates |
 | `NDK:Autodocs/` | Text & AmigaGuide (`AG/`) Autodocs from NDK 3.2R4 |
-| `NDK:FD/`, `NDK:SFD/` | Library Function Descriptor & SFD tables (81+ SFDs) |
+| `NDK:FD/`, `NDK:SFD/` | Library Function Descriptor & SFD tables (82+ SFDs) |
 | `NDK:Lib/` | `crt0_amiga.o`, `libamiga.a`, `libamiga_elf.a`, `amiga_hunk.ld`, `flexcat/` |
 | `NDK:Tools/` | `ndk-gcc`, `elf2hunk`, `FlexCat` |
 | `NDK:FlexCat/` | All 35 `.sd` source description templates from `AmigaSDK-gcc` |
 | `NDK:Docs/` | Developer guides (`.md` + `.guide`), `INDEX.guide`, and `DevKits/` (Warp3D, Installer, NSDPatch, NDK 3.9 tutorials) |
-| `NDK:Examples/AmigaOS68k/` | 7 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, and AHI audio demos |
+| `NDK:Examples/AmigaOS68k/` | 8 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, AHI audio, and USB-MIDI/CAMD demos |
 
 ## Quick Start
 
@@ -89,11 +90,13 @@ RAM:hello world
 ndk-gcc --posix -o RAM:hybrid NDK:Examples/AmigaOS68k/05_posix_amiga_hybrid.c
 RAM:hybrid
 
-# Build & run CyberGraphX + Picasso96 + PicassoIV RTG and AHI v6.6 audio demos
+# Build & run CyberGraphX/Picasso96, AHI v6.6 audio, and USB-MIDI/CAMD demos
 ndk-gcc -o RAM:rtg_demo NDK:Examples/AmigaOS68k/06_rtg_picasso96_demo.c
 ndk-gcc -o RAM:ahi_demo NDK:Examples/AmigaOS68k/07_ahi_audio_demo.c
+ndk-gcc -o RAM:midi_demo NDK:Examples/AmigaOS68k/08_midi_camd_demo.c
 RAM:rtg_demo
 RAM:ahi_demo
+RAM:midi_demo
 
 # Compile a localization catalog with FlexCat
 FlexCat demo.cd demo_de.ct CATALOG=Catalogs/deutsch/demo.catalog \

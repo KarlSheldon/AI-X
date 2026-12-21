@@ -334,6 +334,19 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_NET_RX_LEN      0x24 /* RO: received bytes (0 if none) */
 #define PV_NET_RESULT      0x28 /* RO: last TX/RX status (0=OK) */
 
+#define PV_MIDI_BASE       0xFF00A000U
+#define PV_MIDI_STATUS     0x00 /* RO: bit0=present, bit1=usb_hw, bit2=rx_ready, bit3=thru, bit4=loopback */
+#define PV_MIDI_TX_PKT     0x04 /* WO: 4-byte USB-MIDI Event Packet (BE: cin/cable<<24 | m0<<16 | m1<<8 | m2) */
+#define PV_MIDI_RX_PKT     0x08 /* RO: pop 1 4-byte USB-MIDI Event Packet (0 if empty) */
+#define PV_MIDI_CMD        0x0C /* WO: 1=RESET, 2=FLUSH_RX, 3=SET_THRU, 4=GET_DEV_INFO, 5=INJECT_RX, 6=SET_LOOPBACK, 7=READ_TX_CAP */
+#define PV_MIDI_ARG0       0x10 /* RW: command argument */
+#define PV_MIDI_BUF_PA     0x14 /* RW: guest phys buffer */
+#define PV_MIDI_LEN        0x18 /* RW: buffer length */
+#define PV_MIDI_RES        0x1C /* RO: command result */
+#define PV_MIDI_TX_CNT     0x20 /* RO: total TX packets */
+#define PV_MIDI_RX_CNT     0x24 /* RO: total RX packets */
+#define PV_MIDI_THRU_CNT   0x28 /* RO: total THRU forwarded packets */
+
 #define PV_TMR_PERIOD_MS   0x00 /* RW: 0 disables, else Level 6 IRQ period */
 #define PV_TMR_ACK         0x04 /* WO: acknowledge Level 6 timer IRQ */
 

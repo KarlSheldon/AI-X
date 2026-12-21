@@ -1221,6 +1221,9 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "GRAPHICDUMP") == 0)  return cmd_graphicdump(args);
     if (k68_stricmp(cmd, "PRINTPREVIEW") == 0) return cmd_printpreview(args);
     if (k68_stricmp(cmd, "PRINTDIALOG") == 0)  return cmd_printdialog(args);
+    if (k68_stricmp(cmd, "MIDICTL") == 0)      return cmd_midictl(args);
+    if (k68_stricmp(cmd, "MIDIPLAY") == 0)     return cmd_midiplay(args);
+    if (k68_stricmp(cmd, "MIDIPREFS") == 0 || k68_stricmp(cmd, "MIDI") == 0) return cmd_midiprefs(args);
     if (k68_stricmp(cmd, "PRINTERPREFS") == 0 ||
         k68_stricmp(cmd, "PRINTER") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);

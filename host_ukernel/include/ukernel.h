@@ -315,6 +315,28 @@ typedef struct {
 void uk_printer_register(const uk_printer_ops_t *ops);
 const uk_printer_ops_t *uk_printer_get(void);
 
+/* USB-MIDI 1.0 (Class 0x01 / SubClass 0x03) + Virtual Loopback/Through hooks */
+typedef struct {
+    const char *name;
+    int (*send_packet)(uint32_t pkt);
+    int (*recv_packet)(uint32_t *out_pkt);
+    void (*set_thru)(bool on);
+    bool (*get_thru)(void);
+    void (*set_loopback)(bool on);
+    int (*inject_rx)(uint32_t pkt);
+    uint32_t (*read_tx_capture)(uint32_t *out, uint32_t max_pkts);
+    int (*reset)(void);
+    int (*get_status)(void);
+    int (*get_device_info)(char *out_buf, uint32_t max_len);
+    void (*poll)(void);
+    uint32_t (*tx_count)(void);
+    uint32_t (*rx_count)(void);
+    uint32_t (*thru_count)(void);
+} uk_midi_ops_t;
+void uk_midi_register(const uk_midi_ops_t *ops);
+const uk_midi_ops_t *uk_midi_get(void);
+void uk_midi_poll(void);
+
 uint8_t  uk_inb(uint16_t port);
 void     uk_outb(uint16_t port, uint8_t val);
 uint16_t uk_inw(uint16_t port);
@@ -366,6 +388,7 @@ int xhci_driver_init(void);
 int ps2_hid_init(void);
 int hda_driver_init(void);
 int printer_driver_init(void);
+int midi_driver_init(void);
 int net_driver_init(void);
 
 /* USB class registration inside xHCI */
@@ -386,13 +409,17 @@ typedef struct {
     void    *ctrl_priv;
 } uk_usb_iface_t;
 
-int xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
-                      uint16_t val, uint16_t idx, void *buf, uint16_t len);
-int xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint32_t *actual);
-int xhci_intr_poll(uk_usb_iface_t *u, void *buf, uint16_t len, uint32_t *actual);
+int  xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
+                       uint16_t val, uint16_t idx, void *buf, uint16_t len);
+int  xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint32_t *actual);
+int  xhci_intr_poll(uk_usb_iface_t *u, void *buf, uint16_t len, uint32_t *actual);
+void xhci_bulk_in_arm(uk_usb_iface_t *u);
+void xhci_register_bulk_in_cb(void (*cb)(uint8_t slot_id, uint8_t ep_id, const uint8_t *buf, uint32_t len));
+void xhci_poll_events(void);
 void usb_hid_bind(uk_usb_iface_t *u);
 void usb_msc_bind(uk_usb_iface_t *u);
 void usb_printer_bind(uk_usb_iface_t *u);
+void usb_midi_bind(uk_usb_iface_t *u);
 
 /* Launch MC68060 Emulator & Unified Kernel */
 void m68060_boot_and_run(const BootInfo *bi);
