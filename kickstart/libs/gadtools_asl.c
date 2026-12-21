@@ -2,6 +2,7 @@
 #include "libraries/gadtools.h"
 #include "libraries/asl.h"
 #include "libraries/diskfont.h"
+#include "graphics/displayinfo.h"
 #include "utility/tagitem.h"
 
 /* Clean-room gadtools.library v40.4 (all 12 gadget kinds + menus + bevel boxes)
@@ -441,12 +442,128 @@ static void fo_event(struct Window *w, struct IntuiMessage *m) {
     }
 }
 
+typedef struct sm_modal {
+    struct ScreenModeRequester *sm;
+    ULONG ids[64];
+    char  labels[64][48];
+    const char *page_ptrs[11];
+    UWORD widths[64], heights[64], depths[64];
+    int count, page_off, sel;
+    UWORD depth;
+    BOOL done, ok;
+    struct Gadget *g_list, *g_dep;
+} sm_modal_t;
+
+static void sm_event(struct Window *w, struct IntuiMessage *im) {
+    sm_modal_t *m = (sm_modal_t *)w->UserData;
+    if (!m) return;
+    static const UWORD dep_vals[5] = { 2, 4, 8, 16, 32 };
+    if (im->Class == IDCMP_CLOSEWINDOW) { m->done = TRUE; return; }
+    if (im->Class == IDCMP_GADGETUP) {
+        struct Gadget *cg = (struct Gadget *)im->IAddress;
+        if (!cg) return;
+        if (cg->GadgetID == 1) {
+            if (m->sel >= 0 && m->sel < m->count) {
+                m->sm->sm_DisplayID = m->ids[m->sel];
+                m->sm->sm_DisplayWidth = m->widths[m->sel];
+                m->sm->sm_DisplayHeight = m->heights[m->sel];
+                m->sm->sm_DisplayDepth = m->depth > m->depths[m->sel] ? m->depths[m->sel] : m->depth;
+                m->ok = TRUE;
+            }
+            m->done = TRUE;
+        } else if (cg->GadgetID == 2) {
+            m->done = TRUE;
+        } else if (cg->GadgetID == 3) {
+            int pick = m->page_off + (int)cg->gt_Value;
+            if (pick >= 0 && pick < m->count) m->sel = pick;
+        } else if (cg->GadgetID == 4) {
+            m->depth = dep_vals[cg->gt_Value % 5U];
+        } else if (cg->GadgetID == 5 || cg->GadgetID == 6) {
+            if (cg->GadgetID == 5 && m->page_off >= 10) m->page_off -= 10;
+            else if (cg->GadgetID == 6 && m->page_off + 10 < m->count) m->page_off += 10;
+            int np2 = 0;
+            for (int i = m->page_off; i < m->count && np2 < 10; i++) m->page_ptrs[np2++] = m->labels[i];
+            m->page_ptrs[np2] = NULL;
+            struct TagItem rlt[] = { { GTLV_Labels, (IPTR)m->page_ptrs }, { GTLV_Selected, 0 }, { TAG_DONE, 0 } };
+            GT_SetGadgetAttrsA(m->g_list, w, NULL, rlt);
+            m->sel = m->page_off;
+            intuition_redraw_window(w);
+        }
+    }
+}
+
+static BOOL sm_run_modal(struct Screen *scr, struct ScreenModeRequester *sm) {
+    sm_modal_t *m = (sm_modal_t *)wb_zalloc(sizeof(sm_modal_t));
+    if (!m) return FALSE;
+    m->sm = sm;
+    m->depth = sm->sm_DisplayDepth ? sm->sm_DisplayDepth : 32;
+    ULONG id = NextDisplayInfo(INVALID_ID);
+    while (id != INVALID_ID && m->count < 64) {
+        DisplayInfoHandle h = FindDisplayInfo(id);
+        struct NameInfo ni; struct DimensionInfo di;
+        wb_memset(&ni, 0, sizeof(ni)); wb_memset(&di, 0, sizeof(di));
+        GetDisplayInfoData(h, (UBYTE *)&ni, sizeof(ni), DTAG_NAME, id);
+        GetDisplayInfoData(h, (UBYTE *)&di, sizeof(di), DTAG_DIMS, id);
+        m->ids[m->count] = id;
+        m->widths[m->count] = (UWORD)(di.Nominal.MaxX - di.Nominal.MinX + 1);
+        m->heights[m->count] = (UWORD)(di.Nominal.MaxY - di.Nominal.MinY + 1);
+        m->depths[m->count] = di.MaxDepth;
+        wb_snprintf(m->labels[m->count], sizeof(m->labels[m->count]), "%s (%ux%u)",
+                    (const char *)ni.Name, (unsigned)m->widths[m->count], (unsigned)m->heights[m->count]);
+        if (id == sm->sm_DisplayID) m->sel = m->count;
+        m->count++;
+        id = NextDisplayInfo(id);
+    }
+    if (m->sel >= 10) m->page_off = (m->sel / 10) * 10;
+    int np = 0;
+    for (int i = m->page_off; i < m->count && np < 10; i++) m->page_ptrs[np++] = m->labels[i];
+    m->page_ptrs[np] = NULL;
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngl = { 16, 28, 392, 134, NULL, NULL, 3, 0, NULL, NULL };
+    struct TagItem lt[] = { { GTLV_Labels, (IPTR)m->page_ptrs }, { GTLV_Selected, (IPTR)(m->sel >= m->page_off ? m->sel - m->page_off : 0) }, { TAG_DONE, 0 } };
+    m->g_list = g = CreateGadgetA(LISTVIEW_KIND, g, &ngl, lt);
+    struct NewGadget ngup = { 16, 168, 86, 22, (STRPTR)"Prev Page", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngup, NULL);
+    struct NewGadget ngdn = { 110, 168, 86, 22, (STRPTR)"Next Page", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngdn, NULL);
+    static const char *const dep_lbls[6] = { "2-bit", "4-bit", "8-bit", "16-bit", "32-bit", NULL };
+    int di_idx = (m->depth <= 2) ? 0 : (m->depth <= 4 ? 1 : (m->depth <= 8 ? 2 : (m->depth <= 16 ? 3 : 4)));
+    struct NewGadget ngd = { 264, 168, 144, 22, (STRPTR)"Depth", NULL, 4, 0, NULL, NULL };
+    struct TagItem dt[] = { { GTCY_Labels, (IPTR)dep_lbls }, { GTCY_Active, (IPTR)di_idx }, { TAG_DONE, 0 } };
+    m->g_dep = g = CreateGadgetA(CYCLE_KIND, g, &ngd, dt);
+    struct NewGadget ngo = { 16, 212, 90, 22, (STRPTR)"OK", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
+    struct NewGadget ngc = { 318, 212, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+
+    struct TagItem wt[] = {
+        { WA_Left, (IPTR)((scr->Width - 424) / 2) }, { WA_Top, (IPTR)((scr->Height - 252) / 2) },
+        { WA_Width, 424 }, { WA_Height, 252 },
+        { WA_Title, (IPTR)(sm->sm_Title[0] ? sm->sm_Title : "Select Screen Mode") },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)m }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (!w) { FreeGadgets(glist); wb_free(m); return FALSE; }
+    w->OnEvent = sm_event;
+    intuition_redraw_all();
+    while (!m->done) intuition_poll_input();
+    BOOL ok = m->ok;
+    CloseWindow(w);
+    FreeGadgets(glist);
+    wb_free(m);
+    return ok;
+}
+
 BOOL AslRequest(APTR req, const struct TagItem *tags) {
     (void)tags;
     if (!req) return FALSE;
     asl_wrap_t *aw = (asl_wrap_t *)((UBYTE *)req - offsetof(asl_wrap_t, u));
     struct Screen *scr = intuition_get_wb_screen();
     if (!scr) return FALSE;
+
+    if (aw->type == ASL_ScreenModeRequest) return sm_run_modal(scr, &aw->u.sm);
 
     if (aw->type == ASL_FileRequest) {
         fr_modal_t fm; wb_memset(&fm, 0, sizeof(fm)); fm.fr = &aw->u.fr;

@@ -1206,8 +1206,21 @@ static void rx_exec_unit(rx_ctx_t *ctx) {
     if (ctx->pc >= ctx->nclauses || ctx->stopped) return;
     if (++ctx->step_budget > 50000) { ctx->stopped = 1; ctx->stop_rc = 10; return; }
 
+    if (g_rx_halt) {
+        g_rx_halt = 0;
+        if (ctx->sig_halt_pc >= 0) {
+            ctx->pc = ctx->sig_halt_pc;
+            ctx->sig_halt_pc = -1;
+            return;
+        }
+        kcon_puts("ARexx: execution halted (HI)\n");
+        ctx->stopped = 1;
+        ctx->stop_rc = 10;
+        return;
+    }
+
     const char *stmt = ctx->clauses[ctx->pc].text;
-    if (ctx->trace_on || g_rx_global_trace) {
+    if (ctx->trace_on || g_rx_global_trace || g_rx_trace_con) {
         kcon_printf("   %d *-* %s\n", ctx->clauses[ctx->pc].lineno, stmt);
     }
 

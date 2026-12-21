@@ -107,11 +107,15 @@ void exec_add_tail(struct List *l, struct Node *n);
 void exec_add_head(struct List *l, struct Node *n);
 void exec_remove(struct Node *n);
 struct Node *exec_find_name(struct List *l, const char *name);
+struct Task *exec_find_task(const char *name);
+BYTE exec_set_task_pri(struct Task *t, LONG pri);
+void exec_signal_task(struct Task *t, ULONG sigSet);
 struct MsgPort *exec_create_port(const char *name, BYTE pri);
 void exec_delete_port(struct MsgPort *mp);
 void exec_put_msg(struct MsgPort *mp, struct Message *msg);
 struct Message *exec_get_msg(struct MsgPort *mp);
 struct Message *exec_wait_port(struct MsgPort *mp);
+struct MsgPort *exec_find_port(const char *name);
 void exec_reply_msg(struct Message *msg);
 struct Library *exec_open_library(const char *name, ULONG ver);
 struct Library *exec_old_open_library(const char *name);
@@ -212,14 +216,23 @@ typedef struct {
     fs_bdev_t  bdev;
     fs_mount_t *mnt;
     bool       is_sys;
+    uint32_t   buffers;
+    bool       write_locked;
+    char       lock_passkey[32];
 } k68_mount_t;
 
 typedef struct {
-    char name[24];   /* e.g. "C", "S", "LIBS", "SYS" */
-    char target[96]; /* POSIX path e.g. "/sys/C" */
+    char name[24];      /* e.g. "C", "S", "LIBS", "SYS" */
+    char target[96];    /* Primary POSIX path e.g. "/sys/C" */
+    char extra[3][96];  /* Multi-assign targets (ASSIGN ADD) */
+    int  extra_cnt;
+    bool is_defer;
+    bool is_path;
 } k68_assign_t;
 
 uint32_t k68_rtc_now_sec(void);
+void     k68_rtc_set_offset(int64_t delta_sec);
+int64_t  k68_rtc_get_offset(void);
 void vfs_init(void);
 void vfs_rescan_and_mount(void);
 int  vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs);
@@ -227,8 +240,14 @@ int  vfs_translate_path(const char *in_path, const char *cwd, char *out_posix, s
 int  vfs_mount_count(void);
 k68_mount_t *vfs_get_mount(int idx);
 int  vfs_assign_set(const char *name, const char *target_amiga_or_posix, const char *cwd);
+int  vfs_assign_set_flags(const char *name, const char *target_amiga_or_posix, const char *cwd, bool is_defer, bool is_path);
+int  vfs_assign_add(const char *name, const char *target_amiga_or_posix, const char *cwd);
 int  vfs_assign_remove(const char *name);
 int  vfs_assign_list(k68_assign_t *out, int max);
+int  vfs_relabel(const char *drive_or_path, const char *new_label);
+int  vfs_set_lock(const char *drive, bool lock_on, const char *passkey);
+int  vfs_set_buffers(const char *drive, int delta, uint32_t *out_bufs);
+int  pfs3_set_volume_label(fs_mount_t *m, const char *label);
 
 int  vfs_stat(const char *path, fs_stat_t *st);
 int  vfs_lstat(const char *path, fs_stat_t *st);

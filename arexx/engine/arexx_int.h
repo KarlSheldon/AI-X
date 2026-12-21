@@ -107,6 +107,8 @@ typedef struct rx_ctx {
 
 /* Shared ClipList / LibList / Queue / Files / Trace state (in rexxsyslib.c) */
 extern int  g_rx_global_trace;
+extern int  g_rx_halt;
+extern int  g_rx_trace_con;
 extern char g_rx_libs[RX_MAX_LIBS][32];
 extern int  g_rx_lib_count;
 

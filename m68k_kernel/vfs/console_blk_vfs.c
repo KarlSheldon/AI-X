@@ -145,8 +145,14 @@ void kcon_printf(const char *fmt, ...) {
 
 static int g_peek_ch = -1;
 
+static int64_t g_rtc_offset_sec = 0;
+
+void k68_rtc_set_offset(int64_t delta_sec) { g_rtc_offset_sec = delta_sec; }
+int64_t k68_rtc_get_offset(void) { return g_rtc_offset_sec; }
+
 uint32_t k68_rtc_now_sec(void) {
-    return pv_r32(KPV_RTC_BASE + 0x00);
+    int64_t t = (int64_t)pv_r32(KPV_RTC_BASE + 0x00) + g_rtc_offset_sec;
+    return (t < 0) ? 0U : (uint32_t)t;
 }
 
 static int kcon_try_getc_hw(void) {
@@ -385,7 +391,7 @@ static ram_node_t *ram_alloc(const char *rel, bool is_dir) {
 /* ==================== Unified VFS + Mounts + AmigaDOS Assigns ==================== */
 static k68_mount_t g_mounts[K68_MAX_MOUNTS];
 static int g_mount_count = 0;
-#define MAX_ASSIGNS 24
+#define MAX_ASSIGNS 40
 static k68_assign_t g_assigns[MAX_ASSIGNS];
 static int g_assign_count = 0;
 
@@ -396,22 +402,31 @@ void vfs_init(void) {
     ram_alloc("/", true);
     ram_alloc("/T", true);
     ram_alloc("/ENV", true);
+    ram_alloc("/ENV/Sys", true);
+    ram_alloc("/Clipboards", true);
     ram_alloc("/.shm", true);
     vfs_rescan_and_mount();
-    /* Default AmigaDOS 3.1 Assigns */
-    vfs_assign_set("SYS",    "/sys", NULL);
-    vfs_assign_set("C",      "/sys/C", NULL);
-    vfs_assign_set("S",      "/sys/S", NULL);
-    vfs_assign_set("L",      "/sys/L", NULL);
-    vfs_assign_set("LIBS",   "/sys/LIBS", NULL);
-    vfs_assign_set("FONTS",  "/sys/Fonts", NULL);
-    vfs_assign_set("DEVS",   "/sys/DEVS", NULL);
-    vfs_assign_set("REXX",   "/sys/REXX", NULL);
-    vfs_assign_set("PLUGINS","/sys/Plugins", NULL);
-    vfs_assign_set("TESTS",  "/sys/Tests", NULL);
-    vfs_assign_set("T",      "/ram/T", NULL);
-    vfs_assign_set("ENV",    "/ram/ENV", NULL);
-    vfs_assign_set("ENVARC", "/sys/ENVARC", NULL);
+    /* Default AmigaDOS 3.1/3.2 Canonical Assigns */
+    vfs_assign_set("SYS",     "/sys", NULL);
+    vfs_assign_set("C",       "/sys/C", NULL);
+    vfs_assign_set("S",       "/sys/S", NULL);
+    vfs_assign_set("L",       "/sys/L", NULL);
+    vfs_assign_set("LIBS",    "/sys/Libs", NULL);
+    vfs_assign_set("FONTS",   "/sys/Fonts", NULL);
+    vfs_assign_set("DEVS",    "/sys/Devs", NULL);
+    vfs_assign_set("KEYMAPS", "/sys/Devs/Keymaps", NULL);
+    vfs_assign_set("PRINTERS","/sys/Devs/Printers", NULL);
+    vfs_assign_set("LOCALE",  "/sys/Locale", NULL);
+    vfs_assign_set("HELP",    "/sys/Locale/Help", NULL);
+    vfs_assign_set("CLASSES", "/sys/Classes", NULL);
+    vfs_assign_set("REXX",    "/sys/REXX", NULL);
+    vfs_assign_set("REXXC",   "/sys/Rexxc", NULL);
+    vfs_assign_set("PLUGINS", "/sys/Plugins", NULL);
+    vfs_assign_set("TESTS",   "/sys/Tests", NULL);
+    vfs_assign_set("T",       "/ram/T", NULL);
+    vfs_assign_set("CLIPS",   "/ram/Clipboards", NULL);
+    vfs_assign_set("ENV",     "/ram/ENV", NULL);
+    vfs_assign_set("ENVARC",  "/sys/Prefs/Env-Archive", NULL);
     /* Ensure /tmp exists on PFS3 SYS: */
     fs_stat_t st;
     if (g_mount_count > 0 && vfs_stat("/tmp", &st) != 0) {
@@ -435,6 +450,7 @@ int vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *
     mt->part_lba = lba;
     mt->part_secs = secs;
     mt->is_sys = (k68_strcmp(mnt_path, "/sys") == 0);
+    mt->buffers = 30;
     g_mount_count++;
     return 0;
 }
@@ -494,7 +510,17 @@ int vfs_get_mount_info(int idx, char *dev_out, char *mnt_out, const char **fsnam
     return 0;
 }
 
-int vfs_assign_set(const char *name, const char *target, const char *cwd) {
+static int route_raw(const char *px, k68_mount_t **out_m, char *rel_out, size_t rel_sz, int *out_is_ram);
+
+static bool vfs_raw_exists(const char *px) {
+    k68_mount_t *m = NULL; char rel[384]; int is_ram = 0;
+    if (route_raw(px, &m, rel, sizeof(rel), &is_ram) != 0) return false;
+    if (is_ram) return ram_find(rel) != NULL;
+    fs_stat_t st;
+    return (m && m->mnt && m->mnt->drv && m->mnt->drv->stat && m->mnt->drv->stat(m->mnt, rel, &st) == 0);
+}
+
+int vfs_assign_set_flags(const char *name, const char *target, const char *cwd, bool is_defer, bool is_path) {
     char clean[24]; k68_strncpy(clean, name, 24);
     size_t l = k68_strlen(clean); if (l && clean[l - 1] == ':') clean[l - 1] = '\0';
     char resolved[128];
@@ -503,15 +529,47 @@ int vfs_assign_set(const char *name, const char *target, const char *cwd) {
     for (int i = 0; i < g_assign_count; i++) {
         if (k68_stricmp(g_assigns[i].name, clean) == 0) {
             k68_strncpy(g_assigns[i].target, resolved, sizeof(g_assigns[i].target));
+            g_assigns[i].extra_cnt = 0;
+            g_assigns[i].is_defer = is_defer;
+            g_assigns[i].is_path = is_path;
             return 0;
         }
     }
     if (g_assign_count >= MAX_ASSIGNS) return -1;
+    k68_memset(&g_assigns[g_assign_count], 0, sizeof(g_assigns[g_assign_count]));
     k68_strncpy(g_assigns[g_assign_count].name, clean, 24);
     k68_strncpy(g_assigns[g_assign_count].target, resolved, sizeof(g_assigns[g_assign_count].target));
+    g_assigns[g_assign_count].is_defer = is_defer;
+    g_assigns[g_assign_count].is_path = is_path;
     g_assign_count++;
     return 0;
 }
+
+int vfs_assign_set(const char *name, const char *target, const char *cwd) {
+    return vfs_assign_set_flags(name, target, cwd, false, false);
+}
+
+int vfs_assign_add(const char *name, const char *target, const char *cwd) {
+    char clean[24]; k68_strncpy(clean, name, 24);
+    size_t l = k68_strlen(clean); if (l && clean[l - 1] == ':') clean[l - 1] = '\0';
+    char resolved[128];
+    if (target[0] == '/') k68_strncpy(resolved, target, sizeof(resolved));
+    else vfs_translate_path(target, cwd ? cwd : "SYS:", resolved, sizeof(resolved));
+    for (int i = 0; i < g_assign_count; i++) {
+        if (k68_stricmp(g_assigns[i].name, clean) == 0) {
+            if (k68_stricmp(g_assigns[i].target, resolved) == 0) return 0;
+            for (int e = 0; e < g_assigns[i].extra_cnt; e++) {
+                if (k68_stricmp(g_assigns[i].extra[e], resolved) == 0) return 0;
+            }
+            if (g_assigns[i].extra_cnt >= 3) return -1;
+            k68_strncpy(g_assigns[i].extra[g_assigns[i].extra_cnt], resolved, sizeof(g_assigns[i].extra[0]));
+            g_assigns[i].extra_cnt++;
+            return 0;
+        }
+    }
+    return vfs_assign_set(name, target, cwd);
+}
+
 int vfs_assign_remove(const char *name) {
     char clean[24]; k68_strncpy(clean, name, 24);
     size_t l = k68_strlen(clean); if (l && clean[l - 1] == ':') clean[l - 1] = '\0';
@@ -524,10 +582,77 @@ int vfs_assign_remove(const char *name) {
     }
     return -1;
 }
+
 int vfs_assign_list(k68_assign_t *out, int max) {
     int n = g_assign_count < max ? g_assign_count : max;
     for (int i = 0; i < n; i++) out[i] = g_assigns[i];
     return n;
+}
+
+static k68_mount_t *vfs_find_mount_by_name(const char *drive) {
+    char clean[32]; k68_strncpy(clean, drive ? drive : "", sizeof(clean));
+    size_t l = k68_strlen(clean); if (l && clean[l - 1] == ':') clean[l - 1] = '\0';
+    if (!clean[0]) return NULL;
+    for (int i = 0; i < g_mount_count; i++) {
+        if (k68_stricmp(g_mounts[i].dev_name, clean) == 0 ||
+            (g_mounts[i].mnt && k68_stricmp(g_mounts[i].mnt->label, clean) == 0) ||
+            (k68_stricmp(clean, "SYS") == 0 && g_mounts[i].is_sys)) {
+            return &g_mounts[i];
+        }
+    }
+    return NULL;
+}
+
+int vfs_relabel(const char *drive_or_path, const char *new_label) {
+    if (!drive_or_path || !new_label || !new_label[0]) return -22;
+    k68_mount_t *m = vfs_find_mount_by_name(drive_or_path);
+    if (!m || !m->mnt) return -2;
+    if (m->write_locked) return -30;
+    if (m->mnt->drv && m->mnt->drv->fs_type == FS_TYPE_PFS3) {
+        return pfs3_set_volume_label(m->mnt, new_label);
+    }
+    k68_strncpy(m->mnt->label, new_label, 31);
+    m->mnt->label[31] = '\0';
+    return 0;
+}
+
+static bool g_ram_write_locked = false;
+static char g_ram_lock_passkey[32] = "";
+
+int vfs_set_lock(const char *drive, bool lock_on, const char *passkey) {
+    char clean[32]; k68_strncpy(clean, drive ? drive : "", sizeof(clean));
+    size_t l = k68_strlen(clean); if (l && clean[l - 1] == ':') clean[l - 1] = '\0';
+    if (k68_stricmp(clean, "RAM") == 0) {
+        if (!lock_on && g_ram_write_locked && g_ram_lock_passkey[0]) {
+            if (!passkey || k68_strcmp(passkey, g_ram_lock_passkey) != 0) return -13;
+        }
+        g_ram_write_locked = lock_on;
+        if (lock_on) k68_strncpy(g_ram_lock_passkey, passkey ? passkey : "", sizeof(g_ram_lock_passkey) - 1);
+        else g_ram_lock_passkey[0] = '\0';
+        return 0;
+    }
+    k68_mount_t *m = vfs_find_mount_by_name(drive);
+    if (!m) return -2;
+    if (!lock_on && m->write_locked && m->lock_passkey[0]) {
+        if (!passkey || k68_strcmp(passkey, m->lock_passkey) != 0) return -13;
+    }
+    m->write_locked = lock_on;
+    if (lock_on) k68_strncpy(m->lock_passkey, passkey ? passkey : "", sizeof(m->lock_passkey) - 1);
+    else m->lock_passkey[0] = '\0';
+    return 0;
+}
+
+int vfs_set_buffers(const char *drive, int delta, uint32_t *out_bufs) {
+    k68_mount_t *m = vfs_find_mount_by_name(drive);
+    if (!m) return -2;
+    if (delta != 0) {
+        int nb = (int)m->buffers + delta;
+        if (nb < 5) nb = 5;
+        if (nb > 4096) nb = 4096;
+        m->buffers = (uint32_t)nb;
+    }
+    if (out_bufs) *out_bufs = m->buffers;
+    return 0;
 }
 
 static void vfs_normalize_path(const char *in, char *out, size_t out_sz) {
@@ -589,6 +714,17 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
                     if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", g_assigns[i].target, rest);
                     else k68_strncpy(raw, g_assigns[i].target, sizeof(raw));
                     vfs_normalize_path(raw, out, out_sz);
+                    if (rest[0] && g_assigns[i].extra_cnt > 0 && !vfs_raw_exists(out)) {
+                        for (int e = 0; e < g_assigns[i].extra_cnt; e++) {
+                            char eraw[512], enorm[512];
+                            k68_snprintf(eraw, sizeof(eraw), "%s/%s", g_assigns[i].extra[e], rest);
+                            vfs_normalize_path(eraw, enorm, sizeof(enorm));
+                            if (vfs_raw_exists(enorm)) {
+                                k68_strncpy(out, enorm, out_sz);
+                                break;
+                            }
+                        }
+                    }
                     return 0;
                 }
             }
@@ -601,11 +737,20 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
                     return 0;
                 }
             }
-            /* Well-known AmigaDOS assigns that might not be explicitly registered */
-            if (k68_stricmp(vol, "FONTS") == 0 || k68_stricmp(vol, "REXXC") == 0 ||
-                k68_stricmp(vol, "KEYMAPS") == 0 || k68_stricmp(vol, "PRINTERS") == 0 ||
-                k68_stricmp(vol, "LOCALE") == 0 || k68_stricmp(vol, "CLASSES") == 0) {
-                k68_snprintf(raw, sizeof(raw), rest[0] ? "/sys/%s/%s" : "/sys/%s", vol, rest);
+            /* Well-known AmigaDOS assigns fallback (canonical mixed-case) */
+            const char *fb = NULL;
+            if (k68_stricmp(vol, "FONTS") == 0)         fb = "/sys/Fonts";
+            else if (k68_stricmp(vol, "REXXC") == 0)    fb = "/sys/Rexxc";
+            else if (k68_stricmp(vol, "KEYMAPS") == 0)  fb = "/sys/Devs/Keymaps";
+            else if (k68_stricmp(vol, "PRINTERS") == 0) fb = "/sys/Devs/Printers";
+            else if (k68_stricmp(vol, "LOCALE") == 0)   fb = "/sys/Locale";
+            else if (k68_stricmp(vol, "HELP") == 0)     fb = "/sys/Locale/Help";
+            else if (k68_stricmp(vol, "CLASSES") == 0)  fb = "/sys/Classes";
+            else if (k68_stricmp(vol, "CLIPS") == 0)    fb = "/ram/Clipboards";
+            else if (k68_stricmp(vol, "ENVARC") == 0)   fb = "/sys/Prefs/Env-Archive";
+            if (fb) {
+                if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", fb, rest);
+                else k68_strncpy(raw, fb, sizeof(raw));
                 vfs_normalize_path(raw, out, out_sz);
                 return 0;
             }
@@ -887,6 +1032,7 @@ int vfs_truncate(const char *path, uint64_t size) {
     int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
     if (rrc != 0) return rrc;
     if (is_ram) {
+        if (g_ram_write_locked) return -30;
         ram_node_t *r = ram_find(rel);
         if (!r) return -2;
         if (r->is_dir) return -21; /* -EISDIR */
@@ -914,7 +1060,7 @@ int vfs_truncate(const char *path, uint64_t size) {
         r->mtime = (uint64_t)k68_rtc_now_sec();
         return 0;
     }
-    if (m->mnt->drv->read_only || !m->mnt->drv->truncate) return -30;
+    if (m->write_locked || m->mnt->drv->read_only || !m->mnt->drv->truncate) return -30;
     return m->mnt->drv->truncate(m->mnt, rel, size);
 }
 
@@ -974,6 +1120,7 @@ int vfs_write_at(const char *path, uint64_t off, const void *buf, uint32_t len, 
     int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
     if (rrc != 0) return rrc;
     if (is_ram) {
+        if (g_ram_write_locked) return -30;
         ram_node_t *r = ram_alloc(rel, false);
         if (!r) return -28;
         if (r->is_dir) return -21;
@@ -992,7 +1139,7 @@ int vfs_write_at(const char *path, uint64_t off, const void *buf, uint32_t len, 
         if (out_wr) *out_wr = len;
         return 0;
     }
-    if (m->mnt->drv->read_only || !m->mnt->drv->write_file) return -30;
+    if (m->write_locked || m->mnt->drv->read_only || !m->mnt->drv->write_file) return -30;
     fs_stat_t st;
     if (m->mnt->drv->stat(m->mnt, rel, &st) != 0 && m->mnt->drv->create) {
         int crc = m->mnt->drv->create(m->mnt, rel, 0644);
@@ -1010,6 +1157,7 @@ int vfs_write_all(const char *path, const void *buf, uint32_t len) {
     int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 1);
     if (rrc != 0) return rrc;
     if (is_ram) {
+        if (g_ram_write_locked) return -30;
         ram_node_t *r = ram_alloc(rel, false);
         if (!r) return -28;
         if (r->is_dir) return -21;
@@ -1020,7 +1168,7 @@ int vfs_write_all(const char *path, const void *buf, uint32_t len) {
         r->mtime = (uint64_t)k68_rtc_now_sec();
         return 0;
     }
-    if (m->mnt->drv->read_only || !m->mnt->drv->write_file) return -30;
+    if (m->write_locked || m->mnt->drv->read_only || !m->mnt->drv->write_file) return -30;
     if (m->mnt->drv->truncate) m->mnt->drv->truncate(m->mnt, rel, 0);
     uint32_t wr = 0;
     return m->mnt->drv->write_file(m->mnt, rel, 0, buf, len, &wr);
@@ -1031,9 +1179,11 @@ int vfs_mkdir(const char *path) {
     int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
     if (rrc != 0) return rrc;
     if (is_ram) {
+        if (g_ram_write_locked) return -30;
         if (ram_find_exact(rel)) return -17; /* -EEXIST */
         return ram_alloc(rel, true) ? 0 : -28;
     }
+    if (m->write_locked) return -30;
     return (m->mnt->drv->mkdir) ? m->mnt->drv->mkdir(m->mnt, rel, 0755) : -30;
 }
 
@@ -1042,6 +1192,7 @@ int vfs_unlink(const char *path) {
     int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
     if (rrc != 0) return rrc;
     if (is_ram) {
+        if (g_ram_write_locked) return -30;
         ram_node_t *r = ram_find(rel);
         if (!r) return -2;
         if (r->is_dir) return -21; /* -EISDIR */
@@ -1050,6 +1201,7 @@ int vfs_unlink(const char *path) {
         r->used = false;
         return 0;
     }
+    if (m->write_locked) return -30;
     return (m->mnt->drv->unlink) ? m->mnt->drv->unlink(m->mnt, rel) : -30;
 }
 
@@ -1058,6 +1210,7 @@ int vfs_rmdir(const char *path) {
     int rrc = route_vfs_ex(path, &m, rel, sizeof(rel), &is_ram, 0);
     if (rrc != 0) return rrc;
     if (is_ram) {
+        if (g_ram_write_locked) return -30;
         ram_node_t *r = ram_find(rel);
         if (!r) return -2;
         if (!r->is_dir) return -20; /* -ENOTDIR */
@@ -1066,6 +1219,7 @@ int vfs_rmdir(const char *path) {
         r->used = false;
         return 0;
     }
+    if (m->write_locked) return -30;
     return (m->mnt->drv->rmdir) ? m->mnt->drv->rmdir(m->mnt, rel) : -30;
 }
 
@@ -1076,6 +1230,7 @@ int vfs_rename_posix(const char *oldp, const char *newp, uint32_t flags) {
     int rc2 = route_vfs_ex(newp, &m2, r2, sizeof(r2), &ram2, 0);
     if (rc2 != 0) return rc2;
     if (ram1 != ram2 || (!ram1 && m1 != m2)) return -18; /* -EXDEV */
+    if ((ram1 && g_ram_write_locked) || (!ram1 && m1->write_locked)) return -30;
     if (flags & 1U /* RENAME_NOREPLACE */) {
         fs_stat_t dst_st;
         if (vfs_stat_posix(newp, &dst_st, false) == 0) return -17; /* -EEXIST */

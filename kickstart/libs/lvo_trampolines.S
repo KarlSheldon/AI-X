@@ -437,6 +437,13 @@ LVO3 lvo2_gfx_draw,      Draw,              %a1, %d0, %d1
 LVO3 lvo2_gfx_text,      GfxText,           %a1, %a0, %d0
 LVO3 lvo2_gfx_textlen,   TextLength,        %a1, %a0, %d0
 LVO1 lvo2_gfx_bestmode,  BestModeIDA,       %a0
+LVO2 lvo2_gfx_openmon,   OpenMonitor,       %a1, %d0
+LVO1 lvo2_gfx_closemon,  CloseMonitor,      %a0
+LVO1 lvo2_gfx_finddi,    FindDisplayInfo,   %d0
+LVO1 lvo2_gfx_nextdi,    NextDisplayInfo,   %d0
+LVO5 lvo2_gfx_getdid,    GetDisplayInfoData,%a0, %a1, %d0, %d1, %d2
+LVO1 lvo2_gfx_getvpmid,  GetVPModeID,       %a0
+LVO1 lvo2_gfx_modena,    ModeNotAvailable,  %d0
 LVO1 lvo2_gfx_asksoft,   AskSoftStyle,      %a1
 LVO3 lvo2_gfx_setsoft,   SetSoftStyle,      %a1, %d0, %d1
 LVO1 lvo2_gfx_addfont,   AddFont,           %a1

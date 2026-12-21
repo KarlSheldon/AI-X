@@ -80,6 +80,12 @@ static void rtg_blit_argb(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     }
 }
 
+static void rtg_reconfigure(uint32_t w, uint32_t h, uint32_t pitch) {
+    g_rtg_w = w;
+    g_rtg_h = h;
+    g_rtg_pitch = pitch;
+}
+
 static const gpu_drv_ops_t g_rtg_ops = {
     .name = "gfx_rtg",
     .get_width = rtg_w,
@@ -87,6 +93,7 @@ static const gpu_drv_ops_t g_rtg_ops = {
     .clear = rtg_clear,
     .fill_rect = rtg_fill_rect,
     .blit_argb = rtg_blit_argb,
+    .reconfigure = rtg_reconfigure,
 };
 
 int kmod_init(void) {

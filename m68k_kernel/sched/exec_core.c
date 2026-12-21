@@ -155,6 +155,8 @@ extern void lvo2_gfx_getcm(void), lvo2_gfx_freecm(void), lvo2_gfx_setrgb32(void)
 extern void lvo2_gfx_getrgb4(void), lvo2_gfx_loadrgb4(void), lvo2_gfx_obtbest(void), lvo2_gfx_relpen(void);
 extern void lvo2_gfx_initrp(void), lvo2_gfx_setbpen(void), lvo2_gfx_setdrmd(void), lvo2_gfx_setfont(void);
 extern void lvo2_gfx_move(void), lvo2_gfx_draw(void), lvo2_gfx_text(void), lvo2_gfx_textlen(void), lvo2_gfx_bestmode(void);
+extern void lvo2_gfx_openmon(void), lvo2_gfx_closemon(void), lvo2_gfx_finddi(void), lvo2_gfx_nextdi(void);
+extern void lvo2_gfx_getdid(void), lvo2_gfx_getvpmid(void), lvo2_gfx_modena(void);
 extern void lvo2_gfx_asksoft(void), lvo2_gfx_setsoft(void), lvo2_gfx_addfont(void), lvo2_gfx_remfont(void);
 extern void lvo2_gfx_textext(void), lvo2_gfx_textfit(void), lvo2_gfx_fontext(void), lvo2_gfx_extfont(void), lvo2_gfx_stripfnt(void);
 extern void lvo2_df_newfc(void), lvo2_df_dispfc(void), lvo2_df_scaled(void), lvo2_df_getctrl(void), lvo2_df_setctrl(void);
@@ -952,6 +954,10 @@ static const lvo_ent_t g_gfx_lvos[] = {
     { 924, (APTR)lvo2_gfx_freebm },  { 942, (APTR)lvo2_gfx_obtbest },
     { 948, (APTR)lvo2_gfx_relpen },  { 960, (APTR)lvo2_gfx_getbmattr },
     { 1050, (APTR)lvo2_gfx_bestmode },
+    { 714, (APTR)lvo2_gfx_openmon }, { 720, (APTR)lvo2_gfx_closemon },
+    { 726, (APTR)lvo2_gfx_finddi },  { 732, (APTR)lvo2_gfx_nextdi },
+    { 756, (APTR)lvo2_gfx_getdid },  { 792, (APTR)lvo2_gfx_getvpmid },
+    { 798, (APTR)lvo2_gfx_modena },
     { 84, (APTR)lvo2_gfx_asksoft },  { 90, (APTR)lvo2_gfx_setsoft },
     { 480, (APTR)lvo2_gfx_addfont }, { 486, (APTR)lvo2_gfx_remfont },
     { 690, (APTR)lvo2_gfx_textext }, { 696, (APTR)lvo2_gfx_textfit },

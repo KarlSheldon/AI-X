@@ -99,9 +99,13 @@ def main():
             nf.write(b"\\EFI\\BOOT\\BOOTX64.EFI\r\n")
         subprocess.check_call(["mcopy", "-i", esp_img, startup_nsh, "::/startup.nsh"])
 
-        # 2. Populate PFS3 AmigaSys rootfs skeleton
+        # 2. Populate PFS3 AmigaSys rootfs skeleton (canonical mixed-case AmigaOS 3.1/3.2 layout)
         sys_dir = os.path.join(td, "sys")
-        for d in ["S", "C", "LIBS", "DEVS", "L", "Plugins", "REXX", "Rexxc", "Tests", "ENVARC", "bin", "etc", "tmp", "root"]:
+        for d in [
+            "S", "C", "Libs", "Devs", "L", "Plugins", "REXX", "Rexxc", "Tests",
+            "Classes", "Locale", "Storage", "Expansion", "System", "Tools",
+            "Utilities", "Prefs", "WBStartup", "Fonts", "bin", "etc", "tmp", "root"
+        ]:
             os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
 
         if sysroot and os.path.isdir(sysroot):
@@ -111,15 +115,40 @@ def main():
             f.write(
                 "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + Workbench 3.2 + POSIX)\n"
                 "SetPatch QUIET\n"
+                "If NOT EXISTS RAM:T\n  MakeDir RAM:T\nEndIf\n"
+                "If NOT EXISTS RAM:Clipboards\n  MakeDir RAM:Clipboards\nEndIf\n"
+                "If NOT EXISTS RAM:ENV\n  MakeDir RAM:ENV\nEndIf\n"
+                "If NOT EXISTS RAM:ENV/Sys\n  MakeDir RAM:ENV/Sys\nEndIf\n"
+                "Copy >NIL: ENVARC: RAM:ENV ALL NOREQ\n"
+                "Assign LIBS: SYS:Classes ADD\n"
                 "BindDrivers\n"
-                "AddBuffers >NIL: DF0: 15\n"
+                "LoadMonDrvs\n"
+                "Mount >NIL: DEVS:DOSDrivers/#?\n"
+                "AddBuffers >NIL: DH0: 30\n"
                 "AddDataTypes REFRESH QUIET\n"
                 "IPrefs\n"
                 "ConClip\n"
+                "Path SYS:C SYS:System SYS:Utilities SYS:Tools SYS:Prefs SYS:Rexxc SYS:REXX SYS:Tests SYS:S ADD\n"
+                "If EXISTS S:User-Startup\n"
+                "  Execute S:User-Startup\n"
+                "EndIf\n"
                 "LoadWB\n"
             )
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
             f.write("; User-Startup\n")
+        with open(os.path.join(sys_dir, "S", "Shell-Startup"), "w") as f:
+            f.write("; AmigaShell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
+        with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
+            f.write("; AmigaOS68k Ed Startup\n")
+        for sname, sbody in [
+            ("SPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} FILES NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:spat.tmp\nExecute T:spat.tmp\nDelete >NIL: T:spat.tmp\n"),
+            ("DPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat.tmp\nExecute T:dpat.tmp\nDelete >NIL: T:dpat.tmp\n"),
+            ("PCD",  ".key dir\n.bra {\n.ket }\nSetEnv OLDCD \"`CD`\"\nCD {dir}\n"),
+        ]:
+            sp = os.path.join(sys_dir, "S", sname)
+            with open(sp, "w") as f:
+                f.write(sbody)
+            os.chmod(sp, 0o755)
         with open(os.path.join(sys_dir, "etc", "hostname"), "w") as f:
             f.write("amiga060\n")
         with open(os.path.join(sys_dir, "etc", "os-release"), "w") as f:

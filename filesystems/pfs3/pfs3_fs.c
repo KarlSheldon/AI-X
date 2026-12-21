@@ -1105,6 +1105,20 @@ static int pfs3_statfs_op(fs_mount_t *m, uint64_t *total, uint64_t *freeb, char 
     return 0;
 }
 
+int pfs3_set_volume_label(fs_mount_t *m, const char *label) {
+    if (!m || !m->priv || !label || !label[0]) return -22;
+    if (!m->drv || m->drv->fs_type != FS_TYPE_PFS3) return -95;
+    pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
+    p_zero(p->label, 32);
+    size_t l = p_slen(label);
+    if (l > 31) l = 31;
+    p_copy(p->label, label, l);
+    p_zero(m->label, 32);
+    p_copy(m->label, p->label, l);
+    p->meta_dirty = 1;
+    return pfs3_flush_meta_now(m);
+}
+
 const fs_driver_t g_pfs3_driver = {
     .name = "PFS3", .fs_type = FS_TYPE_PFS3, .read_only = false,
     .probe = pfs3_probe, .mount = pfs3_mount, .unmount = pfs3_unmount,

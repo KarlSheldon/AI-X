@@ -258,10 +258,13 @@ void wb_app_clock(void) {
     intuition_redraw_all();
 }
 
-/* ==================== Say / Format / HDToolBox / FixFonts / Intellifont ==================== */
-void wb_app_say(const char *text) {
-    BOOL has_arg = (text && text[0]);
-    const char *phrase = has_arg ? text : "Amiga Workbench 3.2 ready";
+/* ==================== Say / Format / DiskCopy / Find / Help / NoFastMem / UnArc / Installer ==================== */
+static ULONG say_speak(const char *phrase, int pitch_pct, int speed_pct) {
+    if (!phrase || !phrase[0]) phrase = "Amiga Workbench 3.2 ready";
+    if (pitch_pct < 50) pitch_pct = 50;
+    if (pitch_pct > 200) pitch_pct = 200;
+    if (speed_pct < 50) speed_pct = 50;
+    if (speed_pct > 200) speed_pct = 200;
     const ULONG rate = 11025U;
     const ULONG max_samp = 16384U;
     UBYTE *pcm = (UBYTE *)wb_malloc(max_samp);
@@ -272,7 +275,7 @@ void wb_app_say(const char *text) {
             char c = *p;
             if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
             if (c == ' ' || c == '.' || c == ',' || c == '!' || c == '?') {
-                ULONG sil = (c == ' ') ? 360U : 600U;
+                ULONG sil = ((c == ' ') ? 360U : 600U) * 100U / (ULONG)speed_pct;
                 if (n + sil > max_samp) sil = max_samp - n;
                 wb_memset(pcm + n, 128, sil);
                 n += sil;
@@ -293,6 +296,9 @@ void wb_app_say(const char *text) {
                 f1 = 380U + (ULONG)((c % 5) * 90U);
                 dur = 340U;
             }
+            f0 = (f0 * (ULONG)pitch_pct) / 100U;
+            dur = (dur * 100U) / (ULONG)speed_pct;
+            if (dur < 80U) dur = 80U;
             if (n + dur > max_samp) dur = max_samp - n;
             for (ULONG i = 0; i < dur; i++) {
                 LONG env = 255;
@@ -328,23 +334,409 @@ void wb_app_say(const char *text) {
         dt_play_sound(&synth);
         wb_free(pcm);
     }
-    if (has_arg) {
+    return n;
+}
+
+typedef struct say_ui_st {
+    struct Gadget *glist, *g_txt;
+    int pitch, speed;
+    char status[64];
+} say_ui_st_t;
+
+static void say_ui_close(struct Window *w) {
+    say_ui_st_t *st = (say_ui_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void say_ui_draw(struct Window *w, struct RastPort *rp) {
+    say_ui_st_t *st = (say_ui_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (!st) return;
+    char b[80]; wb_snprintf(b, sizeof(b), "Pitch: %d%%   Speed: %d%%", st->pitch, st->speed);
+    gfx_draw_text_argb(rp, 14, 98, b, -1, 0xFF002255U, 0, FALSE);
+    if (st->status[0]) gfx_draw_text_argb(rp, 14, 116, st->status, -1, 0xFF222222U, 0, FALSE);
+}
+static void say_ui_ev(struct Window *w, struct IntuiMessage *m) {
+    say_ui_st_t *st = (say_ui_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { say_ui_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 2) { st->pitch = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { st->speed = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 4) {
+            struct StringInfo *si = st->g_txt ? (struct StringInfo *)st->g_txt->SpecialInfo : NULL;
+            const char *ph = (si && si->Buffer && si->Buffer[0]) ? si->Buffer : "Amiga Workbench 3.2 ready";
+            ULONG n = say_speak(ph, st->pitch, st->speed);
+            wb_snprintf(st->status, sizeof(st->status), "Spoke %u samples -> HDA DMA.", (unsigned)n);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 5) say_ui_close(w);
+    }
+}
+
+void wb_app_say(const char *text) {
+    if (text && text[0]) {
+        ULONG n = say_speak(text, 100, 100);
         char msg[240];
         wb_snprintf(msg, sizeof(msg), "[Say] Spoke %u samples (%u ms) -> Intel HDA: \"%s\"\n",
-                    (unsigned)n, (unsigned)(n * 1000U / rate), phrase);
+                    (unsigned)n, (unsigned)(n * 1000U / 11025U), text);
         kcon_puts(msg);
-    } else {
-        struct EasyStruct es = { sizeof(es), 0, "Say (Speech Synthesizer)",
-            (STRPTR)"AmigaOS 68060 formant speech played over Intel HDA DMA.", (STRPTR)"OK" };
-        EasyRequestArgs(NULL, &es, NULL, NULL);
+        return;
+    }
+    say_ui_st_t *st = (say_ui_st_t *)wb_zalloc(sizeof(say_ui_st_t));
+    if (!st) return;
+    st->pitch = 100; st->speed = 100;
+    wb_strcpy(st->status, "Enter phrase and click Speak.");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 76, 28, 280, 22, (STRPTR)"Text:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"Amiga Workbench 3.2 ready" }, { GTST_MaxChars, 96 }, { TAG_DONE, 0 } };
+    st->g_txt = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 76, 56, 280, 18, (STRPTR)"Pitch:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTSL_Min, 60 }, { GTSL_Max, 180 }, { GTSL_Level, 100 }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 76, 80, 280, 18, (STRPTR)"Speed:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTSL_Min, 60 }, { GTSL_Max, 180 }, { GTSL_Level, 100 }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 14, 152, 96, 22, (STRPTR)"Speak", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 260, 152, 96, 22, (STRPTR)"Close", NULL, 5, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 260 }, { WA_Top, 180 }, { WA_Width, 372 }, { WA_Height, 194 },
+        { WA_Title, (IPTR)"Say - Speech Synthesizer" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = say_ui_draw; w->OnEvent = say_ui_ev; w->OnClose = say_ui_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+static const char *const g_fmt_fs[6] = { "PFS3", "FFS", "OFS", "FAT32", "EXT4", NULL };
+typedef struct fmt_ui_st {
+    struct Gadget *glist, *g_drv, *g_lbl;
+    int fs_idx;
+    BOOL quick;
+    char msg[96];
+} fmt_ui_st_t;
+static void fmt_ui_close(struct Window *w) {
+    fmt_ui_st_t *st = (fmt_ui_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void fmt_ui_draw(struct Window *w, struct RastPort *rp) {
+    fmt_ui_st_t *st = (fmt_ui_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (!st) return;
+    gfx_draw_text_argb(rp, 14, 124, st->msg, -1, 0xFF882222U, 0, FALSE);
+}
+static void fmt_ui_ev(struct Window *w, struct IntuiMessage *m) {
+    fmt_ui_st_t *st = (fmt_ui_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { fmt_ui_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 3) st->fs_idx = (int)(g->gt_Value % 5U);
+        else if (g->GadgetID == 4) st->quick = (g->gt_Value != 0);
+        else if (g->GadgetID == 5) {
+            struct StringInfo *ds = (struct StringInfo *)st->g_drv->SpecialInfo;
+            struct StringInfo *ls = (struct StringInfo *)st->g_lbl->SpecialInfo;
+            const char *drv = (ds && ds->Buffer && ds->Buffer[0]) ? ds->Buffer : "DH1:";
+            const char *lbl = (ls && ls->Buffer && ls->Buffer[0]) ? ls->Buffer : "Work";
+            if (wb_stricmp(drv, "DH0:") == 0 || wb_stricmp(drv, "DH0") == 0 || wb_stricmp(drv, "SYS:") == 0) {
+                wb_strcpy(st->msg, "Refused: DH0:/SYS: is the active boot volume!");
+                intuition_redraw_window(w);
+                return;
+            }
+            char args[128];
+            wb_snprintf(args, sizeof(args), "DRIVE %s NAME %s FS %s%s", drv, lbl, g_fmt_fs[st->fs_idx], st->quick ? " QUICK" : "");
+            int rc = cmd_format(args);
+            wb_snprintf(st->msg, sizeof(st->msg), rc == 0 ? "Formatted %s successfully." : "Format failed (rc=%d).", drv, rc);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 6) fmt_ui_close(w);
     }
 }
 
 void wb_app_format(void) {
-    struct EasyStruct es = { sizeof(es), 0, "Format",
-        "Multi-FS Disk Formatter ready!\n"
-        "Supported: PFS3, OFS/FFS, FAT12/16/32, exFAT, ext2/3/4, NTFS, HFS+\n"
-        "Run 'Format DRIVE <name> FS <type>' in AmigaShell.", "OK" };
+    fmt_ui_st_t *st = (fmt_ui_st_t *)wb_zalloc(sizeof(fmt_ui_st_t));
+    if (!st) return;
+    st->quick = TRUE;
+    wb_strcpy(st->msg, "DH0:/SYS: protected. Enter target volume to format.");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 30, 260, 22, (STRPTR)"Drive:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"DH1:" }, { GTST_MaxChars, 31 }, { TAG_DONE, 0 } };
+    st->g_drv = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 84, 58, 260, 22, (STRPTR)"Label:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)"Work" }, { GTST_MaxChars, 31 }, { TAG_DONE, 0 } };
+    g = st->g_lbl = CreateGadgetA(STRING_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 84, 86, 150, 22, (STRPTR)"FS:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTCY_Labels, (IPTR)g_fmt_fs }, { GTCY_Active, 0 }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 256, 86, 18, 18, (STRPTR)"Quick", NULL, 4, 0, NULL, NULL };
+    struct TagItem t4[] = { { GTCB_Checked, 1 }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 14, 174, 100, 22, (STRPTR)"Format", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 244, 174, 100, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 270 }, { WA_Top, 170 }, { WA_Width, 360 }, { WA_Height, 214 },
+        { WA_Title, (IPTR)"Format - Multi-FS Disk Formatter" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = fmt_ui_draw; w->OnEvent = fmt_ui_ev; w->OnClose = fmt_ui_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== DiskCopy ==================== */
+typedef struct dc_st { struct Gadget *glist, *g_src, *g_dst; char msg[80]; } dc_st_t;
+static void dc_close(struct Window *w) {
+    dc_st_t *st = (dc_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void dc_draw(struct Window *w, struct RastPort *rp) {
+    dc_st_t *st = (dc_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (st && st->msg[0]) gfx_draw_text_argb(rp, 14, 86, st->msg, -1, 0xFF002255U, 0, FALSE);
+}
+static void dc_ev(struct Window *w, struct IntuiMessage *m) {
+    dc_st_t *st = (dc_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { dc_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 3) {
+            const char *src = ((struct StringInfo *)st->g_src->SpecialInfo)->Buffer;
+            const char *dst = ((struct StringInfo *)st->g_dst->SpecialInfo)->Buffer;
+            char cmd[192]; wb_snprintf(cmd, sizeof(cmd), "DiskCopy FROM %s TO %s", src, dst);
+            int rc = dos_run_command_line(cmd);
+            wb_snprintf(st->msg, sizeof(st->msg), rc == 0 ? "DiskCopy complete." : "DiskCopy failed (rc=%d).", rc);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 4) dc_close(w);
+    }
+}
+void wb_app_diskcopy(void) {
+    dc_st_t *st = (dc_st_t *)wb_zalloc(sizeof(dc_st_t));
+    if (!st) return;
+    wb_strcpy(st->msg, "Select source and destination drives or dirs.");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 76, 30, 260, 22, (STRPTR)"From:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"RAM:src" }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    st->g_src = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 76, 58, 260, 22, (STRPTR)"To:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)"RAM:dst" }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    st->g_dst = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 14, 126, 96, 22, (STRPTR)"Copy", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 240, 126, 96, 22, (STRPTR)"Cancel", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 280 }, { WA_Top, 190 }, { WA_Width, 352 }, { WA_Height, 168 },
+        { WA_Title, (IPTR)"DiskCopy" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = dc_draw; w->OnEvent = dc_ev; w->OnClose = dc_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Find (Recursive File Search) ==================== */
+typedef struct find_st {
+    struct Gadget *glist, *g_dir, *g_pat;
+    char hits[12][96];
+    int  hit_cnt;
+} find_st_t;
+
+static void find_walk(find_st_t *st, const char *dir, const char *pat, int depth) {
+    if (depth > 4 || st->hit_cnt >= 12) return;
+    fs_dirent_t *ents = (fs_dirent_t *)wb_zalloc(sizeof(fs_dirent_t) * 64U);
+    if (!ents) return;
+    int n = vfs_readdir(dir, ents, 64);
+    size_t dl = wb_strlen(dir);
+    for (int i = 0; i < n && st->hit_cnt < 12; i++) {
+        if (wb_strcmp(ents[i].name, ".") == 0 || wb_strcmp(ents[i].name, "..") == 0) continue;
+        char fp[160];
+        if (dl > 0 && (dir[dl - 1] == ':' || dir[dl - 1] == '/')) wb_snprintf(fp, sizeof(fp), "%s%s", dir, ents[i].name);
+        else wb_snprintf(fp, sizeof(fp), "%s/%s", dir, ents[i].name);
+        if (!pat[0] || wb_strstr(ents[i].name, pat)) {
+            wb_strncpy(st->hits[st->hit_cnt++], fp, 95);
+        }
+        if (ents[i].is_dir && depth < 4) find_walk(st, fp, pat, depth + 1);
+    }
+    wb_free(ents);
+}
+static void find_close(struct Window *w) {
+    find_st_t *st = (find_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void find_draw(struct Window *w, struct RastPort *rp) {
+    find_st_t *st = (find_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 10, 62, iw - 20, ih - 72, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 10, 62, iw - 20, ih - 72, TRUE, 0xFFFFFFFFU, 0xFF444444U);
+    if (!st) return;
+    if (st->hit_cnt == 0) gfx_draw_text_argb(rp, 18, 80, "No matches yet. Click Search.", -1, 0xFF666666U, 0, FALSE);
+    for (int i = 0; i < st->hit_cnt; i++) {
+        gfx_draw_text_argb(rp, 16, 78 + i * 14, st->hits[i], -1, 0xFF002255U, 0, FALSE);
+    }
+}
+static void find_ev(struct Window *w, struct IntuiMessage *m) {
+    find_st_t *st = (find_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { find_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (g && g->GadgetID == 3) {
+            const char *dir = ((struct StringInfo *)st->g_dir->SpecialInfo)->Buffer;
+            const char *pat = ((struct StringInfo *)st->g_pat->SpecialInfo)->Buffer;
+            st->hit_cnt = 0;
+            find_walk(st, (dir && dir[0]) ? dir : "SYS:", pat ? pat : "", 0);
+            intuition_redraw_window(w);
+        }
+    }
+}
+void wb_app_find(void) {
+    find_st_t *st = (find_st_t *)wb_zalloc(sizeof(find_st_t));
+    if (!st) return;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 56, 28, 170, 22, (STRPTR)"In:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"SYS:Devs/Monitors" }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    st->g_dir = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 268, 28, 110, 22, (STRPTR)"Name:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)"" }, { GTST_MaxChars, 31 }, { TAG_DONE, 0 } };
+    st->g_pat = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 386, 28, 72, 22, (STRPTR)"Search", NULL, 3, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 200 }, { WA_Top, 130 }, { WA_Width, 472 }, { WA_Height, 274 },
+        { WA_Title, (IPTR)"Find" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = find_draw; w->OnEvent = find_ev; w->OnClose = find_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+void wb_app_help(const char *topic) {
+    wb_app_amigaguide((topic && topic[0] && wb_file_exists(topic)) ? topic : "SYS:Samples/welcome.guide");
+}
+
+static BOOL g_nofast_active = FALSE;
+void wb_app_nofastmem(void) {
+    g_nofast_active = !g_nofast_active;
+    char msg[160];
+    wb_snprintf(msg, sizeof(msg), "NoFastMem mode: %s\nExec Pool free: %u KiB / %u KiB\nPOSIX RAM free: %u MiB",
+                g_nofast_active ? "ACTIVE (legacy Chip-RAM hint)" : "OFF (all memory available)",
+                (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U), (unsigned)(exec_avail_mem(MEMF_TOTAL) / 1024U),
+                (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
+    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"NoFastMem", (STRPTR)msg, (STRPTR)"OK" };
+    EasyRequestArgs(NULL, &es, NULL, NULL);
+}
+
+/* ==================== UnArc & Installer ==================== */
+typedef struct arc_st { struct Gadget *glist, *g_arc, *g_dst; char msg[96]; } arc_st_t;
+static void arc_close(struct Window *w) {
+    arc_st_t *st = (arc_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void arc_draw(struct Window *w, struct RastPort *rp) {
+    arc_st_t *st = (arc_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (st) gfx_draw_text_argb(rp, 14, 90, st->msg, -1, 0xFF002255U, 0, FALSE);
+}
+static void arc_ev(struct Window *w, struct IntuiMessage *m) {
+    arc_st_t *st = (arc_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { arc_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        const char *ap = ((struct StringInfo *)st->g_arc->SpecialInfo)->Buffer;
+        const char *dp = ((struct StringInfo *)st->g_dst->SpecialInfo)->Buffer;
+        if (g->GadgetID == 3 || g->GadgetID == 4) {
+            char cmd[192];
+            if (wb_strstr(ap, ".lha") || wb_strstr(ap, ".LHA"))
+                wb_snprintf(cmd, sizeof(cmd), "LHA %c %s %s", g->GadgetID == 3 ? 'x' : 'l', ap, dp);
+            else
+                wb_snprintf(cmd, sizeof(cmd), "tar %s %s", g->GadgetID == 3 ? "-xf" : "-tf", ap);
+            int rc = dos_run_command_line(cmd);
+            wb_snprintf(st->msg, sizeof(st->msg), rc == 0 ? "Archive operation complete." : "Archive cmd returned rc=%d.", rc);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 5) arc_close(w);
+    }
+}
+void wb_app_unarc(const char *path) {
+    arc_st_t *st = (arc_st_t *)wb_zalloc(sizeof(arc_st_t));
+    if (!st) return;
+    wb_strcpy(st->msg, "Supports .lha, .tar, .zip via Shell tools.");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 30, 270, 22, (STRPTR)"Archive:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)(path && path[0] ? path : "RAM:archive.lha") }, { GTST_MaxChars, 95 }, { TAG_DONE, 0 } };
+    st->g_arc = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 84, 58, 270, 22, (STRPTR)"Dest:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)"RAM:" }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    st->g_dst = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 14, 130, 96, 22, (STRPTR)"Extract", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 134, 130, 96, 22, (STRPTR)"List", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 258, 130, 96, 22, (STRPTR)"Close", NULL, 5, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 260 }, { WA_Top, 175 }, { WA_Width, 370 }, { WA_Height, 172 },
+        { WA_Title, (IPTR)"UnArc - Archive Extractor" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = arc_draw; w->OnEvent = arc_ev; w->OnClose = arc_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+void wb_app_installer(const char *script) {
+    char chosen[160] = "";
+    if (script && script[0]) wb_strncpy(chosen, script, 159);
+    else {
+        struct FileRequester *fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, NULL);
+        if (fr) {
+            wb_strcpy(fr->fr_Title, "Select Installer Script");
+            if (AslRequest(fr, NULL) && fr->fr_File[0])
+                wb_snprintf(chosen, sizeof(chosen), "%s/%s", fr->fr_Drawer, fr->fr_File);
+            FreeAslRequest(fr);
+        }
+    }
+    if (!chosen[0]) {
+        struct EasyStruct es = { sizeof(es), 0, (STRPTR)"Installer", (STRPTR)"Amiga Installer v44 ready.\nSelect a script or pass a script path to install.", (STRPTR)"OK" };
+        EasyRequestArgs(NULL, &es, NULL, NULL);
+        return;
+    }
+    char cmd[192]; wb_snprintf(cmd, sizeof(cmd), "Execute %s", chosen);
+    int rc = dos_run_command_line(cmd);
+    char msg[192]; wb_snprintf(msg, sizeof(msg), "Executed '%s' (rc=%d).", chosen, rc);
+    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"Installer", (STRPTR)msg, (STRPTR)"OK" };
     EasyRequestArgs(NULL, &es, NULL, NULL);
 }
 

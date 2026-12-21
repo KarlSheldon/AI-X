@@ -6,6 +6,8 @@
 _Static_assert(sizeof(struct RexxMsg) == 128, "struct RexxMsg must be exactly 128 bytes (NDK ABI)");
 
 int  g_rx_global_trace = 0;
+int  g_rx_halt = 0;
+int  g_rx_trace_con = 0;
 char g_rx_libs[RX_MAX_LIBS][32];
 int  g_rx_lib_count = 0;
 
@@ -873,6 +875,70 @@ int rx_cli_rxset(const char *args) {
     return rx_clip_set(name, val) ? 0 : 10;
 }
 
+int rx_cli_rxc(const char *args) {
+    char trimmed[128];
+    rxs_copy_trim(args, trimmed, sizeof(trimmed));
+    if (trimmed[0] && k68_stricmp(trimmed, "CLOSE") != 0 && k68_stricmp(trimmed, "STOP") != 0) {
+        /* If passed a script path, validate it exists & check basic DO/SELECT/END balance */
+        uint8_t *buf = NULL;
+        fs_stat_t st;
+        if (vfs_stat(trimmed, &st) == 0 && (st.mode & FS_MODE_IFREG) && st.size < 262144U) {
+            buf = (uint8_t *)k68_malloc(st.size + 1U);
+            if (buf) {
+                uint32_t got = 0;
+                if (vfs_read_all(trimmed, buf, st.size, &got) == 0) {
+                    buf[got] = '\0';
+                    int depth = 0, lines = 0;
+                    const char *s = (const char *)buf;
+                    while (*s) {
+                        while (*s == ' ' || *s == '\t' || *s == '\r') s++;
+                        if (k68_strnicmp(s, "DO", 2) == 0 && (s[2] == ' ' || s[2] == '\t' || s[2] == '\r' || s[2] == '\n' || s[2] == '\0' || s[2] == ';')) depth++;
+                        else if (k68_strnicmp(s, "SELECT", 6) == 0 && (s[6] == ' ' || s[6] == '\t' || s[6] == '\r' || s[6] == '\n' || s[6] == '\0' || s[6] == ';')) depth++;
+                        else if (k68_strnicmp(s, "END", 3) == 0 && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '\0' || s[3] == ';')) depth--;
+                        while (*s && *s != '\n') s++;
+                        if (*s == '\n') s++;
+                        lines++;
+                    }
+                    k68_free(buf);
+                    if (depth != 0) {
+                        kcon_printf("RXC: %s: unbalanced DO/SELECT/END (delta %d)\n", trimmed, depth);
+                        return 10;
+                    }
+                    kcon_printf("RXC: %s OK (%d lines)\n", trimmed, lines);
+                    return 0;
+                }
+                k68_free(buf);
+            }
+        }
+        kcon_printf("RXC: cannot open '%s'\n", trimmed);
+        return 10;
+    }
+    g_rx_global_trace = 0;
+    g_rx_trace_con = 0;
+    g_rx_halt = 0;
+    kcon_puts("RXC: ARexx resident process signaled close (REXX port idle; restart via RexxMast).\n");
+    return 0;
+}
+
+int rx_cli_hi(void) {
+    g_rx_halt = 1;
+    kcon_puts("HI: ARexx halt interrupt requested.\n");
+    return 0;
+}
+
+int rx_cli_tco(void) {
+    g_rx_trace_con = 1;
+    kcon_puts("TCO: ARexx global trace console opened.\n");
+    return 0;
+}
+
+int rx_cli_tcc(void) {
+    g_rx_trace_con = 0;
+    g_rx_global_trace = 0;
+    kcon_puts("TCC: ARexx global trace console closed.\n");
+    return 0;
+}
+
 int rx_cli_trace(int on) {
     g_rx_global_trace = on ? 1 : 0;
     kcon_printf("ARexx global trace %s\n", on ? "ON" : "OFF");
@@ -886,11 +952,13 @@ int rx_cli_waitforport(const char *args) {
     char name[64]; const char *rest;
     rxs_split_cmd(trimmed, name, sizeof(name), &rest);
     if (exec_find_port(name)) return 0;
-    int timeout = rest[0] ? k68_atoi(rest) : 0;
+    int timeout = rest[0] ? k68_atoi(rest) : 10;
     if (timeout > 0) {
         uint32_t start = k68_rtc_now_sec();
         while ((int)(k68_rtc_now_sec() - start) < timeout) {
             if (exec_find_port(name)) return 0;
+            int ch = kcon_try_getc();
+            if (ch == 0x03) { kcon_puts("***Break\n"); return 5; }
         }
     }
     return exec_find_port(name) ? 0 : 5;

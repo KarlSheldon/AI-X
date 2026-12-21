@@ -101,9 +101,108 @@ static const uint8_t g_font8x16[95][16] = {
 
 static uint32_t *g_fb = NULL;
 static uint32_t  g_w = 0, g_h = 0, g_pitch = 0, g_fmt = 0;
+static uint32_t  g_boot_w = 0, g_boot_h = 0, g_boot_pitch = 0;
+static uint64_t  g_fb_phys = 0, g_fb_size = 0;
 static uint32_t  g_cx = 0, g_cy = 0;
 static uint32_t  g_fg = 0xFFFFFFFFU, g_bg = 0xFF0055AAU; /* Classic Amiga Workbench Blue! */
 static const gpu_drv_ops_t *g_gpu_ops = NULL;
+
+/* Monitor / VESA emulation state (flag bits match PV_FBF_* in m68060.h) */
+#define FB_EMF_ASPECT_4_3  (1U << 0)
+#define FB_EMF_SCANLINES   (1U << 1)
+#define FB_EMF_INTERLACE   (1U << 2)
+#define FB_EMF_OCS_12BIT   (1U << 3)
+#define FB_EMF_MONO_A2024  (1U << 4)
+#define FB_EMF_OVERSCAN    (1U << 5)
+#define FB_EMF_VESA_NATIVE (1U << 6)
+
+static uint32_t g_emu_lw = 0, g_emu_lh = 0, g_emu_depth = 32, g_emu_flags = 0;
+static uint32_t g_emu_border = 0xFF0A0C10U;
+static uint32_t g_view_x = 0, g_view_y = 0, g_view_w = 0, g_view_h = 0;
+static int      g_bga_probed = 0;
+static bool     g_bga_ok = false;
+static uint64_t g_bga_vram = 0;
+
+/* Bochs VBE / VESA DISPI registers */
+#define VBE_DISPI_IOPORT_INDEX 0x01CEU
+#define VBE_DISPI_IOPORT_DATA  0x01CFU
+#define VBE_DISPI_INDEX_ID     0x00U
+#define VBE_DISPI_INDEX_XRES   0x01U
+#define VBE_DISPI_INDEX_YRES   0x02U
+#define VBE_DISPI_INDEX_BPP    0x03U
+#define VBE_DISPI_INDEX_ENABLE 0x04U
+#define VBE_DISPI_INDEX_VIRT_W 0x06U
+#define VBE_DISPI_INDEX_VIRT_H 0x07U
+#define VBE_DISPI_INDEX_X_OFF  0x08U
+#define VBE_DISPI_INDEX_Y_OFF  0x09U
+#define VBE_DISPI_INDEX_VRAM64 0x0AU
+
+static inline void bga_write(uint16_t idx, uint16_t val) {
+    outw(VBE_DISPI_IOPORT_INDEX, idx);
+    outw(VBE_DISPI_IOPORT_DATA, val);
+}
+
+static inline uint16_t bga_read(uint16_t idx) {
+    outw(VBE_DISPI_IOPORT_INDEX, idx);
+    return inw(VBE_DISPI_IOPORT_DATA);
+}
+
+static void bga_probe(void) {
+    if (g_bga_probed) return;
+    g_bga_probed = 1;
+    g_bga_ok = false;
+    g_bga_vram = 0;
+    const pci_dev_t *vga = NULL;
+    for (int i = 0; i < pci_dev_count(); i++) {
+        const pci_dev_t *d = pci_get_dev(i);
+        if (!d || d->class_code != 0x03U) continue;
+        if ((d->vendor_id == 0x1234U && d->device_id == 0x1111U) ||
+            (d->vendor_id == 0x80EEU && d->device_id == 0xBEEFU)) {
+            vga = d;
+            break;
+        }
+    }
+    if (!vga) return;
+    uint16_t id = bga_read(VBE_DISPI_INDEX_ID);
+    if (id < 0xB0C2U || id > 0xB0C6U) return;
+    if (vga->bar_size[0] >= 1024ULL * 1024ULL) {
+        g_bga_vram = vga->bar_size[0];
+    } else {
+        uint16_t v64 = bga_read(VBE_DISPI_INDEX_VRAM64);
+        if (v64 > 0) g_bga_vram = (uint64_t)v64 * 65536ULL;
+        else g_bga_vram = g_fb_size;
+    }
+    if (g_bga_vram >= 4ULL * 1024ULL * 1024ULL) g_bga_ok = true;
+}
+
+static bool bga_try_set_mode(uint32_t w, uint32_t h) {
+    bga_probe();
+    if (!g_bga_ok || !g_fb) return false;
+    if ((w & 7U) != 0 || w < 640U || h < 400U || w > 1920U || h > 1200U) return false;
+    uint64_t need = (uint64_t)w * (uint64_t)h * 4ULL;
+    if (need > g_bga_vram) return false;
+    if (g_fb_phys >= (4ULL << 30) && g_fb_size > 0 && need > g_fb_size) return false;
+    bga_write(VBE_DISPI_INDEX_ENABLE, 0x00U);
+    bga_write(VBE_DISPI_INDEX_XRES,   (uint16_t)w);
+    bga_write(VBE_DISPI_INDEX_YRES,   (uint16_t)h);
+    bga_write(VBE_DISPI_INDEX_BPP,    32U);
+    bga_write(VBE_DISPI_INDEX_VIRT_W, (uint16_t)w);
+    bga_write(VBE_DISPI_INDEX_VIRT_H, (uint16_t)h);
+    bga_write(VBE_DISPI_INDEX_X_OFF,  0U);
+    bga_write(VBE_DISPI_INDEX_Y_OFF,  0U);
+    bga_write(VBE_DISPI_INDEX_ENABLE, 0x41U); /* ENABLED | LFB_ENABLED */
+    if (bga_read(VBE_DISPI_INDEX_XRES) != (uint16_t)w ||
+        bga_read(VBE_DISPI_INDEX_YRES) != (uint16_t)h) {
+        return false;
+    }
+    g_w = w;
+    g_h = h;
+    g_pitch = w;
+    if (g_gpu_ops && g_gpu_ops->reconfigure) {
+        g_gpu_ops->reconfigure(w, h, w);
+    }
+    return true;
+}
 
 static inline uint32_t pack_px(uint32_t argb) {
     if (g_fmt == BI_FB_FMT_RGBX8888) {
@@ -121,10 +220,21 @@ void fb_init(const BootFramebuffer *bf) {
         return;
     }
     g_fb = (uint32_t *)(uintptr_t)bf->fb_phys;
+    g_fb_phys = bf->fb_phys;
+    g_fb_size = bf->fb_size;
     g_w = bf->width;
     g_h = bf->height;
     g_pitch = bf->pitch ? bf->pitch : bf->width;
+    g_boot_w = g_w;
+    g_boot_h = g_h;
+    g_boot_pitch = g_pitch;
     g_fmt = bf->format;
+    g_emu_lw = g_w;
+    g_emu_lh = g_h;
+    g_emu_depth = 32;
+    g_emu_flags = 0;
+    g_emu_border = 0xFF0A0C10U;
+    g_view_x = 0; g_view_y = 0; g_view_w = g_w; g_view_h = g_h;
     g_cx = 0; g_cy = 0;
     fb_clear(g_bg);
 }
@@ -257,4 +367,174 @@ void fb_console_putc(char c) {
 
 void fb_console_puts(const char *s) {
     while (s && *s) fb_console_putc(*s++);
+}
+
+void fb_get_view_rect(uint32_t *vx, uint32_t *vy, uint32_t *vw, uint32_t *vh) {
+    if (vx) *vx = g_view_w ? g_view_x : 0U;
+    if (vy) *vy = g_view_w ? g_view_y : 0U;
+    if (vw) *vw = g_view_w ? g_view_w : g_w;
+    if (vh) *vh = g_view_h ? g_view_h : g_h;
+}
+
+void fb_set_emulated_mode(uint32_t lw, uint32_t lh, uint32_t depth, uint32_t flags,
+                          uint32_t border_argb, int16_t oscan_x, int16_t oscan_y) {
+    if (!g_fb) return;
+    if (lw == 0) lw = g_boot_w ? g_boot_w : g_w;
+    if (lh == 0) lh = g_boot_h ? g_boot_h : g_h;
+    if (lw < 160U) lw = 160U;
+    if (lw > 1920U) lw = 1920U;
+    if (lh < 160U) lh = 160U;
+    if (lh > 1200U) lh = 1200U;
+    if (depth == 0 || depth > 32U) depth = 32U;
+
+    g_emu_lw = lw;
+    g_emu_lh = lh;
+    g_emu_depth = depth;
+    g_emu_flags = flags;
+    g_emu_border = border_argb ? border_argb : 0xFF0A0C10U;
+
+    uint32_t visual_flags = flags & ~FB_EMF_VESA_NATIVE;
+
+    /* Native VESA/BGA hardware mode switch when available & no CRT/overscan emulation requested */
+    if ((flags & FB_EMF_VESA_NATIVE) && visual_flags == 0 && oscan_x == 0 && oscan_y == 0) {
+        if (bga_try_set_mode(lw, lh)) {
+            g_view_x = 0U;
+            g_view_y = 0U;
+            g_view_w = g_w;
+            g_view_h = g_h;
+            fb_clear(0xFF0A0C10U);
+            return;
+        }
+    }
+
+    /* Emulated / scaled GOP fallback: restore boot GOP resolution if BGA was switched earlier */
+    if (g_bga_ok && g_boot_w && g_boot_h && (g_w != g_boot_w || g_h != g_boot_h)) {
+        (void)bga_try_set_mode(g_boot_w, g_boot_h);
+    }
+
+    uint32_t mx = 0U, my = 0U;
+    if (oscan_x > 0) mx = (uint32_t)oscan_x;
+    else if (flags & FB_EMF_OVERSCAN) mx = 16U;
+    if (oscan_y > 0) my = (uint32_t)oscan_y;
+    else if (flags & FB_EMF_OVERSCAN) my = 16U;
+    if (mx > g_w / 8U) mx = g_w / 8U;
+    if (my > g_h / 8U) my = g_h / 8U;
+
+    uint32_t avail_w = (g_w > 2U * mx) ? (g_w - 2U * mx) : g_w;
+    uint32_t avail_h = (g_h > 2U * my) ? (g_h - 2U * my) : g_h;
+    uint32_t vw = avail_w, vh = avail_h;
+
+    if (flags & FB_EMF_ASPECT_4_3) {
+        uint32_t w43 = (avail_h * 4U) / 3U;
+        if (w43 <= avail_w) { vw = w43; vh = avail_h; }
+        else                { vw = avail_w; vh = (avail_w * 3U) / 4U; }
+    } else {
+        uint64_t lhs = (uint64_t)avail_w * (uint64_t)lh;
+        uint64_t rhs = (uint64_t)avail_h * (uint64_t)lw;
+        if (lhs <= rhs) {
+            vw = avail_w;
+            vh = (uint32_t)(lhs / (uint64_t)lw);
+        } else {
+            vh = avail_h;
+            vw = (uint32_t)(rhs / (uint64_t)lh);
+        }
+    }
+    if (vw == 0) vw = 1U;
+    if (vh == 0) vh = 1U;
+    g_view_x = (g_w > vw) ? ((g_w - vw) / 2U) : 0U;
+    g_view_y = (g_h > vh) ? ((g_h - vh) / 2U) : 0U;
+    g_view_w = vw;
+    g_view_h = vh;
+
+    /* Paint outer CRT bezel and optional overscan border */
+    fb_clear(0xFF0A0C10U);
+    if (mx > 0 || my > 0) {
+        uint32_t fx = (g_view_x > mx) ? (g_view_x - mx) : 0U;
+        uint32_t fy = (g_view_y > my) ? (g_view_y - my) : 0U;
+        uint32_t fw = vw + (g_view_x - fx) * 2U;
+        uint32_t fh = vh + (g_view_y - fy) * 2U;
+        if (fx + fw > g_w) fw = g_w - fx;
+        if (fy + fh > g_h) fh = g_h - fy;
+        fb_fill_rect(fx, fy, fw, fh, g_emu_border);
+    }
+}
+
+void fb_blit_scaled_be(const uint8_t *src_be, uint32_t src_w, uint32_t src_h, uint32_t src_stride) {
+    if (!g_fb || !src_be || src_w == 0 || src_h == 0) return;
+    if (src_stride == 0) src_stride = src_w;
+    if (g_view_w == 0 || g_view_h == 0) {
+        g_view_x = 0U; g_view_y = 0U; g_view_w = g_w; g_view_h = g_h;
+    }
+    uint32_t visual_flags = g_emu_flags & ~FB_EMF_VESA_NATIVE;
+    if (g_view_x == 0 && g_view_y == 0 && g_view_w == g_w && g_view_h == g_h &&
+        src_w == g_w && src_h == g_h && visual_flags == 0 && g_emu_depth >= 24U) {
+        fb_blit_rgb32_be(0, 0, g_w, g_h, src_be, src_stride);
+        return;
+    }
+
+    static const uint32_t a2024_lut[4] = {
+        0xFF141814U, 0xFF556055U, 0xFFA0ACA0U, 0xFFE8F0E8U
+    };
+    uint32_t vx = g_view_x, vy = g_view_y;
+    uint32_t vw = g_view_w, vh = g_view_h;
+    if (vx >= g_w || vy >= g_h) return;
+    if (vx + vw > g_w) vw = g_w - vx;
+    if (vy + vh > g_h) vh = g_h - vy;
+    if (vw > 2048U) vw = 2048U;
+
+    uint32_t x_step = (src_w << 16) / (g_view_w ? g_view_w : 1U);
+    uint32_t y_step = (src_h << 16) / (g_view_h ? g_view_h : 1U);
+    uint32_t scan = (visual_flags & (FB_EMF_SCANLINES | FB_EMF_INTERLACE)) ? 1U : 0U;
+    uint32_t mono = (visual_flags & FB_EMF_MONO_A2024) ? 1U : 0U;
+    uint32_t ocs  = (visual_flags & FB_EMF_OCS_12BIT) ? 1U : 0U;
+    uint32_t dep  = g_emu_depth;
+
+    uint32_t rowbuf[2048];
+    uint32_t sy_fp = 0U;
+    for (uint32_t dy = 0; dy < vh; dy++) {
+        uint32_t sy = sy_fp >> 16;
+        if (sy >= src_h) sy = src_h - 1U;
+        sy_fp += y_step;
+        const uint8_t *srow = src_be + (size_t)sy * (size_t)src_stride * 4U;
+        uint32_t dim = (scan && (((vy + dy) & 1U) != 0U)) ? 1U : 0U;
+        uint32_t sx_fp = 0U;
+        for (uint32_t dx = 0; dx < vw; dx++) {
+            uint32_t sx = sx_fp >> 16;
+            if (sx >= src_w) sx = src_w - 1U;
+            sx_fp += x_step;
+            const uint8_t *p = srow + (size_t)sx * 4U;
+            uint32_t r = p[1], g = p[2], b = p[3];
+            if (mono) {
+                uint32_t luma = (r * 77U + g * 150U + b * 29U) >> 8;
+                uint32_t c = a2024_lut[(luma >> 6) & 3U];
+                r = (c >> 16) & 0xFFU;
+                g = (c >> 8) & 0xFFU;
+                b = c & 0xFFU;
+            } else if (ocs || (dep > 2U && dep <= 4U)) {
+                r = (r & 0xF0U) | (r >> 4);
+                g = (g & 0xF0U) | (g >> 4);
+                b = (b & 0xF0U) | (b >> 4);
+            } else if (dep <= 2U) {
+                r = (r & 0xC0U) | ((r & 0xC0U) >> 2) | ((r & 0xC0U) >> 4) | ((r & 0xC0U) >> 6);
+                g = (g & 0xC0U) | ((g & 0xC0U) >> 2) | ((g & 0xC0U) >> 4) | ((g & 0xC0U) >> 6);
+                b = (b & 0xC0U) | ((b & 0xC0U) >> 2) | ((b & 0xC0U) >> 4) | ((b & 0xC0U) >> 6);
+            } else if (dep == 16U) {
+                r = (r & 0xF8U) | (r >> 5);
+                g = (g & 0xFCU) | (g >> 6);
+                b = (b & 0xF8U) | (b >> 5);
+            }
+            if (dim) {
+                r = (r * 3U) >> 2;
+                g = (g * 3U) >> 2;
+                b = (b * 3U) >> 2;
+            }
+            rowbuf[dx] = 0xFF000000U | (r << 16) | (g << 8) | b;
+        }
+        if (g_gpu_ops && g_gpu_ops->blit_argb) {
+            g_gpu_ops->blit_argb(vx, vy + dy, vw, 1U, rowbuf, vw);
+        } else {
+            uint32_t *dst = g_fb + (size_t)(vy + dy) * g_pitch + vx;
+            for (uint32_t dx = 0; dx < vw; dx++) dst[dx] = pack_px(rowbuf[dx]);
+        }
+    }
 }

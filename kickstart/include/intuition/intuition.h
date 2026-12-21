@@ -454,5 +454,6 @@ void intuition_set_pointer_hidden(BOOL hidden);
 ULONG intuition_idle_ms(void);
 void intuition_reset_idle(void);
 void intuition_run_modal_window(struct Window *win);
+void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id);
 
 #endif

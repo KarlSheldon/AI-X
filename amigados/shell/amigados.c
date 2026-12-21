@@ -9,9 +9,13 @@
  * +s Script Auto-Exec, and Full Execute Scripting Engine! */
 
 extern int rx_cli_rx(const char *args);
+extern int rx_cli_rxc(const char *args);
 extern int rx_cli_rxlib(const char *args);
 extern int rx_cli_rxset(const char *args);
 extern int rx_cli_trace(int on);
+extern int rx_cli_hi(void);
+extern int rx_cli_tco(void);
+extern int rx_cli_tcc(void);
 extern int rx_cli_waitforport(const char *name);
 
 char g_cwd[256]    = "SYS:";
@@ -330,8 +334,14 @@ void dos_init(void) {
     g_script_depth = 0;
     g_dos_path_cnt = 0;
     k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:C");
+    k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:System");
+    k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:Utilities");
+    k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:Tools");
+    k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:Prefs");
+    k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:Rexxc");
     k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:REXX");
     k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:Tests");
+    k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:S");
     dos_set_var("Workbench", "40.42", 1);
     dos_set_var("Kickstart", "40.68", 1);
     dos_set_var("Language", "english", 1);
@@ -393,9 +403,9 @@ static int cur_if_skipping(void) {
 
 static int eval_if_condition(const char *args) {
     const char *p = args;
-    char t[4][128];
+    char t[8][128];
     int nt = 0;
-    while (nt < 4) {
+    while (nt < 8) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p) break;
         dos_tok(&p, t[nt], sizeof(t[nt]));
@@ -761,6 +771,14 @@ static int c_execute(const char *args) {
     dos_tok(&p, path, sizeof(path));
     if (!path[0]) { kcon_puts("Execute: missing script name\n"); return 10; }
     while (*p == ' ' || *p == '\t') p++;
+    char full[256];
+    dos_resolve_rel(path, full, sizeof(full));
+    fs_stat_t st;
+    if (vfs_stat(full, &st) != 0 && !k68_strchr(path, ':') && path[0] != '/') {
+        char spath[256];
+        k68_snprintf(spath, sizeof(spath), "S:%s", path);
+        if (vfs_stat(spath, &st) == 0) return dos_exec_script_file(spath, p);
+    }
     return dos_exec_script_file(path, p);
 }
 
@@ -776,6 +794,9 @@ static const char *const g_builtin_names[] = {
     "RELABEL","LOCK","ADDBUFFERS","BINDDRIVERS","SETPATCH","SETCLOCK","SETFONT",
     "SETKEYBOARD","SETMAP","INSTALL","DISKCHANGE","CHANGETASKPRI","BREAK",
     "MAGTAPE","NEWCLI","NEWSHELL","ED","EDIT",
+    "GROUP","OWNER","ICONX","LOADMONDRVS","REMRAD","REQUESTCHOICE","REQUESTFILE",
+    "REQUESTSTRING","CPUCHECK","LOADMODULE","LOADRESOURCE","DACONTROL",
+    "FIND","HELP","DISKCOPY","NOFASTMEM","SHOWCONFIG","MORE","SCREENMODE","REXXMAST",
     "HDPART","FORMAT","HDINSTALL","KMODCTL","PLUGINCTL","POSIXSH",
     "IFCONFIG","PING","NETSTAT","WGET","NSLOOKUP","HTTPSERVE",
     "INITPRINTER","PRINTFILES","GRAPHICDUMP","PRINTPREVIEW","PRINTERPREFS","PRINTER","PRINTERGFX",
@@ -797,11 +818,13 @@ static int c_skip(const char *args) {
     script_ctx_t *sc = g_script_stk[g_script_depth - 1];
     const char *p = args;
     char t1[32], t2[32];
+    t1[0] = '\0'; t2[0] = '\0';
     dos_tok(&p, t1, sizeof(t1));
     dos_tok(&p, t2, sizeof(t2));
     int back = 0;
     const char *label = t1;
     if (k68_stricmp(t1, "BACK") == 0) { back = 1; label = t2; }
+    else if (k68_stricmp(t2, "BACK") == 0) { back = 1; label = t1; }
     if (!label[0]) { kcon_puts("SKIP: missing label\n"); return 10; }
     int target = -1;
     for (int i = 0; i < sc->nlabs; i++) {
@@ -948,7 +971,18 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         g_quit_shell = 1; return 0;
     }
     if (k68_stricmp(cmd, "RUN") == 0) {
-        return args[0] ? dos_run_command_line(args) : 0;
+        const char *ra = args;
+        while (*ra == ' ' || *ra == '\t') ra++;
+        if (k68_strnicmp(ra, "QUIET", 5) == 0 && (ra[5] == ' ' || ra[5] == '\t' || ra[5] == '\0')) {
+            ra += 5;
+            while (*ra == ' ' || *ra == '\t') ra++;
+            size_t dummy = 0;
+            kcon_capture_push(NULL, 0, &dummy, 1);
+            int rrc = ra[0] ? dos_run_command_line(ra) : 0;
+            kcon_capture_pop();
+            return rrc;
+        }
+        return ra[0] ? dos_run_command_line(ra) : 0;
     }
     if (k68_stricmp(cmd, "LOADWB") == 0) {
         struct Library *wb = exec_open_library("workbench.library", 40);
@@ -968,7 +1002,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         if (wb_desktop_is_running()) wb_desktop_apply_prefs();
         return 0;
     }
-    if (k68_stricmp(cmd, "CONCLIP") == 0) return 0;
+    if (k68_stricmp(cmd, "CONCLIP") == 0)   return dcmd_conclip(args);
     if (k68_stricmp(cmd, "FIXFONTS") == 0) {
         if (wb_desktop_is_running()) wb_app_fixfonts();
         else {
@@ -979,22 +1013,100 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         }
         return 0;
     }
+    if (k68_stricmp(cmd, "SHOWCONFIG") == 0) {
+        if (wb_desktop_is_running() && (!args || !args[0])) { wb_launch_named_app("SHOWCONFIG", args); return 0; }
+        return dcmd_showconfig_cli(args);
+    }
+    if (k68_stricmp(cmd, "MORE") == 0) {
+        if (wb_desktop_is_running()) { wb_launch_named_app("MORE", args); return 0; }
+        return dcmd_more_cli(args);
+    }
+    if (k68_stricmp(cmd, "SCREENMODE") == 0) {
+        if (wb_desktop_is_running() && (!args || !args[0])) { wb_launch_named_app("SCREENMODE", args); return 0; }
+        return dcmd_screenmode_cli(args);
+    }
     if (wb_desktop_is_running() && (
         k68_stricmp(cmd, "MULTIVIEW") == 0 || k68_stricmp(cmd, "CLOCK") == 0 ||
         k68_stricmp(cmd, "CALCULATOR") == 0 || k68_stricmp(cmd, "FONTVIEWER") == 0 ||
-        k68_stricmp(cmd, "EXCHANGE") == 0 || k68_stricmp(cmd, "SHOWCONFIG") == 0 ||
-        k68_stricmp(cmd, "KEYSHOW") == 0 || k68_stricmp(cmd, "ICONEDIT") == 0 ||
-        k68_stricmp(cmd, "TEXTEDIT") == 0 || k68_stricmp(cmd, "MEMACS") == 0 ||
+        k68_stricmp(cmd, "EXCHANGE") == 0 || k68_stricmp(cmd, "KEYSHOW") == 0 ||
+        k68_stricmp(cmd, "ICONEDIT") == 0 || k68_stricmp(cmd, "TEXTEDIT") == 0 ||
+        k68_stricmp(cmd, "MEMACS") == 0 || k68_stricmp(cmd, "EDITPAD") == 0 ||
         k68_stricmp(cmd, "HDTOOLBOX") == 0 || k68_stricmp(cmd, "INTELLIFONT") == 0 ||
-        k68_stricmp(cmd, "MORE") == 0 || k68_stricmp(cmd, "AMIGAGUIDE") == 0 ||
-        k68_stricmp(cmd, "FONT") == 0 || k68_stricmp(cmd, "PALETTE") == 0 ||
-        k68_stricmp(cmd, "WBPATTERN") == 0 || k68_stricmp(cmd, "SAY") == 0)) {
+        k68_stricmp(cmd, "AMIGAGUIDE") == 0 || k68_stricmp(cmd, "FONT") == 0 ||
+        k68_stricmp(cmd, "PALETTE") == 0 || k68_stricmp(cmd, "WBPATTERN") == 0 ||
+        k68_stricmp(cmd, "COLORS") == 0 || k68_stricmp(cmd, "SAY") == 0 ||
+        k68_stricmp(cmd, "UNARC") == 0 || k68_stricmp(cmd, "INSTALLER") == 0 ||
+        k68_stricmp(cmd, "OVERSCAN") == 0 || k68_stricmp(cmd, "POINTER") == 0 ||
+        k68_stricmp(cmd, "TIME") == 0 || k68_stricmp(cmd, "INPUT") == 0 ||
+        k68_stricmp(cmd, "LOCALE") == 0 || k68_stricmp(cmd, "ICONTROL") == 0 ||
+        k68_stricmp(cmd, "SOUND") == 0 || k68_stricmp(cmd, "SERIAL") == 0 ||
+        k68_stricmp(cmd, "PRINTERPS") == 0 || k68_stricmp(cmd, "ASL") == 0 ||
+        k68_stricmp(cmd, "DEFICONS") == 0 || k68_stricmp(cmd, "WORKBENCH") == 0 ||
+        k68_stricmp(cmd, "REACTION") == 0 || k68_stricmp(cmd, "LACER") == 0 ||
+        k68_stricmp(cmd, "PREPCARD") == 0 || k68_stricmp(cmd, "BLANKER") == 0 ||
+        k68_stricmp(cmd, "FKEY") == 0 || k68_stricmp(cmd, "CROSSDOS") == 0)) {
         wb_launch_named_app(cmd, args);
         return 0;
     }
     if (k68_stricmp(cmd, "MOUNT") == 0) {
-        vfs_rescan_and_mount();
-        kcon_printf("Mounted %d volume(s).\n", vfs_mount_count());
+        int drv_cnt = 0;
+        int quiet = (k68_strstr(args, "QUIET") || k68_strstr(args, "quiet"));
+        const char *mp = args;
+        char tok[160];
+        tok[0] = '\0';
+        dos_tok(&mp, tok, sizeof(tok));
+        if (!tok[0] || k68_stricmp(tok, "QUIET") == 0) {
+            vfs_rescan_and_mount();
+            k68_strcpy(tok, "DEVS:DOSDrivers/#?");
+        }
+        if (dos_has_wildcard(tok)) {
+            char dir[256], pat[128], pbuf[256];
+            dos_split_dir_pat(tok, dir, sizeof(dir), pat, sizeof(pat));
+            dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 64);
+            if (ents) {
+                int n = vfs_readdir(dir, ents, 64);
+                for (int i = 0; i < n; i++) {
+                    if (ents[i].is_dir) continue;
+                    size_t nl = k68_strlen(ents[i].name);
+                    if (nl > 5 && k68_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
+                    if (!dos_match_pattern(pbuf, ents[i].name, TRUE)) continue;
+                    char fp[256];
+                    dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
+                    uint8_t *db = NULL; uint32_t dsz = 0;
+                    if (dos_read_file_dyn(fp, &db, &dsz) == 0 && db) {
+                        drv_cnt++;
+                        if (!quiet) kcon_printf("Mounted DOSDriver %s:\n", ents[i].name);
+                        k68_free(db);
+                    }
+                }
+                k68_free(ents);
+            }
+        } else {
+            char rp[256];
+            dos_resolve_rel(tok, rp, sizeof(rp));
+            size_t rl = k68_strlen(rp);
+            if (!(rl > 5 && k68_stricmp(rp + rl - 5, ".info") == 0)) {
+                uint8_t *db = NULL; uint32_t dsz = 0;
+                if (dos_read_file_dyn(rp, &db, &dsz) == 0 && db) {
+                    drv_cnt++;
+                    if (!quiet) kcon_printf("Mounted DOSDriver %s\n", tok);
+                    k68_free(db);
+                } else if (vfs_stat("Devs:MountList", &(fs_stat_t){0}) == 0) {
+                    uint8_t *mb = NULL; uint32_t msz = 0;
+                    if (dos_read_file_dyn("Devs:MountList", &mb, &msz) == 0 && mb) {
+                        char key[48];
+                        k68_snprintf(key, sizeof(key), "%s:", tok);
+                        if (k68_strstr((const char *)mb, key) || k68_strstr((const char *)mb, tok)) {
+                            drv_cnt++;
+                            if (!quiet) kcon_printf("Mounted %s from Devs:MountList\n", tok);
+                        }
+                        k68_free(mb);
+                    }
+                }
+            }
+        }
+        if (!quiet) kcon_printf("Mounted %d volume(s), %d DOSDriver(s).\n", vfs_mount_count(), drv_cnt);
         return 0;
     }
     if (k68_stricmp(cmd, "LIBS") == 0) {
@@ -1014,6 +1126,40 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
             kcon_printf("  %s\n", n->ln_Name);
         return 0;
     }
+    /* Former v40 stubs + new OS 3.1/3.2 C:/System: Commands */
+    if (k68_stricmp(cmd, "ADDBUFFERS") == 0)    return dcmd_addbuffers(args);
+    if (k68_stricmp(cmd, "BINDDRIVERS") == 0)   return dcmd_binddrivers(args);
+    if (k68_stricmp(cmd, "BREAK") == 0)         return dcmd_break(args);
+    if (k68_stricmp(cmd, "CHANGETASKPRI") == 0) return dcmd_changetaskpri(args);
+    if (k68_stricmp(cmd, "DISKCHANGE") == 0)    return dcmd_diskchange(args);
+    if (k68_stricmp(cmd, "ED") == 0)            return dcmd_ed(args);
+    if (k68_stricmp(cmd, "EDIT") == 0)          return dcmd_edit(args);
+    if (k68_stricmp(cmd, "INSTALL") == 0)       return dcmd_install(args);
+    if (k68_stricmp(cmd, "LOCK") == 0)          return dcmd_lock(args);
+    if (k68_stricmp(cmd, "MAGTAPE") == 0)       return dcmd_magtape(args);
+    if (k68_stricmp(cmd, "NEWCLI") == 0 || k68_stricmp(cmd, "NEWSHELL") == 0) return dcmd_newcli(args);
+    if (k68_stricmp(cmd, "RELABEL") == 0)       return dcmd_relabel(args);
+    if (k68_stricmp(cmd, "SETCLOCK") == 0)      return dcmd_setclock(args);
+    if (k68_stricmp(cmd, "SETFONT") == 0)       return dcmd_setfont(args);
+    if (k68_stricmp(cmd, "SETKEYBOARD") == 0 || k68_stricmp(cmd, "SETMAP") == 0) return dcmd_setkeyboard(args);
+    if (k68_stricmp(cmd, "SETPATCH") == 0)      return dcmd_setpatch(args);
+    if (k68_stricmp(cmd, "GROUP") == 0)         return dcmd_group(args);
+    if (k68_stricmp(cmd, "OWNER") == 0)         return dcmd_owner(args);
+    if (k68_stricmp(cmd, "ICONX") == 0)         return dcmd_iconx(args);
+    if (k68_stricmp(cmd, "LOADMONDRVS") == 0)   return dcmd_loadmondrvs(args);
+    if (k68_stricmp(cmd, "REMRAD") == 0)        return dcmd_remrad(args);
+    if (k68_stricmp(cmd, "REQUESTCHOICE") == 0) return dcmd_requestchoice(args);
+    if (k68_stricmp(cmd, "REQUESTFILE") == 0)   return dcmd_requestfile(args);
+    if (k68_stricmp(cmd, "REQUESTSTRING") == 0) return dcmd_requeststring(args);
+    if (k68_stricmp(cmd, "CPUCHECK") == 0)      return dcmd_cpucheck(args);
+    if (k68_stricmp(cmd, "LOADMODULE") == 0)    return dcmd_loadmodule(args);
+    if (k68_stricmp(cmd, "LOADRESOURCE") == 0)  return dcmd_loadresource(args);
+    if (k68_stricmp(cmd, "DACONTROL") == 0)     return dcmd_dacontrol(args);
+    if (k68_stricmp(cmd, "FIND") == 0)          return dcmd_find(args);
+    if (k68_stricmp(cmd, "HELP") == 0)          return dcmd_help(args);
+    if (k68_stricmp(cmd, "DISKCOPY") == 0)      return dcmd_diskcopy(args);
+    if (k68_stricmp(cmd, "NOFASTMEM") == 0)     return dcmd_nofastmem(args);
+    if (k68_stricmp(cmd, "REXXMAST") == 0)      return dcmd_rexxmast(args);
     /* System Extension & Storage Commands */
     if (k68_stricmp(cmd, "HDPART") == 0)       return cmd_hdpart(args);
     if (k68_stricmp(cmd, "FORMAT") == 0)       return cmd_format(args);
@@ -1037,16 +1183,19 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         k68_stricmp(cmd, "PRINTER") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);
     /* ARexx / REXX Commands */
-    if (k68_stricmp(cmd, "RX") == 0 || k68_stricmp(cmd, "RXC") == 0) return rx_cli_rx(args);
+    if (k68_stricmp(cmd, "RX") == 0)           return rx_cli_rx(args);
+    if (k68_stricmp(cmd, "RXC") == 0)          return rx_cli_rxc(args);
     if (k68_stricmp(cmd, "RXLIB") == 0)        return rx_cli_rxlib(args);
     if (k68_stricmp(cmd, "RXSET") == 0)        return rx_cli_rxset(args);
     if (k68_stricmp(cmd, "TS") == 0)           return rx_cli_trace(1);
-    if (k68_stricmp(cmd, "TE") == 0 || k68_stricmp(cmd, "HI") == 0 ||
-        k68_stricmp(cmd, "TCO") == 0 || k68_stricmp(cmd, "TCC") == 0) return rx_cli_trace(0);
+    if (k68_stricmp(cmd, "TE") == 0)           return rx_cli_trace(0);
+    if (k68_stricmp(cmd, "HI") == 0)           return rx_cli_hi();
+    if (k68_stricmp(cmd, "TCO") == 0)          return rx_cli_tco();
+    if (k68_stricmp(cmd, "TCC") == 0)          return rx_cli_tcc();
     if (k68_stricmp(cmd, "WAITFORPORT") == 0)  return rx_cli_waitforport(args);
     if (k68_stricmp(cmd, "SHUTDOWN") == 0) { kcon_puts("Shutting down...\n"); pv_w32(KPV_SYS_BASE + 0x20, 1); return 0; }
     if (k68_stricmp(cmd, "REBOOT") == 0)   { kcon_puts("Rebooting...\n");     pv_w32(KPV_SYS_BASE + 0x20, 2); return 0; }
-    return dcmd_stub_v40(cmd, args);
+    return -999;
 }
 
 /* ==================== Redirection & Pipeline Execution ==================== */
@@ -1194,44 +1343,98 @@ static int run_single_stage(const char *raw_stage) {
     }
 
     int rc = -999;
-    /* 1. Built-in C: commands */
-    int brc = dos_dispatch_builtin_cmd(cmd, args);
-    if (brc != -999) {
-        rc = brc;
-    } else {
-        /* 2. AMPL OS Plugins */
-        int prc = plugins_try_run_cmd(cmd, args);
-        if (prc != -999) {
-            rc = prc;
-        } else {
-            /* 3. Search CWD, Path entries, /usr/bin, /bin, S:, C: for Hunk/ELF OR +s script! */
-            char cands[20][160];
-            int nc = 0;
-            char rel[160]; dos_resolve_rel(cmd, rel, sizeof(rel));
-            k68_strncpy(cands[nc++], rel, 159);
-            if (k68_stricmp(rel, cmd) != 0 && nc < 20) k68_strncpy(cands[nc++], cmd, 159);
-            for (int i = 0; i < g_dos_path_cnt && nc < 20; i++) {
-                dos_join_amiga(g_dos_paths[i], cmd, cands[nc++], 159);
-            }
-            if (nc < 20) k68_snprintf(cands[nc++], 159, "S:%s", cmd);
-            if (nc < 20) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", cmd);
-            if (nc < 20) k68_snprintf(cands[nc++], 159, "/bin/%s", cmd);
+    int has_path_prefix = (k68_strchr(cmd, ':') != NULL || k68_strchr(cmd, '/') != NULL);
 
-            for (int i = 0; i < nc; i++) {
-                fs_stat_t st;
-                if (vfs_stat(cands[i], &st) == 0 && (st.mode & FS_MODE_IFREG)) {
-                    if (st.amiga_prot & 0x40U) { /* FIBF_SCRIPT (+s) auto-exec! */
-                        rc = dos_exec_script_file(cands[i], args);
-                        break;
-                    }
-                    int erc = exec_any_binary(cands[i], args);
-                    if (erc != -1) { rc = erc; break; }
+    /* 0. If path-prefixed (e.g. C:Dir, SYS:C/Copy, REXXC:RX), resolve disk file FIRST */
+    if (has_path_prefix) {
+        char rp[256]; dos_resolve_rel(cmd, rp, sizeof(rp));
+        fs_stat_t st;
+        if (vfs_stat(rp, &st) == 0 && (st.mode & FS_MODE_IFREG)) {
+            char hdr[160]; uint32_t hgot = 0;
+            if (vfs_read_at(rp, 0, hdr, sizeof(hdr) - 1, &hgot) == 0 && hgot > 0) {
+                hdr[hgot] = '\0';
+                if (k68_strnicmp(hdr, "#!AMIGACMD ", 11) == 0) {
+                    const char *hp = hdr + 11;
+                    char bname[48]; dos_tok(&hp, bname, sizeof(bname));
+                    rc = dos_dispatch_builtin_cmd(bname, args);
+                    if (rc == -999) { kcon_printf("Unknown command %s\n", cmd); g_ioerr = 205; rc = 20; }
+                } else if (k68_strnicmp(hdr, "WBAPP=", 6) == 0) {
+                    const char *hp = hdr + 6;
+                    char aname[48]; dos_tok(&hp, aname, sizeof(aname));
+                    if (wb_desktop_is_running()) { wb_launch_named_app(aname, args); rc = 0; }
+                    else { rc = dos_dispatch_builtin_cmd(aname, args); if (rc == -999) { kcon_printf("%s requires Workbench\n", cmd); rc = 10; } }
                 }
             }
             if (rc == -999) {
-                kcon_printf("Unknown command %s\n", cmd);
-                g_ioerr = 205;
-                rc = 20;
+                if (st.amiga_prot & 0x40U) {
+                    rc = dos_exec_script_file(rp, args);
+                } else {
+                    int erc = exec_any_binary(rp, args);
+                    if (erc != -1) rc = erc;
+                }
+            }
+        }
+        if (rc == -999) {
+            kcon_printf("Unknown command %s\n", cmd);
+            g_ioerr = 205;
+            rc = 20;
+        }
+    } else {
+        /* 1. Built-in C: commands */
+        int brc = dos_dispatch_builtin_cmd(cmd, args);
+        if (brc != -999) {
+            rc = brc;
+        } else {
+            /* 2. AMPL OS Plugins */
+            int prc = plugins_try_run_cmd(cmd, args);
+            if (prc != -999) {
+                rc = prc;
+            } else {
+                /* 3. Search CWD, Path entries, /usr/bin, /bin, S:, C: for descriptor, Hunk/ELF OR +s script! */
+                char cands[24][160];
+                int nc = 0;
+                char rel[160]; dos_resolve_rel(cmd, rel, sizeof(rel));
+                k68_strncpy(cands[nc++], rel, 159);
+                if (k68_stricmp(rel, cmd) != 0 && nc < 24) k68_strncpy(cands[nc++], cmd, 159);
+                for (int i = 0; i < g_dos_path_cnt && nc < 24; i++) {
+                    dos_join_amiga(g_dos_paths[i], cmd, cands[nc++], 159);
+                }
+                if (nc < 24) k68_snprintf(cands[nc++], 159, "S:%s", cmd);
+                if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", cmd);
+                if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", cmd);
+
+                for (int i = 0; i < nc; i++) {
+                    fs_stat_t st;
+                    if (vfs_stat(cands[i], &st) == 0 && (st.mode & FS_MODE_IFREG)) {
+                        char hdr[160]; uint32_t hgot = 0;
+                        if (vfs_read_at(cands[i], 0, hdr, sizeof(hdr) - 1, &hgot) == 0 && hgot > 0) {
+                            hdr[hgot] = '\0';
+                            if (k68_strnicmp(hdr, "#!AMIGACMD ", 11) == 0) {
+                                const char *hp = hdr + 11;
+                                char bname[48]; dos_tok(&hp, bname, sizeof(bname));
+                                int drc = dos_dispatch_builtin_cmd(bname, args);
+                                if (drc != -999) { rc = drc; break; }
+                            } else if (k68_strnicmp(hdr, "WBAPP=", 6) == 0) {
+                                const char *hp = hdr + 6;
+                                char aname[48]; dos_tok(&hp, aname, sizeof(aname));
+                                if (wb_desktop_is_running()) { wb_launch_named_app(aname, args); rc = 0; break; }
+                                int drc = dos_dispatch_builtin_cmd(aname, args);
+                                if (drc != -999) { rc = drc; break; }
+                            }
+                        }
+                        if (st.amiga_prot & 0x40U) { /* FIBF_SCRIPT (+s) auto-exec! */
+                            rc = dos_exec_script_file(cands[i], args);
+                            break;
+                        }
+                        int erc = exec_any_binary(cands[i], args);
+                        if (erc != -1) { rc = erc; break; }
+                    }
+                }
+                if (rc == -999) {
+                    kcon_printf("Unknown command %s\n", cmd);
+                    g_ioerr = 205;
+                    rc = 20;
+                }
             }
         }
     }

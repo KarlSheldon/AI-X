@@ -17,6 +17,7 @@ void wb_shell_clear(void);
 void wb_desktop_set_show_pc_vols(BOOL show);
 BOOL wb_desktop_get_show_pc_vols(void);
 void wb_desktop_run_command(const char *cmd);
+void wb_reconfigure_screen(ULONG mode_id, ULONG w, ULONG h, UBYTE depth, ULONG flags, WORD ox, WORD oy);
 
 /* Utilities & System apps (SYS:Utilities/, SYS:System/) */
 void wb_app_multiview(const char *path);
@@ -28,6 +29,12 @@ void wb_app_format(void);
 void wb_app_hdtoolbox(void);
 void wb_app_fixfonts(void);
 void wb_app_intellifont(void);
+void wb_app_diskcopy(void);
+void wb_app_find(void);
+void wb_app_help(const char *topic);
+void wb_app_nofastmem(void);
+void wb_app_unarc(const char *path);
+void wb_app_installer(const char *script);
 
 /* Tools (SYS:Tools/) */
 void wb_app_calculator(void);
@@ -43,6 +50,7 @@ void wb_app_initprinter(void);
 void wb_app_print_preview(const char *pdf_path, const char *src_path, const ULONG *src_argb, ULONG src_w, ULONG src_h);
 void wb_app_prepcard(void);
 void wb_app_lacer(void);
+void wb_app_colors(void);
 
 /* Commodities (SYS:Tools/Commodities/) */
 void wb_commodities_register_defaults(void);
@@ -50,6 +58,7 @@ void wb_app_exchange(void);
 void wb_app_blanker_prefs(void);
 void wb_app_fkey_prefs(void);
 void wb_app_crossdos_prefs(void);
+void wb_app_deficons_prefs(void);
 
 /* Prefs (SYS:Prefs/) */
 void wb_prefs_apply_all(void);
@@ -64,11 +73,15 @@ void wb_app_prefs_locale(void);
 void wb_app_prefs_icontrol(void);
 void wb_app_prefs_printer(void);
 void wb_app_prefs_printer_gfx(void);
+void wb_app_prefs_printer_ps(void);
 void wb_app_prefs_overscan(void);
 void wb_app_prefs_sound(void);
 void wb_app_prefs_serial(void);
+void wb_app_prefs_asl(void);
+void wb_app_prefs_workbench(void);
+void wb_app_prefs_reaction(void);
 
-/* Global active Workbench font/theme config */
+/* Global active Workbench font/theme/display config */
 typedef struct wb_prefs_state {
     char  icon_font_name[64];
     UWORD icon_font_size;
@@ -88,6 +101,25 @@ typedef struct wb_prefs_state {
     BOOL  opaque_drag;
     BOOL  show_clock_in_bar;
     char  locale_name[32];
+    ULONG mode_id;
+    ULONG scr_w, scr_h;
+    UBYTE scr_depth;
+    ULONG scr_flags;
+    WORD  oscan_x, oscan_y;
+    ULONG border_color;
+    BOOL  backdrop;
+    int   beep_freq_hz;
+    int   beep_ms;
+    int   serial_baud;
+    int   reaction_style;
+    BOOL  title_gradient;
+    int   asl_sort;
+    BOOL  asl_drawers_first;
+    BOOL  asl_show_hidden;
+    int   ps_dpi;
+    int   ps_paper;
+    int   ps_scale;
+    int   ps_margin;
 } wb_prefs_state_t;
 
 extern wb_prefs_state_t g_wb_prefs;

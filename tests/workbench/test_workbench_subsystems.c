@@ -12,6 +12,7 @@
 #include "graphics/gfx.h"
 #include "graphics/rastport.h"
 #include "graphics/layers.h"
+#include "graphics/displayinfo.h"
 #include "datatypes/datatypes.h"
 #include "libraries/commodities.h"
 #include "libraries/amigaguide.h"
@@ -1046,6 +1047,80 @@ int main(int argc, char **argv) {
         CHECK(ndo && ddo && ndo->do_Type == 2 && ddo->do_Type == 2, "icon NewDiskObject/DupDiskObjectA");
         if (ddo) FreeDiskObject(ddo);
         if (ndo) FreeDiskObject(ndo);
+    }
+
+    /* 13. DisplayInfo DB, Monitor Loader, VESA & A2024 screenmodes */
+    {
+        CHECK(NextDisplayInfo(INVALID_ID) != INVALID_ID, "DI NextDisplayInfo seeded");
+        CHECK(FindDisplayInfo(RTG_DEFAULT_MODE_ID) != NULL, "DI FindDisplayInfo RTG 1024x768");
+        CHECK(ModeNotAvailable(RTG_DEFAULT_MODE_ID) == 0, "DI ModeNotAvailable valid");
+        CHECK(ModeNotAvailable(0xDEAD1234U) != 0, "DI ModeNotAvailable invalid");
+        struct MonitorSpec *rtgm = OpenMonitor("RTG_GOP", 0);
+        CHECK(rtgm != NULL, "DI OpenMonitor RTG_GOP");
+        CloseMonitor(rtgm);
+
+        /* Write self-contained VESA + PAL + A2024 monitor drivers and load them (Linux & Windows MSVC safe) */
+        const char *tmpd = getenv("TEMP");
+        if (!tmpd || !tmpd[0]) tmpd = getenv("TMP");
+        if (!tmpd || !tmpd[0]) tmpd = "/tmp";
+        char p_vesa[256], p_pal[256], p_a2024[256];
+        snprintf(p_vesa, sizeof(p_vesa), "%s/t_mon_VESA", tmpd);
+        snprintf(p_pal, sizeof(p_pal), "%s/t_mon_PAL", tmpd);
+        snprintf(p_a2024, sizeof(p_a2024), "%s/t_mon_A2024", tmpd);
+
+        FILE *fv = fopen(p_vesa, "w");
+        if (fv) {
+            fputs("MONITOR_NAME=VESA\nMONITOR_ID=0x50011000\nCHIPSET=VESA\nHSCAN_KHZ=31-85\nVSCAN_HZ=60-85\nMAX_DEPTH=32\nASPECT=1:1\n"
+                  "MODE=0x5001111B,VESA 1280x1024 SXGA,1280,1024,32,0x40\n"
+                  "MODE=0x5001112C,VESA 1920x1080 FHD,1920,1080,32,0x40\n", fv);
+            fclose(fv);
+        }
+        FILE *fp = fopen(p_pal, "w");
+        if (fp) {
+            fputs("MONITOR_NAME=PAL\nMONITOR_ID=0x00021000\nCHIPSET=AGA\nHSCAN_KHZ=15.6\nVSCAN_HZ=50\nMAX_DEPTH=8\nASPECT=4:3\nSCANLINES=1\n"
+                  "MODE=0x00029004,PAL High Res Laced,640,512,8,0x07\n", fp);
+            fclose(fp);
+        }
+        FILE *fa = fopen(p_a2024, "w");
+        if (fa) {
+            fputs("MONITOR_NAME=A2024\nMONITOR_ID=0x00041000\nCHIPSET=ECS\nHSCAN_KHZ=15.7\nVSCAN_HZ=15\nMAX_DEPTH=2\nASPECT=4:3\nMONO=1\n"
+                  "MODE=0x00041000,A2024 10Hz Mono,1008,800,2,0x11\n", fa);
+            fclose(fa);
+        }
+        CHECK(gfx_load_monitor_file(p_vesa) == 0, "DI load VESA monitor");
+        CHECK(gfx_load_monitor_file(p_pal) == 0, "DI load PAL monitor");
+        CHECK(gfx_load_monitor_file(p_a2024) == 0, "DI load A2024 monitor");
+        remove(p_vesa); remove(p_pal); remove(p_a2024);
+
+        DisplayInfoHandle vh = FindDisplayInfo(0x5001111BU);
+        CHECK(vh != NULL, "DI FindDisplayInfo VESA 1280x1024");
+        struct DimensionInfo dm; memset(&dm, 0, sizeof(dm));
+        CHECK(GetDisplayInfoData(vh, (UBYTE *)&dm, sizeof(dm), DTAG_DIMS, 0x5001111BU) == sizeof(dm) &&
+              dm.Nominal.MaxX == 1279 && dm.Nominal.MaxY == 1023 && dm.MaxDepth == 32, "DI DTAG_DIMS VESA 1280x1024");
+        struct NameInfo ni; memset(&ni, 0, sizeof(ni));
+        CHECK(GetDisplayInfoData(vh, (UBYTE *)&ni, sizeof(ni), DTAG_NAME, 0x5001111BU) == sizeof(ni) &&
+              strstr((const char *)ni.Name, "VESA 1280x1024") != NULL, "DI DTAG_NAME VESA 1280x1024");
+        CHECK(gfx_get_mode_flags(0x5001111BU) == GFX_MF_VESA_NATIVE, "DI VESA mode flags");
+        CHECK(FindDisplayInfo(0x5001112CU) != NULL, "DI FindDisplayInfo VESA 1920x1080");
+
+        struct TagItem btags[] = {
+            { BIDTAG_MonitorID, VESA_MONITOR_ID },
+            { BIDTAG_DesiredWidth, 1280 },
+            { BIDTAG_DesiredHeight, 1024 },
+            { BIDTAG_Depth, 24 },
+            { TAG_DONE, 0 }
+        };
+        CHECK(BestModeIDA(btags) == 0x5001111BU, "DI BestModeIDA VESA 1280x1024");
+
+        struct MonitorSpec *am = OpenMonitor("A2024", 0);
+        CHECK(am != NULL && (am->ms_Flags & GFX_MF_MONO_A2024) != 0, "DI OpenMonitor A2024 mono");
+        DisplayInfoHandle ph = FindDisplayInfo(0x00029004U);
+        struct DisplayInfo di; memset(&di, 0, sizeof(di));
+        CHECK(ph && GetDisplayInfoData(ph, (UBYTE *)&di, sizeof(di), DTAG_DISP, 0x00029004U) == sizeof(di) &&
+              (di.PropertyFlags & (DIPF_IS_LACE | DIPF_IS_PAL)) == (DIPF_IS_LACE | DIPF_IS_PAL), "DI DTAG_DISP PAL Laced");
+        struct MonitorInfo mi; memset(&mi, 0, sizeof(mi));
+        CHECK(GetDisplayInfoData(ph, (UBYTE *)&mi, sizeof(mi), DTAG_MNTR, 0x00029004U) == sizeof(mi) &&
+              mi.Mspc && strcmp(mi.Mspc->ms_Name, "PAL") == 0, "DI DTAG_MNTR PAL");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

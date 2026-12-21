@@ -20,6 +20,7 @@ typedef struct {
 
     uint32_t sys_arg0, sys_arg1, sys_res;
     uint32_t fb_x, fb_y, fb_w, fb_h, fb_fg, fb_bg, fb_data, fb_stride;
+    uint32_t fb_logical_w, fb_logical_h, fb_depth, fb_mode_flags, fb_border_color, fb_oscan_xy;
     uk_hid_event_t last_hid;
 
     uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
@@ -81,9 +82,23 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             return 2U; /* TX always ready */
         }
     } else if (page == PV_FB_BASE) {
-        if (off == PV_FB_WIDTH)  return fb_width();
-        if (off == PV_FB_HEIGHT) return fb_height();
-        if (off == PV_FB_PITCH)  return fb_pitch();
+        if (off == PV_FB_WIDTH)        return fb_width();
+        if (off == PV_FB_HEIGHT)       return fb_height();
+        if (off == PV_FB_PITCH)        return fb_pitch();
+        if (off == PV_FB_LOGICAL_W)    return s->fb_logical_w;
+        if (off == PV_FB_LOGICAL_H)    return s->fb_logical_h;
+        if (off == PV_FB_DEPTH)        return s->fb_depth;
+        if (off == PV_FB_MODE_FLAGS)   return s->fb_mode_flags;
+        if (off == PV_FB_BORDER_COLOR) return s->fb_border_color;
+        if (off == PV_FB_OVERSCAN_XY)  return s->fb_oscan_xy;
+        if (off >= PV_FB_VIEW_X && off <= PV_FB_VIEW_H) {
+            uint32_t vx = 0, vy = 0, vw = 0, vh = 0;
+            fb_get_view_rect(&vx, &vy, &vw, &vh);
+            if (off == PV_FB_VIEW_X) return vx;
+            if (off == PV_FB_VIEW_Y) return vy;
+            if (off == PV_FB_VIEW_W) return vw;
+            if (off == PV_FB_VIEW_H) return vh;
+        }
     } else if (page == PV_HID_BASE) {
         if (off == PV_HID_POLL) {
             hid_poll_drivers();
@@ -199,8 +214,14 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             case PV_FB_H:    s->fb_h = val; break;
             case PV_FB_FG:   s->fb_fg = val; break;
             case PV_FB_BG:   s->fb_bg = val; break;
-            case PV_FB_DATA:   s->fb_data = val; break;
-            case PV_FB_STRIDE: s->fb_stride = val; break;
+            case PV_FB_DATA:         s->fb_data = val; break;
+            case PV_FB_STRIDE:       s->fb_stride = val; break;
+            case PV_FB_LOGICAL_W:    s->fb_logical_w = val; break;
+            case PV_FB_LOGICAL_H:    s->fb_logical_h = val; break;
+            case PV_FB_DEPTH:        s->fb_depth = val; break;
+            case PV_FB_MODE_FLAGS:   s->fb_mode_flags = val; break;
+            case PV_FB_BORDER_COLOR: s->fb_border_color = val; break;
+            case PV_FB_OVERSCAN_XY:  s->fb_oscan_xy = val; break;
             case PV_FB_CMD:
                 if (val == 1) fb_clear(s->fb_bg);
                 else if (val == 2) fb_fill_rect(s->fb_x, s->fb_y, s->fb_w, s->fb_h, s->fb_fg);
@@ -218,6 +239,19 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                     fb_console_set_colors(s->fb_fg ? s->fb_fg : 0xFFFFFFFFU,
                                           s->fb_bg ? s->fb_bg : 0xFF0055AAU);
                     fb_console_putc((char)(s->fb_data & 0xFF));
+                } else if (val == 6) {
+                    fb_set_emulated_mode(s->fb_logical_w, s->fb_logical_h, s->fb_depth,
+                                         s->fb_mode_flags, s->fb_border_color,
+                                         (int16_t)(s->fb_oscan_xy & 0xFFFFU),
+                                         (int16_t)(s->fb_oscan_xy >> 16));
+                } else if (val == 7 && s->fb_w > 0 && s->fb_h > 0 && s->fb_data < s->ram_size) {
+                    uint32_t stride = s->fb_stride ? s->fb_stride : s->fb_w;
+                    uint64_t end = (uint64_t)s->fb_data +
+                                   (uint64_t)(s->fb_h - 1U) * (uint64_t)stride * 4ULL +
+                                   (uint64_t)s->fb_w * 4ULL;
+                    if (end <= (uint64_t)s->ram_size) {
+                        fb_blit_scaled_be(s->ram + s->fb_data, s->fb_w, s->fb_h, stride);
+                    }
                 }
                 break;
         }

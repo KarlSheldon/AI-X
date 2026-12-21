@@ -219,6 +219,46 @@ void intuition_inject_mouse_pos(LONG x, LONG y) {
     g_mx = x; g_my = y;
 }
 
+void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id) {
+    (void)mode_id;
+    if (!g_wb_screen || w < 320U || h < 200U) return;
+    g_wb_screen->Width = (WORD)w;
+    g_wb_screen->Height = (WORD)h;
+    g_wb_screen->ViewPort.DWidth = (WORD)w;
+    g_wb_screen->ViewPort.DHeight = (WORD)h;
+    if (g_wb_screen->LayerInfo) {
+        g_wb_screen->LayerInfo->ScreenW = (WORD)w;
+        g_wb_screen->LayerInfo->ScreenH = (WORD)h;
+        Layer_RebuildClipRects(g_wb_screen->LayerInfo);
+    }
+    for (struct Window *win = g_wb_screen->FirstWindow; win; win = win->NextWindow) {
+        WORD nw = win->Width, nh = win->Height;
+        WORD max_w = (WORD)w;
+        WORD max_h = (WORD)((LONG)h - (LONG)g_wb_screen->BarHeight);
+        if (nw > max_w) nw = max_w;
+        if (nh > max_h) nh = max_h;
+        if (nw < 120 && max_w >= 120) nw = 120;
+        if (nh < 60 && max_h >= 60) nh = 60;
+        WORD nx = win->LeftEdge, ny = win->TopEdge;
+        if (nx + nw > (WORD)w) nx = (WORD)((WORD)w - nw);
+        if (ny + nh > (WORD)h) ny = (WORD)((WORD)h - nh);
+        if (nx < 0) nx = 0;
+        if (ny < g_wb_screen->BarHeight) ny = g_wb_screen->BarHeight;
+        if (win->WLayer) {
+            if (nx != win->LeftEdge || ny != win->TopEdge) MoveLayer(0, win->WLayer, nx - win->LeftEdge, ny - win->TopEdge);
+            if (nw != win->Width || nh != win->Height) SizeLayer(0, win->WLayer, nw - win->Width, nh - win->Height);
+        }
+        win->LeftEdge = nx; win->TopEdge = ny;
+        win->Width = nw; win->Height = nh;
+    }
+    if (g_mx >= (LONG)w) g_mx = (LONG)w - 1;
+    if (g_my >= (LONG)h) g_my = (LONG)h - 1;
+    if (g_mx < 0) g_mx = 0;
+    if (g_my < 0) g_my = 0;
+    g_ptr_saved = FALSE;
+    intuition_redraw_all();
+}
+
 /* ==================== Pointer Save/Restore & Classic Amiga Arrow/Busy Clock ==================== */
 static const char *const g_ptr_os31[16] = {
     "110000000000",
@@ -1511,6 +1551,15 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             if (hit_gadget(hit, g_mx, g_my)) { g_lmb = new_lmb; return; }
             hit->ActiveStrGadget = NULL;
             UWORD code = dbl ? (UWORD)(SELECTDOWN | 0x8000U) : SELECTDOWN;
+#ifdef PFS3_FREESTANDING
+            {
+                extern BOOL wb_cx_is_active(const char *name);
+                if (dbl && wb_cx_is_active("ClickToFront")) {
+                    WindowToFront(hit);
+                    intuition_redraw_all();
+                }
+            }
+#endif
             intuition_post_msg(hit, IDCMP_MOUSEBUTTONS, code, qual, NULL);
             if (!was_active) intuition_redraw_all();
         } else if (g_desktop_click_cb) {
@@ -1643,8 +1692,22 @@ void intuition_poll_input(void) {
         } else if (type == 5) { /* MOUSE_ABS (USB Tablet seamless pointer) */
             UWORD ax = (UWORD)(mxy & 0xFFFFU);
             UWORD ay = (UWORD)(mxy >> 16);
-            LONG nx = (LONG)(((ULONG)ax * (ULONG)scr->Width) / 32768U);
-            LONG ny = (LONG)(((ULONG)ay * (ULONG)scr->Height) / 32768U);
+            ULONG pw = pv_r32(KPV_FB_BASE + 0x00);
+            ULONG ph = pv_r32(KPV_FB_BASE + 0x04);
+            ULONG vx = pv_r32(KPV_FB_BASE + 0x44);
+            ULONG vy = pv_r32(KPV_FB_BASE + 0x48);
+            ULONG vw = pv_r32(KPV_FB_BASE + 0x4C);
+            ULONG vh = pv_r32(KPV_FB_BASE + 0x50);
+            LONG nx, ny;
+            if (pw > 0 && ph > 0 && vw > 0 && vh > 0) {
+                LONG px = (LONG)(((ULONG)ax * pw) / 32768U);
+                LONG py = (LONG)(((ULONG)ay * ph) / 32768U);
+                nx = ((px - (LONG)vx) * (LONG)scr->Width) / (LONG)vw;
+                ny = ((py - (LONG)vy) * (LONG)scr->Height) / (LONG)vh;
+            } else {
+                nx = (LONG)(((ULONG)ax * (ULONG)scr->Width) / 32768U);
+                ny = (LONG)(((ULONG)ay * (ULONG)scr->Height) / 32768U);
+            }
             if (nx < 0) nx = 0;
             if (ny < 0) ny = 0;
             if (nx >= scr->Width) nx = scr->Width - 1;
@@ -1713,6 +1776,25 @@ void intuition_process_tick(void) {
     if (g_menu_open || !g_wb_screen) return;
     ULONG now = wb_millis();
     if (now - g_last_tick_ms < 500U) return;
+#ifdef PFS3_FREESTANDING
+    {
+        extern BOOL wb_blanker_should_blank(ULONG idle_ms);
+        if (!g_blanked && wb_blanker_should_blank(intuition_idle_ms())) {
+            intuition_set_screen_blanked(TRUE);
+        }
+    }
+#endif
+    if (g_blanked) {
+        if (g_blanker_cb) {
+            struct RastPort brp = g_wb_screen->RastPort;
+            brp.Layer = NULL; brp.HasClip = FALSE; brp.OriginX = 0; brp.OriginY = 0;
+            restore_pointer_under();
+            g_blanker_cb(g_wb_screen, &brp, TRUE);
+            gfx_present();
+        }
+        g_last_tick_ms = wb_millis();
+        return;
+    }
     BOOL need = FALSE;
     for (struct Window *w = g_wb_screen->FirstWindow; w; w = w->NextWindow) {
         if (!w->IsIconified && w->OnTick) { w->OnTick(w); }

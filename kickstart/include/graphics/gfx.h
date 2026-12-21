@@ -15,6 +15,7 @@ struct Rect32 {
 struct tPoint {
     WORD x, y;
 };
+typedef struct tPoint Point;
 
 struct BitMap {
     UWORD  BytesPerRow;

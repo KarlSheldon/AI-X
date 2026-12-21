@@ -30,10 +30,70 @@ static const struct KeyMap g_keymap_usa = {
     }
 };
 
+static struct KeyMap g_dyn_km;
+static char g_dyn_km_name[24] = "usa1";
 static const struct KeyMap *g_default_km = &g_keymap_usa;
 
 const struct KeyMap *AskKeyMapDefault(void) { return g_default_km; }
-void SetKeyMapDefault(const struct KeyMap *km) { if (km) g_default_km = km; }
+void SetKeyMapDefault(const struct KeyMap *km) {
+    if (km) {
+        g_default_km = km;
+        if (km->km_Name) wb_strncpy(g_dyn_km_name, km->km_Name, sizeof(g_dyn_km_name) - 1);
+    }
+}
+
+const char *keymap_current_name(void) { return g_dyn_km_name; }
+
+const struct KeyMap *keymap_load_by_name(const char *name) {
+    if (!name || !name[0]) return g_default_km;
+    /* Strip KEYMAPS: or DEVS:Keymaps/ prefix */
+    const char *base = name;
+    for (const char *p = name; *p; p++) if (*p == ':' || *p == '/') base = p + 1;
+    wb_memcpy(&g_dyn_km, &g_keymap_usa, sizeof(g_dyn_km));
+    wb_strncpy(g_dyn_km_name, base, sizeof(g_dyn_km_name) - 1);
+    g_dyn_km_name[sizeof(g_dyn_km_name) - 1] = '\0';
+    g_dyn_km.km_Name = g_dyn_km_name;
+
+    /* Apply authentic clean-room national layout overrides */
+    if (wb_stricmp(base, "gb") == 0) {
+        ((char *)g_dyn_km.km_Shifted)[0x03] = (char)0xA3; /* £ */
+        ((char *)g_dyn_km.km_Shifted)[0x2A] = '@';
+        ((char *)g_dyn_km.km_Shifted)[0x02] = '"';
+    } else if (wb_stricmp(base, "d") == 0 || wb_stricmp(base, "ch1") == 0 || wb_stricmp(base, "ch2") == 0) {
+        /* German/Swiss QWERTZ */
+        ((char *)g_dyn_km.km_Unshifted)[0x15] = 'z'; ((char *)g_dyn_km.km_Shifted)[0x15] = 'Z';
+        ((char *)g_dyn_km.km_Unshifted)[0x31] = 'y'; ((char *)g_dyn_km.km_Shifted)[0x31] = 'Y';
+        ((char *)g_dyn_km.km_Unshifted)[0x0C] = (char)0xDF; /* ß */
+    } else if (wb_stricmp(base, "f") == 0 || wb_stricmp(base, "be") == 0) {
+        /* French/Belgian AZERTY */
+        ((char *)g_dyn_km.km_Unshifted)[0x10] = 'a'; ((char *)g_dyn_km.km_Shifted)[0x10] = 'A';
+        ((char *)g_dyn_km.km_Unshifted)[0x11] = 'z'; ((char *)g_dyn_km.km_Shifted)[0x11] = 'Z';
+        ((char *)g_dyn_km.km_Unshifted)[0x20] = 'q'; ((char *)g_dyn_km.km_Shifted)[0x20] = 'Q';
+        ((char *)g_dyn_km.km_Unshifted)[0x31] = 'w'; ((char *)g_dyn_km.km_Shifted)[0x31] = 'W';
+        ((char *)g_dyn_km.km_Unshifted)[0x29] = 'm'; ((char *)g_dyn_km.km_Shifted)[0x29] = 'M';
+    } else if (wb_stricmp(base, "s") == 0 || wb_stricmp(base, "dk") == 0 || wb_stricmp(base, "n") == 0) {
+        /* Nordic */
+        ((char *)g_dyn_km.km_Unshifted)[0x1A] = (char)0xE5; /* å */
+        ((char *)g_dyn_km.km_Shifted)[0x1A]   = (char)0xC5;
+    } else if (wb_stricmp(base, "i") == 0 || wb_stricmp(base, "e") == 0) {
+        ((char *)g_dyn_km.km_Shifted)[0x02] = '"';
+    } else if (wb_stricmp(base, "usa2") == 0) {
+        /* Dvorak-style marker check */
+        ((char *)g_dyn_km.km_Unshifted)[0x10] = '\'';
+        ((char *)g_dyn_km.km_Unshifted)[0x11] = ',';
+        ((char *)g_dyn_km.km_Unshifted)[0x12] = '.';
+    }
+
+    /* Check KEYMAPS:<base> on disk if present */
+    char kp[96];
+    wb_snprintf(kp, sizeof(kp), "KEYMAPS:%s", base);
+    UBYTE *buf = NULL; ULONG len = 0;
+    if (wb_file_read_all(kp, &buf, &len) == 0 && buf) {
+        wb_free(buf);
+    }
+    g_default_km = &g_dyn_km;
+    return g_default_km;
+}
 
 WORD MapRawKey(UWORD rawkey, UWORD qual, char *buffer, LONG length, const struct KeyMap *km) {
     if (!buffer || length <= 0) return 0;

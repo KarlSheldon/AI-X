@@ -85,6 +85,8 @@ typedef struct {
     /* In-memory 1024x768 ARGB32 framebuffer */
     uint32_t *fb_px;
     uint32_t fb_x, fb_y, fb_w, fb_h, fb_fg, fb_bg, fb_data, fb_stride;
+    uint32_t fb_logical_w, fb_logical_h, fb_depth, fb_mode_flags, fb_border_color, fb_oscan_xy;
+    uint32_t fb_view_x, fb_view_y, fb_view_w, fb_view_h;
     uint32_t con_cx, con_cy;
 
     /* HID event queue + simulated cursor position for ABS/CLICK/DRAG */
@@ -370,9 +372,19 @@ static uint32_t hr_mmio_read(void *ctx, uint32_t paddr, int size) {
         }
         if (off == PV_SER_STATUS) return 2U;
     } else if (page == PV_FB_BASE) {
-        if (off == PV_FB_WIDTH)  return FB_W;
-        if (off == PV_FB_HEIGHT) return FB_H;
-        if (off == PV_FB_PITCH)  return FB_W;
+        if (off == PV_FB_WIDTH)        return FB_W;
+        if (off == PV_FB_HEIGHT)       return FB_H;
+        if (off == PV_FB_PITCH)        return FB_W;
+        if (off == PV_FB_LOGICAL_W)    return s->fb_logical_w;
+        if (off == PV_FB_LOGICAL_H)    return s->fb_logical_h;
+        if (off == PV_FB_DEPTH)        return s->fb_depth;
+        if (off == PV_FB_MODE_FLAGS)   return s->fb_mode_flags;
+        if (off == PV_FB_BORDER_COLOR) return s->fb_border_color;
+        if (off == PV_FB_OVERSCAN_XY)  return s->fb_oscan_xy;
+        if (off == PV_FB_VIEW_X)       return s->fb_view_w ? s->fb_view_x : 0U;
+        if (off == PV_FB_VIEW_Y)       return s->fb_view_w ? s->fb_view_y : 0U;
+        if (off == PV_FB_VIEW_W)       return s->fb_view_w ? s->fb_view_w : FB_W;
+        if (off == PV_FB_VIEW_H)       return s->fb_view_h ? s->fb_view_h : FB_H;
     } else if (page == PV_HID_BASE) {
         if (off == PV_HID_POLL) {
             if (hid_pop(&s->last_hid) == 0) return 1U;
@@ -445,14 +457,20 @@ static void hr_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         }
     } else if (page == PV_FB_BASE) {
         switch (off) {
-            case PV_FB_X:      s->fb_x = val; break;
-            case PV_FB_Y:      s->fb_y = val; break;
-            case PV_FB_W:      s->fb_w = val; break;
-            case PV_FB_H:      s->fb_h = val; break;
-            case PV_FB_FG:     s->fb_fg = val; break;
-            case PV_FB_BG:     s->fb_bg = val; break;
-            case PV_FB_DATA:   s->fb_data = val; break;
-            case PV_FB_STRIDE: s->fb_stride = val; break;
+            case PV_FB_X:            s->fb_x = val; break;
+            case PV_FB_Y:            s->fb_y = val; break;
+            case PV_FB_W:            s->fb_w = val; break;
+            case PV_FB_H:            s->fb_h = val; break;
+            case PV_FB_FG:           s->fb_fg = val; break;
+            case PV_FB_BG:           s->fb_bg = val; break;
+            case PV_FB_DATA:         s->fb_data = val; break;
+            case PV_FB_STRIDE:       s->fb_stride = val; break;
+            case PV_FB_LOGICAL_W:    s->fb_logical_w = val; break;
+            case PV_FB_LOGICAL_H:    s->fb_logical_h = val; break;
+            case PV_FB_DEPTH:        s->fb_depth = val; break;
+            case PV_FB_MODE_FLAGS:   s->fb_mode_flags = val; break;
+            case PV_FB_BORDER_COLOR: s->fb_border_color = val; break;
+            case PV_FB_OVERSCAN_XY:  s->fb_oscan_xy = val; break;
             case PV_FB_CMD:
                 if (val == 1) {
                     fb_fill_rect_host(0, 0, FB_W, FB_H, s->fb_bg ? s->fb_bg : 0xFF0055AAU);
@@ -476,6 +494,50 @@ static void hr_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                     else s->con_cx++;
                     if (s->con_cx >= FB_W / 8) { s->con_cx = 0; s->con_cy++; }
                     if (s->con_cy >= FB_H / 16) s->con_cy = FB_H / 16 - 1;
+                } else if (val == 6) {
+                    uint32_t lw = s->fb_logical_w ? s->fb_logical_w : FB_W;
+                    uint32_t lh = s->fb_logical_h ? s->fb_logical_h : FB_H;
+                    uint32_t vw = FB_W, vh = FB_H;
+                    if (s->fb_mode_flags & PV_FBF_ASPECT_4_3) {
+                        uint32_t w43 = (FB_H * 4U) / 3U;
+                        if (w43 <= FB_W) { vw = w43; vh = FB_H; }
+                        else             { vw = FB_W; vh = (FB_W * 3U) / 4U; }
+                    } else if ((uint64_t)FB_W * lh <= (uint64_t)FB_H * lw) {
+                        vw = FB_W; vh = (uint32_t)((uint64_t)FB_W * lh / lw);
+                    } else {
+                        vh = FB_H; vw = (uint32_t)((uint64_t)FB_H * lw / lh);
+                    }
+                    s->fb_view_x = (FB_W - vw) / 2U;
+                    s->fb_view_y = (FB_H - vh) / 2U;
+                    s->fb_view_w = vw ? vw : FB_W;
+                    s->fb_view_h = vh ? vh : FB_H;
+                    fb_fill_rect_host(0, 0, FB_W, FB_H, 0xFF0A0C10U);
+                } else if (val == 7 && s->fb_w > 0 && s->fb_h > 0 && s->fb_data < s->ram_size) {
+                    uint32_t stride = s->fb_stride ? s->fb_stride : s->fb_w;
+                    uint64_t end = (uint64_t)s->fb_data +
+                                   (uint64_t)(s->fb_h - 1U) * (uint64_t)stride * 4ULL +
+                                   (uint64_t)s->fb_w * 4ULL;
+                    if (end <= (uint64_t)s->ram_size) {
+                        uint32_t vx = s->fb_view_w ? s->fb_view_x : 0U;
+                        uint32_t vy = s->fb_view_w ? s->fb_view_y : 0U;
+                        uint32_t vw = s->fb_view_w ? s->fb_view_w : FB_W;
+                        uint32_t vh = s->fb_view_h ? s->fb_view_h : FB_H;
+                        uint32_t xs = (s->fb_w << 16) / vw, ys = (s->fb_h << 16) / vh;
+                        const uint8_t *src = s->ram + s->fb_data;
+                        for (uint32_t dy = 0; dy < vh && vy + dy < FB_H; dy++) {
+                            uint32_t sy = (dy * ys) >> 16;
+                            if (sy >= s->fb_h) sy = s->fb_h - 1U;
+                            const uint8_t *sr = src + (size_t)sy * stride * 4U;
+                            uint32_t *dr = s->fb_px + (size_t)(vy + dy) * FB_W + vx;
+                            for (uint32_t dx = 0; dx < vw && vx + dx < FB_W; dx++) {
+                                uint32_t sx = (dx * xs) >> 16;
+                                if (sx >= s->fb_w) sx = s->fb_w - 1U;
+                                const uint8_t *p = sr + (size_t)sx * 4U;
+                                dr[dx] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+                                         ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+                            }
+                        }
+                    }
                 }
                 break;
         }

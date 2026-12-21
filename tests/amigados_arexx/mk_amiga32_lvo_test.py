@@ -1085,6 +1085,59 @@ _start:
     movea.l %a5, %a6
     jsr     -414(%a6)
 
+    /* ==================== 10. DisplayInfo / MonitorSpec LVOs (0xB0..0xB5) ==================== */
+    lea     s_gfx_lib, %a1
+    moveq   #0, %d0
+    jsr     -552(%a6)               /* OpenLibrary("graphics.library", 0) */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xB0
+1:  movea.l %d0, %a6
+    moveq   #-1, %d0                /* INVALID_ID */
+    jsr     -732(%a6)               /* NextDisplayInfo */
+    cmp.l   #-1, %d0
+    bne.s   1f
+    FAIL    0xB1
+1:  move.l  %d0, %d4                /* first valid mode ID */
+    jsr     -726(%a6)               /* FindDisplayInfo(%d0) */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xB2
+1:  movea.l %d0, %a0                /* handle */
+    lea     256(%sp), %a1           /* NameInfo buffer */
+    moveq   #48, %d0                /* sizeof(NameInfo) */
+    move.l  #0x80003000, %d1        /* DTAG_NAME */
+    move.l  %d4, %d2
+    jsr     -756(%a6)               /* GetDisplayInfoData */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xB3
+1:  suba.l  %a1, %a1                /* monitorName = NULL */
+    move.l  %d4, %d0
+    jsr     -714(%a6)               /* OpenMonitor */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xB4
+1:  movea.l %d0, %a0
+    jsr     -720(%a6)               /* CloseMonitor */
+    move.l  %d4, %d0
+    jsr     -798(%a6)               /* ModeNotAvailable(valid) == 0 */
+    tst.l   %d0
+    beq.s   1f
+    FAIL    0xB5
+1:  move.l  #0xDEAD1234, %d0
+    jsr     -798(%a6)               /* ModeNotAvailable(invalid) != 0 */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xB5
+1:  suba.l  %a0, %a0
+    jsr     -792(%a6)               /* GetVPModeID(NULL) */
+    lea     s_tag_done, %a0
+    jsr     -1050(%a6)              /* BestModeIDA([TAG_DONE]) */
+    movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)               /* CloseLibrary(GfxBase) */
+
     /* ==================== PASS ==================== */
     movea.l %a4, %a6
     lea     s_pass, %a0

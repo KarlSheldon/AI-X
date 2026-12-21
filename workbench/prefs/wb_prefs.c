@@ -8,10 +8,13 @@
 #include "libraries/locale.h"
 #include "intuition/intuition.h"
 #include "utility/date.h"
+#include "graphics/displayinfo.h"
+#include "libraries/keymap.h"
+#include "datatypes/datatypes.h"
 
-/* Clean-room Workbench 3.1/3.2 Preferences Editors (ENVARC:Sys/<name>.prefs IFF PREF):
+/* Clean-room Workbench 3.1/3.2 Preferences Editors (ENV:/ENVARC:Sys/<name>.prefs IFF PREF):
  *   Font, Palette, ScreenMode, WBPattern, Pointer, Time, Input, Locale,
- *   IControl, Printer, Overscan, Sound, Serial */
+ *   IControl, Printer, PrinterPS, Overscan, Sound, Serial, ASL, Workbench, ReAction */
 
 typedef struct font_prefs_disk {
     char  icon_name[64];
@@ -26,6 +29,16 @@ typedef struct font_prefs_disk {
     UWORD pad2;
 } font_prefs_disk_t;
 
+typedef struct sm_disk     { ULONG mode_id, w, h, flags; UBYTE depth, pad[3]; } sm_disk_t;
+typedef struct oscan_disk  { WORD ox, oy; ULONG bc; } oscan_disk_t;
+typedef struct pat_disk    { LONG wb_pat, win_pat; ULONG c0, c1; } pat_disk_t;
+typedef struct input_disk  { LONG speed, dbl_ms; char keymap[32]; } input_disk_t;
+typedef struct ictl_disk   { UBYTE opaque_drag, show_clock, backdrop, pad; } ictl_disk_t;
+typedef struct sound_disk  { LONG freq_hz, dur_ms; } sound_disk_t;
+typedef struct prnps_disk  { LONG dpi, paper, scale, margin; } prnps_disk_t;
+typedef struct asl_disk    { LONG sort; UBYTE dirs_first, show_hidden, pad[2]; } asl_disk_t;
+typedef struct reac_disk   { LONG style; UBYTE title_grad, pad[3]; } reac_disk_t;
+
 static void ensure_pref_dirs(const char *path) {
 #ifdef PFS3_FREESTANDING
     fs_stat_t st;
@@ -39,32 +52,15 @@ static void ensure_pref_dirs(const char *path) {
 #endif
 }
 
-static BOOL load_font_pref_iff(const char *path) {
+static BOOL load_pref_iff_path(const char *path, ULONG chunk_id, void *out, ULONG min_sz, ULONG max_sz) {
     BOOL ok = FALSE;
     struct IFFHandle *iff = AllocIFF();
     if (!iff) return FALSE;
     if (InitIFFasFile(iff, path, FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
-        if (StopChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('F','O','N','T')) == 0 &&
+        if (StopChunk(iff, MAKE_ID('P','R','E','F'), chunk_id) == 0 &&
             ParseIFF(iff, IFFPARSE_SCAN) == 0) {
-            font_prefs_disk_t fp;
-            wb_memset(&fp, 0, sizeof(fp));
-            LONG got = ReadChunkBytes(iff, &fp, (LONG)sizeof(fp));
-            if (got >= (LONG)sizeof(fp)) {
-                if (fp.icon_name[0] && fp.icon_size) {
-                    wb_strncpy(g_wb_prefs.icon_font_name, fp.icon_name, 63);
-                    g_wb_prefs.icon_font_size = fp.icon_size;
-                    g_wb_prefs.icon_font_style = fp.icon_style;
-                }
-                if (fp.sys_name[0] && fp.sys_size) {
-                    wb_strncpy(g_wb_prefs.sys_font_name, fp.sys_name, 63);
-                    g_wb_prefs.sys_font_size = fp.sys_size;
-                }
-                if (fp.scr_name[0] && fp.scr_size) {
-                    wb_strncpy(g_wb_prefs.scr_font_name, fp.scr_name, 63);
-                    g_wb_prefs.scr_font_size = fp.scr_size;
-                }
-                ok = TRUE;
-            }
+            LONG got = ReadChunkBytes(iff, out, (LONG)max_sz);
+            if (got >= (LONG)min_sz) ok = TRUE;
         }
         CloseIFF(iff);
     }
@@ -72,33 +68,144 @@ static BOOL load_font_pref_iff(const char *path) {
     return ok;
 }
 
+static BOOL load_pref_iff(const char *rel, ULONG chunk_id, void *out, ULONG min_sz, ULONG max_sz) {
+    char p[96];
+    wb_snprintf(p, sizeof(p), "ENV:Sys/%s", rel);
+    if (load_pref_iff_path(p, chunk_id, out, min_sz, max_sz)) return TRUE;
+    wb_snprintf(p, sizeof(p), "ENVARC:Sys/%s", rel);
+    return load_pref_iff_path(p, chunk_id, out, min_sz, max_sz);
+}
+
 void wb_prefs_apply_all(void) {
-    /* Load palette/font/printer prefs from ENV:Sys/ (fallback ENVARC:Sys/) */
-    if (!load_font_pref_iff("ENV:Sys/font.prefs")) {
-        (void)load_font_pref_iff("ENVARC:Sys/font.prefs");
-    }
-
-    struct IFFHandle *iff = AllocIFF();
-    if (iff && InitIFFasFile(iff, "ENVARC:Sys/palette.prefs", FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
-        if (ParseIFF(iff, IFFPARSE_SCAN) == 0) { /* defaults remain if empty */ }
-        CloseIFF(iff);
-    }
-    if (iff) FreeIFF(iff);
-
-    iff = AllocIFF();
-    if (iff && InitIFFasFile(iff, "ENVARC:Sys/printer.prefs", FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
-        if (StopChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('P','R','N','T')) == 0 &&
-            ParseIFF(iff, IFFPARSE_SCAN) == 0) {
-            k68_prn_prefs_t pp;
-            prn_reset_default_prefs(&pp);
-            LONG got = ReadChunkBytes(iff, &pp, (LONG)sizeof(pp));
-            if (got >= 4) {
-                prn_set_prefs(&pp);
-            }
+    font_prefs_disk_t fp;
+    wb_memset(&fp, 0, sizeof(fp));
+    if (load_pref_iff("font.prefs", MAKE_ID('F','O','N','T'), &fp, sizeof(fp), sizeof(fp))) {
+        if (fp.icon_name[0] && fp.icon_size) {
+            wb_strncpy(g_wb_prefs.icon_font_name, fp.icon_name, 63);
+            g_wb_prefs.icon_font_size = fp.icon_size;
+            g_wb_prefs.icon_font_style = fp.icon_style;
         }
-        CloseIFF(iff);
+        if (fp.sys_name[0] && fp.sys_size) {
+            wb_strncpy(g_wb_prefs.sys_font_name, fp.sys_name, 63);
+            g_wb_prefs.sys_font_size = fp.sys_size;
+        }
+        if (fp.scr_name[0] && fp.scr_size) {
+            wb_strncpy(g_wb_prefs.scr_font_name, fp.scr_name, 63);
+            g_wb_prefs.scr_font_size = fp.scr_size;
+        }
     }
-    if (iff) FreeIFF(iff);
+
+    ULONG pal[8];
+    if (load_pref_iff("palette.prefs", MAKE_ID('P','A','L','T'), pal, sizeof(pal), sizeof(pal))) {
+        for (int i = 0; i < 8; i++) g_wb_prefs.palette[i] = pal[i];
+        g_wb_prefs.wb_pat_c0 = pal[0];
+    }
+
+    oscan_disk_t od;
+    if (load_pref_iff("overscan.prefs", MAKE_ID('O','S','C','N'), &od, sizeof(od), sizeof(od))) {
+        if (od.ox >= 0 && od.ox <= 64) g_wb_prefs.oscan_x = od.ox;
+        if (od.oy >= 0 && od.oy <= 64) g_wb_prefs.oscan_y = od.oy;
+        if (od.bc) { g_wb_prefs.border_color = od.bc; gfx_set_border_color(od.bc); }
+    }
+
+    sm_disk_t sd;
+    if (load_pref_iff("screenmode.prefs", MAKE_ID('S','C','R','M'), &sd, sizeof(sd), sizeof(sd))) {
+        if (sd.w >= 320U && sd.h >= 200U && sd.w <= 1920U && sd.h <= 1080U) {
+            g_wb_prefs.mode_id = sd.mode_id;
+            g_wb_prefs.scr_w = sd.w; g_wb_prefs.scr_h = sd.h;
+            g_wb_prefs.scr_flags = sd.flags;
+            g_wb_prefs.scr_depth = sd.depth ? sd.depth : 32;
+            gfx_set_display_mode(sd.mode_id, sd.w, sd.h, g_wb_prefs.scr_depth, sd.flags, g_wb_prefs.oscan_x, g_wb_prefs.oscan_y);
+        }
+    }
+
+    pat_disk_t pd;
+    if (load_pref_iff("wbpattern.prefs", MAKE_ID('W','P','A','T'), &pd, sizeof(pd), sizeof(pd))) {
+        g_wb_prefs.wb_pattern = (int)(pd.wb_pat % 5);
+        g_wb_prefs.win_pattern = (int)(pd.win_pat % 5);
+        if (pd.c0) g_wb_prefs.wb_pat_c0 = pd.c0;
+        if (pd.c1) g_wb_prefs.wb_pat_c1 = pd.c1;
+    }
+
+    LONG ppreset = 0;
+    if (load_pref_iff("pointer.prefs", MAKE_ID('P','N','T','R'), &ppreset, sizeof(ppreset), sizeof(ppreset))) {
+        g_wb_prefs.pointer_preset = (int)(ppreset % 3);
+    }
+
+    input_disk_t inp; wb_memset(&inp, 0, sizeof(inp));
+    if (load_pref_iff("input.prefs", MAKE_ID('I','N','P','T'), &inp, 8, sizeof(inp))) {
+        if (inp.speed >= 1 && inp.speed <= 4) g_wb_prefs.mouse_speed = (int)inp.speed;
+        if (inp.dbl_ms >= 150 && inp.dbl_ms <= 900) g_wb_prefs.dblclick_ms = (int)inp.dbl_ms;
+        if (inp.keymap[0]) keymap_load_by_name(inp.keymap);
+    }
+
+    char loc[32]; wb_memset(loc, 0, sizeof(loc));
+    if (load_pref_iff("locale.prefs", MAKE_ID('L','O','C','L'), loc, 2, sizeof(loc))) {
+        loc[31] = 0;
+        wb_strncpy(g_wb_prefs.locale_name, loc, 31);
+        locale_set_default(g_wb_prefs.locale_name);
+    }
+
+    ictl_disk_t ic;
+    if (load_pref_iff("icontrol.prefs", MAKE_ID('I','C','T','L'), &ic, sizeof(ic), sizeof(ic))) {
+        g_wb_prefs.opaque_drag = ic.opaque_drag != 0;
+        g_wb_prefs.show_clock_in_bar = ic.show_clock != 0;
+        g_wb_prefs.backdrop = ic.backdrop != 0;
+    }
+    if (load_pref_iff("workbench.prefs", MAKE_ID('W','B','P','R'), &ic, sizeof(ic), sizeof(ic))) {
+        g_wb_prefs.opaque_drag = ic.opaque_drag != 0;
+        g_wb_prefs.show_clock_in_bar = ic.show_clock != 0;
+        g_wb_prefs.backdrop = ic.backdrop != 0;
+        wb_desktop_set_show_pc_vols(ic.pad == 0);
+    }
+
+    sound_disk_t snd;
+    if (load_pref_iff("sound.prefs", MAKE_ID('S','O','N','D'), &snd, sizeof(snd), sizeof(snd))) {
+        if (snd.freq_hz >= 100 && snd.freq_hz <= 4000) g_wb_prefs.beep_freq_hz = (int)snd.freq_hz;
+        if (snd.dur_ms >= 20 && snd.dur_ms <= 1000) g_wb_prefs.beep_ms = (int)snd.dur_ms;
+    }
+
+    LONG baud = 0;
+    if (load_pref_iff("serial.prefs", MAKE_ID('S','E','R','L'), &baud, sizeof(baud), sizeof(baud))) {
+        if (baud >= 1200 && baud <= 921600) g_wb_prefs.serial_baud = (int)baud;
+    }
+
+    k68_prn_prefs_t pp;
+    prn_reset_default_prefs(&pp);
+    if (load_pref_iff("printer.prefs", MAKE_ID('P','R','N','T'), &pp, 4, sizeof(pp))) {
+        prn_set_prefs(&pp);
+    }
+
+    prnps_disk_t pps;
+    if (load_pref_iff("printerps.prefs", MAKE_ID('P','R','P','S'), &pps, sizeof(pps), sizeof(pps))) {
+        g_wb_prefs.ps_dpi = (int)pps.dpi; g_wb_prefs.ps_paper = (int)pps.paper;
+        g_wb_prefs.ps_scale = (int)pps.scale; g_wb_prefs.ps_margin = (int)pps.margin;
+    }
+
+    asl_disk_t asld;
+    if (load_pref_iff("asl.prefs", MAKE_ID('A','S','L','P'), &asld, sizeof(asld), sizeof(asld))) {
+        g_wb_prefs.asl_sort = (int)asld.sort;
+        g_wb_prefs.asl_drawers_first = asld.dirs_first != 0;
+        g_wb_prefs.asl_show_hidden = asld.show_hidden != 0;
+    }
+
+    reac_disk_t reac;
+    if (load_pref_iff("reaction.prefs", MAKE_ID('R','E','A','C'), &reac, sizeof(reac), sizeof(reac))) {
+        g_wb_prefs.reaction_style = (int)reac.style;
+        g_wb_prefs.title_gradient = reac.title_grad != 0;
+    }
+
+#ifdef PFS3_FREESTANDING
+    {
+        UBYTE *obuf = NULL; ULONG olen = 0;
+        if (wb_file_read_all("ENVARC:Sys/rtc_offset", &obuf, &olen) == 0 && obuf && olen > 0) {
+            char tmp[32]; ULONG cp = olen < 31 ? olen : 31;
+            wb_memcpy(tmp, obuf, cp); tmp[cp] = 0;
+            k68_rtc_set_offset((int64_t)k68_strtol(tmp, NULL, 10));
+        }
+        if (obuf) wb_free(obuf);
+    }
+#endif
 }
 
 static void save_pref_iff(const char *path, ULONG chunk_id, const void *data, ULONG sz) {
@@ -314,91 +421,811 @@ static const ULONG g_pal_presets[4][8] = {
     { 0xFFB4B6BAU, 0xFF10141AU, 0xFFFFFFFFU, 0xFF2E69B5U, 0xFFD9413BU, 0xFF3AA65DU, 0xFFF0B429U, 0xFF6E737BU },
     { 0xFF0055AAU, 0xFFFFFFFFU, 0xFF000022U, 0xFFFF8800U, 0xFFDD2222U, 0xFF22BB22U, 0xFFFFCC00U, 0xFF6699CCU },
 };
+
+typedef struct pal_st {
+    ULONG edit[8], orig[8];
+    int   orig_preset, preset, sel_pen;
+    struct Gadget *glist, *g_r, *g_g, *g_b, *g_cyc;
+} pal_st_t;
+
+static void pal_sync_sliders(pal_st_t *st, struct Window *w) {
+    ULONG c = st->edit[st->sel_pen & 7];
+    if (st->g_r) { struct TagItem t[] = { { GTSL_Level, (c >> 16) & 0xFFU }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_r, w, NULL, t); }
+    if (st->g_g) { struct TagItem t[] = { { GTSL_Level, (c >> 8) & 0xFFU },  { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_g, w, NULL, t); }
+    if (st->g_b) { struct TagItem t[] = { { GTSL_Level, c & 0xFFU },         { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_b, w, NULL, t); }
+}
+static void pal_apply(const ULONG pal[8], int preset) {
+    g_wb_prefs.palette_preset = preset;
+    for (int i = 0; i < 8; i++) g_wb_prefs.palette[i] = pal[i];
+    g_wb_prefs.wb_pat_c0 = pal[0];
+    wb_desktop_apply_prefs();
+    wb_desktop_redraw_all();
+}
+static void pal_close(struct Window *w) {
+    pal_st_t *st = (pal_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void pal_draw(struct Window *w, struct RastPort *rp) {
+    pal_st_t *st = (pal_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    if (!st) return;
+    for (int i = 0; i < 8; i++) {
+        LONG sx = 14 + i * 30;
+        gfx_fill_rect_argb(rp, sx, 10, 26, 24, st->edit[i]);
+        gfx_draw_bevel(rp, sx, 10, 26, 24, (i == st->sel_pen), 0xFFFFFFFFU, 0xFF000000U);
+        if (i == st->sel_pen) gfx_draw_bevel(rp, sx - 2, 8, 30, 28, FALSE, 0xFFFFFF00U, 0xFF222222U);
+    }
+    ULONG c = st->edit[st->sel_pen & 7];
+    gfx_fill_rect_argb(rp, 264, 10, 108, 48, c);
+    gfx_draw_bevel(rp, 264, 10, 108, 48, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    char b[64];
+    wb_snprintf(b, sizeof(b), "Pen %d: R=%u G=%u B=%u (#%06X)", st->sel_pen,
+                (unsigned)((c >> 16) & 0xFFU), (unsigned)((c >> 8) & 0xFFU),
+                (unsigned)(c & 0xFFU), (unsigned)(c & 0xFFFFFFU));
+    gfx_draw_text_argb(rp, 14, 162, b, -1, 0xFF002255U, 0, FALSE);
+}
 static void pal_ev(struct Window *w, struct IntuiMessage *m) {
-    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); return; }
-    if (m->Class == IDCMP_GADGETUP) {
+    pal_st_t *st = (pal_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { pal_apply(st->orig, st->orig_preset); pal_close(w); return; }
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        LONG ix = m->MouseX - w->BorderLeft, iy = m->MouseY - w->BorderTop;
+        if (iy >= 8 && iy < 38 && ix >= 14 && ix < 14 + 8 * 30) {
+            st->sel_pen = (int)((ix - 14) / 30);
+            pal_sync_sliders(st, w);
+            intuition_redraw_window(w);
+        }
+    } else if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
+        ULONG c = st->edit[st->sel_pen & 7];
+        ULONG r = (c >> 16) & 0xFFU, gr = (c >> 8) & 0xFFU, b = c & 0xFFU;
         if (g->GadgetID == 1) {
-            int p = (int)g->gt_Value & 3;
-            g_wb_prefs.palette_preset = p;
-            for (int i = 0; i < 8; i++) g_wb_prefs.palette[i] = g_pal_presets[p][i];
-            g_wb_prefs.wb_pat_c0 = g_pal_presets[p][0];
-            wb_desktop_apply_prefs();
-            wb_desktop_redraw_all();
-        } else if (g->GadgetID == 2) {
-            save_pref_iff("ENVARC:Sys/palette.prefs", MAKE_ID('P','A','L','T'), g_wb_prefs.palette, sizeof(g_wb_prefs.palette));
-            CloseWindow(w);
-        } else if (g->GadgetID == 3) { CloseWindow(w); }
+            st->preset = (int)(g->gt_Value & 3U);
+            for (int i = 0; i < 8; i++) st->edit[i] = g_pal_presets[st->preset][i];
+            pal_sync_sliders(st, w);
+            pal_apply(st->edit, st->preset);
+        } else if (g->GadgetID == 2) { r = g->gt_Value & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
+        else if (g->GadgetID == 3) { gr = g->gt_Value & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
+        else if (g->GadgetID == 4) { b = g->gt_Value & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
+        else if (g->GadgetID == 5 || g->GadgetID == 6) {
+            BOOL sv = (g->GadgetID == 5);
+            pal_apply(st->edit, st->preset);
+            save_pref_iff("ENV:Sys/palette.prefs", MAKE_ID('P','A','L','T'), g_wb_prefs.palette, sizeof(g_wb_prefs.palette));
+            if (sv) save_pref_iff("ENVARC:Sys/palette.prefs", MAKE_ID('P','A','L','T'), g_wb_prefs.palette, sizeof(g_wb_prefs.palette));
+            pal_close(w); return;
+        } else if (g->GadgetID == 7) { pal_apply(st->orig, st->orig_preset); pal_close(w); return; }
+        intuition_redraw_window(w);
     }
 }
 void wb_app_prefs_palette(void) {
+    pal_st_t *st = (pal_st_t *)wb_zalloc(sizeof(pal_st_t));
+    if (!st) return;
+    st->orig_preset = st->preset = g_wb_prefs.palette_preset;
+    for (int i = 0; i < 8; i++) st->orig[i] = st->edit[i] = g_wb_prefs.palette[i];
+    ULONG c = st->edit[0];
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget ngp = { 16, 30, 180, 56, NULL, NULL, 10, 0, NULL, NULL };
-    g = CreateGadgetA(PALETTE_KIND, g, &ngp, NULL);
-    struct NewGadget ngc = { 210, 30, 160, 24, NULL, NULL, 1, 0, NULL, NULL };
-    struct TagItem ct[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_pal_names }, { GTCY_Active, (ULONG)g_wb_prefs.palette_preset }, { TAG_DONE, 0 } };
-    g = CreateGadgetA(CYCLE_KIND, g, &ngc, ct);
-    struct NewGadget ngs = { 16, 100, 90, 22, (STRPTR)"Save", NULL, 2, 0, NULL, NULL };
+    struct NewGadget ngc = { 14, 62, 236, 22, NULL, NULL, 1, 0, NULL, NULL };
+    struct TagItem ct[] = { { GTCY_Labels, (IPTR)g_pal_names }, { GTCY_Active, (IPTR)st->preset }, { TAG_DONE, 0 } };
+    st->g_cyc = g = CreateGadgetA(CYCLE_KIND, g, &ngc, ct);
+    struct NewGadget ngr = { 46, 94, 326, 18, (STRPTR)"R:", NULL, 2, 0, NULL, NULL };
+    struct TagItem tr[] = { { GTSL_Min, 0 }, { GTSL_Max, 255 }, { GTSL_Level, (c >> 16) & 0xFFU }, { TAG_DONE, 0 } };
+    st->g_r = g = CreateGadgetA(SLIDER_KIND, g, &ngr, tr);
+    struct NewGadget ngg = { 46, 118, 326, 18, (STRPTR)"G:", NULL, 3, 0, NULL, NULL };
+    struct TagItem tg[] = { { GTSL_Min, 0 }, { GTSL_Max, 255 }, { GTSL_Level, (c >> 8) & 0xFFU }, { TAG_DONE, 0 } };
+    st->g_g = g = CreateGadgetA(SLIDER_KIND, g, &ngg, tg);
+    struct NewGadget ngb = { 46, 142, 326, 18, (STRPTR)"B:", NULL, 4, 0, NULL, NULL };
+    struct TagItem tb[] = { { GTSL_Min, 0 }, { GTSL_Max, 255 }, { GTSL_Level, c & 0xFFU }, { TAG_DONE, 0 } };
+    st->g_b = g = CreateGadgetA(SLIDER_KIND, g, &ngb, tb);
+    struct NewGadget ngs = { 14, 192, 90, 22, (STRPTR)"Save", NULL, 5, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngs, NULL);
-    struct NewGadget ngcl = { 280, 100, 90, 22, (STRPTR)"Close", NULL, 3, 0, NULL, NULL };
+    struct NewGadget ngu = { 148, 192, 90, 22, (STRPTR)"Use", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngu, NULL);
+    struct NewGadget ngcl = { 282, 192, 90, 22, (STRPTR)"Cancel", NULL, 7, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngcl, NULL);
+    st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 290 }, { WA_Top, 200 }, { WA_Width, 386 }, { WA_Height, 138 },
-        { WA_Title, (ULONG)(uintptr_t)"Palette Preferences" },
+        { WA_Left, 280 }, { WA_Top, 160 }, { WA_Width, 392 }, { WA_Height, 232 },
+        { WA_Title, (IPTR)"Palette Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
-        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
-    OpenWindowTagList(NULL, wt)->OnEvent = pal_ev;
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = pal_draw; w->OnEvent = pal_ev; w->OnClose = pal_close; }
+    else { FreeGadgets(glist); wb_free(st); }
     intuition_redraw_all();
 }
 
 /* ==================== WBPattern Prefs ==================== */
 static const char *const g_pat_names[6] = { "Solid", "Amiga Grid", "Classic Dither", "Linen", "Stripes", NULL };
+static const char *const g_pat_place[3] = { "Workbench", "Windows", NULL };
+typedef struct pat_st {
+    int orig_wb, orig_win, wb_pat, win_pat, place;
+    struct Gadget *glist, *g_pat;
+} pat_st_t;
+static void pat_close(struct Window *w) {
+    pat_st_t *st = (pat_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void pat_draw(struct Window *w, struct RastPort *rp) {
+    pat_st_t *st = (pat_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (!st) return;
+    int pid = st->place ? st->win_pat : st->wb_pat;
+    gfx_draw_pattern_rect(rp, 204, 14, 100, 62, pid, g_wb_prefs.wb_pat_c0, g_wb_prefs.wb_pat_c1);
+    gfx_draw_bevel(rp, 204, 14, 100, 62, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+}
 static void pat_ev(struct Window *w, struct IntuiMessage *m) {
-    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); return; }
+    pat_st_t *st = (pat_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) {
+        g_wb_prefs.wb_pattern = st->orig_wb; g_wb_prefs.win_pattern = st->orig_win;
+        wb_desktop_apply_prefs(); wb_desktop_redraw_all(); pat_close(w); return;
+    }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
-        if (g && g->GadgetID == 1) { g_wb_prefs.wb_pattern = (int)g->gt_Value; wb_desktop_apply_prefs(); wb_desktop_redraw_all(); }
-        else if (g && g->GadgetID == 2) CloseWindow(w);
+        if (!g) return;
+        if (g->GadgetID == 1) {
+            st->place = (int)(g->gt_Value & 1U);
+            struct TagItem t[] = { { GTCY_Active, (IPTR)(st->place ? st->win_pat : st->wb_pat) }, { TAG_DONE, 0 } };
+            GT_SetGadgetAttrsA(st->g_pat, w, NULL, t);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 2) {
+            if (st->place) st->win_pat = (int)(g->gt_Value % 5U);
+            else st->wb_pat = (int)(g->gt_Value % 5U);
+            g_wb_prefs.wb_pattern = st->wb_pat; g_wb_prefs.win_pattern = st->win_pat;
+            wb_desktop_apply_prefs(); wb_desktop_redraw_all();
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 3 || g->GadgetID == 4) {
+            BOOL sv = (g->GadgetID == 3);
+            g_wb_prefs.wb_pattern = st->wb_pat; g_wb_prefs.win_pattern = st->win_pat;
+            pat_disk_t pd = { g_wb_prefs.wb_pattern, g_wb_prefs.win_pattern, g_wb_prefs.wb_pat_c0, g_wb_prefs.wb_pat_c1 };
+            save_pref_iff("ENV:Sys/wbpattern.prefs", MAKE_ID('W','P','A','T'), &pd, sizeof(pd));
+            if (sv) save_pref_iff("ENVARC:Sys/wbpattern.prefs", MAKE_ID('W','P','A','T'), &pd, sizeof(pd));
+            wb_desktop_apply_prefs(); wb_desktop_redraw_all(); pat_close(w);
+        } else if (g->GadgetID == 5) {
+            g_wb_prefs.wb_pattern = st->orig_wb; g_wb_prefs.win_pattern = st->orig_win;
+            wb_desktop_apply_prefs(); wb_desktop_redraw_all(); pat_close(w);
+        }
     }
 }
 void wb_app_prefs_wbpattern(void) {
+    pat_st_t *st = (pat_st_t *)wb_zalloc(sizeof(pat_st_t));
+    if (!st) return;
+    st->orig_wb = st->wb_pat = g_wb_prefs.wb_pattern;
+    st->orig_win = st->win_pat = g_wb_prefs.win_pattern;
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget ngc = { 20, 34, 220, 24, NULL, NULL, 1, 0, NULL, NULL };
-    struct TagItem ct[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_pat_names }, { GTCY_Active, (ULONG)g_wb_prefs.wb_pattern }, { TAG_DONE, 0 } };
-    g = CreateGadgetA(CYCLE_KIND, g, &ngc, ct);
-    struct NewGadget ngo = { 80, 72, 100, 22, (STRPTR)"Use", NULL, 2, 0, NULL, NULL };
-    CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
+    struct NewGadget n1 = { 16, 30, 174, 22, NULL, NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_pat_place }, { GTCY_Active, 0 }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 62, 174, 22, NULL, NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTCY_Labels, (IPTR)g_pat_names }, { GTCY_Active, (IPTR)st->wb_pat }, { TAG_DONE, 0 } };
+    st->g_pat = g = CreateGadgetA(CYCLE_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 16, 108, 86, 22, (STRPTR)"Save", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 116, 108, 86, 22, (STRPTR)"Use", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 216, 108, 86, 22, (STRPTR)"Cancel", NULL, 5, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 320 }, { WA_Top, 220 }, { WA_Width, 260 }, { WA_Height, 108 },
-        { WA_Title, (ULONG)(uintptr_t)"WBPattern Preferences" },
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 320 }, { WA_Height, 146 },
+        { WA_Title, (IPTR)"WBPattern Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
-        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
-    OpenWindowTagList(NULL, wt)->OnEvent = pat_ev;
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = pat_draw; w->OnEvent = pat_ev; w->OnClose = pat_close; }
+    else { FreeGadgets(glist); wb_free(st); }
     intuition_redraw_all();
 }
 
+typedef struct sm_pref_st {
+    ULONG ids[64];
+    char  labels[64][44];
+    const char *page_ptrs[11];
+    UWORD w[64], h[64], max_d[64];
+    ULONG flags[64];
+    int   count, page_off, sel;
+    ULONG orig_id, orig_w, orig_h, orig_flags;
+    UBYTE orig_d, edit_d;
+    ULONG edit_flags;
+    WORD  orig_ox, orig_oy;
+    struct Gadget *glist, *g_list, *g_dep, *g_43, *g_scan, *g_lace;
+} sm_pref_st_t;
+
+static const UWORD g_sm_depths[5] = { 2, 4, 8, 16, 32 };
+static const char *const g_sm_depth_lbls[6] = { "2-bit (4 col)", "4-bit (16 col)", "8-bit (256 col)", "16-bit (HiColor)", "32-bit (TrueColor)", NULL };
+
+static int sm_depth_idx(UBYTE d) {
+    if (d <= 2) return 0;
+    if (d <= 4) return 1;
+    if (d <= 8) return 2;
+    if (d <= 16) return 3;
+    return 4;
+}
+
+static void sm_pref_fill_page(sm_pref_st_t *st) {
+    int np = 0;
+    for (int i = st->page_off; i < st->count && np < 10; i++) st->page_ptrs[np++] = st->labels[i];
+    st->page_ptrs[np] = NULL;
+}
+
+static void sm_pref_sync_gadgets(sm_pref_st_t *st, struct Window *w) {
+    if (st->g_list) {
+        sm_pref_fill_page(st);
+        int local_sel = (st->sel >= st->page_off && st->sel < st->page_off + 10) ? (st->sel - st->page_off) : 0;
+        struct TagItem t[] = { { GTLV_Labels, (IPTR)st->page_ptrs }, { GTLV_Selected, (IPTR)local_sel }, { TAG_DONE, 0 } };
+        GT_SetGadgetAttrsA(st->g_list, w, NULL, t);
+    }
+    if (st->g_dep) { struct TagItem t[] = { { GTCY_Active, (IPTR)sm_depth_idx(st->edit_d) }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_dep, w, NULL, t); }
+    if (st->g_43)  { struct TagItem t[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_ASPECT_4_3) ? 1U : 0U }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_43, w, NULL, t); }
+    if (st->g_scan){ struct TagItem t[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_SCANLINES) ? 1U : 0U }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_scan, w, NULL, t); }
+    if (st->g_lace){ struct TagItem t[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_INTERLACE) ? 1U : 0U }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(st->g_lace, w, NULL, t); }
+}
+
+static void save_sm_prefs(const char *path) {
+    sm_disk_t sd;
+    sd.mode_id = g_wb_prefs.mode_id;
+    sd.w = g_wb_prefs.scr_w;
+    sd.h = g_wb_prefs.scr_h;
+    sd.flags = g_wb_prefs.scr_flags;
+    sd.depth = g_wb_prefs.scr_depth;
+    sd.pad[0] = sd.pad[1] = sd.pad[2] = 0;
+    save_pref_iff(path, MAKE_ID('S','C','R','M'), &sd, (ULONG)sizeof(sd));
+}
+
+static void sm_pref_close(struct Window *w) {
+    sm_pref_st_t *st = (sm_pref_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+
+static void sm_pref_draw(struct Window *w, struct RastPort *rp) {
+    sm_pref_st_t *st = (sm_pref_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    gfx_draw_text_argb(rp, 12, 12, "Display Modes (RTG / VESA / PAL / NTSC / ...):", -1, 0xFF102850U, 0, FALSE);
+    if (st && st->count > 0) {
+        char pg[48];
+        int hi = st->page_off + 10; if (hi > st->count) hi = st->count;
+        wb_snprintf(pg, sizeof(pg), "%d-%d of %d", st->page_off + 1, hi, st->count);
+        gfx_draw_text_argb(rp, 286, 152, pg, -1, 0xFF222222U, 0, FALSE);
+        gfx_fill_rect_argb(rp, 12, 162, iw - 24, 54, 0xFFFFFFFFU);
+        gfx_draw_bevel(rp, 12, 162, iw - 24, 54, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+        ULONG id = st->ids[st->sel];
+        DisplayInfoHandle dh = FindDisplayInfo(id);
+        struct MonitorInfo mi; wb_memset(&mi, 0, sizeof(mi));
+        GetDisplayInfoData(dh, (UBYTE *)&mi, sizeof(mi), DTAG_MNTR, id);
+        const struct MonitorSpec *ms = mi.Mspc;
+        char b1[96], b2[96];
+        wb_snprintf(b1, sizeof(b1), "Monitor: %s (%s)  %skHz / %sHz",
+                    ms ? ms->ms_Name : "?", ms ? ms->ms_Chipset : "?",
+                    ms ? ms->ms_HScanKHz : "?", ms ? ms->ms_VScanHz : "?");
+        wb_snprintf(b2, sizeof(b2), "ID: 0x%08X  %ux%u  MaxDepth: %ubpp  Flags: 0x%X",
+                    (unsigned)id, (unsigned)st->w[st->sel], (unsigned)st->h[st->sel],
+                    (unsigned)st->max_d[st->sel], (unsigned)st->edit_flags);
+        gfx_draw_text_argb(rp, 20, 180, b1, -1, 0xFF002255U, 0, FALSE);
+        gfx_draw_text_argb(rp, 20, 202, b2, -1, 0xFF000000U, 0, FALSE);
+    }
+}
+
+static void sm_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    sm_pref_st_t *st = (sm_pref_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { sm_pref_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        switch (g->GadgetID) {
+            case 1: { /* ListView */
+                int pick = st->page_off + (int)g->gt_Value;
+                if (pick >= 0 && pick < st->count) {
+                    st->sel = pick;
+                    st->edit_d = st->max_d[pick];
+                    st->edit_flags = st->flags[pick];
+                    sm_pref_sync_gadgets(st, w);
+                    intuition_redraw_window(w);
+                }
+                break;
+            }
+            case 2: /* Prev Page */
+                if (st->page_off >= 10) {
+                    st->page_off -= 10;
+                    st->sel = st->page_off;
+                    st->edit_d = st->max_d[st->sel];
+                    st->edit_flags = st->flags[st->sel];
+                    sm_pref_sync_gadgets(st, w);
+                    intuition_redraw_window(w);
+                }
+                break;
+            case 3: /* Next Page */
+                if (st->page_off + 10 < st->count) {
+                    st->page_off += 10;
+                    st->sel = st->page_off;
+                    st->edit_d = st->max_d[st->sel];
+                    st->edit_flags = st->flags[st->sel];
+                    sm_pref_sync_gadgets(st, w);
+                    intuition_redraw_window(w);
+                }
+                break;
+            case 4: st->edit_d = (UBYTE)g_sm_depths[g->gt_Value % 5U]; break;
+            case 5: if (g->gt_Value) st->edit_flags |= GFX_MF_ASPECT_4_3; else st->edit_flags &= ~GFX_MF_ASPECT_4_3; break;
+            case 6: if (g->gt_Value) st->edit_flags |= GFX_MF_SCANLINES; else st->edit_flags &= ~GFX_MF_SCANLINES; break;
+            case 7: if (g->gt_Value) st->edit_flags |= GFX_MF_INTERLACE; else st->edit_flags &= ~GFX_MF_INTERLACE; break;
+            case 8: /* Save */
+            case 9: { /* Use */
+                ULONG mid = st->ids[st->sel], mw = st->w[st->sel], mh = st->h[st->sel];
+                UBYTE md = st->edit_d;
+                ULONG mf = st->edit_flags;
+                BOOL save = (g->GadgetID == 8);
+                sm_pref_close(w);
+                wb_reconfigure_screen(mid, mw, mh, md, mf, g_wb_prefs.oscan_x, g_wb_prefs.oscan_y);
+                save_sm_prefs("ENV:Sys/screenmode.prefs");
+                if (save) save_sm_prefs("ENVARC:Sys/screenmode.prefs");
+                return;
+            }
+            case 10: { /* Cancel */
+                ULONG oid = st->orig_id, ow = st->orig_w, oh = st->orig_h, ofl = st->orig_flags;
+                UBYTE od = st->orig_d; WORD oox = st->orig_ox, ooy = st->orig_oy;
+                sm_pref_close(w);
+                wb_reconfigure_screen(oid, ow, oh, od, ofl, oox, ooy);
+                return;
+            }
+            default: break;
+        }
+    }
+}
+
+void wb_app_prefs_screenmode(void) {
+    sm_pref_st_t *st = (sm_pref_st_t *)wb_zalloc(sizeof(sm_pref_st_t));
+    if (!st) return;
+    gfx_get_active_mode(&st->orig_id, &st->orig_w, &st->orig_h, &st->orig_d, &st->orig_flags, &st->orig_ox, &st->orig_oy);
+    ULONG id = NextDisplayInfo(INVALID_ID);
+    while (id != INVALID_ID && st->count < 64) {
+        DisplayInfoHandle dh = FindDisplayInfo(id);
+        struct NameInfo ni; struct DimensionInfo di;
+        wb_memset(&ni, 0, sizeof(ni)); wb_memset(&di, 0, sizeof(di));
+        GetDisplayInfoData(dh, (UBYTE *)&ni, sizeof(ni), DTAG_NAME, id);
+        GetDisplayInfoData(dh, (UBYTE *)&di, sizeof(di), DTAG_DIMS, id);
+        st->ids[st->count] = id;
+        st->w[st->count] = (UWORD)(di.Nominal.MaxX - di.Nominal.MinX + 1);
+        st->h[st->count] = (UWORD)(di.Nominal.MaxY - di.Nominal.MinY + 1);
+        st->max_d[st->count] = di.MaxDepth;
+        st->flags[st->count] = gfx_get_mode_flags(id);
+        wb_snprintf(st->labels[st->count], sizeof(st->labels[st->count]), "%s (%ux%u)",
+                    (const char *)ni.Name, (unsigned)st->w[st->count], (unsigned)st->h[st->count]);
+        if (id == st->orig_id) st->sel = st->count;
+        st->count++;
+        id = NextDisplayInfo(id);
+    }
+    if (st->sel >= 10) st->page_off = (st->sel / 10) * 10;
+    st->edit_d = st->orig_d ? st->orig_d : 32;
+    st->edit_flags = st->orig_flags;
+    sm_pref_fill_page(st);
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngl = { 16, 40, 444, 120, NULL, NULL, 1, 0, NULL, NULL };
+    struct TagItem lt[] = { { GTLV_Labels, (IPTR)st->page_ptrs }, { GTLV_Selected, (IPTR)(st->sel - st->page_off) }, { TAG_DONE, 0 } };
+    st->g_list = g = CreateGadgetA(LISTVIEW_KIND, g, &ngl, lt);
+    struct NewGadget ngp = { 16, 164, 96, 20, (STRPTR)"Prev Page", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngp, NULL);
+    struct NewGadget ngn = { 120, 164, 96, 20, (STRPTR)"Next Page", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngn, NULL);
+    struct NewGadget ngd = { 76, 250, 168, 20, (STRPTR)"Depth", NULL, 4, 0, NULL, NULL };
+    struct TagItem dt[] = { { GTCY_Labels, (IPTR)g_sm_depth_lbls }, { GTCY_Active, (IPTR)sm_depth_idx(st->edit_d) }, { TAG_DONE, 0 } };
+    st->g_dep = g = CreateGadgetA(CYCLE_KIND, g, &ngd, dt);
+    struct NewGadget ng43 = { 260, 250, 18, 18, (STRPTR)"4:3", NULL, 5, 0, NULL, NULL };
+    struct TagItem t43[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_ASPECT_4_3) ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_43 = g = CreateGadgetA(CHECKBOX_KIND, g, &ng43, t43);
+    struct NewGadget ngsc = { 318, 250, 18, 18, (STRPTR)"Scan", NULL, 6, 0, NULL, NULL };
+    struct TagItem tsc[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_SCANLINES) ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_scan = g = CreateGadgetA(CHECKBOX_KIND, g, &ngsc, tsc);
+    struct NewGadget nglc = { 382, 250, 18, 18, (STRPTR)"Lace", NULL, 7, 0, NULL, NULL };
+    struct TagItem tlc[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_INTERLACE) ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_lace = g = CreateGadgetA(CHECKBOX_KIND, g, &nglc, tlc);
+    struct NewGadget ngsv = { 16, 286, 90, 22, (STRPTR)"Save", NULL, 8, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngsv, NULL);
+    struct NewGadget ngu = { 193, 286, 90, 22, (STRPTR)"Use", NULL, 9, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngu, NULL);
+    struct NewGadget ngc = { 370, 286, 90, 22, (STRPTR)"Cancel", NULL, 10, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    st->glist = glist;
+
+    struct Screen *scr = intuition_get_wb_screen();
+    WORD wx = (scr && scr->Width > 492) ? (WORD)((scr->Width - 476) / 2) : 16;
+    WORD wy = (scr && scr->Height > 340) ? (WORD)((scr->Height - 324) / 2) : 24;
+    struct TagItem wt[] = {
+        { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy }, { WA_Width, 476 }, { WA_Height, 324 },
+        { WA_Title, (IPTR)"ScreenMode Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = sm_pref_draw; w->OnEvent = sm_pref_ev; w->OnClose = sm_pref_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+/* ==================== Pointer Prefs ==================== */
+static const char *const g_ptr_names[4] = { "AmigaOS 3.1 Arrow", "AmigaOS 3.2 Modern", "Classic OS 1.3", NULL };
+typedef struct ptr_st { int orig, cur; struct Gadget *glist; } ptr_st_t;
+static void ptr_close(struct Window *w) {
+    ptr_st_t *st = (ptr_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void ptr_draw(struct Window *w, struct RastPort *rp) {
+    ptr_st_t *st = (ptr_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 224, 14, 52, 42, 0xFF6688BBU);
+    gfx_draw_bevel(rp, 224, 14, 52, 42, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    ULONG c = (st && st->cur == 2) ? 0xFFFF8800U : ((st && st->cur == 1) ? 0xFF101828U : 0xFFEE3333U);
+    for (int i = 0; i < 16; i++) {
+        gfx_fill_rect_argb(rp, 238, 20 + i, (i < 10 ? i + 1 : 6), 1, c);
+        if (i > 0 && i < 10) gfx_fill_rect_argb(rp, 238, 20 + i, i, 1, 0xFF000000U);
+    }
+}
+static void ptr_ev(struct Window *w, struct IntuiMessage *m) {
+    ptr_st_t *st = (ptr_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { g_wb_prefs.pointer_preset = st->orig; wb_desktop_apply_prefs(); ptr_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { st->cur = (int)(g->gt_Value % 3U); g_wb_prefs.pointer_preset = st->cur; wb_desktop_apply_prefs(); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2 || g->GadgetID == 3) {
+            LONG val = (LONG)st->cur; BOOL sv = (g->GadgetID == 2);
+            save_pref_iff("ENV:Sys/pointer.prefs", MAKE_ID('P','N','T','R'), &val, sizeof(val));
+            if (sv) save_pref_iff("ENVARC:Sys/pointer.prefs", MAKE_ID('P','N','T','R'), &val, sizeof(val));
+            ptr_close(w);
+        } else if (g->GadgetID == 4) { g_wb_prefs.pointer_preset = st->orig; wb_desktop_apply_prefs(); ptr_close(w); }
+    }
+}
+void wb_app_prefs_pointer(void) {
+    ptr_st_t *st = (ptr_st_t *)wb_zalloc(sizeof(ptr_st_t));
+    if (!st) return;
+    st->orig = st->cur = g_wb_prefs.pointer_preset % 3;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 16, 36, 198, 22, NULL, NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_ptr_names }, { GTCY_Active, (IPTR)st->cur }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 86, 80, 22, (STRPTR)"Save", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 108, 86, 80, 22, (STRPTR)"Use", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 200, 86, 80, 22, (STRPTR)"Cancel", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 296 }, { WA_Height, 126 },
+        { WA_Title, (IPTR)"Pointer Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = ptr_draw; w->OnEvent = ptr_ev; w->OnClose = ptr_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Time Prefs ==================== */
+typedef struct time_st {
+    struct Gadget *glist, *g_yr, *g_mo, *g_dy, *g_hr, *g_mn;
+    char msg[64];
+} time_st_t;
+static void time_close(struct Window *w) {
+    time_st_t *st = (time_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void time_draw(struct Window *w, struct RastPort *rp) {
+    time_st_t *st = (time_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    struct ClockData cd; ULONG ep = wb_unix_time();
+    Amiga2Date(ep > 252460800U ? ep - 252460800U : 0, &cd);
+    char b[64]; wb_snprintf(b, sizeof(b), "Current: %04u-%02u-%02u %02u:%02u:%02u UTC", cd.year, cd.month, cd.mday, cd.hour, cd.min, cd.sec);
+    gfx_draw_text_argb(rp, 14, 16, b, -1, 0xFF002255U, 0, FALSE);
+    if (st && st->msg[0]) gfx_draw_text_argb(rp, 14, 96, st->msg, -1, 0xFF225522U, 0, FALSE);
+}
+static void time_ev(struct Window *w, struct IntuiMessage *m) {
+    time_st_t *st = (time_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { time_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 6 || g->GadgetID == 7) {
+            struct ClockData cd; wb_memset(&cd, 0, sizeof(cd));
+            cd.year  = (UWORD)wb_atoi(((struct StringInfo *)st->g_yr->SpecialInfo)->Buffer);
+            cd.month = (UWORD)wb_atoi(((struct StringInfo *)st->g_mo->SpecialInfo)->Buffer);
+            cd.mday  = (UWORD)wb_atoi(((struct StringInfo *)st->g_dy->SpecialInfo)->Buffer);
+            cd.hour  = (UWORD)wb_atoi(((struct StringInfo *)st->g_hr->SpecialInfo)->Buffer);
+            cd.min   = (UWORD)wb_atoi(((struct StringInfo *)st->g_mn->SpecialInfo)->Buffer);
+            if (cd.year < 1978) cd.year = 2026;
+            if (cd.month < 1 || cd.month > 12) cd.month = 1;
+            if (cd.mday < 1 || cd.mday > 31) cd.mday = 1;
+            ULONG target_unix = Date2Amiga(&cd) + 252460800U;
+#ifdef PFS3_FREESTANDING
+            int64_t hw = (int64_t)wb_unix_time() - k68_rtc_get_offset();
+            int64_t delta = (int64_t)target_unix - hw;
+            k68_rtc_set_offset(delta);
+            if (g->GadgetID == 6) {
+                char ob[32]; wb_snprintf(ob, sizeof(ob), "%lld\n", (long long)delta);
+                ensure_pref_dirs("ENVARC:Sys/rtc_offset");
+                wb_file_write_all("ENVARC:Sys/rtc_offset", ob, (uint32_t)wb_strlen(ob));
+            }
+#else
+            (void)target_unix;
+#endif
+            wb_strcpy(st->msg, g->GadgetID == 6 ? "Saved RTC offset." : "Applied RTC offset.");
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 8) time_close(w);
+    }
+}
+void wb_app_prefs_time(void) {
+    time_st_t *st = (time_st_t *)wb_zalloc(sizeof(time_st_t));
+    if (!st) return;
+    struct ClockData cd; ULONG ep = wb_unix_time();
+    Amiga2Date(ep > 252460800U ? ep - 252460800U : 0, &cd);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 48, 46, 56, 20, (STRPTR)"Y:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTIN_Number, cd.year }, { GTIN_MaxChars, 6 }, { TAG_DONE, 0 } };
+    st->g_yr = g = CreateGadgetA(INTEGER_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 132, 46, 40, 20, (STRPTR)"M:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTIN_Number, cd.month }, { GTIN_MaxChars, 4 }, { TAG_DONE, 0 } };
+    st->g_mo = g = CreateGadgetA(INTEGER_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 200, 46, 40, 20, (STRPTR)"D:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTIN_Number, cd.mday }, { GTIN_MaxChars, 4 }, { TAG_DONE, 0 } };
+    st->g_dy = g = CreateGadgetA(INTEGER_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 48, 72, 48, 20, (STRPTR)"H:", NULL, 4, 0, NULL, NULL };
+    struct TagItem t4[] = { { GTIN_Number, cd.hour }, { GTIN_MaxChars, 4 }, { TAG_DONE, 0 } };
+    st->g_hr = g = CreateGadgetA(INTEGER_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 132, 72, 48, 20, (STRPTR)"m:", NULL, 5, 0, NULL, NULL };
+    struct TagItem t5[] = { { GTIN_Number, cd.min }, { GTIN_MaxChars, 4 }, { TAG_DONE, 0 } };
+    st->g_mn = g = CreateGadgetA(INTEGER_KIND, g, &n5, t5);
+    struct NewGadget n6 = { 14, 126, 86, 22, (STRPTR)"Save", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    struct NewGadget n7 = { 114, 126, 86, 22, (STRPTR)"Use", NULL, 7, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
+    struct NewGadget n8 = { 214, 126, 86, 22, (STRPTR)"Cancel", NULL, 8, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n8, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 290 }, { WA_Top, 190 }, { WA_Width, 316 }, { WA_Height, 166 },
+        { WA_Title, (IPTR)"Time Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = time_draw; w->OnEvent = time_ev; w->OnClose = time_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Input Prefs ==================== */
+typedef struct inp_st {
+    char km_names[12][20];
+    const char *km_ptrs[13];
+    int km_cnt, km_sel;
+    int speed, dbl_ms;
+    struct Gadget *glist;
+} inp_st_t;
+static void inp_close(struct Window *w) {
+    inp_st_t *st = (inp_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void inp_draw(struct Window *w, struct RastPort *rp) {
+    inp_st_t *st = (inp_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (!st) return;
+    char b[80]; wb_snprintf(b, sizeof(b), "Mouse Speed: %dx   Double-Click: %d ms", st->speed, st->dbl_ms);
+    gfx_draw_text_argb(rp, 14, 106, b, -1, 0xFF002255U, 0, FALSE);
+}
+static void inp_ev(struct Window *w, struct IntuiMessage *m) {
+    inp_st_t *st = (inp_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { inp_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->km_sel = (int)(g->gt_Value % (ULONG)(st->km_cnt ? st->km_cnt : 1));
+        else if (g->GadgetID == 2) { st->speed = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { st->dbl_ms = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 4 || g->GadgetID == 5) {
+            BOOL sv = (g->GadgetID == 4);
+            const char *km = st->km_names[st->km_sel];
+            g_wb_prefs.mouse_speed = st->speed; g_wb_prefs.dblclick_ms = st->dbl_ms;
+            keymap_load_by_name(km);
+            wb_desktop_apply_prefs();
+            input_disk_t id; wb_memset(&id, 0, sizeof(id));
+            id.speed = st->speed; id.dbl_ms = st->dbl_ms; wb_strncpy(id.keymap, km, 31);
+            save_pref_iff("ENV:Sys/input.prefs", MAKE_ID('I','N','P','T'), &id, sizeof(id));
+            if (sv) save_pref_iff("ENVARC:Sys/input.prefs", MAKE_ID('I','N','P','T'), &id, sizeof(id));
+            inp_close(w);
+        } else if (g->GadgetID == 6) inp_close(w);
+    }
+}
+void wb_app_prefs_input(void) {
+    inp_st_t *st = (inp_st_t *)wb_zalloc(sizeof(inp_st_t));
+    if (!st) return;
+    st->speed = g_wb_prefs.mouse_speed ? g_wb_prefs.mouse_speed : 1;
+    st->dbl_ms = g_wb_prefs.dblclick_ms ? g_wb_prefs.dblclick_ms : 400;
+    wb_strcpy(st->km_names[st->km_cnt++], "usa1");
+    wb_dirent_t ents[16];
+    int n = wb_dir_list("KEYMAPS:", ents, 16);
+    for (int i = 0; i < n && st->km_cnt < 12; i++) {
+        if (ents[i].is_dir || wb_strstr(ents[i].name, ".info")) continue;
+        if (wb_stricmp(ents[i].name, "usa1") == 0) continue;
+        wb_strncpy(st->km_names[st->km_cnt++], ents[i].name, 19);
+    }
+    for (int i = 0; i < st->km_cnt; i++) {
+        st->km_ptrs[i] = st->km_names[i];
+        if (wb_stricmp(st->km_names[i], keymap_current_name()) == 0) st->km_sel = i;
+    }
+    st->km_ptrs[st->km_cnt] = NULL;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 92, 32, 210, 22, (STRPTR)"KeyMap:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)st->km_ptrs }, { GTCY_Active, (IPTR)st->km_sel }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 92, 60, 210, 18, (STRPTR)"Speed:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTSL_Min, 1 }, { GTSL_Max, 4 }, { GTSL_Level, (IPTR)st->speed }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 92, 84, 210, 18, (STRPTR)"DblClk:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTSL_Min, 150 }, { GTSL_Max, 900 }, { GTSL_Level, (IPTR)st->dbl_ms }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 14, 134, 86, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 116, 134, 86, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 218, 134, 86, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 280 }, { WA_Top, 185 }, { WA_Width, 322 }, { WA_Height, 174 },
+        { WA_Title, (IPTR)"Input Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = inp_draw; w->OnEvent = inp_ev; w->OnClose = inp_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Locale Prefs ==================== */
+static const char *const g_locales[7] = { "english_USA", "english_GB", "deutsch", "francais", "espanol", "italiano", NULL };
+typedef struct loc_st { int sel; struct Gadget *glist; } loc_st_t;
+static void loc_close(struct Window *w) {
+    loc_st_t *st = (loc_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void loc_ev(struct Window *w, struct IntuiMessage *m) {
+    loc_st_t *st = (loc_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { loc_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->sel = (int)(g->gt_Value % 6U);
+        else if (g->GadgetID == 2 || g->GadgetID == 3) {
+            BOOL sv = (g->GadgetID == 2);
+            wb_strncpy(g_wb_prefs.locale_name, g_locales[st->sel], 31);
+            locale_set_default(g_wb_prefs.locale_name);
+            char buf[32]; wb_memset(buf, 0, sizeof(buf)); wb_strncpy(buf, g_wb_prefs.locale_name, 31);
+            save_pref_iff("ENV:Sys/locale.prefs", MAKE_ID('L','O','C','L'), buf, sizeof(buf));
+            if (sv) save_pref_iff("ENVARC:Sys/locale.prefs", MAKE_ID('L','O','C','L'), buf, sizeof(buf));
+            loc_close(w);
+        } else if (g->GadgetID == 4) loc_close(w);
+    }
+}
+void wb_app_prefs_locale(void) {
+    loc_st_t *st = (loc_st_t *)wb_zalloc(sizeof(loc_st_t));
+    if (!st) return;
+    for (int i = 0; i < 6; i++) if (wb_stricmp(g_locales[i], g_wb_prefs.locale_name) == 0) st->sel = i;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 34, 198, 22, (STRPTR)"Locale:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_locales }, { GTCY_Active, (IPTR)st->sel }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 14, 72, 80, 22, (STRPTR)"Save", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 108, 72, 80, 22, (STRPTR)"Use", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 202, 72, 80, 22, (STRPTR)"Cancel", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 298 }, { WA_Height, 112 },
+        { WA_Title, (IPTR)"Locale Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnEvent = loc_ev; w->OnClose = loc_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== IControl / Workbench / ASL / ReAction Prefs ==================== */
+typedef struct chk_st {
+    BOOL a, b, c;
+    BOOL is_wb;
+    struct Gadget *glist;
+} chk_st_t;
+static void chk_close(struct Window *w) {
+    chk_st_t *st = (chk_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void chk_ev(struct Window *w, struct IntuiMessage *m) {
+    chk_st_t *st = (chk_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { chk_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->a = (g->gt_Value != 0);
+        else if (g->GadgetID == 2) st->b = (g->gt_Value != 0);
+        else if (g->GadgetID == 3) st->c = (g->gt_Value != 0);
+        else if (g->GadgetID == 4 || g->GadgetID == 5) {
+            BOOL sv = (g->GadgetID == 4);
+            g_wb_prefs.opaque_drag = st->a;
+            g_wb_prefs.show_clock_in_bar = st->b;
+            if (st->is_wb) { g_wb_prefs.backdrop = st->c; wb_desktop_set_show_pc_vols(TRUE); }
+            else g_wb_prefs.backdrop = st->c;
+            ictl_disk_t ic = { (UBYTE)st->a, (UBYTE)st->b, (UBYTE)st->c, 0 };
+            ULONG cid = st->is_wb ? MAKE_ID('W','B','P','R') : MAKE_ID('I','C','T','L');
+            const char *en = st->is_wb ? "ENV:Sys/workbench.prefs" : "ENV:Sys/icontrol.prefs";
+            const char *ea = st->is_wb ? "ENVARC:Sys/workbench.prefs" : "ENVARC:Sys/icontrol.prefs";
+            save_pref_iff(en, cid, &ic, sizeof(ic));
+            if (sv) save_pref_iff(ea, cid, &ic, sizeof(ic));
+            wb_desktop_apply_prefs(); wb_desktop_redraw_all(); chk_close(w);
+        } else if (g->GadgetID == 6) chk_close(w);
+    }
+}
+static void open_ic_wb_prefs(BOOL is_wb) {
+    chk_st_t *st = (chk_st_t *)wb_zalloc(sizeof(chk_st_t));
+    if (!st) return;
+    st->a = g_wb_prefs.opaque_drag; st->b = g_wb_prefs.show_clock_in_bar; st->c = g_wb_prefs.backdrop; st->is_wb = is_wb;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 16, 30, 18, 18, (STRPTR)"Opaque Window Drag", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCB_Checked, st->a ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 54, 18, 18, (STRPTR)"Show Clock in Bar", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTCB_Checked, st->b ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 16, 78, 18, 18, (STRPTR)"Backdrop Desktop", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTCB_Checked, st->c ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 14, 112, 80, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 106, 112, 80, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 198, 112, 80, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 294 }, { WA_Height, 152 },
+        { WA_Title, (IPTR)(is_wb ? "Workbench Preferences" : "IControl Preferences") },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnEvent = chk_ev; w->OnClose = chk_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+void wb_app_prefs_icontrol(void)  { open_ic_wb_prefs(FALSE); }
+void wb_app_prefs_workbench(void) { open_ic_wb_prefs(TRUE); }
 static void pref_msg(const char *t, const char *m) {
     struct EasyStruct es = { sizeof(es), 0, (STRPTR)t, (STRPTR)m, (STRPTR)"OK" };
     EasyRequestArgs(NULL, &es, NULL, NULL);
 }
-void wb_app_prefs_screenmode(void) { pref_msg("ScreenMode", "Active: RTG GOP 1024x768 ARGB32 TrueColor."); }
-void wb_app_prefs_pointer(void) {
-    g_wb_prefs.pointer_preset = (g_wb_prefs.pointer_preset + 1) % 3;
-    wb_desktop_apply_prefs();
-    pref_msg("Pointer", "Cycled AmigaOS 3.1 / 3.2 pointer style.");
-}
-void wb_app_prefs_time(void) {
-    struct ClockData cd; ULONG ep = wb_unix_time();
-    Amiga2Date(ep > 252460800U ? ep - 252460800U : 0, &cd);
-    char b[64]; wb_snprintf(b, sizeof(b), "RTC Date/Time: %04u-%02u-%02u %02u:%02u:%02u UTC", cd.year, cd.month, cd.mday, cd.hour, cd.min, cd.sec);
-    pref_msg("Time", b);
-}
-void wb_app_prefs_input(void)    { pref_msg("Input", "USB HID Keyboard + Mouse active (speed=1x, dblclick=400ms)."); }
-void wb_app_prefs_locale(void)   { locale_set_default(g_wb_prefs.locale_name); pref_msg("Locale", "Default locale: english_USA (UTF-8 / ISO-8859-1)."); }
-void wb_app_prefs_icontrol(void) { g_wb_prefs.opaque_drag = !g_wb_prefs.opaque_drag; pref_msg("IControl", "Opaque window drag toggled."); }
 static const char *const g_prn_drivers[5] = { "Graphics PDF (Default)", "Generic ESC/P2", "PostScript PS", "Raw Text / USB", NULL };
 static const char *const g_prn_colors[4]  = { "Colour (Auto RGB/Mono)", "Mono (8-bit Gray)", "Mono (1-bit B&W)", NULL };
 static const char *const g_prn_dithers[4] = { "Ordered (Bayer 4x4)", "Threshold (50%)", "Halftone (Cluster)", NULL };
@@ -632,6 +1459,422 @@ void wb_app_prefs_printer(void) {
     intuition_redraw_all();
 }
 void wb_app_prefs_printer_gfx(void) { wb_app_prefs_printer(); }
-void wb_app_prefs_overscan(void) { pref_msg("Overscan", "RTG Fullscreen 1024x768 (zero overscan clipping)."); }
-void wb_app_prefs_sound(void)    { pref_msg("Sound", "Intel HDA audio.device configured (44.1 kHz)."); }
-void wb_app_prefs_serial(void)   { pref_msg("Serial", "COM1 115200 8N1 serial.device active."); }
+typedef struct oscan_st {
+    WORD ox, oy, orig_ox, orig_oy;
+    ULONG bc, orig_bc;
+    struct Gadget *glist, *g_ox, *g_oy, *g_bc;
+} oscan_st_t;
+static const char *const g_border_names[5] = { "CRT Black", "Amiga Blue", "WB Grey", "Amber", NULL };
+static const ULONG g_border_cols[4] = { 0xFF0A0C10U, 0xFF0055AAU, 0xFF777777U, 0xFFCC7700U };
+static int oscan_bc_idx(ULONG c) {
+    for (int i = 0; i < 4; i++) if (g_border_cols[i] == c) return i;
+    return 0;
+}
+static void save_oscan_prefs(const char *path) {
+    oscan_disk_t od = { g_wb_prefs.oscan_x, g_wb_prefs.oscan_y, g_wb_prefs.border_color };
+    save_pref_iff(path, MAKE_ID('O','S','C','N'), &od, (ULONG)sizeof(od));
+}
+static void oscan_close(struct Window *w) {
+    oscan_st_t *st = (oscan_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void oscan_draw(struct Window *w, struct RastPort *rp) {
+    oscan_st_t *st = (oscan_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    if (!st) return;
+    char b[96];
+    wb_snprintf(b, sizeof(b), "Margin X: %d px   Margin Y: %d px", (int)st->ox, (int)st->oy);
+    gfx_draw_text_argb(rp, 16, 128, b, -1, 0xFF102850U, 0, FALSE);
+}
+static void oscan_ev(struct Window *w, struct IntuiMessage *m) {
+    oscan_st_t *st = (oscan_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { oscan_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { st->ox = (WORD)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { st->oy = (WORD)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { st->bc = g_border_cols[g->gt_Value & 3U]; }
+        else if (g->GadgetID == 4 || g->GadgetID == 5) {
+            WORD ox = st->ox, oy = st->oy; ULONG bc = st->bc; BOOL sv = (g->GadgetID == 4);
+            oscan_close(w);
+            g_wb_prefs.oscan_x = ox; g_wb_prefs.oscan_y = oy; g_wb_prefs.border_color = bc;
+            ULONG fl = g_wb_prefs.scr_flags;
+            if (ox > 0 || oy > 0) fl |= GFX_MF_OVERSCAN; else fl &= ~GFX_MF_OVERSCAN;
+            wb_reconfigure_screen(g_wb_prefs.mode_id, g_wb_prefs.scr_w, g_wb_prefs.scr_h, g_wb_prefs.scr_depth, fl, ox, oy);
+            save_oscan_prefs("ENV:Sys/overscan.prefs");
+            if (sv) save_oscan_prefs("ENVARC:Sys/overscan.prefs");
+        } else if (g->GadgetID == 6) {
+            oscan_close(w);
+        }
+    }
+}
+void wb_app_prefs_overscan(void) {
+    oscan_st_t *st = (oscan_st_t *)wb_zalloc(sizeof(oscan_st_t));
+    if (!st) return;
+    st->ox = st->orig_ox = g_wb_prefs.oscan_x;
+    st->oy = st->orig_oy = g_wb_prefs.oscan_y;
+    st->bc = st->orig_bc = g_wb_prefs.border_color;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 104, 34, 210, 20, (STRPTR)"Border X:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTSL_Min, 0 }, { GTSL_Max, 64 }, { GTSL_Level, (IPTR)st->ox }, { TAG_DONE, 0 } };
+    st->g_ox = g = CreateGadgetA(SLIDER_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 104, 62, 210, 20, (STRPTR)"Border Y:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTSL_Min, 0 }, { GTSL_Max, 64 }, { GTSL_Level, (IPTR)st->oy }, { TAG_DONE, 0 } };
+    st->g_oy = g = CreateGadgetA(SLIDER_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 104, 90, 210, 22, (STRPTR)"Color:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTCY_Labels, (IPTR)g_border_names }, { GTCY_Active, (IPTR)oscan_bc_idx(st->bc) }, { TAG_DONE, 0 } };
+    st->g_bc = g = CreateGadgetA(CYCLE_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 16, 158, 90, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 126, 158, 90, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 236, 158, 90, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 280 }, { WA_Top, 180 }, { WA_Width, 342 }, { WA_Height, 198 },
+        { WA_Title, (IPTR)"Overscan Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = oscan_draw; w->OnEvent = oscan_ev; w->OnClose = oscan_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Sound Prefs ==================== */
+typedef struct snd_st { int freq, dur; struct Gadget *glist; } snd_st_t;
+static void snd_close(struct Window *w) {
+    snd_st_t *st = (snd_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void snd_draw(struct Window *w, struct RastPort *rp) {
+    snd_st_t *st = (snd_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (!st) return;
+    char b[64]; wb_snprintf(b, sizeof(b), "Beep: %d Hz  |  %d ms  (Intel HDA)", st->freq, st->dur);
+    gfx_draw_text_argb(rp, 14, 78, b, -1, 0xFF002255U, 0, FALSE);
+}
+static void snd_play_beep(int freq, int dur_ms) {
+    const ULONG rate = 11025U;
+    ULONG len = (rate * (ULONG)(dur_ms > 20 ? dur_ms : 120)) / 1000U;
+    if (len > 8192U) len = 8192U;
+    UBYTE *pcm = (UBYTE *)wb_malloc(len);
+    if (!pcm) return;
+    ULONG phase = 0, step = ((ULONG)(freq > 100 ? freq : 880) * 65536U) / rate;
+    for (ULONG i = 0; i < len; i++) {
+        phase += step;
+        pcm[i] = (phase & 0x8000U) ? 196 : 60;
+    }
+    dt_object_t dto; wb_memset(&dto, 0, sizeof(dto));
+    dto.dt_GroupID = GID_SOUND; dto.pcm_samples = pcm; dto.pcm_len = len; dto.pcm_rate = rate; dto.pcm_bits = 8;
+    dt_play_sound(&dto);
+    wb_free(pcm);
+}
+static void snd_ev(struct Window *w, struct IntuiMessage *m) {
+    snd_st_t *st = (snd_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { snd_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { st->freq = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { st->dur = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { snd_play_beep(st->freq, st->dur); }
+        else if (g->GadgetID == 4 || g->GadgetID == 5) {
+            BOOL sv = (g->GadgetID == 4);
+            g_wb_prefs.beep_freq_hz = st->freq; g_wb_prefs.beep_ms = st->dur;
+            sound_disk_t sd = { st->freq, st->dur };
+            save_pref_iff("ENV:Sys/sound.prefs", MAKE_ID('S','O','N','D'), &sd, sizeof(sd));
+            if (sv) save_pref_iff("ENVARC:Sys/sound.prefs", MAKE_ID('S','O','N','D'), &sd, sizeof(sd));
+            snd_close(w);
+        } else if (g->GadgetID == 6) snd_close(w);
+    }
+}
+void wb_app_prefs_sound(void) {
+    snd_st_t *st = (snd_st_t *)wb_zalloc(sizeof(snd_st_t));
+    if (!st) return;
+    st->freq = g_wb_prefs.beep_freq_hz ? g_wb_prefs.beep_freq_hz : 880;
+    st->dur  = g_wb_prefs.beep_ms ? g_wb_prefs.beep_ms : 120;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 30, 224, 18, (STRPTR)"Pitch:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTSL_Min, 220 }, { GTSL_Max, 1760 }, { GTSL_Level, (IPTR)st->freq }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 84, 54, 224, 18, (STRPTR)"Dur:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTSL_Min, 40 }, { GTSL_Max, 500 }, { GTSL_Level, (IPTR)st->dur }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 14, 108, 76, 22, (STRPTR)"Test Beep", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 98, 108, 64, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 170, 108, 64, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 242, 108, 66, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 290 }, { WA_Top, 195 }, { WA_Width, 322 }, { WA_Height, 148 },
+        { WA_Title, (IPTR)"Sound Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = snd_draw; w->OnEvent = snd_ev; w->OnClose = snd_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Serial Prefs ==================== */
+static const char *const g_baud_lbls[6] = { "9600", "19200", "38400", "57600", "115200", NULL };
+static const int g_baud_vals[5] = { 9600, 19200, 38400, 57600, 115200 };
+typedef struct ser_st { int sel; struct Gadget *glist; } ser_st_t;
+static void ser_close(struct Window *w) {
+    ser_st_t *st = (ser_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void ser_ev(struct Window *w, struct IntuiMessage *m) {
+    ser_st_t *st = (ser_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { ser_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->sel = (int)(g->gt_Value % 5U);
+        else if (g->GadgetID == 2 || g->GadgetID == 3) {
+            LONG b = (LONG)g_baud_vals[st->sel]; BOOL sv = (g->GadgetID == 2);
+            g_wb_prefs.serial_baud = (int)b;
+            save_pref_iff("ENV:Sys/serial.prefs", MAKE_ID('S','E','R','L'), &b, sizeof(b));
+            if (sv) save_pref_iff("ENVARC:Sys/serial.prefs", MAKE_ID('S','E','R','L'), &b, sizeof(b));
+            ser_close(w);
+        } else if (g->GadgetID == 4) ser_close(w);
+    }
+}
+void wb_app_prefs_serial(void) {
+    ser_st_t *st = (ser_st_t *)wb_zalloc(sizeof(ser_st_t));
+    if (!st) return;
+    st->sel = 4;
+    for (int i = 0; i < 5; i++) if (g_baud_vals[i] == g_wb_prefs.serial_baud) st->sel = i;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 92, 34, 180, 22, (STRPTR)"Baud:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_baud_lbls }, { GTCY_Active, (IPTR)st->sel }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 14, 72, 80, 22, (STRPTR)"Save", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 104, 72, 80, 22, (STRPTR)"Use", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 194, 72, 80, 22, (STRPTR)"Cancel", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 290 }, { WA_Height, 112 },
+        { WA_Title, (IPTR)"Serial Preferences (COM1 8N1)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnEvent = ser_ev; w->OnClose = ser_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== PrinterPS Prefs ==================== */
+static const char *const g_ps_dpis[4]   = { "150 DPI", "300 DPI", "600 DPI", NULL };
+static const int g_ps_dpi_vals[3] = { 150, 300, 600 };
+static const char *const g_ps_papers[4] = { "A4", "US Letter", "Legal", NULL };
+typedef struct prnps_st { int dpi_i, paper, scale, margin; struct Gadget *glist; } prnps_st_t;
+static void prnps_close(struct Window *w) {
+    prnps_st_t *st = (prnps_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void prnps_draw(struct Window *w, struct RastPort *rp) {
+    prnps_st_t *st = (prnps_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    if (!st) return;
+    char b[64]; wb_snprintf(b, sizeof(b), "Scale: %d%%   Margin: %d pt", st->scale, st->margin);
+    gfx_draw_text_argb(rp, 14, 118, b, -1, 0xFF002255U, 0, FALSE);
+}
+static void prnps_ev(struct Window *w, struct IntuiMessage *m) {
+    prnps_st_t *st = (prnps_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { prnps_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->dpi_i = (int)(g->gt_Value % 3U);
+        else if (g->GadgetID == 2) st->paper = (int)(g->gt_Value % 3U);
+        else if (g->GadgetID == 3) { st->scale = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 4) { st->margin = (int)g->gt_Value; intuition_redraw_window(w); }
+        else if (g->GadgetID == 5 || g->GadgetID == 6) {
+            BOOL sv = (g->GadgetID == 5);
+            g_wb_prefs.ps_dpi = g_ps_dpi_vals[st->dpi_i]; g_wb_prefs.ps_paper = st->paper;
+            g_wb_prefs.ps_scale = st->scale; g_wb_prefs.ps_margin = st->margin;
+            prnps_disk_t pd = { g_wb_prefs.ps_dpi, st->paper, st->scale, st->margin };
+            save_pref_iff("ENV:Sys/printerps.prefs", MAKE_ID('P','R','P','S'), &pd, sizeof(pd));
+            if (sv) save_pref_iff("ENVARC:Sys/printerps.prefs", MAKE_ID('P','R','P','S'), &pd, sizeof(pd));
+            prnps_close(w);
+        } else if (g->GadgetID == 7) prnps_close(w);
+    }
+}
+void wb_app_prefs_printer_ps(void) {
+    prnps_st_t *st = (prnps_st_t *)wb_zalloc(sizeof(prnps_st_t));
+    if (!st) return;
+    st->dpi_i = (g_wb_prefs.ps_dpi == 150) ? 0 : ((g_wb_prefs.ps_dpi == 600) ? 2 : 1);
+    st->paper = g_wb_prefs.ps_paper % 3;
+    st->scale = g_wb_prefs.ps_scale ? g_wb_prefs.ps_scale : 100;
+    st->margin = g_wb_prefs.ps_margin ? g_wb_prefs.ps_margin : 36;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 30, 198, 22, (STRPTR)"DPI:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_ps_dpis }, { GTCY_Active, (IPTR)st->dpi_i }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 84, 56, 198, 22, (STRPTR)"Paper:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTCY_Labels, (IPTR)g_ps_papers }, { GTCY_Active, (IPTR)st->paper }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 84, 84, 198, 18, (STRPTR)"Scale:", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTSL_Min, 25 }, { GTSL_Max, 200 }, { GTSL_Level, (IPTR)st->scale }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 84, 108, 198, 18, (STRPTR)"Margin:", NULL, 4, 0, NULL, NULL };
+    struct TagItem t4[] = { { GTSL_Min, 0 }, { GTSL_Max, 72 }, { GTSL_Level, (IPTR)st->margin }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(SLIDER_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 14, 148, 80, 22, (STRPTR)"Save", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 108, 148, 80, 22, (STRPTR)"Use", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    struct NewGadget n7 = { 202, 148, 80, 22, (STRPTR)"Cancel", NULL, 7, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 290 }, { WA_Top, 180 }, { WA_Width, 298 }, { WA_Height, 188 },
+        { WA_Title, (IPTR)"PrinterPS Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = prnps_draw; w->OnEvent = prnps_ev; w->OnClose = prnps_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== ASL Prefs ==================== */
+static const char *const g_asl_sort[4] = { "Name", "Date", "Size", NULL };
+typedef struct asl_st { int sort; BOOL dirs, hid; struct Gadget *glist; } asl_st_t;
+static void asl_close(struct Window *w) {
+    asl_st_t *st = (asl_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void asl_ev(struct Window *w, struct IntuiMessage *m) {
+    asl_st_t *st = (asl_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { asl_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->sort = (int)(g->gt_Value % 3U);
+        else if (g->GadgetID == 2) st->dirs = (g->gt_Value != 0);
+        else if (g->GadgetID == 3) st->hid = (g->gt_Value != 0);
+        else if (g->GadgetID == 4 || g->GadgetID == 5) {
+            BOOL sv = (g->GadgetID == 4);
+            g_wb_prefs.asl_sort = st->sort; g_wb_prefs.asl_drawers_first = st->dirs; g_wb_prefs.asl_show_hidden = st->hid;
+            asl_disk_t ad = { st->sort, (UBYTE)st->dirs, (UBYTE)st->hid, {0,0} };
+            save_pref_iff("ENV:Sys/asl.prefs", MAKE_ID('A','S','L','P'), &ad, sizeof(ad));
+            if (sv) save_pref_iff("ENVARC:Sys/asl.prefs", MAKE_ID('A','S','L','P'), &ad, sizeof(ad));
+            asl_close(w);
+        } else if (g->GadgetID == 6) asl_close(w);
+    }
+}
+void wb_app_prefs_asl(void) {
+    asl_st_t *st = (asl_st_t *)wb_zalloc(sizeof(asl_st_t));
+    if (!st) return;
+    st->sort = g_wb_prefs.asl_sort % 3; st->dirs = g_wb_prefs.asl_drawers_first; st->hid = g_wb_prefs.asl_show_hidden;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 30, 198, 22, (STRPTR)"Sort:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_asl_sort }, { GTCY_Active, (IPTR)st->sort }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 60, 18, 18, (STRPTR)"Drawers First", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTCB_Checked, st->dirs ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 16, 84, 18, 18, (STRPTR)"Show Hidden Files", NULL, 3, 0, NULL, NULL };
+    struct TagItem t3[] = { { GTCB_Checked, st->hid ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 14, 114, 80, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 108, 114, 80, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    struct NewGadget n6 = { 202, 114, 80, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 298 }, { WA_Height, 154 },
+        { WA_Title, (IPTR)"ASL Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnEvent = asl_ev; w->OnClose = asl_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== ReAction Prefs ==================== */
+static const char *const g_reac_styles[4] = { "Classic 3.1", "Bevel 3.2", "Modern Flat", NULL };
+typedef struct reac_st { int style; BOOL grad; struct Gadget *glist; } reac_st_t;
+static void reac_close(struct Window *w) {
+    reac_st_t *st = (reac_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+}
+static void reac_ev(struct Window *w, struct IntuiMessage *m) {
+    reac_st_t *st = (reac_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { reac_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) st->style = (int)(g->gt_Value % 3U);
+        else if (g->GadgetID == 2) st->grad = (g->gt_Value != 0);
+        else if (g->GadgetID == 3 || g->GadgetID == 4) {
+            BOOL sv = (g->GadgetID == 3);
+            g_wb_prefs.reaction_style = st->style; g_wb_prefs.title_gradient = st->grad;
+            reac_disk_t rd = { st->style, (UBYTE)st->grad, {0,0,0} };
+            save_pref_iff("ENV:Sys/reaction.prefs", MAKE_ID('R','E','A','C'), &rd, sizeof(rd));
+            if (sv) save_pref_iff("ENVARC:Sys/reaction.prefs", MAKE_ID('R','E','A','C'), &rd, sizeof(rd));
+            reac_close(w);
+        } else if (g->GadgetID == 5) reac_close(w);
+    }
+}
+void wb_app_prefs_reaction(void) {
+    reac_st_t *st = (reac_st_t *)wb_zalloc(sizeof(reac_st_t));
+    if (!st) return;
+    st->style = g_wb_prefs.reaction_style % 3; st->grad = g_wb_prefs.title_gradient;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 84, 30, 198, 22, (STRPTR)"Style:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_reac_styles }, { GTCY_Active, (IPTR)st->style }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 60, 18, 18, (STRPTR)"Title Gradient", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTCB_Checked, st->grad ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 14, 92, 80, 22, (STRPTR)"Save", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 108, 92, 80, 22, (STRPTR)"Use", NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 202, 92, 80, 22, (STRPTR)"Cancel", NULL, 5, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 298 }, { WA_Height, 132 },
+        { WA_Title, (IPTR)"ReAction Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnEvent = reac_ev; w->OnClose = reac_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}

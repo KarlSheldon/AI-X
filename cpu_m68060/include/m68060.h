@@ -249,7 +249,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_FB_WIDTH        0x00
 #define PV_FB_HEIGHT       0x04
 #define PV_FB_PITCH        0x08
-#define PV_FB_CMD          0x0C /* 1=clear, 2=fill_rect, 3=draw_char, 4=blit, 5=console_putc */
+#define PV_FB_CMD          0x0C /* 1=clear, 2=fill_rect, 3=draw_char, 4=blit, 5=console_putc, 6=set_emulated_mode, 7=blit_scaled_be */
 #define PV_FB_X            0x10
 #define PV_FB_Y            0x14
 #define PV_FB_W            0x18
@@ -258,6 +258,24 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_FB_BG           0x24
 #define PV_FB_DATA         0x28 /* char or 68060 guest phys addr for blit */
 #define PV_FB_STRIDE       0x2C /* RW: source pixel stride for CMD=4 blit (0 = fb_w) */
+#define PV_FB_LOGICAL_W    0x30 /* RW: active monitor logical width */
+#define PV_FB_LOGICAL_H    0x34 /* RW: active monitor logical height */
+#define PV_FB_DEPTH        0x38 /* RW: active bit depth (1..32) */
+#define PV_FB_MODE_FLAGS   0x3C /* RW: PV_FBF_* emulation flags */
+#define PV_FB_BORDER_COLOR 0x40 /* RW: ARGB32 overscan border color */
+#define PV_FB_VIEW_X       0x44 /* RO: viewport X inside physical GOP */
+#define PV_FB_VIEW_Y       0x48 /* RO: viewport Y inside physical GOP */
+#define PV_FB_VIEW_W       0x4C /* RO: viewport W inside physical GOP */
+#define PV_FB_VIEW_H       0x50 /* RO: viewport H inside physical GOP */
+#define PV_FB_OVERSCAN_XY  0x54 /* RW: (oscan_x & 0xFFFF) | ((oscan_y & 0xFFFF) << 16) */
+
+#define PV_FBF_ASPECT_4_3  (1U << 0)
+#define PV_FBF_SCANLINES   (1U << 1)
+#define PV_FBF_INTERLACE   (1U << 2)
+#define PV_FBF_OCS_12BIT   (1U << 3)
+#define PV_FBF_MONO_A2024  (1U << 4)
+#define PV_FBF_OVERSCAN    (1U << 5)
+#define PV_FBF_VESA_NATIVE (1U << 6)
 
 /* PV_HID registers */
 #define PV_HID_POLL        0x00 /* RO: 1 if event popped */

@@ -13,5 +13,7 @@ const struct KeyMap *AskKeyMapDefault(void);
 void SetKeyMapDefault(const struct KeyMap *km);
 WORD MapRawKey(UWORD rawkey, UWORD qual, char *buffer, LONG length, const struct KeyMap *km);
 LONG MapANSI(const char *str, LONG count, char *buffer, LONG length, const struct KeyMap *km);
+const struct KeyMap *keymap_load_by_name(const char *name);
+const char *keymap_current_name(void);
 
 #endif

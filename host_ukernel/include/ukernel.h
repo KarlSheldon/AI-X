@@ -206,6 +206,7 @@ typedef struct {
     void (*clear)(uint32_t argb);
     void (*fill_rect)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
     void (*blit_argb)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch);
+    void (*reconfigure)(uint32_t w, uint32_t h, uint32_t pitch);
 } gpu_drv_ops_t;
 
 void fb_init(const BootFramebuffer *bf);
@@ -220,6 +221,9 @@ void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb)
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch);
 void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride);
+void fb_set_emulated_mode(uint32_t lw, uint32_t lh, uint32_t depth, uint32_t flags, uint32_t border_argb, int16_t oscan_x, int16_t oscan_y);
+void fb_get_view_rect(uint32_t *vx, uint32_t *vy, uint32_t *vw, uint32_t *vh);
+void fb_blit_scaled_be(const uint8_t *src_be, uint32_t src_w, uint32_t src_h, uint32_t src_stride);
 void fb_console_putc(char c);
 void fb_console_puts(const char *s);
 void fb_console_set_colors(uint32_t fg, uint32_t bg);

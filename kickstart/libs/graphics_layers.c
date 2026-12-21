@@ -5,14 +5,300 @@
 #include "graphics/text.h"
 #include "graphics/clip.h"
 #include "graphics/layers.h"
+#include "graphics/displayinfo.h"
 #include "libraries/diskfont.h"
+#include "utility/tagitem.h"
 
-/* Clean-room graphics.library v40.24 (RTG 32-bit ARGB compositor) & layers.library v40.1 */
+/* Clean-room graphics.library v40.24 (RTG/VESA 32-bit ARGB compositor + DisplayInfo DB)
+ * & layers.library v40.1 */
+
+#define GFX_MAX_W       1920U
+#define GFX_MAX_H       1200U
+#define GFX_MAX_PIXELS  (1920U * 1080U) /* 7.91 MiB covers up to 1600x1200, 1680x1050, 1920x1080 */
 
 static struct BitMap g_scr_bm;
 static ULONG g_scr_w = 1024, g_scr_h = 768;
+#ifdef PFS3_FREESTANDING
+static ULONG g_phys_w = 1024, g_phys_h = 768;
+#endif
+static ULONG g_active_mode_id = RTG_DEFAULT_MODE_ID;
+static UBYTE g_active_depth = 32;
+static ULONG g_active_flags = GFX_MF_VESA_NATIVE;
+static WORD  g_oscan_x = 0, g_oscan_y = 0;
+static ULONG g_border_color = 0xFF0A0C10U;
 static BOOL g_dirty = FALSE;
 static LONG g_dx0 = 0, g_dy0 = 0, g_dx1 = 0, g_dy1 = 0;
+
+/* MonitorSpec & DisplayInfo mode registry */
+#define GFX_MAX_MONITORS 16
+#define GFX_MAX_MODES    64
+typedef struct gfx_mode_ent {
+    ULONG id;
+    char  name[DISPLAYNAMELEN];
+    UWORD w, h;
+    UBYTE max_depth;
+    ULONG prop_flags;
+    ULONG emu_flags;
+    int   mon_idx;
+} gfx_mode_ent_t;
+
+static struct MonitorSpec g_monitors[GFX_MAX_MONITORS];
+static int g_monitor_cnt = 0;
+static gfx_mode_ent_t g_modes[GFX_MAX_MODES];
+static int g_mode_cnt = 0;
+static BOOL g_di_seeded = FALSE;
+
+static int gfx_find_mon_by_id(ULONG mon_id) {
+    for (int i = 0; i < g_monitor_cnt; i++) {
+        if (g_monitors[i].ms_MonitorID == mon_id) return i;
+    }
+    return -1;
+}
+
+static int gfx_find_mon_by_name(const char *name) {
+    if (!name || !name[0]) return -1;
+    char stem[32];
+    size_t l = wb_strlen(name);
+    if (l > 8 && wb_stricmp(name + l - 8, ".monitor") == 0) l -= 8;
+    if (l >= sizeof(stem)) l = sizeof(stem) - 1;
+    wb_memcpy(stem, name, l);
+    stem[l] = 0;
+    for (int i = 0; i < g_monitor_cnt; i++) {
+        if (wb_stricmp(g_monitors[i].ms_Name, stem) == 0 ||
+            wb_stricmp(g_monitors[i].ms_Name, name) == 0) return i;
+    }
+    return -1;
+}
+
+static int gfx_upsert_monitor(const struct MonitorSpec *ms) {
+    int idx = gfx_find_mon_by_name(ms->ms_Name);
+    if (idx < 0) idx = gfx_find_mon_by_id(ms->ms_MonitorID);
+    if (idx < 0) {
+        if (g_monitor_cnt >= GFX_MAX_MONITORS) return -1;
+        idx = g_monitor_cnt++;
+    }
+    g_monitors[idx] = *ms;
+    g_monitors[idx].ms_Loaded = TRUE;
+    return idx;
+}
+
+static void gfx_upsert_mode(const gfx_mode_ent_t *me) {
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if (g_modes[i].id == me->id) { g_modes[i] = *me; return; }
+    }
+    if (g_mode_cnt < GFX_MAX_MODES) g_modes[g_mode_cnt++] = *me;
+}
+
+static ULONG gfx_calc_prop_flags(const struct MonitorSpec *ms, ULONG emu_flags) {
+    ULONG pf = DIPF_IS_WB | DIPF_IS_DRAGGABLE | DIPF_IS_SPRITES;
+    if (emu_flags & GFX_MF_INTERLACE) pf |= DIPF_IS_LACE;
+    if (wb_stricmp(ms->ms_Name, "PAL") == 0 || wb_stricmp(ms->ms_Name, "DblPAL") == 0 ||
+        wb_strnicmp(ms->ms_Name, "Euro", 4) == 0) pf |= DIPF_IS_PAL;
+    if (wb_stricmp(ms->ms_Chipset, "ECS") == 0) pf |= DIPF_IS_ECS;
+    else if (wb_stricmp(ms->ms_Chipset, "AGA") == 0) pf |= (DIPF_IS_ECS | DIPF_IS_AA);
+    else if (wb_stricmp(ms->ms_Chipset, "RTG") == 0 || wb_stricmp(ms->ms_Chipset, "VESA") == 0) pf |= DIPF_IS_FOREIGN;
+    return pf;
+}
+
+static void gfx_ensure_di_seeded(void) {
+    if (g_di_seeded) return;
+    g_di_seeded = TRUE;
+    struct MonitorSpec ms;
+    wb_memset(&ms, 0, sizeof(ms));
+    wb_strcpy(ms.ms_Name, "RTG_GOP");
+    ms.ms_MonitorID = RTG_MONITOR_ID;
+    wb_strcpy(ms.ms_Chipset, "RTG");
+    wb_strcpy(ms.ms_HScanKHz, "48.3");
+    wb_strcpy(ms.ms_VScanHz, "60");
+    ms.ms_MaxDepth = 32;
+    wb_strcpy(ms.ms_Aspect, "1:1");
+    ms.ms_Flags = GFX_MF_VESA_NATIVE;
+    int mi = gfx_upsert_monitor(&ms);
+    static const struct { ULONG id; const char *name; UWORD w, h; } def_modes[4] = {
+        { 0x50001100U, "RTG 640x480",   640, 480 },
+        { 0x50001200U, "RTG 800x600",   800, 600 },
+        { 0x50001300U, "RTG 1024x768", 1024, 768 },
+        { 0x50001400U, "RTG 1280x720", 1280, 720 },
+    };
+    for (int i = 0; i < 4; i++) {
+        gfx_mode_ent_t me;
+        wb_memset(&me, 0, sizeof(me));
+        me.id = def_modes[i].id;
+        wb_strncpy(me.name, def_modes[i].name, DISPLAYNAMELEN - 1);
+        me.w = def_modes[i].w;
+        me.h = def_modes[i].h;
+        me.max_depth = 32;
+        me.emu_flags = GFX_MF_VESA_NATIVE;
+        me.prop_flags = gfx_calc_prop_flags(&g_monitors[mi], me.emu_flags);
+        me.mon_idx = mi;
+        gfx_upsert_mode(&me);
+    }
+}
+
+static ULONG gfx_parse_u32(const char *s) {
+    if (!s) return 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        ULONG v = 0;
+        s += 2;
+        while (*s) {
+            char c = *s++;
+            if (c >= '0' && c <= '9') v = (v << 4) | (ULONG)(c - '0');
+            else if (c >= 'a' && c <= 'f') v = (v << 4) | (ULONG)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v = (v << 4) | (ULONG)(c - 'A' + 10);
+            else break;
+        }
+        return v;
+    }
+    return (ULONG)wb_atoi(s);
+}
+
+static const char *gfx_csv_field(const char *s, char *out, size_t cap) {
+    size_t n = 0;
+    while (*s && *s != ',' && *s != '\r' && *s != '\n') {
+        if (n + 1 < cap) out[n++] = *s;
+        s++;
+    }
+    out[n] = 0;
+    return (*s == ',') ? (s + 1) : s;
+}
+
+int gfx_load_monitor_file(const char *path) {
+    if (!path || !path[0]) return -1;
+    size_t pl = wb_strlen(path);
+    if (pl > 5 && wb_stricmp(path + pl - 5, ".info") == 0) return -1;
+    gfx_ensure_di_seeded();
+
+    uint8_t *buf = NULL;
+    uint32_t sz = 0;
+    if (wb_file_read_all(path, &buf, &sz) != 0 || !buf) return -1;
+    if (!wb_strstr((const char *)buf, "MONITOR_NAME=")) { wb_free(buf); return -1; }
+
+    struct MonitorSpec ms;
+    wb_memset(&ms, 0, sizeof(ms));
+    wb_strcpy(ms.ms_Chipset, "AGA");
+    wb_strcpy(ms.ms_HScanKHz, "15.6");
+    wb_strcpy(ms.ms_VScanHz, "50");
+    wb_strcpy(ms.ms_Aspect, "4:3");
+    ms.ms_MaxDepth = 8;
+
+    int mon_idx = -1;
+    const char *p = (const char *)buf;
+    char line[256];
+    /* First pass: monitor header keys */
+    while (*p) {
+        size_t n = 0;
+        while (*p && *p != '\n' && *p != '\r') {
+            if (n + 1 < sizeof(line)) line[n++] = *p;
+            p++;
+        }
+        line[n] = 0;
+        while (*p == '\r' || *p == '\n') p++;
+        if (wb_strncmp(line, "MONITOR_NAME=", 13) == 0) wb_strncpy(ms.ms_Name, line + 13, 31);
+        else if (wb_strncmp(line, "MONITOR_ID=", 11) == 0) ms.ms_MonitorID = gfx_parse_u32(line + 11);
+        else if (wb_strncmp(line, "CHIPSET=", 8) == 0) wb_strncpy(ms.ms_Chipset, line + 8, 11);
+        else if (wb_strncmp(line, "HSCAN_KHZ=", 10) == 0) wb_strncpy(ms.ms_HScanKHz, line + 10, 11);
+        else if (wb_strncmp(line, "VSCAN_HZ=", 9) == 0) wb_strncpy(ms.ms_VScanHz, line + 9, 11);
+        else if (wb_strncmp(line, "MAX_DEPTH=", 10) == 0) ms.ms_MaxDepth = (UWORD)gfx_parse_u32(line + 10);
+        else if (wb_strncmp(line, "ASPECT=", 7) == 0) wb_strncpy(ms.ms_Aspect, line + 7, 7);
+        else if (wb_strncmp(line, "SCANLINES=1", 11) == 0) ms.ms_Flags |= GFX_MF_SCANLINES;
+        else if (wb_strncmp(line, "INTERLACE=1", 11) == 0) ms.ms_Flags |= GFX_MF_INTERLACE;
+        else if (wb_strncmp(line, "MONO=1", 6) == 0) ms.ms_Flags |= GFX_MF_MONO_A2024;
+    }
+    if (!ms.ms_Name[0]) { wb_free(buf); return -1; }
+    if (wb_strcmp(ms.ms_Aspect, "4:3") == 0) ms.ms_Flags |= GFX_MF_ASPECT_4_3;
+    mon_idx = gfx_upsert_monitor(&ms);
+    if (mon_idx < 0) { wb_free(buf); return -1; }
+
+    /* Second pass: MODE= entries */
+    p = (const char *)buf;
+    while (*p) {
+        size_t n = 0;
+        while (*p && *p != '\n' && *p != '\r') {
+            if (n + 1 < sizeof(line)) line[n++] = *p;
+            p++;
+        }
+        line[n] = 0;
+        while (*p == '\r' || *p == '\n') p++;
+        if (wb_strncmp(line, "MODE=", 5) == 0) {
+            char f_id[24], f_name[48], f_w[16], f_h[16], f_d[16], f_f[24];
+            const char *q = line + 5;
+            q = gfx_csv_field(q, f_id, sizeof(f_id));
+            q = gfx_csv_field(q, f_name, sizeof(f_name));
+            q = gfx_csv_field(q, f_w, sizeof(f_w));
+            q = gfx_csv_field(q, f_h, sizeof(f_h));
+            q = gfx_csv_field(q, f_d, sizeof(f_d));
+            (void)gfx_csv_field(q, f_f, sizeof(f_f));
+            gfx_mode_ent_t me;
+            wb_memset(&me, 0, sizeof(me));
+            me.id = gfx_parse_u32(f_id);
+            wb_strncpy(me.name, f_name, DISPLAYNAMELEN - 1);
+            me.w = (UWORD)gfx_parse_u32(f_w);
+            me.h = (UWORD)gfx_parse_u32(f_h);
+            me.max_depth = (UBYTE)(f_d[0] ? gfx_parse_u32(f_d) : ms.ms_MaxDepth);
+            me.emu_flags = f_f[0] ? gfx_parse_u32(f_f) : ms.ms_Flags;
+            me.prop_flags = gfx_calc_prop_flags(&g_monitors[mon_idx], me.emu_flags);
+            me.mon_idx = mon_idx;
+            if (me.id && me.w >= 160 && me.h >= 160) gfx_upsert_mode(&me);
+        }
+    }
+    wb_free(buf);
+    return 0;
+}
+
+int gfx_load_monitors_dir(const char *dir) {
+    if (!dir || !dir[0]) return 0;
+    gfx_ensure_di_seeded();
+    wb_dirent_t *ents = (wb_dirent_t *)wb_zalloc(sizeof(wb_dirent_t) * 48U);
+    if (!ents) return 0;
+    int n = wb_dir_list(dir, ents, 48);
+    int loaded = 0;
+    size_t dl = wb_strlen(dir);
+    for (int i = 0; i < n; i++) {
+        if (ents[i].is_dir) continue;
+        size_t nl = wb_strlen(ents[i].name);
+        if (nl > 5 && wb_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
+        char fp[256];
+        if (dl > 0 && (dir[dl - 1] == ':' || dir[dl - 1] == '/'))
+            wb_snprintf(fp, sizeof(fp), "%s%s", dir, ents[i].name);
+        else
+            wb_snprintf(fp, sizeof(fp), "%s/%s", dir, ents[i].name);
+        if (gfx_load_monitor_file(fp) == 0) loaded++;
+    }
+    wb_free(ents);
+    return loaded;
+}
+
+int gfx_monitor_count(void) { gfx_ensure_di_seeded(); return g_monitor_cnt; }
+const struct MonitorSpec *gfx_get_monitor(int idx) {
+    gfx_ensure_di_seeded();
+    return (idx >= 0 && idx < g_monitor_cnt) ? &g_monitors[idx] : NULL;
+}
+
+ULONG gfx_get_mode_flags(ULONG mode_id) {
+    gfx_ensure_di_seeded();
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if (g_modes[i].id == mode_id) return g_modes[i].emu_flags;
+    }
+    return 0U;
+}
+
+const char *gfx_active_monitor_name(void) {
+    gfx_ensure_di_seeded();
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if (g_modes[i].id == g_active_mode_id && g_modes[i].mon_idx >= 0 && g_modes[i].mon_idx < g_monitor_cnt) {
+            return g_monitors[g_modes[i].mon_idx].ms_Name;
+        }
+    }
+    return "RTG_GOP";
+}
+
+void gfx_set_border_color(ULONG argb) {
+    g_border_color = argb ? argb : 0xFF0A0C10U;
+#ifdef PFS3_FREESTANDING
+    pv_w32(KPV_FB_BASE + 0x40, g_border_color);
+#endif
+}
 
 /* Authentic AmigaOS 3.1/3.2 Palette Presets (first 16 pens + 240 RGB cube/ramp) */
 static const ULONG g_preset_os31[8] = {
@@ -117,18 +403,20 @@ void FreeBitMap(struct BitMap *bm) {
 }
 
 void gfx_init_compositor(void) {
+    gfx_ensure_di_seeded();
 #ifdef PFS3_FREESTANDING
     ULONG w = pv_r32(KPV_FB_BASE + 0x00);
     ULONG h = pv_r32(KPV_FB_BASE + 0x04);
-    if (w >= 320 && w <= 1920 && h >= 200 && h <= 1200) {
+    if (w >= 320 && w <= GFX_MAX_W && h >= 200 && h <= GFX_MAX_H) {
+        g_phys_w = w; g_phys_h = h;
         g_scr_w = w; g_scr_h = h;
     }
     if (!g_scr_bm.bm_ARGB) {
-        g_scr_bm.bm_ARGB = (ULONG *)exec_alloc_mem(g_scr_w * g_scr_h * 4U, MEMF_PUBLIC | MEMF_CLEAR);
+        g_scr_bm.bm_ARGB = (ULONG *)exec_alloc_mem(GFX_MAX_PIXELS * 4U, MEMF_PUBLIC | MEMF_CLEAR);
     }
 #else
     if (!g_scr_bm.bm_ARGB) {
-        g_scr_bm.bm_ARGB = (ULONG *)wb_zalloc((size_t)g_scr_w * (size_t)g_scr_h * 4U);
+        g_scr_bm.bm_ARGB = (ULONG *)wb_zalloc((size_t)GFX_MAX_PIXELS * 4U);
     }
 #endif
     g_scr_bm.bm_Width = g_scr_w;
@@ -140,6 +428,71 @@ void gfx_init_compositor(void) {
     g_scr_bm.Flags = BMF_RTG_ARGB32;
     if (!g_global_cm) g_global_cm = GetColorMap(256);
     g_dirty = FALSE;
+}
+
+int gfx_set_display_mode(ULONG mode_id, ULONG w, ULONG h, UBYTE depth, ULONG mode_flags, WORD oscan_x, WORD oscan_y) {
+    if (!g_scr_bm.bm_ARGB) gfx_init_compositor();
+    gfx_ensure_di_seeded();
+    if (w == 0 || h == 0) {
+        for (int i = 0; i < g_mode_cnt; i++) {
+            if (g_modes[i].id == mode_id) {
+                if (w == 0) w = g_modes[i].w;
+                if (h == 0) h = g_modes[i].h;
+                if (depth == 0) depth = g_modes[i].max_depth;
+                break;
+            }
+        }
+    }
+    if (w < 320U) w = 320U;
+    if (w > GFX_MAX_W) w = GFX_MAX_W;
+    if (h < 200U) h = 200U;
+    if (h > GFX_MAX_H) h = GFX_MAX_H;
+    if ((ULONG)w * (ULONG)h > GFX_MAX_PIXELS) {
+        h = GFX_MAX_PIXELS / w;
+    }
+    if (depth == 0 || depth > 32) depth = 32;
+
+    g_active_mode_id = mode_id ? mode_id : RTG_DEFAULT_MODE_ID;
+    g_scr_w = w;
+    g_scr_h = h;
+    g_active_depth = depth;
+    g_active_flags = mode_flags;
+    g_oscan_x = oscan_x;
+    g_oscan_y = oscan_y;
+
+    g_scr_bm.bm_Width = w;
+    g_scr_bm.bm_Height = h;
+    g_scr_bm.bm_Stride = w;
+    g_scr_bm.Rows = (UWORD)h;
+    g_scr_bm.BytesPerRow = (UWORD)(w * 4U);
+    wb_memset(g_scr_bm.bm_ARGB, 0, (size_t)w * (size_t)h * 4U);
+
+#ifdef PFS3_FREESTANDING
+    pv_w32(KPV_FB_BASE + 0x30, w);
+    pv_w32(KPV_FB_BASE + 0x34, h);
+    pv_w32(KPV_FB_BASE + 0x38, (ULONG)depth);
+    pv_w32(KPV_FB_BASE + 0x3C, mode_flags);
+    pv_w32(KPV_FB_BASE + 0x40, g_border_color);
+    pv_w32(KPV_FB_BASE + 0x54, ((ULONG)(UWORD)oscan_x) | ((ULONG)(UWORD)oscan_y << 16));
+    pv_w32(KPV_FB_BASE + 0x0C, 6);
+    /* Re-read physical GOP resolution in case native VESA/BGA switched hardware resolution */
+    ULONG nw = pv_r32(KPV_FB_BASE + 0x00);
+    ULONG nh = pv_r32(KPV_FB_BASE + 0x04);
+    if (nw >= 320 && nh >= 200) { g_phys_w = nw; g_phys_h = nh; }
+#endif
+    g_dirty = FALSE;
+    gfx_invalidate_rect(0, 0, (LONG)g_scr_w, (LONG)g_scr_h);
+    return 0;
+}
+
+void gfx_get_active_mode(ULONG *mode_id, ULONG *w, ULONG *h, UBYTE *depth, ULONG *mode_flags, WORD *oscan_x, WORD *oscan_y) {
+    if (mode_id) *mode_id = g_active_mode_id;
+    if (w) *w = g_scr_w;
+    if (h) *h = g_scr_h;
+    if (depth) *depth = g_active_depth;
+    if (mode_flags) *mode_flags = g_active_flags;
+    if (oscan_x) *oscan_x = g_oscan_x;
+    if (oscan_y) *oscan_y = g_oscan_y;
 }
 
 void gfx_set_palette_preset(int preset_id) {
@@ -184,16 +537,27 @@ void gfx_invalidate_rect(LONG x, LONG y, LONG w, LONG h) {
 void gfx_present(void) {
 #ifdef PFS3_FREESTANDING
     if (!g_dirty || !g_scr_bm.bm_ARGB) return;
-    LONG w = g_dx1 - g_dx0, h = g_dy1 - g_dy0;
-    if (w > 0 && h > 0) {
-        ULONG *start = g_scr_bm.bm_ARGB + (ULONG)g_dy0 * g_scr_bm.bm_Stride + (ULONG)g_dx0;
-        pv_w32(KPV_FB_BASE + 0x10, (ULONG)g_dx0);
-        pv_w32(KPV_FB_BASE + 0x14, (ULONG)g_dy0);
-        pv_w32(KPV_FB_BASE + 0x18, (ULONG)w);
-        pv_w32(KPV_FB_BASE + 0x1C, (ULONG)h);
+    ULONG visual_flags = g_active_flags & ~GFX_MF_VESA_NATIVE;
+    if (g_scr_w != g_phys_w || g_scr_h != g_phys_h || visual_flags != 0 || g_active_depth < 24) {
+        pv_w32(KPV_FB_BASE + 0x10, 0);
+        pv_w32(KPV_FB_BASE + 0x14, 0);
+        pv_w32(KPV_FB_BASE + 0x18, g_scr_w);
+        pv_w32(KPV_FB_BASE + 0x1C, g_scr_h);
         pv_w32(KPV_FB_BASE + 0x2C, g_scr_bm.bm_Stride);
-        pv_w32(KPV_FB_BASE + 0x28, k68_pv_buf_to_pa(start));
-        pv_w32(KPV_FB_BASE + 0x0C, 4);
+        pv_w32(KPV_FB_BASE + 0x28, k68_pv_buf_to_pa(g_scr_bm.bm_ARGB));
+        pv_w32(KPV_FB_BASE + 0x0C, 7);
+    } else {
+        LONG w = g_dx1 - g_dx0, h = g_dy1 - g_dy0;
+        if (w > 0 && h > 0) {
+            ULONG *start = g_scr_bm.bm_ARGB + (ULONG)g_dy0 * g_scr_bm.bm_Stride + (ULONG)g_dx0;
+            pv_w32(KPV_FB_BASE + 0x10, (ULONG)g_dx0);
+            pv_w32(KPV_FB_BASE + 0x14, (ULONG)g_dy0);
+            pv_w32(KPV_FB_BASE + 0x18, (ULONG)w);
+            pv_w32(KPV_FB_BASE + 0x1C, (ULONG)h);
+            pv_w32(KPV_FB_BASE + 0x2C, g_scr_bm.bm_Stride);
+            pv_w32(KPV_FB_BASE + 0x28, k68_pv_buf_to_pa(start));
+            pv_w32(KPV_FB_BASE + 0x0C, 4);
+        }
     }
 #endif
     g_dirty = FALSE;
@@ -1127,9 +1491,183 @@ void WriteChunkyPixels(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG xs
     }
 }
 
+struct MonitorSpec *OpenMonitor(const char *monitorName, ULONG displayID) {
+    gfx_ensure_di_seeded();
+    int idx = -1;
+    if (monitorName && monitorName[0]) {
+        idx = gfx_find_mon_by_name(monitorName);
+    }
+    if (idx < 0 && displayID != 0 && displayID != INVALID_ID) {
+        ULONG fam = displayID & 0xFFFFF000U;
+        for (int i = 0; i < g_mode_cnt; i++) {
+            if (g_modes[i].id == displayID) { idx = g_modes[i].mon_idx; break; }
+        }
+        if (idx < 0) idx = gfx_find_mon_by_id(fam);
+    }
+    return (idx >= 0 && idx < g_monitor_cnt) ? &g_monitors[idx] : NULL;
+}
+
+void CloseMonitor(struct MonitorSpec *monitorSpec) {
+    (void)monitorSpec;
+}
+
+DisplayInfoHandle FindDisplayInfo(ULONG displayID) {
+    gfx_ensure_di_seeded();
+    if (displayID == INVALID_ID) return NULL;
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if (g_modes[i].id == displayID) return (DisplayInfoHandle)&g_modes[i];
+    }
+    return NULL;
+}
+
+ULONG NextDisplayInfo(ULONG displayID) {
+    gfx_ensure_di_seeded();
+    if (g_mode_cnt <= 0) return INVALID_ID;
+    if (displayID == INVALID_ID) return g_modes[0].id;
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if (g_modes[i].id == displayID) {
+            return (i + 1 < g_mode_cnt) ? g_modes[i + 1].id : INVALID_ID;
+        }
+    }
+    return INVALID_ID;
+}
+
+ULONG GetDisplayInfoData(DisplayInfoHandle handle, UBYTE *buf, ULONG size, ULONG tagID, ULONG displayID) {
+    gfx_ensure_di_seeded();
+    if (!buf || size == 0) return 0;
+    const gfx_mode_ent_t *me = (const gfx_mode_ent_t *)handle;
+    if (!me) me = (const gfx_mode_ent_t *)FindDisplayInfo(displayID);
+    if (!me) return 0;
+    const struct MonitorSpec *ms = (me->mon_idx >= 0 && me->mon_idx < g_monitor_cnt) ? &g_monitors[me->mon_idx] : &g_monitors[0];
+
+    if (tagID == DTAG_DISP) {
+        struct DisplayInfo di;
+        wb_memset(&di, 0, sizeof(di));
+        di.Header.StructID = DTAG_DISP;
+        di.Header.DisplayID = me->id;
+        di.Header.Length = (ULONG)sizeof(di);
+        di.NotAvailable = 0;
+        di.PropertyFlags = me->prop_flags;
+        di.Resolution.x = (WORD)((me->emu_flags & GFX_MF_ASPECT_4_3) ? 44 : 22);
+        di.Resolution.y = (WORD)((me->emu_flags & GFX_MF_ASPECT_4_3) ? 52 : 22);
+        di.PixelSpeed = (UWORD)((me->emu_flags & GFX_MF_VESA_NATIVE) ? 14 : 70);
+        di.NumStdSprites = 8;
+        di.PaletteRange = (UWORD)((me->max_depth <= 4) ? 16 : 256);
+        di.SpriteResolution.x = di.Resolution.x;
+        di.SpriteResolution.y = di.Resolution.y;
+        if (me->emu_flags & GFX_MF_MONO_A2024) {
+            di.RedBits = 2; di.GreenBits = 2; di.BlueBits = 2;
+        } else if (me->max_depth <= 4 || wb_stricmp(ms->ms_Chipset, "ECS") == 0) {
+            di.RedBits = 4; di.GreenBits = 4; di.BlueBits = 4;
+        } else {
+            di.RedBits = 8; di.GreenBits = 8; di.BlueBits = 8;
+        }
+        ULONG cp = size < (ULONG)sizeof(di) ? size : (ULONG)sizeof(di);
+        wb_memcpy(buf, &di, cp);
+        return cp;
+    } else if (tagID == DTAG_DIMS) {
+        struct DimensionInfo dm;
+        wb_memset(&dm, 0, sizeof(dm));
+        dm.Header.StructID = DTAG_DIMS;
+        dm.Header.DisplayID = me->id;
+        dm.Header.Length = (ULONG)sizeof(dm);
+        dm.MaxDepth = (UWORD)me->max_depth;
+        dm.MinRasterWidth = 160;
+        dm.MinRasterHeight = 160;
+        dm.MaxRasterWidth = (UWORD)GFX_MAX_W;
+        dm.MaxRasterHeight = (UWORD)GFX_MAX_H;
+        dm.Nominal.MinX = 0; dm.Nominal.MinY = 0;
+        dm.Nominal.MaxX = (WORD)(me->w - 1); dm.Nominal.MaxY = (WORD)(me->h - 1);
+        dm.TxtOScan = dm.Nominal;
+        dm.StdOScan = dm.Nominal;
+        dm.MaxOScan.MinX = 0; dm.MaxOScan.MinY = 0;
+        dm.MaxOScan.MaxX = (WORD)(me->w + 31); dm.MaxOScan.MaxY = (WORD)(me->h + 23);
+        dm.VideoOScan = dm.MaxOScan;
+        ULONG cp = size < (ULONG)sizeof(dm) ? size : (ULONG)sizeof(dm);
+        wb_memcpy(buf, &dm, cp);
+        return cp;
+    } else if (tagID == DTAG_MNTR) {
+        struct MonitorInfo mi;
+        wb_memset(&mi, 0, sizeof(mi));
+        mi.Header.StructID = DTAG_MNTR;
+        mi.Header.DisplayID = me->id;
+        mi.Header.Length = (ULONG)sizeof(mi);
+        mi.Mspc = (struct MonitorSpec *)ms;
+        mi.ViewResolution.x = (WORD)((me->emu_flags & GFX_MF_ASPECT_4_3) ? 44 : 22);
+        mi.ViewResolution.y = (WORD)((me->emu_flags & GFX_MF_ASPECT_4_3) ? 52 : 22);
+        mi.TotalRows = (UWORD)me->h;
+        mi.TotalColorClocks = (UWORD)(me->w / 2);
+        mi.Compatibility = 1; /* MCOMPAT_MIXED */
+        ULONG cp = size < (ULONG)sizeof(mi) ? size : (ULONG)sizeof(mi);
+        wb_memcpy(buf, &mi, cp);
+        return cp;
+    } else if (tagID == DTAG_NAME) {
+        struct NameInfo ni;
+        wb_memset(&ni, 0, sizeof(ni));
+        ni.Header.StructID = DTAG_NAME;
+        ni.Header.DisplayID = me->id;
+        ni.Header.Length = (ULONG)sizeof(ni);
+        wb_strncpy((char *)ni.Name, me->name, DISPLAYNAMELEN - 1);
+        ULONG cp = size < (ULONG)sizeof(ni) ? size : (ULONG)sizeof(ni);
+        wb_memcpy(buf, &ni, cp);
+        return cp;
+    }
+    return 0;
+}
+
+ULONG GetVPModeID(const struct ViewPort *vp) {
+    gfx_ensure_di_seeded();
+    if (!vp) return g_active_mode_id;
+    if (vp->DWidth == (WORD)g_scr_w && vp->DHeight == (WORD)g_scr_h) return g_active_mode_id;
+    for (int i = 0; i < g_mode_cnt; i++) {
+        if ((WORD)g_modes[i].w == vp->DWidth && (WORD)g_modes[i].h == vp->DHeight) return g_modes[i].id;
+    }
+    return g_active_mode_id;
+}
+
+LONG ModeNotAvailable(ULONG modeID) {
+    return (FindDisplayInfo(modeID) != NULL) ? 0L : 1L;
+}
+
 ULONG BestModeIDA(const struct TagItem *tags) {
-    (void)tags;
-    return 0x00021000U; /* RTG 1024x768 default mode ID */
+    gfx_ensure_di_seeded();
+    if (!tags) return g_active_mode_id;
+    ULONG want_w = 0, want_h = 0, want_depth = 0, mon_id = 0;
+    ULONG must_have = 0, must_not = 0;
+    struct TagItem *p = (struct TagItem *)tags, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        switch (ti->ti_Tag) {
+            case BIDTAG_DesiredWidth:    want_w = (ULONG)ti->ti_Data; break;
+            case BIDTAG_DesiredHeight:   want_h = (ULONG)ti->ti_Data; break;
+            case BIDTAG_NominalWidth:    if (!want_w) want_w = (ULONG)ti->ti_Data; break;
+            case BIDTAG_NominalHeight:   if (!want_h) want_h = (ULONG)ti->ti_Data; break;
+            case BIDTAG_Depth:           want_depth = (ULONG)ti->ti_Data; break;
+            case BIDTAG_MonitorID:       mon_id = (ULONG)ti->ti_Data; break;
+            case BIDTAG_DIPFMustHave:    must_have = (ULONG)ti->ti_Data; break;
+            case BIDTAG_DIPFMustNotHave: must_not = (ULONG)ti->ti_Data; break;
+            default: break;
+        }
+    }
+    if (!want_w) want_w = g_scr_w;
+    if (!want_h) want_h = g_scr_h;
+
+    ULONG best_id = INVALID_ID;
+    ULONG best_score = 0xFFFFFFFFU;
+    for (int i = 0; i < g_mode_cnt; i++) {
+        const gfx_mode_ent_t *me = &g_modes[i];
+        if ((me->prop_flags & must_have) != must_have) continue;
+        if ((me->prop_flags & must_not) != 0) continue;
+        if (want_depth && me->max_depth < want_depth) continue;
+        if (mon_id) {
+            ULONG mf = (me->mon_idx >= 0 && me->mon_idx < g_monitor_cnt) ? g_monitors[me->mon_idx].ms_MonitorID : 0U;
+            if ((mf & 0xFFFFF000U) != (mon_id & 0xFFFFF000U)) continue;
+        }
+        ULONG dw = (me->w > want_w) ? (me->w - want_w) : (want_w - me->w);
+        ULONG dh = (me->h > want_h) ? (me->h - want_h) : (want_h - me->h);
+        ULONG score = dw + dh;
+        if (score < best_score) { best_score = score; best_id = me->id; }
+    }
+    return (best_id != INVALID_ID) ? best_id : g_active_mode_id;
 }
 
 void LockLayerInfo(struct Layer_Info *li)   { (void)li; }
