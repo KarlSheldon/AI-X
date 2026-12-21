@@ -1227,6 +1227,9 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "SCANNER") == 0)      return cmd_scanner(args);
     if (k68_stricmp(cmd, "SCANNERPREFS") == 0) return cmd_scannerprefs(args);
     if (k68_stricmp(cmd, "SCAN") == 0)         return cmd_scan(args);
+    if (k68_stricmp(cmd, "DOWNLOADSPREFS") == 0) return cmd_downloadsprefs(args);
+    if (k68_stricmp(cmd, "DOWNLOADS") == 0)    return cmd_downloads(args);
+    if (k68_stricmp(cmd, "AMIGAWEB") == 0)     return cmd_amigaweb(args);
     if (k68_stricmp(cmd, "PRINTERPREFS") == 0 ||
         k68_stricmp(cmd, "PRINTER") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);

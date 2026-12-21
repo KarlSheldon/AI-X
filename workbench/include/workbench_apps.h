@@ -89,7 +89,23 @@ void wb_app_prefs_reaction(void);
 void wb_app_prefs_ahi(void);
 void wb_app_prefs_midi(void);
 void wb_app_prefs_scanner(void);
+void wb_app_prefs_downloads(void);
 void wb_app_prefs_picasso96mode(void);
+void wb_app_amigaweb(const char *url);
+
+typedef struct wb_downloads_prefs {
+    char dir_amiga[160];
+    BOOL move_existing;
+    BOOL auto_create;
+    BOOL open_on_complete;
+} wb_downloads_prefs_t;
+
+extern wb_downloads_prefs_t g_downloads_prefs;
+void wb_downloads_prefs_load(void);
+int  wb_downloads_prefs_save(BOOL permanent);
+const char *wb_downloads_get_dir(void);
+void wb_downloads_get_posix_dir(char *out, size_t cap);
+int  wb_downloads_relocate(const char *new_path, BOOL move_existing);
 
 /* Global active Workbench font/theme/display config */
 typedef struct wb_prefs_state {

@@ -2769,3 +2769,371 @@ void wb_app_prefs_scanner(void) {
     else { FreeGadgets(glist); wb_free(st); }
     intuition_redraw_all();
 }
+
+/* ==================== Downloads Folder Preferences & Relocation ==================== */
+wb_downloads_prefs_t g_downloads_prefs = {
+    "SYS:Downloads", TRUE, TRUE, FALSE
+};
+static BOOL g_dl_prefs_loaded = FALSE;
+
+static void dl_normalize_path(const char *in, char *out, size_t cap) {
+    if (!out || cap < 4) return;
+    if (!in || !in[0]) { wb_strncpy(out, "SYS:Downloads", cap - 1); out[cap - 1] = 0; return; }
+    while (*in == ' ' || *in == '\t') in++;
+    size_t n = 0;
+    while (in[n] && n + 1 < cap) { out[n] = in[n]; n++; }
+    out[n] = 0;
+    while (n > 1 && (out[n - 1] == ' ' || out[n - 1] == '\t' || out[n - 1] == '/')) {
+        if (out[n - 1] == '/' && n == 1) break;
+        out[--n] = 0;
+    }
+    if (!out[0]) { wb_strncpy(out, "SYS:Downloads", cap - 1); out[cap - 1] = 0; }
+}
+
+void wb_downloads_prefs_load(void) {
+    g_dl_prefs_loaded = TRUE;
+    wb_downloads_prefs_t tmp;
+    wb_memset(&tmp, 0, sizeof(tmp));
+    BOOL ok = load_pref_iff("downloads.prefs", MAKE_ID('D','N','L','D'),
+                            &tmp, (ULONG)sizeof(tmp), (ULONG)sizeof(tmp));
+    if (ok && tmp.dir_amiga[0]) {
+        dl_normalize_path(tmp.dir_amiga, g_downloads_prefs.dir_amiga, sizeof(g_downloads_prefs.dir_amiga));
+        g_downloads_prefs.move_existing    = tmp.move_existing ? TRUE : FALSE;
+        g_downloads_prefs.auto_create      = tmp.auto_create ? TRUE : FALSE;
+        g_downloads_prefs.open_on_complete = tmp.open_on_complete ? TRUE : FALSE;
+    } else {
+        wb_strcpy(g_downloads_prefs.dir_amiga, "SYS:Downloads");
+        g_downloads_prefs.move_existing = TRUE;
+        g_downloads_prefs.auto_create = TRUE;
+        g_downloads_prefs.open_on_complete = FALSE;
+    }
+}
+
+int wb_downloads_prefs_save(BOOL permanent) {
+    save_pref_iff("ENV:Sys/downloads.prefs", MAKE_ID('D','N','L','D'),
+                  &g_downloads_prefs, (ULONG)sizeof(g_downloads_prefs));
+    if (permanent) {
+        save_pref_iff("ENVARC:Sys/downloads.prefs", MAKE_ID('D','N','L','D'),
+                      &g_downloads_prefs, (ULONG)sizeof(g_downloads_prefs));
+    }
+    return 0;
+}
+
+const char *wb_downloads_get_dir(void) {
+    if (!g_dl_prefs_loaded) wb_downloads_prefs_load();
+    return g_downloads_prefs.dir_amiga[0] ? g_downloads_prefs.dir_amiga : "SYS:Downloads";
+}
+
+void wb_downloads_get_posix_dir(char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    const char *ap = wb_downloads_get_dir();
+#ifdef PFS3_FREESTANDING
+    /* Map Amiga assigns (SYS:, RAM:, DH0:) cleanly to POSIX VFS paths */
+    if (wb_strnicmp(ap, "SYS:", 4) == 0) {
+        wb_snprintf(out, cap, "/sys%s%s", (ap[4] && ap[4] != '/') ? "/" : "", ap + 4);
+    } else if (wb_strnicmp(ap, "RAM:", 4) == 0) {
+        wb_snprintf(out, cap, "/tmp%s%s", (ap[4] && ap[4] != '/') ? "/" : "", ap + 4);
+    } else if (wb_strnicmp(ap, "DH0:", 4) == 0) {
+        wb_snprintf(out, cap, "/sys%s%s", (ap[4] && ap[4] != '/') ? "/" : "", ap + 4);
+    } else if (wb_strnicmp(ap, "DH1:", 4) == 0) {
+        wb_snprintf(out, cap, "/mnt/dh1%s%s", (ap[4] && ap[4] != '/') ? "/" : "", ap + 4);
+    } else {
+        wb_strncpy(out, ap, cap - 1);
+        out[cap - 1] = 0;
+    }
+#else
+    wb_strncpy(out, ap, cap - 1);
+    out[cap - 1] = 0;
+#endif
+}
+
+static int dl_ensure_dir(const char *path) {
+#ifdef PFS3_FREESTANDING
+    fs_stat_t st;
+    if (vfs_stat(path, &st) == 0 && (st.mode & FS_MODE_IFMT) == FS_MODE_IFDIR) return 0;
+    return vfs_mkdir(path);
+#else
+    (void)path;
+    return 0;
+#endif
+}
+
+static int dl_move_files(const char *old_dir, const char *new_dir) {
+#ifdef PFS3_FREESTANDING
+    if (wb_stricmp(old_dir, new_dir) == 0) return 0;
+    fs_dirent_t *ents = (fs_dirent_t *)wb_zalloc(sizeof(fs_dirent_t) * 64U);
+    if (!ents) return 0;
+    int n = vfs_readdir(old_dir, ents, 64);
+    int moved = 0;
+    for (int i = 0; i < n; i++) {
+        if (ents[i].is_dir) continue;
+        if (ents[i].name[0] == '.' || wb_stricmp(ents[i].name, "README.txt") == 0) continue;
+        char sf[256], df[256];
+        wb_snprintf(sf, sizeof(sf), "%s/%s", old_dir, ents[i].name);
+        wb_snprintf(df, sizeof(df), "%s/%s", new_dir, ents[i].name);
+        UBYTE *buf = NULL; ULONG blen = 0;
+        if (wb_file_read_all(sf, &buf, &blen) == 0 && buf) {
+            if (vfs_write_all(df, buf, blen) == 0) {
+                (void)vfs_unlink(sf);
+                moved++;
+            }
+            wb_free(buf);
+        }
+    }
+    wb_free(ents);
+    return moved;
+#else
+    (void)old_dir; (void)new_dir;
+    return 0;
+#endif
+}
+
+int wb_downloads_relocate(const char *new_path, BOOL move_existing) {
+    wb_downloads_prefs_load();
+    char norm[160], oldp[160];
+    wb_strncpy(oldp, g_downloads_prefs.dir_amiga, sizeof(oldp) - 1);
+    oldp[sizeof(oldp) - 1] = 0;
+    dl_normalize_path(new_path, norm, sizeof(norm));
+    if (g_downloads_prefs.auto_create) (void)dl_ensure_dir(norm);
+    if (move_existing && wb_stricmp(oldp, norm) != 0) {
+        (void)dl_move_files(oldp, norm);
+    }
+    wb_strncpy(g_downloads_prefs.dir_amiga, norm, sizeof(g_downloads_prefs.dir_amiga) - 1);
+    g_downloads_prefs.dir_amiga[sizeof(g_downloads_prefs.dir_amiga) - 1] = 0;
+    (void)wb_downloads_prefs_save(TRUE);
+    if (wb_desktop_is_running()) {
+        wb_desktop_refresh_volumes();
+        char msg[192];
+        wb_snprintf(msg, sizeof(msg), "Downloads folder set to %s", norm);
+        wb_desktop_set_status(msg);
+    }
+    return 0;
+}
+
+typedef struct dlp_st {
+    char dir_buf[160];
+    BOOL move_ex;
+    BOOL auto_cr;
+    BOOL open_oc;
+    char status[128];
+    struct Gadget *glist, *g_dir, *g_move, *g_auto, *g_open;
+} dlp_st_t;
+
+static void dlp_sync(dlp_st_t *st) {
+    if (st->g_dir && st->g_dir->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)st->g_dir->SpecialInfo;
+        if (si->Buffer) dl_normalize_path((const char *)si->Buffer, st->dir_buf, sizeof(st->dir_buf));
+    }
+    if (st->g_move) st->move_ex = st->g_move->gt_Value ? TRUE : FALSE;
+    if (st->g_auto) st->auto_cr = st->g_auto->gt_Value ? TRUE : FALSE;
+    if (st->g_open) st->open_oc = st->g_open->gt_Value ? TRUE : FALSE;
+}
+
+static void dlp_draw(struct Window *w, struct RastPort *rp) {
+    dlp_st_t *st = (dlp_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    gfx_draw_bevel(rp, 8, 8, iw - 16, 42, TRUE, 0xFFFFFFFFU, 0xFF555555U);
+    gfx_draw_text_argb(rp, 14, 22, "Desktop Downloads Folder Preferences", -1, 0xFF003366U, 0, FALSE);
+    if (!st) return;
+    char l1[160];
+    wb_snprintf(l1, sizeof(l1), "Active: %s", wb_downloads_get_dir());
+    gfx_draw_text_argb(rp, 14, 39, l1, -1, 0xFF004422U, 0, FALSE);
+    gfx_fill_rect_argb(rp, 8, ih - 24, iw - 16, 18, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 14, ih - 11, st->status[0] ? st->status : "Ready.", -1, 0xFFFFFFFFU, 0, FALSE);
+}
+
+static void dlp_close(struct Window *w) {
+    dlp_st_t *st = (dlp_st_t *)w->UserData;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (st) { if (st->glist) FreeGadgets(st->glist); wb_free(st); }
+}
+
+static void dlp_ev(struct Window *w, struct IntuiMessage *m) {
+    dlp_st_t *st = (dlp_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { dlp_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        dlp_sync(st);
+        if (gid == 2) {
+            struct FileRequester *fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, NULL);
+            if (fr) {
+                struct TagItem ft[] = {
+                    { ASLFR_TitleText, (IPTR)"Choose Downloads Folder" },
+                    { ASLFR_InitialDrawer, (IPTR)st->dir_buf },
+                    { TAG_DONE, 0 }
+                };
+                if (AslRequest(fr, ft) && fr->fr_Drawer[0]) {
+                    dl_normalize_path(fr->fr_Drawer, st->dir_buf, sizeof(st->dir_buf));
+                    if (st->g_dir && st->g_dir->SpecialInfo) {
+                        struct StringInfo *si = (struct StringInfo *)st->g_dir->SpecialInfo;
+                        if (si->Buffer) wb_strncpy((char *)si->Buffer, st->dir_buf, 159);
+                    }
+                    wb_snprintf(st->status, sizeof(st->status), "Selected: %s", st->dir_buf);
+                }
+                FreeAslRequest(fr);
+                intuition_redraw_window(w);
+            }
+        } else if (gid == 10) {
+            wb_desktop_open_drawer(wb_downloads_get_dir());
+        } else if (gid == 11) {
+            wb_strcpy(st->dir_buf, "SYS:Downloads");
+            if (st->g_dir && st->g_dir->SpecialInfo) {
+                struct StringInfo *si = (struct StringInfo *)st->g_dir->SpecialInfo;
+                if (si->Buffer) wb_strcpy((char *)si->Buffer, "SYS:Downloads");
+            }
+            wb_strcpy(st->status, "Reset path to default SYS:Downloads.");
+            intuition_redraw_window(w);
+        } else if (gid == 20 || gid == 21) {
+            g_downloads_prefs.move_existing    = st->move_ex;
+            g_downloads_prefs.auto_create      = st->auto_cr;
+            g_downloads_prefs.open_on_complete = st->open_oc;
+            (void)wb_downloads_relocate(st->dir_buf, st->move_ex);
+            if (gid == 21) (void)wb_downloads_prefs_save(FALSE);
+            dlp_close(w);
+        } else if (gid == 22) {
+            dlp_close(w);
+        }
+    }
+}
+
+void wb_app_prefs_downloads(void) {
+    wb_downloads_prefs_load();
+    dlp_st_t *st = (dlp_st_t *)wb_zalloc(sizeof(dlp_st_t));
+    if (!st) return;
+    wb_strncpy(st->dir_buf, g_downloads_prefs.dir_amiga, sizeof(st->dir_buf) - 1);
+    st->move_ex = g_downloads_prefs.move_existing;
+    st->auto_cr = g_downloads_prefs.auto_create;
+    st->open_oc = g_downloads_prefs.open_on_complete;
+    wb_strcpy(st->status, "Relocate desktop Downloads folder and persist in ENVARC:Sys.");
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 132, 68, 286, 20, (STRPTR)"Download Dir:", NULL, 1, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)st->dir_buf }, { GTST_MaxChars, 159 }, { TAG_DONE, 0 } };
+    g = st->g_dir = CreateGadgetA(STRING_KIND, g, &n1, t1);
+
+    struct NewGadget n2 = { 424, 68, 72, 20, (STRPTR)"Browse...", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+
+    struct NewGadget n3 = { 20, 98, 20, 16, (STRPTR)"Move existing files on relocate", NULL, 3, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t3[] = { { GTCB_Checked, st->move_ex ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_move = CreateGadgetA(CHECKBOX_KIND, g, &n3, t3);
+
+    struct NewGadget n4 = { 20, 120, 20, 16, (STRPTR)"Auto-create folder if missing", NULL, 4, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t4[] = { { GTCB_Checked, st->auto_cr ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_auto = CreateGadgetA(CHECKBOX_KIND, g, &n4, t4);
+
+    struct NewGadget n5 = { 20, 142, 20, 16, (STRPTR)"Open Downloads folder on complete", NULL, 5, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t5[] = { { GTCB_Checked, st->open_oc ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_open = CreateGadgetA(CHECKBOX_KIND, g, &n5, t5);
+
+    struct NewGadget bo = { 18, 172, 118, 22, (STRPTR)"Open Folder", NULL, 10, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bo, NULL);
+    struct NewGadget br = { 146, 172, 122, 22, (STRPTR)"Reset Default", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &br, NULL);
+
+    struct NewGadget bs = { 18, 206, 92, 22, (STRPTR)"Save", NULL, 20, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
+    struct NewGadget bu = { 208, 206, 92, 22, (STRPTR)"Use", NULL, 21, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bu, NULL);
+    struct NewGadget bc = { 404, 206, 92, 22, (STRPTR)"Cancel", NULL, 22, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bc, NULL);
+
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 200 }, { WA_Top, 110 }, { WA_Width, 512 }, { WA_Height, 270 },
+        { WA_Title, (IPTR)"Downloads Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = dlp_draw; w->OnEvent = dlp_ev; w->OnClose = dlp_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+void wb_app_amigaweb(const char *url) {
+#ifdef PFS3_FREESTANDING
+    char cmd[320];
+    if (url && url[0]) wb_snprintf(cmd, sizeof(cmd), "/usr/bin/amigaweb --url \"%s\"", url);
+    else wb_strcpy(cmd, "/usr/bin/amigaweb");
+    wb_desktop_run_command(cmd);
+#else
+    (void)url;
+#endif
+}
+
+#ifdef PFS3_FREESTANDING
+static void dl_tok(const char **pp, char *out, size_t cap) {
+    const char *p = *pp;
+    while (*p == ' ' || *p == '\t') p++;
+    size_t i = 0;
+    if (*p == '"') {
+        p++;
+        while (*p && *p != '"' && i + 1 < cap) out[i++] = *p++;
+        if (*p == '"') p++;
+    } else {
+        while (*p && *p != ' ' && *p != '\t' && i + 1 < cap) out[i++] = *p++;
+    }
+    out[i] = 0;
+    *pp = p;
+}
+
+int cmd_downloadsprefs(const char *args) {
+    wb_downloads_prefs_load();
+    const char *p = args ? args : "";
+    char op[32], arg1[160], arg2[32];
+    dl_tok(&p, op, sizeof(op));
+    if (!op[0]) {
+        if (wb_desktop_is_running()) { wb_app_prefs_downloads(); return 0; }
+        wb_strcpy(op, "SHOW");
+    }
+    if (wb_stricmp(op, "SHOW") == 0) {
+        char px[192];
+        wb_downloads_get_posix_dir(px, sizeof(px));
+        kcon_printf("Downloads Folder: %s (POSIX: %s)\n", wb_downloads_get_dir(), px);
+        kcon_printf("  MoveExisting=%s AutoCreate=%s OpenOnComplete=%s\n",
+                    g_downloads_prefs.move_existing ? "ON" : "OFF",
+                    g_downloads_prefs.auto_create ? "ON" : "OFF",
+                    g_downloads_prefs.open_on_complete ? "ON" : "OFF");
+        return 0;
+    }
+    if (wb_stricmp(op, "RESET") == 0) {
+        (void)wb_downloads_relocate("SYS:Downloads", TRUE);
+        kcon_puts("DownloadsPrefs: reset to SYS:Downloads\n");
+        return 0;
+    }
+    if (wb_stricmp(op, "SET") == 0) {
+        dl_tok(&p, arg1, sizeof(arg1));
+        dl_tok(&p, arg2, sizeof(arg2));
+        if (!arg1[0]) { kcon_puts("Usage: DownloadsPrefs SET <dir> [MOVE]\n"); return 10; }
+        BOOL mv = (wb_stricmp(arg2, "MOVE") == 0);
+        (void)wb_downloads_relocate(arg1, mv);
+        kcon_printf("DownloadsPrefs: active folder set to %s (move=%s)\n",
+                    wb_downloads_get_dir(), mv ? "ON" : "OFF");
+        return 0;
+    }
+    kcon_puts("Usage: DownloadsPrefs [SHOW | SET <dir> [MOVE] | RESET]\n");
+    return 10;
+}
+
+int cmd_downloads(const char *args) {
+    (void)args;
+    const char *d = wb_downloads_get_dir();
+    if (wb_desktop_is_running()) {
+        wb_desktop_open_drawer(d);
+        kcon_printf("Downloads: opened %s\n", d);
+    } else {
+        kcon_printf("Downloads: %s\n", d);
+    }
+    return 0;
+}
+
+int cmd_amigaweb(const char *args) {
+    return exec_any_binary("/usr/bin/amigaweb", (args && args[0]) ? args : "");
+}
+#endif

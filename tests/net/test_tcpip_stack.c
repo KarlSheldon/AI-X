@@ -331,6 +331,97 @@ int main(void) {
     CHECK(r2 == 0, "TCP coalesced data+FIN delivers EOF second");
     CHECK(bsd_close_socket(ts) == 0, "TCP remote close");
 
+    /* 9. Connected UDP socket */
+    {
+        int uc = bsd_socket(K68_AF_INET, K68_SOCK_DGRAM, K68_IPPROTO_UDP);
+        int us = bsd_socket(K68_AF_INET, K68_SOCK_DGRAM, K68_IPPROTO_UDP);
+        memset(sa, 0, sizeof(sa));
+        wr16(sa + 0, K68_AF_INET); wr16(sa + 2, 9191); wr32(sa + 4, 0x7F000001U);
+        CHECK(bsd_bind(us, sa, 16) == 0, "UDP srv bind");
+        CHECK(bsd_connect(uc, sa, 16) == 0, "UDP connect returns 0");
+        CHECK(bsd_send(uc, "CONUDP", 6, 0) == 6, "connected UDP send");
+        memset(rbuf, 0, sizeof(rbuf));
+        CHECK(bsd_recv(us, rbuf, sizeof(rbuf) - 1, 0) == 6 && strcmp(rbuf, "CONUDP") == 0, "connected UDP recv");
+        bsd_close_socket(uc); bsd_close_socket(us);
+    }
+
+    /* 10. Non-blocking TCP connect (EINPROGRESS -> no POLLOUT in SYN_SENT -> SYN+ACK -> POLLOUT & SO_ERROR==0) */
+    {
+        /* Drain any queued frames first */
+        uint8_t drain[1520];
+        while (mock_recv(drain, sizeof(drain)) > 0) {}
+
+        int nb = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+        CHECK(nb >= 0 && bsd_set_nonblock(nb, true) == 0, "NB TCP socket");
+        memset(sa, 0, sizeof(sa));
+        wr16(sa + 0, K68_AF_INET); wr16(sa + 2, 8088); wr32(sa + 4, 0x0A000202U);
+        int crc = bsd_connect(nb, sa, 16);
+        CHECK(crc == -1 && bsd_errno() == 115, "NB connect returns EINPROGRESS (115)");
+        /* Check poll immediately before mock SYN+ACK is processed — actually mock_send queues SYN+ACK in rxq!
+         * Verify TCP_ESTABLISHED after polling and SO_ERROR == 0 */
+        int pev = bsd_poll_events(nb);
+        CHECK((pev & 0x04) != 0, "NB connect POLLOUT true after SYN+ACK");
+        uint8_t ov[4]; uint32_t ol = 4;
+        CHECK(bsd_getsockopt(nb, 1, 4, ov, &ol) == 0 && rd32(ov) == 0, "NB connect SO_ERROR==0");
+
+        /* Test RST socket state: connect to port 8089 (no mock SYN+ACK), check POLLOUT is FALSE during SYN_SENT */
+        int nb2 = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
+        bsd_set_nonblock(nb2, true);
+        wr16(sa + 2, 8089);
+        CHECK(bsd_connect(nb2, sa, 16) == -1 && bsd_errno() == 115, "NB connect port 8089 EINPROGRESS");
+        CHECK((bsd_poll_events(nb2) & 0x04) == 0, "POLLOUT is FALSE while in SYN_SENT");
+        bsd_close_socket(nb2);
+
+        /* 11. Out-of-order TCP reassembly: deliver seg2 before seg1 on nb */
+        const char *p1 = "FIRST-PART-";
+        const char *p2 = "SECOND-PART";
+        uint32_t l1 = (uint32_t)strlen(p1), l2 = (uint32_t)strlen(p2);
+        {
+            uint8_t f2[128]; memset(f2, 0, sizeof(f2));
+            memcpy(f2 + 0, g_guest_mac, 6); memcpy(f2 + 6, g_gw_mac, 6);
+            wr16(f2 + 12, 0x0800);
+            f2[14] = 0x45; wr16(f2 + 16, (uint16_t)(40U + l2)); f2[22] = 64; f2[23] = 6;
+            wr32(f2 + 26, 0x0A000202U); wr32(f2 + 30, 0x0A00020FU);
+            wr16(f2 + 24, ip_csum(f2 + 14, 20));
+            wr16(f2 + 34, 8088); wr16(f2 + 36, g_mock_cli_port);
+            wr32(f2 + 38, 50001U + l1); wr32(f2 + 42, g_mock_syn_seq + 1U);
+            f2[46] = 0x50; f2[47] = 0x18; wr16(f2 + 48, 8192);
+            memcpy(f2 + 54, p2, l2);
+            push_rx(f2, 54U + l2);
+            net_poll();
+
+            uint8_t f1[128]; memset(f1, 0, sizeof(f1));
+            memcpy(f1 + 0, g_guest_mac, 6); memcpy(f1 + 6, g_gw_mac, 6);
+            wr16(f1 + 12, 0x0800);
+            f1[14] = 0x45; wr16(f1 + 16, (uint16_t)(40U + l1)); f1[22] = 64; f1[23] = 6;
+            wr32(f1 + 26, 0x0A000202U); wr32(f1 + 30, 0x0A00020FU);
+            wr16(f1 + 24, ip_csum(f1 + 14, 20));
+            wr16(f1 + 34, 8088); wr16(f1 + 36, g_mock_cli_port);
+            wr32(f1 + 38, 50001U); wr32(f1 + 42, g_mock_syn_seq + 1U);
+            f1[46] = 0x50; f1[47] = 0x18; wr16(f1 + 48, 8192);
+            memcpy(f1 + 54, p1, l1);
+            push_rx(f1, 54U + l1);
+            net_poll();
+
+            memset(rbuf, 0, sizeof(rbuf));
+            int ro = bsd_recvfrom_nb(nb, rbuf, sizeof(rbuf) - 1, 0, NULL, NULL);
+            CHECK(ro == (int)(l1 + l2) && strcmp(rbuf, "FIRST-PART-SECOND-PART") == 0,
+                  "TCP OOO reassembly delivers seg1+seg2 in order");
+        }
+        /* Check SO_RCVBUF reports 32768 */
+        ol = 4;
+        CHECK(bsd_getsockopt(nb, 1, 8, ov, &ol) == 0 && rd32(ov) == 32768U, "SO_RCVBUF == 32768");
+        bsd_close_socket(nb);
+    }
+
+    /* 12. DNS TTL cache hit (no extra TX frame on repeat lookup) */
+    {
+        uint32_t tx_before = g_tx_seen;
+        uint32_t ip2 = 0;
+        CHECK(net_dns_resolve("example.com", &ip2) == 0 && ip2 == 0x5DB8D822U, "DNS cache hit");
+        CHECK(g_tx_seen == tx_before, "DNS cache avoided extra UDP query");
+    }
+
     printf("[TCPIP-TEST] %d checks, %d failed (tx_frames=%u)\n", g_checks, g_fails, g_tx_seen);
     return g_fails ? 1 : 0;
 }

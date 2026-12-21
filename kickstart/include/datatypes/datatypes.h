@@ -227,4 +227,19 @@ int dt_zip_create(const char *zip_path, const char *const *in_paths, int n_paths
 int dt_decode_ima_adpcm_wav(const UBYTE *src, ULONG slen, UWORD ch, UWORD block_align,
                             ULONG rate, dt_object_t *out);
 
+/* Clean-room Web Format DataTypes (implemented in kickstart/libs/datatypes_web.c) */
+int dt_decode_html  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_css   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_js    (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_json  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_xml   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_svg   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_woff  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_woff2 (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ogg   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_webm  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_brotli(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wasm  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mhtml (const UBYTE *data, ULONG len, dt_object_t *out);
+
 #endif

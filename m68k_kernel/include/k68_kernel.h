@@ -431,6 +431,9 @@ int  cmd_midiprefs(const char *args);
 int  cmd_scanner(const char *args);
 int  cmd_scannerprefs(const char *args);
 int  cmd_scan(const char *args);
+int  cmd_downloadsprefs(const char *args);
+int  cmd_downloads(const char *args);
+int  cmd_amigaweb(const char *args);
 
 /* Kickstart 3.1 ROM Builder Table Initializer */
 void kickstart_register_all_modules(void);

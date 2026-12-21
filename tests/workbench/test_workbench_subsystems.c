@@ -2438,6 +2438,179 @@ int main(int argc, char **argv) {
         free(raw.argb);
     }
 
+    /* ---- 22. Web Format DataTypes (13 formats) & DownloadsPrefs ---- */
+    {
+        /* 22a. HTML */
+        static const char html_s[] = "<!DOCTYPE html><html><head><title>AmigaWeb Test</title></head>"
+                                     "<body><h1>Hello &amp; Welcome</h1><p>MC68060 &lt;OS&gt;</p></body></html>";
+        dt_object_t *dh = dt_open_memory("page.html", (const UBYTE *)html_s, (ULONG)(sizeof(html_s) - 1));
+        CHECK(dh != NULL && dh->dt_GroupID == GID_DOCUMENT && dh->text_buf != NULL &&
+              strstr(dh->meta_title, "AmigaWeb Test") != NULL &&
+              strstr(dh->text_buf, "Hello & Welcome") != NULL &&
+              strstr(dh->text_buf, "<OS>") != NULL, "Web DT: HTML");
+        if (dh) DisposeDTObject(dh);
+
+        /* 22b. CSS */
+        static const char css_s[] = "body { background: #101c2e; color: #fff; }\nh1 { font-size: 20px; }\n";
+        dt_object_t *dc = dt_open_memory("style.css", (const UBYTE *)css_s, (ULONG)(sizeof(css_s) - 1));
+        CHECK(dc != NULL && dc->dt_GroupID == GID_TEXT && dc->text_buf != NULL &&
+              strstr(dc->text_buf, "background") != NULL, "Web DT: CSS");
+        if (dc) DisposeDTObject(dc);
+
+        /* 22c. JavaScript */
+        static const char js_s[] = "const x = 6 * 7; console.log(x);\n";
+        dt_object_t *dj = dt_open_memory("app.js", (const UBYTE *)js_s, (ULONG)(sizeof(js_s) - 1));
+        CHECK(dj != NULL && dj->dt_GroupID == GID_TEXT && dj->text_buf != NULL &&
+              strstr(dj->text_buf, "console.log") != NULL, "Web DT: JavaScript");
+        if (dj) DisposeDTObject(dj);
+
+        /* 22d. JSON pretty-printer */
+        static const char json_s[] = "{\"name\":\"AmigaWeb\",\"ok\":true,\"nums\":[1,2]}";
+        dt_object_t *djn = dt_open_memory("data.json", (const UBYTE *)json_s, (ULONG)(sizeof(json_s) - 1));
+        CHECK(djn != NULL && djn->dt_GroupID == GID_TEXT && djn->text_buf != NULL &&
+              strstr(djn->text_buf, "  \"name\": \"AmigaWeb\"") != NULL, "Web DT: JSON pretty-print");
+        if (djn) DisposeDTObject(djn);
+
+        /* 22e. XML / RSS */
+        static const char xml_s[] = "<?xml version=\"1.0\"?><rss><channel><title>Amiga Feed</title>"
+                                    "<item><title>68060 Browser</title></item></channel></rss>";
+        dt_object_t *dx = dt_open_memory("feed.xml", (const UBYTE *)xml_s, (ULONG)(sizeof(xml_s) - 1));
+        CHECK(dx != NULL && dx->dt_GroupID == GID_DOCUMENT && dx->text_buf != NULL &&
+              strstr(dx->text_buf, "68060 Browser") != NULL, "Web DT: XML/RSS");
+        if (dx) DisposeDTObject(dx);
+
+        /* 22f. SVG rasterization */
+        static const char svg_s[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"48\" viewBox=\"0 0 64 48\">"
+                                    "<rect x=\"0\" y=\"0\" width=\"64\" height=\"48\" fill=\"#0000ff\"/>"
+                                    "<circle cx=\"32\" cy=\"24\" r=\"16\" fill=\"#ff0000\"/></svg>";
+        dt_object_t *ds = dt_open_memory("icon.svg", (const UBYTE *)svg_s, (ULONG)(sizeof(svg_s) - 1));
+        CHECK(ds != NULL && ds->dt_GroupID == GID_PICTURE && ds->pic_argb != NULL &&
+              ds->pic_w == 64U && ds->pic_h == 48U &&
+              (ds->pic_argb[24U * 64U + 32U] & 0x00FFFFFFU) == 0x00FF0000U &&
+              (ds->pic_argb[2U * 64U + 2U] & 0x00FFFFFFU) == 0x000000FFU, "Web DT: SVG ARGB raster");
+        if (ds) DisposeDTObject(ds);
+
+        /* 22g. WOFF 1.0 */
+        static const UBYTE woff_s[44] = {
+            'w','O','F','F', 0x00,0x01,0x00,0x00, 0,0,0,44, 0,1, 0,0, 0,0,0,128
+        };
+        dt_object_t *dw1 = dt_open_memory("font.woff", woff_s, (ULONG)sizeof(woff_s));
+        CHECK(dw1 != NULL && dw1->dt_GroupID == GID_PICTURE && dw1->pic_argb != NULL &&
+              dw1->pic_w == 240U && dw1->pic_h == 96U &&
+              strstr(dw1->meta_title, "WOFF1") != NULL, "Web DT: WOFF 1.0");
+        if (dw1) DisposeDTObject(dw1);
+
+        /* 22h. WOFF2 */
+        static const UBYTE woff2_s[50] = {
+            'w','O','F','2', 0x00,0x01,0x00,0x00, 0,0,0,50, 0,1, 0,0, 0,0,0,128,
+            0,0,0,2, 0,1, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 1, 54
+        };
+        dt_object_t *dw2 = dt_open_memory("font.woff2", woff2_s, (ULONG)sizeof(woff2_s));
+        CHECK(dw2 != NULL && dw2->dt_GroupID == GID_DOCUMENT && dw2->text_buf != NULL &&
+              strstr(dw2->text_buf, "WOFF2") != NULL && strstr(dw2->text_buf, "head") != NULL,
+              "Web DT: WOFF2 summary");
+        if (dw2) DisposeDTObject(dw2);
+
+        /* 22i. Ogg Opus */
+        static const UBYTE ogg_s[] = {
+            'O','g','g','S', 0, 2, 0,0,0,0,0,0,0,0, 1,0,0,0, 0,0,0,0, 0,0,0,0, 1, 19,
+            'O','p','u','s','H','e','a','d', 1, 2, 0,0, 0x80,0xBB,0,0, 0,0, 0
+        };
+        dt_object_t *do1 = dt_open_memory("clip.ogg", ogg_s, (ULONG)sizeof(ogg_s));
+        CHECK(do1 != NULL && do1->dt_GroupID == GID_SOUND &&
+              strcmp(do1->audio_codec, "Opus") == 0 && do1->pcm16_frames > 0, "Web DT: Ogg Opus");
+        if (do1) DisposeDTObject(do1);
+
+        /* 22j. WebM */
+        static const UBYTE webm_s[] = {
+            0x1A,0x45,0xDF,0xA3, 0x9F, 0x42,0x82,0x84, 'w','e','b','m',
+            'V','_','V','P','9',0, 0xB0,0x82, 0x01,0x40, 0xBA,0x82, 0x00,0xB4
+        };
+        dt_object_t *dwm = dt_open_memory("clip.webm", webm_s, (ULONG)sizeof(webm_s));
+        CHECK(dwm != NULL && dwm->dt_GroupID == GID_MOVIE &&
+              strcmp(dwm->video_codec, "VP9") == 0 && dwm->orig_w == 320U && dwm->orig_h == 180U,
+              "Web DT: WebM VP9");
+        if (dwm) DisposeDTObject(dwm);
+
+        /* 22k. Brotli (.br) */
+        static const UBYTE br_s[] = { 0x1B, 0x04, 0x00, 'H','e','l','l','o', 0x03 };
+        dt_object_t *dbr = dt_open_memory("data.br", br_s, (ULONG)sizeof(br_s));
+        CHECK(dbr != NULL && dbr->dt_GroupID == GID_ARCHIVE &&
+              strcmp(dbr->arc_format, "Brotli") == 0 && dbr->arc_count == 1U, "Web DT: Brotli");
+        if (dbr) DisposeDTObject(dbr);
+
+        /* 22l. WebAssembly (.wasm) */
+        static const UBYTE wasm_s[] = {
+            0x00,'a','s','m', 1,0,0,0,
+            1, 7, 1, 0x60, 2, 0x7F, 0x7F, 1, 0x7F,
+            3, 2, 1, 0,
+            7, 7, 1, 3, 'a','d','d', 0, 0,
+            10, 9, 1, 7, 0, 0x20, 0, 0x20, 1, 0x6A, 0x0B
+        };
+        dt_object_t *dwm2 = dt_open_memory("mod.wasm", wasm_s, (ULONG)sizeof(wasm_s));
+        CHECK(dwm2 != NULL && dwm2->dt_GroupID == GID_SYSTEM && dwm2->text_buf != NULL &&
+              strstr(dwm2->text_buf, "export add (func)") != NULL, "Web DT: WASM");
+        if (dwm2) DisposeDTObject(dwm2);
+
+        /* 22m. MHTML */
+        static const char mht_s[] = "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"B1\"\r\n\r\n"
+                                    "--B1\r\nContent-Type: text/html\r\n\r\n"
+                                    "<html><head><title>Snap</title></head><body><h1>Archived</h1></body></html>\r\n--B1--\r\n";
+        dt_object_t *dmh = dt_open_memory("snap.mht", (const UBYTE *)mht_s, (ULONG)(sizeof(mht_s) - 1));
+        CHECK(dmh != NULL && dmh->dt_GroupID == GID_DOCUMENT && dmh->text_buf != NULL &&
+              strstr(dmh->text_buf, "Archived") != NULL &&
+              strstr(dmh->meta_title, "Snap") != NULL, "Web DT: MHTML");
+        if (dmh) DisposeDTObject(dmh);
+
+        /* 22n. DownloadsPrefs IFF FORM PREF / DNLD persistence round-trip */
+        {
+            struct {
+                char dir_amiga[160];
+                BOOL move_existing;
+                BOOL auto_create;
+                BOOL open_on_complete;
+            } dl_out, dl_in;
+            const char *tpath = "/tmp/test_downloads_wb.prefs";
+            memset(&dl_out, 0, sizeof(dl_out));
+            memset(&dl_in, 0, sizeof(dl_in));
+            strcpy(dl_out.dir_amiga, "RAM:MyDownloads");
+            dl_out.move_existing = TRUE;
+            dl_out.auto_create = TRUE;
+            dl_out.open_on_complete = FALSE;
+            struct IFFHandle *iff = AllocIFF();
+            CHECK(iff != NULL, "DownloadsPrefs AllocIFF write");
+            if (iff) {
+                CHECK(InitIFFasFile(iff, tpath, TRUE) && OpenIFF(iff, IFFF_WRITE) == 0,
+                      "DownloadsPrefs OpenIFF write");
+                CHECK(PushChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('F','O','R','M'), IFFSIZE_UNKNOWN) == 0 &&
+                      PushChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('D','N','L','D'), (LONG)sizeof(dl_out)) == 0 &&
+                      WriteChunkBytes(iff, &dl_out, (LONG)sizeof(dl_out)) == (LONG)sizeof(dl_out) &&
+                      PopChunk(iff) == 0 && PopChunk(iff) == 0,
+                      "DownloadsPrefs write FORM PREF/DNLD");
+                CloseIFF(iff);
+                FreeIFF(iff);
+            }
+            iff = AllocIFF();
+            CHECK(iff != NULL, "DownloadsPrefs AllocIFF read");
+            if (iff) {
+                BOOL ok = FALSE;
+                if (InitIFFasFile(iff, tpath, FALSE) && OpenIFF(iff, IFFF_READ) == 0) {
+                    if (StopChunk(iff, MAKE_ID('P','R','E','F'), MAKE_ID('D','N','L','D')) == 0 &&
+                        ParseIFF(iff, IFFPARSE_SCAN) == 0 &&
+                        ReadChunkBytes(iff, &dl_in, (LONG)sizeof(dl_in)) == (LONG)sizeof(dl_in)) {
+                        ok = TRUE;
+                    }
+                    CloseIFF(iff);
+                }
+                FreeIFF(iff);
+                CHECK(ok && strcmp(dl_in.dir_amiga, "RAM:MyDownloads") == 0 &&
+                      dl_in.move_existing && dl_in.auto_create && !dl_in.open_on_complete,
+                      "DownloadsPrefs IFF PREF/DNLD read round-trip");
+            }
+            remove(tpath);
+        }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

@@ -22,6 +22,25 @@ typedef struct amiga_dt_info {
     char     base_name[36];
 } amiga_dt_info_t;
 
+#define AMIGA_WB_EV_NONE       0U
+#define AMIGA_WB_EV_CLOSE      1U
+#define AMIGA_WB_EV_MOUSE_DOWN 2U
+#define AMIGA_WB_EV_MOUSE_UP   3U
+#define AMIGA_WB_EV_MOUSE_MOVE 4U
+#define AMIGA_WB_EV_KEY        5U
+#define AMIGA_WB_EV_RAWKEY     6U
+#define AMIGA_WB_EV_RESIZE     7U
+
+typedef struct amiga_wb_event {
+    uint32_t type;
+    int32_t  x;
+    int32_t  y;
+    uint32_t code;
+    uint32_t qual;
+    uint32_t w;
+    uint32_t h;
+} amiga_wb_event_t;
+
 #ifdef __AMIGAOS68K_POSIX__
 void *amiga_sysbase(void);
 void *amiga_open_library(const char *name, unsigned long version);
@@ -29,6 +48,16 @@ void  amiga_close_library(void *lib_base);
 int   amiga_mount_container(const char *image_path, const char *dev_hint, char out_dev[32]);
 int   amiga_unmount_container(const char *dev_or_path);
 int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
+int   amiga_wb_win_open(const char *title, unsigned long w, unsigned long h, unsigned long flags);
+int   amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsigned long h);
+int   amiga_wb_win_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
+int   amiga_wb_win_set_title(int handle, const char *title);
+int   amiga_wb_win_close(int handle);
+int   amiga_wb_open_file(const char *path);
+int   amiga_wb_open_drawer(const char *path);
+int   amiga_downloads_get_dir(char *out_buf, unsigned long cap, int posix_mode);
+int   amiga_downloads_set_dir(const char *new_path, int move_existing);
+int   amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t *out_argb, unsigned long max_bytes);
 #endif
 
 #ifdef __cplusplus

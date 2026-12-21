@@ -61,3 +61,45 @@ int amiga_dt_probe(const char *path, amiga_dt_info_t *out_info) {
     return (int)amiga_sys5(5, (long)(uintptr_t)path,
                            (long)(uintptr_t)out_info, 0, 0);
 }
+
+int amiga_wb_win_open(const char *title, unsigned long w, unsigned long h, unsigned long flags) {
+    unsigned long wh = ((w & 0xFFFFUL) << 16) | (h & 0xFFFFUL);
+    return (int)amiga_sys5(7, (long)(uintptr_t)title, (long)wh, (long)flags, 0);
+}
+
+int amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsigned long h) {
+    return (int)amiga_sys5(8, (long)handle, (long)(uintptr_t)argb, (long)w, (long)h);
+}
+
+int amiga_wb_win_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms) {
+    return (int)amiga_sys5(9, (long)handle, (long)(uintptr_t)out_ev, (long)wait_ms, 0);
+}
+
+int amiga_wb_win_set_title(int handle, const char *title) {
+    return (int)amiga_sys5(10, (long)handle, (long)(uintptr_t)title, 0, 0);
+}
+
+int amiga_wb_win_close(int handle) {
+    return (int)amiga_sys5(11, (long)handle, 0, 0, 0);
+}
+
+int amiga_wb_open_file(const char *path) {
+    return (int)amiga_sys5(12, (long)(uintptr_t)path, 0, 0, 0);
+}
+
+int amiga_wb_open_drawer(const char *path) {
+    return (int)amiga_sys5(12, (long)(uintptr_t)path, 1, 0, 0);
+}
+
+int amiga_downloads_get_dir(char *out_buf, unsigned long cap, int posix_mode) {
+    return (int)amiga_sys5(13, (long)(uintptr_t)out_buf, (long)cap, (long)posix_mode, 0);
+}
+
+int amiga_downloads_set_dir(const char *new_path, int move_existing) {
+    return (int)amiga_sys5(14, (long)(uintptr_t)new_path, (long)move_existing, 0, 0);
+}
+
+int amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t *out_argb, unsigned long max_bytes) {
+    return (int)amiga_sys5(15, (long)(uintptr_t)path, (long)(uintptr_t)out_info,
+                           (long)(uintptr_t)out_argb, (long)max_bytes);
+}

@@ -435,11 +435,23 @@ static void populate_desktop_icons(void) {
             vy = (WORD)(vy + step);
         }
     }
+    {
+        const char *dl_path = wb_downloads_get_dir();
+        add_desk_icon("Downloads", dl_path, WBDRAWER, 24, (WORD)(trash_y - step));
+        if (g_desk_cnt > 0 && wb_stricmp(dl_path, "SYS:Downloads") != 0) {
+            struct DiskObject *dd = GetDiskObject("SYS:Downloads");
+            if (dd) {
+                if (g_desk_icons[g_desk_cnt - 1].dob) FreeDiskObject(g_desk_icons[g_desk_cnt - 1].dob);
+                g_desk_icons[g_desk_cnt - 1].dob = dd;
+            }
+        }
+    }
     add_desk_icon("Trashcan", "SYS:Trashcan", WBGARBAGE, 24, trash_y);
 
     WORD ry = 34;
-    static const struct { const char *lbl; const char *path; int wt; } right_icons[7] = {
+    static const struct { const char *lbl; const char *path; int wt; } right_icons[8] = {
         { "Shell",      "SYS:System/Shell",                WBTOOL },
+        { "AmigaWeb",   "SYS:Tools/AmigaWeb",              WBTOOL },
         { "FontViewer", "SYS:Tools/FontViewer",            WBTOOL },
         { "MultiView",  "SYS:Utilities/MultiView",         WBTOOL },
         { "Clock",      "SYS:Utilities/Clock",             WBTOOL },
@@ -447,7 +459,7 @@ static void populate_desktop_icons(void) {
         { "Exchange",   "SYS:Tools/Commodities/Exchange",  WBTOOL },
         { "Welcome",    "SYS:Samples/welcome.guide",       WBPROJECT },
     };
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         if (ry + 56 > sh && i > 0) {
             ry = 34;
             rx = (WORD)(rx - 86);
@@ -715,6 +727,17 @@ void wb_desktop_open_file(const char *path) {
         }
         return;
     }
+    if (wb_stricmp(base, "Downloads") == 0) {
+        if (wb_strstr(path, "Prefs/") || wb_strstr(path, "prefs/") ||
+            wb_strstr(path, "Prefs:") || wb_strstr(path, "prefs:")) {
+            wb_app_prefs_downloads();
+        } else {
+            wb_desktop_open_drawer(wb_downloads_get_dir());
+        }
+        return;
+    }
+    if (wb_stricmp(base, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
+    if (wb_stricmp(base, "AmigaWeb") == 0) { wb_app_amigaweb(NULL); return; }
     if (wb_stricmp(base, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(base, "Picasso96Mode") == 0 || wb_stricmp(base, "Picasso96") == 0) { wb_app_prefs_picasso96mode(); return; }
     if (wb_stricmp(base, "Serial") == 0) { wb_app_prefs_serial(); return; }
@@ -824,6 +847,8 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     }
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
+    if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
+    if (wb_stricmp(app_name, "AmigaWeb") == 0) { wb_app_amigaweb(arg); return; }
     wb_desktop_open_file(app_name);
 }
 
@@ -1183,6 +1208,8 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"MIDI Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Scanner...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Scanner Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Downloads Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ShowConfig", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ScreenMode Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Overscan Prefs", NULL, 0, 0, NULL },
@@ -1324,13 +1351,15 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 12) wb_app_prefs_midi();
         else if (it == 13) wb_app_scanner();
         else if (it == 14) wb_app_prefs_scanner();
-        else if (it == 15) wb_app_showconfig();
-        else if (it == 16) wb_app_prefs_screenmode();
-        else if (it == 17) wb_app_prefs_overscan();
-        else if (it == 18) wb_app_keyshow();
-        else if (it == 19) wb_app_colors();
-        else if (it == 20) wb_app_find();
-        else if (it == 21) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 15) wb_app_amigaweb(NULL);
+        else if (it == 16) wb_app_prefs_downloads();
+        else if (it == 17) wb_app_showconfig();
+        else if (it == 18) wb_app_prefs_screenmode();
+        else if (it == 19) wb_app_prefs_overscan();
+        else if (it == 20) wb_app_keyshow();
+        else if (it == 21) wb_app_colors();
+        else if (it == 22) wb_app_find();
+        else if (it == 23) { populate_desktop_icons(); intuition_redraw_all(); }
     }
 }
 

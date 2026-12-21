@@ -15,7 +15,7 @@
  *   Archives:  ZIP (Store/DEFLATE), 7z/7zip (LZMA/LZMA2/BCJ/Deflate/Copy), GZIP/TAR.GZ, TAR, LHA/LZH
  *   Text/Doc:  ASCII, AmigaGuide, PDF */
 
-#define MAX_DT_TYPES 48
+#define MAX_DT_TYPES 64
 static struct DataType g_dts[MAX_DT_TYPES];
 static int g_dt_cnt = 0;
 
@@ -73,6 +73,19 @@ void datatypes_init(void) {
     reg_dt("BIN/CUE CD Image",  "bincue",     "*.bin|*.cue",            GID_DISKIMAGE, MAKE_ID('C','U','E',' ')); /* 37 */
     reg_dt("PC Disk Image",     "diskimg",    "*.img|*.ima|*.raw",      GID_DISKIMAGE, MAKE_ID('I','M','G',' ')); /* 38 */
     reg_dt("Standard MIDI",     "midi",       "*.mid|*.midi|*.smf|*.rmi", GID_SOUND,   MAKE_ID('M','I','D','I')); /* 39 */
+    reg_dt("HTML Document",     "html",       "*.html|*.htm",           GID_DOCUMENT,  MAKE_ID('H','T','M','L')); /* 40 */
+    reg_dt("CSS Stylesheet",    "css",        "*.css",                  GID_TEXT,      MAKE_ID('C','S','S',' ')); /* 41 */
+    reg_dt("JavaScript Source", "js",         "*.js|*.mjs|*.cjs",       GID_TEXT,      MAKE_ID('J','S',' ',' ')); /* 42 */
+    reg_dt("JSON Data",         "json",       "*.json",                 GID_TEXT,      MAKE_ID('J','S','O','N')); /* 43 */
+    reg_dt("XML/RSS/Atom Doc",  "xml",        "*.xml|*.xhtml|*.rss|*.atom", GID_DOCUMENT, MAKE_ID('X','M','L',' ')); /* 44 */
+    reg_dt("SVG Vector Image",  "svg",        "*.svg|*.svgz",           GID_PICTURE,   MAKE_ID('S','V','G',' ')); /* 45 */
+    reg_dt("WOFF 1.0 Web Font", "woff",       "*.woff",                 GID_PICTURE,   MAKE_ID('W','O','F','F')); /* 46 */
+    reg_dt("WOFF 2.0 Web Font", "woff2",      "*.woff2",                GID_DOCUMENT,  MAKE_ID('W','O','F','2')); /* 47 */
+    reg_dt("Ogg Vorbis/Opus",   "ogg",        "*.ogg|*.oga|*.opus",     GID_SOUND,     MAKE_ID('O','G','G',' ')); /* 48 */
+    reg_dt("WebM Movie",        "webm",       "*.webm",                 GID_MOVIE,     MAKE_ID('W','E','B','M')); /* 49 */
+    reg_dt("Brotli Stream",     "brotli",     "*.br",                   GID_ARCHIVE,   MAKE_ID('B','R','O','T')); /* 50 */
+    reg_dt("WebAssembly Module","wasm",       "*.wasm",                 GID_SYSTEM,    MAKE_ID('W','A','S','M')); /* 51 */
+    reg_dt("MHTML Web Archive", "mhtml",      "*.mht|*.mhtml",          GID_DOCUMENT,  MAKE_ID('M','H','T','M')); /* 52 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -2527,6 +2540,52 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     }
     if (ext_is(name, ".tga")) {
         if (dt_decode_tga(buf, len, o) == 0) { dt_finish(o, "tga", MAKE_ID('T','G','A',' ')); return o; }
+    }
+
+    /* Web Format DataTypes (strictly after binary image/audio/video/archive magics) */
+    if (len >= 28 && wb_memcmp(buf, "OggS", 4) == 0) {
+        if (dt_decode_ogg(buf, len, o) == 0) { dt_finish(o, "ogg", MAKE_ID('O','G','G',' ')); return o; }
+    }
+    if (len >= 16 && buf[0] == 0x1A && buf[1] == 0x45 && buf[2] == 0xDF && buf[3] == 0xA3 &&
+        dt_decode_webm(buf, len, o) == 0) {
+        dt_finish(o, "webm", MAKE_ID('W','E','B','M')); return o;
+    }
+    if (len >= 8 && buf[0] == 0 && buf[1] == 'a' && buf[2] == 's' && buf[3] == 'm') {
+        if (dt_decode_wasm(buf, len, o) == 0) { dt_finish(o, "wasm", MAKE_ID('W','A','S','M')); return o; }
+    }
+    if (len >= 44 && wb_memcmp(buf, "wOFF", 4) == 0) {
+        if (dt_decode_woff(buf, len, o) == 0) { dt_finish(o, "woff", MAKE_ID('W','O','F','F')); return o; }
+    }
+    if (len >= 48 && wb_memcmp(buf, "wOF2", 4) == 0) {
+        if (dt_decode_woff2(buf, len, o) == 0) { dt_finish(o, "woff2", MAKE_ID('W','O','F','2')); return o; }
+    }
+    if (ext_is(name, ".svgz") || ext_is(name, ".svg") ||
+        (len >= 8 && (wb_strstr((const char *)buf, "<svg") != NULL || wb_strstr((const char *)buf, "<SVG") != NULL))) {
+        if (dt_decode_svg(buf, len, o) == 0) { dt_finish(o, "svg", MAKE_ID('S','V','G',' ')); return o; }
+    }
+    if (ext_is(name, ".mht") || ext_is(name, ".mhtml") ||
+        (len >= 20 && (wb_strstr((const char *)buf, "MIME-Version:") != NULL && wb_strstr((const char *)buf, "multipart/related") != NULL))) {
+        if (dt_decode_mhtml(buf, len, o) == 0) { dt_finish(o, "mhtml", MAKE_ID('M','H','T','M')); return o; }
+    }
+    if (ext_is(name, ".html") || ext_is(name, ".htm") ||
+        (len >= 10 && (wb_strnicmp((const char *)buf, "<!doctype html", 14) == 0 || wb_strnicmp((const char *)buf, "<html", 5) == 0))) {
+        if (dt_decode_html(buf, len, o) == 0) { dt_finish(o, "html", MAKE_ID('H','T','M','L')); return o; }
+    }
+    if (ext_is(name, ".xml") || ext_is(name, ".xhtml") || ext_is(name, ".rss") || ext_is(name, ".atom") ||
+        (len >= 6 && wb_strnicmp((const char *)buf, "<?xml", 5) == 0)) {
+        if (dt_decode_xml(buf, len, o) == 0) { dt_finish(o, "xml", MAKE_ID('X','M','L',' ')); return o; }
+    }
+    if (ext_is(name, ".css")) {
+        if (dt_decode_css(buf, len, o) == 0) { dt_finish(o, "css", MAKE_ID('C','S','S',' ')); return o; }
+    }
+    if (ext_is(name, ".js") || ext_is(name, ".mjs") || ext_is(name, ".cjs")) {
+        if (dt_decode_js(buf, len, o) == 0) { dt_finish(o, "js", MAKE_ID('J','S',' ',' ')); return o; }
+    }
+    if (ext_is(name, ".json")) {
+        if (dt_decode_json(buf, len, o) == 0) { dt_finish(o, "json", MAKE_ID('J','S','O','N')); return o; }
+    }
+    if (ext_is(name, ".br")) {
+        if (dt_decode_brotli(buf, len, o) == 0) { dt_finish(o, "brotli", MAKE_ID('B','R','O','T')); return o; }
     }
 
     /* Fallback: Text / AmigaGuide */

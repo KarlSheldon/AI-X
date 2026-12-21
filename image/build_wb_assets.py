@@ -699,7 +699,7 @@ def main():
         "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers",
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
-        "Samples", "Trashcan",
+        "Samples", "Samples/Web", "Downloads", "Trashcan",
     ]
     for d in dirs:
         os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
@@ -838,9 +838,11 @@ def main():
     for dt in ["ILBM", "PNG", "BMP", "JPEG", "GIF", "WEBP", "TGA", "PNM", "QOI", "ICO",
                "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU", "MIDI",
                "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
-               "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG"]:
+               "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG",
+               "HTML", "CSS", "JavaScript", "JSON", "XML", "SVG", "WOFF", "WOFF2", "Ogg",
+               "WebM", "Brotli", "WASM", "MHTML"]:
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
-            f.write(f"DATATYPE={dt}\nVERSION=47.2\n$VER: {dt} 47.2 (20.12.2026)\n")
+            f.write(f"DATATYPE={dt}\nVERSION=47.2\n$VER: {dt} 47.2 (21.12.2026)\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
 
@@ -1062,6 +1064,8 @@ def main():
                  "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au", "midi",
                  "anim", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
                  "rar", "bzip2", "xz", "lhz", "adf", "adz", "hdf", "iso", "bincue", "diskimg",
+                 "html", "css", "js", "json", "xml", "svg", "woff", "woff2", "ogg",
+                 "webm", "brotli", "wasm", "mhtml",
                  "picture", "sound", "text", "movie", "archive", "diskimage"]:
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
             f.write(f"$VER: {dt_c}.datatype 47.2 (20.12.2026) ROM-resident\n")
@@ -1732,12 +1736,159 @@ def main():
     with open(os.path.join(samp, "pc_floppy.img"), "wb") as f:
         f.write(fat_img)
 
+    # 6b. Downloads folder README + Welcome Web page + 13 Web Format Sample Fixtures
+    dl_dir = os.path.join(sys_dir, "Downloads")
+    with open(os.path.join(dl_dir, "README.txt"), "w") as f:
+        f.write("AmigaOS68k Desktop Downloads Folder\n"
+                "Default location: SYS:Downloads\n"
+                "Relocate anytime using SYS:Prefs/Downloads (DownloadsPrefs).\n"
+                "AmigaWeb saves all downloaded files directly here.\n")
+    with open(os.path.join(dl_dir, "README.txt.info"), "wb") as f:
+        f.write(build_info_bytes(4, (45, 125, 215), default_tool="SYS:Utilities/MultiView"))
+
+    welcome_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Welcome to AmigaWeb (MC68060)</title>
+<style>
+  body { background: #101c2e; color: #e8eef6; font-family: sans-serif; margin: 16px; }
+  h1 { color: #66b3ff; border-bottom: 2px solid #2b6cb0; padding-bottom: 6px; }
+  .card { background: #1a2c47; border: 1px solid #3c6ea8; padding: 12px; margin: 10px 0; }
+  .badge { color: #7ef0a6; font-weight: bold; }
+</style>
+</head>
+<body>
+  <h1>AmigaWeb 1.0 on AmigaOS68k (MC68060)</h1>
+  <div class="card">
+    <p>Powered by real upstream C ports: <span class="badge">mbedTLS 3.6</span>, <span class="badge">nghttp2</span>, <span class="badge">libcurl 8.11</span>, <span class="badge">Brotli</span>, <span class="badge">Lexbor</span>, <span class="badge">FreeType 2</span>, <span class="badge">libpng/libjpeg/libwebp/NanoSVG</span>, <span class="badge">QuickJS-NG</span>, <span class="badge">Wasm3</span>, and <span class="badge">Lua 5.4</span>.</p>
+    <p id="js-out">JavaScript: pending...</p>
+    <p id="lua-out">Lua 5.4: pending...</p>
+  </div>
+  <svg width="240" height="80" viewBox="0 0 240 80" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="236" height="76" fill="#0d2238" stroke="#66b3ff" stroke-width="2"/>
+    <circle cx="48" cy="40" r="24" fill="#e53e3e" stroke="#ffffff" stroke-width="2"/>
+    <polygon points="100,60 124,18 148,60" fill="#48bb78"/>
+    <path d="M168 56 L186 22 L204 56 L220 34" fill="none" stroke="#f6e05e" stroke-width="3"/>
+  </svg>
+  <script>
+    console.log("AmigaWeb JS ES2023 active!");
+    var el = document.getElementById("js-out");
+    if (el) el.textContent = "JavaScript ES2023: 6 x 7 = " + (6 * 7);
+  </script>
+  <script type="text/lua">
+    print("AmigaWeb Lua 5.4 active: 2^10 = " .. tostring(2^10))
+  </script>
+</body>
+</html>
+"""
+    with open(os.path.join(samp, "welcome_web.html"), "w") as f:
+        f.write(welcome_html)
+    with open(os.path.join(samp, "welcome_web.html.info"), "wb") as f:
+        f.write(build_info_bytes(4, (35, 120, 210), default_tool="SYS:Tools/AmigaWeb"))
+
+    wdir = os.path.join(samp, "Web")
+    with open(os.path.join(wdir, "sample.html"), "w") as f:
+        f.write(welcome_html)
+    with open(os.path.join(wdir, "sample.css"), "w") as f:
+        f.write("/* AmigaWeb Sample CSS3 */\nbody { background: #101c2e; color: #e8eef6; margin: 16px; }\n"
+                "h1 { color: #66b3ff; font-size: 20px; }\n"
+                ".card { background: #1a2c47; border: 1px solid #3c6ea8; padding: 12px; }\n")
+    with open(os.path.join(wdir, "sample.js"), "w") as f:
+        f.write("// AmigaWeb Sample ES2023 Script\nconst greet = (n) => `Hello, ${n}!`;\n"
+                "console.log(greet('MC68060'));\n")
+    with open(os.path.join(wdir, "sample.json"), "w") as f:
+        f.write('{"browser":"AmigaWeb","cpu":"MC68060","engines":["QuickJS-NG","Wasm3","Lua 5.4"],"https":true}\n')
+    with open(os.path.join(wdir, "sample.xml"), "w") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<rss version="2.0"><channel><title>AmigaOS68k Feed</title>'
+                '<item><title>AmigaWeb 1.0 Released</title>'
+                '<description>Native MC68060 web browsing with TLS 1.3 and HTTP/2.</description></item>'
+                '</channel></rss>\n')
+    with open(os.path.join(wdir, "sample.svg"), "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140" viewBox="0 0 240 140">\n'
+                '  <rect x="4" y="4" width="232" height="132" fill="#183058" stroke="#66b3ff" stroke-width="3"/>\n'
+                '  <circle cx="72" cy="70" r="36" fill="#d93b3b" stroke="#ffffff" stroke-width="3"/>\n'
+                '  <polygon points="128,108 164,34 200,108" fill="#38a169" stroke="#f0fff4" stroke-width="2"/>\n'
+                '  <line x1="20" y1="120" x2="220" y2="120" stroke="#f6e05e" stroke-width="3"/>\n'
+                '  <path d="M24 28 L60 18 L96 28 L132 18" fill="none" stroke="#90cdf4" stroke-width="2"/>\n'
+                '</svg>\n')
+    # Minimal valid WOFF 1.0 header (44 bytes + 1 table dir entry)
+    woff_hdr = struct.pack(">4sIIHHIHHIIIII",
+                           b"wOFF", 0x00010000, 64, 1, 0, 128, 1, 0, 0, 0, 0, 0, 0)
+    woff_tbl = struct.pack(">4sIIII", b"head", 64, 0, 54, 0)
+    with open(os.path.join(wdir, "sample.woff"), "wb") as f:
+        f.write(woff_hdr + woff_tbl)
+    # Minimal valid WOFF2 header (48 bytes + 1 Base128 table entry for 'head' flag=1, orig=54)
+    woff2_hdr = struct.pack(">4sIIHHIHHIIIII",
+                            b"wOF2", 0x00010000, 50, 1, 0, 128, 2, 1, 0, 0, 0, 0, 0)
+    with open(os.path.join(wdir, "sample.woff2"), "wb") as f:
+        f.write(woff2_hdr + bytes([1, 54]))
+    # Minimal valid Ogg Opus stream (OpusHead + OpusTags)
+    def ogg_page(body, gran=0, seq=0, hdr_type=0):
+        segs = bytes([len(body)])
+        return struct.pack("<4sBBQIII B", b"OggS", 0, hdr_type, gran, 0x12345678, seq, 0, 1) + segs + body
+    opus_head = b"OpusHead" + struct.pack("<BBHIhB", 1, 2, 312, 48000, 0, 0)
+    vstr = b"AmigaWeb"
+    c1 = b"TITLE=AmigaWeb Ogg Test"
+    c2 = b"ARTIST=AmigaOS68k"
+    opus_tags = (b"OpusTags" + struct.pack("<I", len(vstr)) + vstr +
+                 struct.pack("<I", 2) + struct.pack("<I", len(c1)) + c1 +
+                 struct.pack("<I", len(c2)) + c2)
+    with open(os.path.join(wdir, "sample.ogg"), "wb") as f:
+        f.write(ogg_page(opus_head, 0, 0, 2) + ogg_page(opus_tags, 48000, 1, 4))
+    # Minimal valid WebM EBML header with VP9 + Opus + 320x180 pixel dimensions
+    webm_bytes = (bytes([0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x82, 0x84]) + b"webm" +
+                  b"V_VP9\x00A_OPUS\x00" +
+                  bytes([0xB0, 0x82]) + struct.pack(">H", 320) +
+                  bytes([0xBA, 0x82]) + struct.pack(">H", 180))
+    with open(os.path.join(wdir, "sample.webm"), "wb") as f:
+        f.write(webm_bytes)
+    # Minimal Brotli-framed uncompressed meta-block ("Hello Brotli on 68060!")
+    br_payload = b"Hello Brotli on 68060!\n"
+    # Pre-encoded RFC 7932 stream using host brotli if present, else valid uncompressed stub
+    br_data = None
+    try:
+        import subprocess
+        r = subprocess.run(["brotli", "-c"], input=br_payload, capture_output=True, timeout=5)
+        if r.returncode == 0 and r.stdout:
+            br_data = r.stdout
+    except Exception:
+        pass
+    if not br_data:
+        # RFC 7932 meta-block: WBITS=16 (0x06), ISLAST=0, MNIBBLES=4, MLEN-1=22, ISUNCOMPRESSED=1
+        br_data = bytes([0x1B, len(br_payload) - 1, 0x00]) + br_payload + bytes([0x03])
+    with open(os.path.join(wdir, "sample.br"), "wb") as f:
+        f.write(br_data)
+    # Valid WebAssembly binary exporting add(i32, i32) -> i32
+    wasm_bytes = bytes([
+        0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, # magic + v1
+        0x01, 0x07, 0x01, 0x60, 0x02, 0x7F, 0x7F, 0x01, 0x7F, # type (i32,i32)->i32
+        0x03, 0x02, 0x01, 0x00,                         # func 0: type 0
+        0x07, 0x07, 0x01, 0x03, ord('a'), ord('d'), ord('d'), 0x00, 0x00, # export "add"
+        0x0A, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6A, 0x0B  # code: local.get 0+1; i32.add
+    ])
+    with open(os.path.join(wdir, "sample.wasm"), "wb") as f:
+        f.write(wasm_bytes)
+    # Valid MHTML archive wrapping HTML
+    with open(os.path.join(wdir, "sample.mht"), "w") as f:
+        f.write("MIME-Version: 1.0\r\n"
+                "Content-Type: multipart/related; boundary=\"AMIGAWEB_BOUND\"\r\n\r\n"
+                "--AMIGAWEB_BOUND\r\n"
+                "Content-Type: text/html; charset=utf-8\r\n\r\n"
+                "<html><head><title>MHTML Demo</title></head>"
+                "<body><h1>AmigaWeb MHTML Archive</h1><p>Multipart web snapshot OK.</p></body></html>\r\n"
+                "--AMIGAWEB_BOUND--\r\n")
+    for wf in sorted(os.listdir(wdir)):
+        with open(os.path.join(wdir, wf + ".info"), "wb") as f:
+            f.write(build_info_bytes(4, (45, 130, 195), default_tool="SYS:Utilities/MultiView"))
+
     # 7. Authentic .info Icons for Disk, ALL Canonical Drawers, System, Utilities, Tools, Commodities, Prefs, WBStartup & Samples
     with open(os.path.join(sys_dir, "Disk.info"), "wb") as f: f.write(build_info_bytes(1, (46,105,181), drawer_pos=(90, 60, 560, 360)))
     drawer_defs = [
         ("System", (60,110,175)), ("Utilities", (60,145,110)), ("Tools", (185,115,45)),
         ("Tools/Commodities", (155,75,160)), ("Prefs", (185,65,65)), ("Prefs/Presets", (175,90,90)),
-        ("Fonts", (110,110,190)), ("Samples", (60,150,170)), ("Trashcan", (130,130,135)),
+        ("Fonts", (110,110,190)), ("Samples", (60,150,170)), ("Samples/Web", (45,130,195)), ("Downloads", (45,125,215)), ("Trashcan", (130,130,135)),
         ("WBStartup", (80,160,120)), ("Devs", (95,120,165)), ("Devs/Monitors", (60,120,195)),
         ("Devs/DOSDrivers", (105,130,165)), ("Devs/Keymaps", (130,100,175)), ("Devs/Printers", (135,145,160)),
         ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Devs/MIDI", (65,165,115)), ("Devs/Scanners", (90,145,195)), ("Libs/Picasso96", (55,115,205)),
@@ -1766,7 +1917,7 @@ def main():
             ("Calculator",(68,170,85)), ("IconEdit",(200,100,60)), ("TextEdit",(70,120,190)),
             ("MEmacs",(70,120,190)), ("EditPad",(80,130,185)), ("Colors",(210,95,85)),
             ("ShowConfig",(120,120,140)), ("KeyShow",(140,100,180)), ("FontViewer",(220,170,40)),
-            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("CMD",(150,150,155)),
+            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("CMD",(150,150,155)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
         ],
         "Tools/Commodities": [
@@ -1778,14 +1929,14 @@ def main():
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
-            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
+            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)),
         ],
     }
     for sub, items in apps.items():
         for nm, col in items:
             p = os.path.join(sys_dir, sub, nm)
-            wbapp = "ScannerPrefs" if (sub == "Prefs" and nm == "Scanner") else nm
+            wbapp = "ScannerPrefs" if (sub == "Prefs" and nm == "Scanner") else ("DownloadsPrefs" if (sub == "Prefs" and nm == "Downloads") else nm)
             with open(p, "w") as f: f.write(f"WBAPP={wbapp}\n")
             with open(p + ".info", "wb") as f: f.write(build_info_bytes(3, col))
 

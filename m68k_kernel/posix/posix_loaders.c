@@ -1,12 +1,16 @@
 #include "k68_kernel.h"
 #include "k68_net.h"
 #include "datatypes/datatypes.h"
+#include "intuition/intuition.h"
+#include "graphics/rastport.h"
+#include "workbench_apps.h"
 
 /* Clean-room Multi-Process MC68060 User-Mode POSIX Runtime, Streaming ELF32 +
  * PT_INTERP (/lib/ld.so.1) + #! Loader, Complete Linux/m68k unistd_32.h Syscall
  * Layer (glibc 2.39 ABI), and AmigaDOS Hunk Executable Loader. */
 
 extern int k68_enter_user_mode(trapframe_t *tf);
+static void wb_ext_win_close_owner(uint32_t owner_pid);
 
 #define PAGE_SZ             4096U
 #define PAGE_MASK           0xFFFFF000U
@@ -2015,7 +2019,10 @@ static void proc_release_resources(proc_t *p) {
         fdtbl_put(p->fd_tbl_idx);
         p->fd_tbl_idx = -1;
     }
-    if (!p->is_thread) flock_release_pid_path(p->tgid, NULL, false);
+    if (!p->is_thread) {
+        flock_release_pid_path(p->tgid, NULL, false);
+        wb_ext_win_close_owner(p->tgid);
+    }
     if (p->urp && !p->vfork_shared_vm && !urp_shared_by_other(idx, p->urp)) {
         mmu68_free_user_space(p->urp);
     }
@@ -4047,6 +4054,111 @@ static int do_unix_recvmsg(proc_t *p, ofile_t *of, uint32_t msg_uva, uint32_t fl
 }
 
 /* ==================== Main TRAP #0 Syscall Dispatcher (User Mode) ==================== */
+#define MAX_EXT_WINS      4
+#define EXT_WIN_EV_CAP    64
+#define EXT_EV_NONE       0U
+#define EXT_EV_CLOSE      1U
+#define EXT_EV_MOUSE_DOWN 2U
+#define EXT_EV_MOUSE_UP   3U
+#define EXT_EV_MOUSE_MOVE 4U
+#define EXT_EV_KEY        5U
+#define EXT_EV_RAWKEY     6U
+#define EXT_EV_RESIZE     7U
+
+typedef struct ext_wb_ev {
+    uint32_t type;
+    int32_t  x;
+    int32_t  y;
+    uint32_t code;
+    uint32_t qual;
+    uint32_t w;
+    uint32_t h;
+} ext_wb_ev_t;
+
+typedef struct wb_ext_win {
+    bool           used;
+    uint32_t       owner_pid;
+    struct Window *win;
+    ULONG         *buf;
+    ULONG          w;
+    ULONG          h;
+    ext_wb_ev_t    evq[EXT_WIN_EV_CAP];
+    int            ev_h;
+    int            ev_t;
+    int            ev_cnt;
+} wb_ext_win_t;
+
+static wb_ext_win_t g_ext_wins[MAX_EXT_WINS];
+
+static void ext_win_push_ev(wb_ext_win_t *ew, const ext_wb_ev_t *ev) {
+    if (!ew || !ew->used) return;
+    if (ew->ev_cnt >= EXT_WIN_EV_CAP) return;
+    ew->evq[ew->ev_t] = *ev;
+    ew->ev_t = (ew->ev_t + 1) % EXT_WIN_EV_CAP;
+    ew->ev_cnt++;
+}
+
+static void ext_win_on_redraw(struct Window *w, struct RastPort *rp) {
+    wb_ext_win_t *ew = w ? (wb_ext_win_t *)w->UserData : NULL;
+    if (!ew || !ew->used || !ew->buf || !ew->w || !ew->h) return;
+    gfx_blit_argb_alpha(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+}
+
+static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {
+    wb_ext_win_t *ew = w ? (wb_ext_win_t *)w->UserData : NULL;
+    if (!ew || !ew->used || !m) return;
+    ext_wb_ev_t ev;
+    k68_memset(&ev, 0, sizeof(ev));
+    ev.x = (int32_t)m->MouseX - (int32_t)w->BorderLeft;
+    ev.y = (int32_t)m->MouseY - (int32_t)w->BorderTop;
+    ev.code = (uint32_t)m->Code;
+    ev.qual = (uint32_t)m->Qualifier;
+    ev.w = (uint32_t)(w->Width > (w->BorderLeft + w->BorderRight) ? (w->Width - w->BorderLeft - w->BorderRight) : 0);
+    ev.h = (uint32_t)(w->Height > (w->BorderTop + w->BorderBottom) ? (w->Height - w->BorderTop - w->BorderBottom) : 0);
+    if (m->Class == IDCMP_CLOSEWINDOW) {
+        ev.type = EXT_EV_CLOSE;
+    } else if (m->Class == IDCMP_MOUSEBUTTONS) {
+        ev.type = (m->Code == SELECTUP || m->Code == MENUUP || m->Code == MIDDLEUP) ? EXT_EV_MOUSE_UP : EXT_EV_MOUSE_DOWN;
+    } else if (m->Class == IDCMP_MOUSEMOVE) {
+        ev.type = EXT_EV_MOUSE_MOVE;
+    } else if (m->Class == IDCMP_VANILLAKEY) {
+        ev.type = EXT_EV_KEY;
+    } else if (m->Class == IDCMP_RAWKEY) {
+        ev.type = EXT_EV_RAWKEY;
+    } else if (m->Class == IDCMP_NEWSIZE) {
+        ev.type = EXT_EV_RESIZE;
+    } else {
+        return;
+    }
+    ext_win_push_ev(ew, &ev);
+}
+
+static void ext_win_on_close(struct Window *w) {
+    wb_ext_win_t *ew = w ? (wb_ext_win_t *)w->UserData : NULL;
+    if (!ew || !ew->used) return;
+    ext_wb_ev_t ev;
+    k68_memset(&ev, 0, sizeof(ev));
+    ev.type = EXT_EV_CLOSE;
+    ext_win_push_ev(ew, &ev);
+}
+
+static void wb_ext_win_close_slot(int h) {
+    if (h < 0 || h >= MAX_EXT_WINS) return;
+    wb_ext_win_t *ew = &g_ext_wins[h];
+    if (!ew->used) return;
+    if (ew->win) { CloseWindow(ew->win); ew->win = NULL; }
+    if (ew->buf) { k68_free(ew->buf); ew->buf = NULL; }
+    k68_memset(ew, 0, sizeof(*ew));
+}
+
+static void wb_ext_win_close_owner(uint32_t owner_pid) {
+    for (int i = 0; i < MAX_EXT_WINS; i++) {
+        if (g_ext_wins[i].used && g_ext_wins[i].owner_pid == owner_pid) {
+            wb_ext_win_close_slot(i);
+        }
+    }
+}
+
 trapframe_t *posix_syscall_trap(trapframe_t *tf) {
     int ci = g_cur_proc;
     if (ci < 0 || ci >= MAX_PROCS || g_procs[ci].state == PROC_FREE) {
@@ -6440,14 +6552,34 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 uint8_t mh[28];
                 if (u_copy_from(p, mh, d2, sizeof(mh)) != 0) { res = -EFAULT; break; }
+                uint32_t mn_uva = fs_rd32be(mh + 0), mn_len = fs_rd32be(mh + 4);
                 uint32_t iov_uva = fs_rd32be(mh + 8), iov_len = fs_rd32be(mh + 12);
+                uint8_t sa[128]; uint32_t al = 0;
+                if (mn_uva && mn_len) {
+                    al = mn_len > sizeof(sa) ? sizeof(sa) : mn_len;
+                    if (u_copy_from(p, sa, mn_uva, al) != 0) { res = -EFAULT; break; }
+                }
                 int32_t tot = 0;
                 for (uint32_t i = 0; i < iov_len && i < 32; i++) {
                     uint32_t iov[2];
                     if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) { tot = -EFAULT; break; }
                     if (!iov[1]) continue;
-                    bool wb = false;
-                    int32_t s = do_write_ofile(p, of, iov[0], iov[1], false, 0, &wb);
+                    int32_t s = 0;
+                    if (al > 0) {
+                        uint32_t blen = iov[1] > 16384U ? 16384U : iov[1];
+                        uint8_t *buf = (uint8_t *)k68_malloc(blen);
+                        if (!buf) { s = -ENOMEM; }
+                        else if (u_copy_from(p, buf, iov[0], blen) != 0) { k68_free(buf); s = -EFAULT; }
+                        else {
+                            int r = bsd_sendto(of->sock_id, buf, blen, d3, sa, al);
+                            k68_free(buf);
+                            s = (r < 0) ? -bsd_errno() : r;
+                            if (s > 0) wake_io_waiters();
+                        }
+                    } else {
+                        bool wb = false;
+                        s = do_write_ofile(p, of, iov[0], iov[1], false, 0, &wb);
+                    }
                     if (s < 0) { if (tot == 0) tot = s; break; }
                     tot += s;
                 }
@@ -6467,20 +6599,46 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 uint8_t mh[28];
                 if (u_copy_from(p, mh, d2, sizeof(mh)) != 0) { res = -EFAULT; break; }
+                uint32_t mn_uva = fs_rd32be(mh + 0), mn_len = fs_rd32be(mh + 4);
                 uint32_t iov_uva = fs_rd32be(mh + 8), iov_len = fs_rd32be(mh + 12);
-                int32_t tot = 0; bool any_wb = false;
+                uint8_t sa[128]; uint32_t al = (mn_len && mn_len < sizeof(sa)) ? mn_len : sizeof(sa);
+                k68_memset(sa, 0, sizeof(sa));
+                int32_t tot = 0; bool any_wb = false; bool got_addr = false;
                 for (uint32_t i = 0; i < iov_len && i < 32; i++) {
                     uint32_t iov[2];
                     if (u_copy_from(p, iov, iov_uva + i * 8U, 8) != 0) { tot = -EFAULT; break; }
                     if (!iov[1]) continue;
-                    bool wb = false;
-                    int32_t r = do_read_ofile(p, of, iov[0], iov[1], false, 0, &wb);
-                    if (r < 0) { if (tot == 0) { tot = r; any_wb = wb; } break; }
+                    int32_t r = 0;
+                    if (mn_uva && mn_len) {
+                        uint32_t blen = iov[1] > 16384U ? 16384U : iov[1];
+                        uint8_t *buf = (uint8_t *)k68_malloc(blen);
+                        if (!buf) { r = -ENOMEM; }
+                        else {
+                            uint32_t tal = al;
+                            int rc = bsd_recvfrom_nb(of->sock_id, buf, blen, d3, sa, &tal);
+                            if (rc > 0 && u_copy_to(p, iov[0], buf, (size_t)rc) != 0) { k68_free(buf); r = -EFAULT; }
+                            else {
+                                k68_free(buf);
+                                if (rc >= 0) { al = tal; got_addr = true; r = rc; }
+                                else { r = -bsd_errno(); if (r == -EAGAIN && !(of->flags & L_O_NONBLOCK)) any_wb = true; }
+                            }
+                        }
+                    } else {
+                        bool wb = false;
+                        r = do_read_ofile(p, of, iov[0], iov[1], false, 0, &wb);
+                        if (wb) any_wb = true;
+                    }
+                    if (r < 0) { if (tot == 0) tot = r; break; }
                     tot += r; if ((uint32_t)r < iov[1]) break;
                 }
                 if (tot == -EAGAIN && any_wb) {
                     trapframe_t *ntf = cooperative_io_block(ci, WAIT_IO, -1);
                     if (ntf) return ntf;
+                }
+                if (got_addr && mn_uva && mn_len) {
+                    uint32_t cp = al < mn_len ? al : mn_len;
+                    u_copy_to(p, mn_uva, sa, cp);
+                    fs_wr32be(mh + 4, al);
                 }
                 fs_wr32be(mh + 20, 0); fs_wr32be(mh + 24, 0);
                 u_copy_to(p, d2, mh, sizeof(mh));
@@ -6565,7 +6723,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             break;
 
         case SYS_AMIGA_LVO: {
-            /* d1=op: 0=OpenLibrary, 1=CloseLibrary, 2=CallLVO, 3=Mount, 4=Unmount, 5=DTProbe, 6=SysBase */
+            /* d1=op: 0..6 core Amiga/DT, 7..11 Workbench external window surface,
+             *        12=open file/drawer, 13=get Downloads dir, 14=set Downloads dir, 15=DT ARGB decode */
             if (d1 == 0) {
                 char nm[96]; nm[0] = '\0';
                 if (u_copy_str(p, nm, d2, sizeof(nm)) < 0) { res = -EFAULT; break; }
@@ -6631,6 +6790,158 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             } else if (d1 == 6) {
                 volatile uintptr_t abs4 = 4U;
                 res = (int32_t)(*(volatile uint32_t *)abs4);
+            } else if (d1 == 7) {
+                char title[128]; title[0] = '\0';
+                if (d2 && u_copy_str(p, title, d2, sizeof(title)) < 0) { res = -EFAULT; break; }
+                if (!title[0]) k68_strcpy(title, "AmigaOS Window");
+                ULONG req_w = (d3 >> 16) & 0xFFFFU;
+                ULONG req_h = d3 & 0xFFFFU;
+                if (req_w < 160U) req_w = 640U;
+                if (req_h < 120U) req_h = 400U;
+                if (req_w > 1008U) req_w = 1008U;
+                if (req_h > 720U) req_h = 720U;
+                int slot = -1;
+                for (int i = 0; i < MAX_EXT_WINS; i++) if (!g_ext_wins[i].used) { slot = i; break; }
+                if (slot < 0) { res = -EBUSY; break; }
+                wb_ext_win_t *ew = &g_ext_wins[slot];
+                k68_memset(ew, 0, sizeof(*ew));
+                ew->used = true;
+                ew->owner_pid = p->tgid;
+                ew->w = req_w;
+                ew->h = req_h;
+                ew->buf = (ULONG *)k68_malloc((size_t)(req_w * req_h * 4U));
+                if (!ew->buf) { ew->used = false; res = -ENOMEM; break; }
+                k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
+                struct TagItem wt[8];
+                wt[0].ti_Tag = WA_Left;   wt[0].ti_Data = (ULONG)(48 + slot * 20);
+                wt[1].ti_Tag = WA_Top;    wt[1].ti_Data = (ULONG)(28 + slot * 16);
+                wt[2].ti_Tag = WA_Width;  wt[2].ti_Data = req_w + 8U;
+                wt[3].ti_Tag = WA_Height; wt[3].ti_Data = req_h + 24U;
+                wt[4].ti_Tag = WA_Title;  wt[4].ti_Data = (ULONG)(uintptr_t)title;
+                wt[5].ti_Tag = WA_Flags;  wt[5].ti_Data = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE;
+                wt[6].ti_Tag = WA_IDCMP;  wt[6].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE;
+                wt[7].ti_Tag = TAG_DONE;  wt[7].ti_Data = 0;
+                ew->win = OpenWindowTagList(NULL, wt);
+                if (!ew->win) { k68_free(ew->buf); ew->buf = NULL; ew->used = false; res = -ENOMEM; break; }
+                ew->win->UserData = ew;
+                ew->win->OnRedraw = ext_win_on_redraw;
+                ew->win->OnEvent  = ext_win_on_event;
+                ew->win->OnClose  = ext_win_on_close;
+                intuition_redraw_window(ew->win);
+                gfx_present();
+                res = slot;
+            } else if (d1 == 8) {
+                int slot = (int)d2;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used || !g_ext_wins[slot].win) { res = -EBADF; break; }
+                wb_ext_win_t *ew = &g_ext_wins[slot];
+                if (ew->owner_pid != p->tgid) { res = -EPERM; break; }
+                ULONG bw = d4, bh = d5;
+                if (!d3 || bw == 0 || bh == 0 || bw > 1280U || bh > 1024U) { res = -EINVAL; break; }
+                if (bw != ew->w || bh != ew->h || !ew->buf) {
+                    ULONG *nb = (ULONG *)k68_malloc((size_t)(bw * bh * 4U));
+                    if (!nb) { res = -ENOMEM; break; }
+                    if (ew->buf) k68_free(ew->buf);
+                    ew->buf = nb; ew->w = bw; ew->h = bh;
+                }
+                ULONG row_bytes = bw * 4U;
+                int copy_err = 0;
+                for (ULONG y = 0; y < bh; y++) {
+                    if (u_copy_from(p, (uint8_t *)ew->buf + (size_t)y * row_bytes, d3 + y * row_bytes, row_bytes) != 0) {
+                        copy_err = -EFAULT; break;
+                    }
+                }
+                if (copy_err) { res = copy_err; break; }
+                intuition_redraw_window(ew->win);
+                gfx_present();
+                res = 0;
+            } else if (d1 == 9) {
+                int slot = (int)d2;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used) { res = -EBADF; break; }
+                wb_ext_win_t *ew = &g_ext_wins[slot];
+                if (!d3) { res = -EINVAL; break; }
+                uint64_t t0 = k68_now_ms();
+                do {
+                    intuition_poll_input();
+                    intuition_process_tick();
+                    net_poll();
+                    if (ew->ev_cnt > 0) break;
+                } while (d4 > 0 && (k68_now_ms() - t0) < (uint64_t)d4);
+                if (ew->ev_cnt > 0) {
+                    ext_wb_ev_t ev = ew->evq[ew->ev_h];
+                    ew->ev_h = (ew->ev_h + 1) % EXT_WIN_EV_CAP;
+                    ew->ev_cnt--;
+                    res = (u_copy_to(p, d3, &ev, sizeof(ev)) == 0) ? 1 : -EFAULT;
+                } else {
+                    res = 0;
+                }
+            } else if (d1 == 10) {
+                int slot = (int)d2;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used || !g_ext_wins[slot].win) { res = -EBADF; break; }
+                char title[128]; title[0] = '\0';
+                if (u_copy_str(p, title, d3, sizeof(title)) < 0) { res = -EFAULT; break; }
+                SetWindowTitles(g_ext_wins[slot].win, title, (STRPTR)-1);
+                intuition_redraw_window(g_ext_wins[slot].win);
+                gfx_present();
+                res = 0;
+            } else if (d1 == 11) {
+                int slot = (int)d2;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used) { res = -EBADF; break; }
+                if (g_ext_wins[slot].owner_pid != p->tgid) { res = -EPERM; break; }
+                wb_ext_win_close_slot(slot);
+                intuition_redraw_all();
+                gfx_present();
+                res = 0;
+            } else if (d1 == 12) {
+                char path[256]; path[0] = '\0';
+                if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+                if (d3) wb_desktop_open_drawer(path);
+                else wb_desktop_open_file(path);
+                gfx_present();
+                res = 0;
+            } else if (d1 == 13) {
+                if (!d2 || d3 == 0) { res = -EINVAL; break; }
+                char dir[192]; dir[0] = '\0';
+                if (d4) wb_downloads_get_posix_dir(dir, sizeof(dir));
+                else k68_strncpy(dir, wb_downloads_get_dir(), sizeof(dir) - 1);
+                uint32_t need = (uint32_t)k68_strlen(dir) + 1U;
+                if (need > d3) need = d3;
+                res = (u_copy_to(p, d2, dir, need) == 0) ? 0 : -EFAULT;
+            } else if (d1 == 14) {
+                char path[192]; path[0] = '\0';
+                if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+                res = wb_downloads_relocate(path, d3 ? TRUE : FALSE);
+            } else if (d1 == 15) {
+                char path[256]; path[0] = '\0';
+                if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+                if (!d3) { res = -EINVAL; break; }
+                dt_object_t *dto = NewDTObjectA(path, NULL);
+                if (!dto) { res = -ENOENT; break; }
+                struct {
+                    uint32_t group_id, w, h, frames, pcm_rate, pcm_len, arc_count;
+                    char base_name[36];
+                } info;
+                k68_memset(&info, 0, sizeof(info));
+                info.group_id = dto->dt_GroupID;
+                info.w = dto->pic_w;
+                info.h = dto->pic_h;
+                info.frames = (uint32_t)(dto->anim_count > 0 ? dto->anim_count : 0);
+                k68_strncpy(info.base_name, dto->dt_Type.dtn_Header.dth_BaseName, sizeof(info.base_name) - 1);
+                int rrc = (u_copy_to(p, d3, &info, sizeof(info)) == 0) ? 0 : -EFAULT;
+                if (rrc == 0 && d4 && dto->pic_argb && dto->pic_w && dto->pic_h) {
+                    ULONG need = dto->pic_w * dto->pic_h * 4U;
+                    if (need <= d5) {
+                        ULONG rowb = dto->pic_w * 4U;
+                        for (ULONG y = 0; y < dto->pic_h; y++) {
+                            if (u_copy_to(p, d4 + y * rowb, (const uint8_t *)dto->pic_argb + (size_t)y * rowb, rowb) != 0) {
+                                rrc = -EFAULT; break;
+                            }
+                        }
+                    } else {
+                        rrc = -ENOSPC;
+                    }
+                }
+                DisposeDTObject(dto);
+                res = rrc;
             } else {
                 res = -EINVAL;
             }
