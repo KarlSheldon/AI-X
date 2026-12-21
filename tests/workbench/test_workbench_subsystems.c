@@ -19,6 +19,7 @@
 #include "libraries/keymap.h"
 #include "libraries/locale.h"
 #include "libraries/printer_pdf.h"
+#include "libraries/printer_vendors.h"
 #include "rtg/rtg_api.h"
 #include "devices/ahi_api.h"
 
@@ -1796,6 +1797,255 @@ int main(int argc, char **argv) {
         }
         FreeBitMap(rbm);
         FreeColorMap(cm);
+    }
+
+    /* ==================== 19. Epson, HP & Canon USB/WiFi Printer Drivers ==================== */
+    {
+        /* 19a. USB VID & IEEE-1284 Device ID detection */
+        CHECK(prn_vendor_from_usb_vid(0x04B8U) == PRN_VENDOR_EPSON, "PRN VID Epson");
+        CHECK(prn_vendor_from_usb_vid(0x03F0U) == PRN_VENDOR_HP, "PRN VID HP");
+        CHECK(prn_vendor_from_usb_vid(0x04A9U) == PRN_VENDOR_CANON, "PRN VID Canon");
+        CHECK(prn_vendor_from_usb_vid(0x1234U) == PRN_VENDOR_GENERIC, "PRN VID Generic");
+
+        prn_discovered_t disc;
+        memset(&disc, 0, sizeof(disc));
+        disc.transport = PRN_TRANS_USB;
+        CHECK(prn_parse_ieee1284_id("MFG:EPSON;MDL:ET-2850 Series;CMD:ESCPR2,PWGRaster;", &disc) == 0 &&
+              disc.vendor == PRN_VENDOR_EPSON &&
+              strcmp(disc.mfg, "EPSON") == 0 &&
+              strcmp(disc.model, "ET-2850 Series") == 0 &&
+              disc.rec_driver == PRN_DRV_EPSON_ESCPR, "PRN IEEE-1284 Epson ESC/P-R");
+
+        memset(&disc, 0, sizeof(disc));
+        disc.transport = PRN_TRANS_USB;
+        CHECK(prn_parse_ieee1284_id("MFG:HP;MDL:LaserJet Pro M404;CMD:PCL5,PJL,POSTSCRIPT;", &disc) == 0 &&
+              disc.vendor == PRN_VENDOR_HP &&
+              disc.rec_driver == PRN_DRV_HP_PCL5, "PRN IEEE-1284 HP PCL5");
+
+        memset(&disc, 0, sizeof(disc));
+        disc.transport = PRN_TRANS_WIFI_IPP;
+        CHECK(prn_parse_ieee1284_id("MFG:Canon;MDL:PIXMA TS6420;CMD:BJL,URF,PWGRaster;", &disc) == 0 &&
+              disc.vendor == PRN_VENDOR_CANON &&
+              disc.rec_driver == PRN_DRV_CANON_PWG, "PRN IEEE-1284 Canon AirPrint PWG");
+
+        /* 19b. All 6 vendor PDL encoders (colour + mono raster & text) */
+        ULONG rgb_img[16 * 16];
+        ULONG mono_img[16 * 16];
+        for (uint32_t y = 0; y < 16U; y++) {
+            for (uint32_t x = 0; x < 16U; x++) {
+                rgb_img[y * 16U + x] = (x < 8U) ? 0xFFFF2020UL : ((y < 8U) ? 0xFF20D020UL : 0xFF2040FFUL);
+                uint32_t g = (x + y) * 8U;
+                mono_img[y * 16U + x] = 0xFF000000UL | (g << 16) | (g << 8) | g;
+            }
+        }
+        static const uint8_t vdrvs[6] = {
+            PRN_DRV_EPSON_ESCP2, PRN_DRV_EPSON_ESCPR,
+            PRN_DRV_HP_PCL3, PRN_DRV_HP_PCL5,
+            PRN_DRV_CANON_BJC, PRN_DRV_CANON_PWG
+        };
+        for (int i = 0; i < 6; i++) {
+            prn_pdl_opts_t po;
+            memset(&po, 0, sizeof(po));
+            po.driver_mode = vdrvs[i];
+            po.quality = 1;
+            po.copies = 1;
+            po.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+
+            uint8_t *buf = NULL;
+            uint32_t blen = 0;
+            prn_pdl_job_t job;
+            CHECK(prn_vendor_encode_image(rgb_img, 16U, 16U, &po, &buf, &blen, &job) == 0 &&
+                  buf != NULL && blen > 32U && job.is_mono == 0U, "PRN vendor raster colour");
+            if (vdrvs[i] == PRN_DRV_EPSON_ESCP2 && buf) {
+                CHECK(buf[0] == 0x1B && buf[1] == '@' && blen > 64U, "PRN Epson ESC/P2 magic");
+            } else if (vdrvs[i] == PRN_DRV_EPSON_ESCPR && buf) {
+                CHECK(buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x00 &&
+                      memcmp(buf + 5, "@EJL 1284.4", 11) == 0, "PRN Epson ESC/P-R EJL magic");
+            } else if (vdrvs[i] == PRN_DRV_HP_PCL3 && buf) {
+                CHECK(memcmp(buf, "\x1B%-12345X@PJL", 13) == 0 &&
+                      strstr((const char *)buf, "PCL3GUI") != NULL, "PRN HP PCL3GUI magic");
+            } else if (vdrvs[i] == PRN_DRV_HP_PCL5 && buf) {
+                CHECK(memcmp(buf, "\x1B%-12345X@PJL", 13) == 0 &&
+                      strstr((const char *)buf, "RENDERMODE=COLOR") != NULL, "PRN HP PCL5c magic");
+            } else if (vdrvs[i] == PRN_DRV_CANON_BJC && buf) {
+                CHECK(buf[0] == 0x1B && buf[1] == '[' && buf[2] == 'K', "PRN Canon BJC magic");
+            } else if (vdrvs[i] == PRN_DRV_CANON_PWG && buf) {
+                uint32_t pw_w = ((uint32_t)buf[4 + 372] << 24) | ((uint32_t)buf[4 + 373] << 16) |
+                                ((uint32_t)buf[4 + 374] << 8) | buf[4 + 375];
+                uint32_t pw_h = ((uint32_t)buf[4 + 376] << 24) | ((uint32_t)buf[4 + 377] << 16) |
+                                ((uint32_t)buf[4 + 378] << 8) | buf[4 + 379];
+                uint32_t pw_cs = ((uint32_t)buf[4 + 400] << 24) | ((uint32_t)buf[4 + 401] << 16) |
+                                 ((uint32_t)buf[4 + 402] << 8) | buf[4 + 403];
+                CHECK(blen > 1800U && memcmp(buf, "RaS2", 4) == 0 &&
+                      pw_w == 16U && pw_h == 16U && pw_cs == 19U, "PRN Canon PWG RaS2 sRGB header");
+            }
+            wb_free(buf);
+
+            /* Mono raster */
+            po.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+            buf = NULL; blen = 0;
+            CHECK(prn_vendor_encode_image(mono_img, 16U, 16U, &po, &buf, &blen, &job) == 0 &&
+                  buf != NULL && blen > 32U && job.is_mono == 1U, "PRN vendor raster mono");
+            if (vdrvs[i] == PRN_DRV_CANON_PWG && buf) {
+                uint32_t pw_cs = ((uint32_t)buf[4 + 400] << 24) | ((uint32_t)buf[4 + 401] << 16) |
+                                 ((uint32_t)buf[4 + 402] << 8) | buf[4 + 403];
+                CHECK(blen > 1800U && pw_cs == 18U, "PRN Canon PWG RaS2 sGray header");
+            }
+            wb_free(buf);
+
+            /* Text job */
+            const char *txt = "AmigaOS68k Vendor Printer Test\nLine 2\n";
+            buf = NULL; blen = 0;
+            CHECK(prn_vendor_encode_text(txt, (uint32_t)strlen(txt), &po, &buf, &blen, &job) == 0 &&
+                  buf != NULL && blen > 16U && job.is_text == 1U, "PRN vendor text job");
+            wb_free(buf);
+        }
+
+        /* 19c. IPP/2.0 build & response parser */
+        uint8_t *ipp_req = NULL;
+        uint32_t ipp_len = 0;
+        CHECK(prn_ipp_build_get_attrs("ipp://10.0.2.2:631/ipp/print", 7U, &ipp_req, &ipp_len) == 0 &&
+              ipp_req && ipp_len > 20U && ipp_req[0] == 2U && ipp_req[1] == 0U &&
+              ipp_req[2] == 0U && ipp_req[3] == 0x0BU, "PRN IPP Get-Printer-Attributes");
+        wb_free(ipp_req);
+
+        static const uint8_t payload[] = "RaS2TEST";
+        CHECK(prn_ipp_build_print_job("ipp://10.0.2.2:631/ipp/print", 9U, "doc1", "image/pwg-raster",
+                                      payload, 8U, &ipp_req, &ipp_len) == 0 &&
+              ipp_req && ipp_len > 40U && memcmp(ipp_req + ipp_len - 8U, payload, 8U) == 0,
+              "PRN IPP Print-Job payload");
+        wb_free(ipp_req);
+
+        /* Synthetic IPP/2.0 response with multi-value document-format-supported */
+        static const uint8_t ipp_resp[] = {
+            0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09,
+            0x04, /* printer-attributes-tag */
+            0x23, 0x00, 0x0D, 'p','r','i','n','t','e','r','-','s','t','a','t','e', 0x00, 0x04, 0x00, 0x00, 0x00, 0x03,
+            0x41, 0x00, 0x16, 'p','r','i','n','t','e','r','-','m','a','k','e','-','a','n','d','-','m','o','d','e','l',
+                  0x00, 0x0B, 'E','p','s','o','n',' ','W','F','-','7','8',
+            0x49, 0x00, 0x19, 'd','o','c','u','m','e','n','t','-','f','o','r','m','a','t','-','s','u','p','p','o','r','t','e','d',
+                  0x00, 0x0F, 'a','p','p','l','i','c','a','t','i','o','n','/','p','d','f',
+            0x49, 0x00, 0x00,
+                  0x00, 0x10, 'i','m','a','g','e','/','p','w','g','-','r','a','s','t','e','r',
+            0x02, /* job-attributes-tag */
+            0x21, 0x00, 0x06, 'j','o','b','-','i','d', 0x00, 0x04, 0x00, 0x00, 0x00, 0x2A,
+            0x03
+        };
+        prn_ipp_status_t ist;
+        CHECK(prn_ipp_parse_response(ipp_resp, (uint32_t)sizeof(ipp_resp), &ist) == 0 &&
+              ist.status_code == 0U && ist.request_id == 9U &&
+              ist.printer_state == 3U && ist.job_id == 42U &&
+              strcmp(ist.make_model, "Epson WF-78") == 0 &&
+              strstr(ist.doc_formats, "application/pdf") != NULL &&
+              strstr(ist.doc_formats, "image/pwg-raster") != NULL,
+              "PRN IPP parse response multi-value");
+
+        /* 19d. Canon BJNP packet round-trip */
+        uint8_t *bj = NULL;
+        uint32_t bjlen = 0;
+        CHECK(prn_bjnp_build_packet(0x01U, PRN_BJNP_CMD_JOB_START, 0x1234U, 0x0042U,
+                                    (const uint8_t *)"TEST", 4U, &bj, &bjlen) == 0 && bjlen == 20U,
+              "PRN Canon BJNP build");
+        uint8_t bt = 0, bc = 0; uint32_t bs = 0, bpl = 0; uint16_t bse = 0; const uint8_t *bp = NULL;
+        CHECK(prn_bjnp_parse_packet(bj, bjlen, &bt, &bc, &bs, &bse, &bp, &bpl) == 0 &&
+              bt == 0x01U && bc == PRN_BJNP_CMD_JOB_START && bs == 0x1234U &&
+              bse == 0x0042U && bpl == 4U && memcmp(bp, "TEST", 4) == 0,
+              "PRN Canon BJNP parse round-trip");
+        wb_free(bj);
+
+        /* 19e. mDNS query & compressed PTR/SRV/TXT/A response parser */
+        uint8_t mq[128];
+        int mqlen = prn_mdns_build_query("_ipp._tcp.local", 0x1234U, mq, sizeof(mq));
+        CHECK(mqlen > 20 && mq[0] == 0x12U && mq[1] == 0x34U && mq[5] == 1U, "PRN mDNS build query");
+        static const uint8_t mresp[] = {
+            /* Header: ID=0, QR=1, QD=0, AN=1, NS=0, AR=3 */
+            0x00,0x00, 0x84,0x00, 0x00,0x00, 0x00,0x01, 0x00,0x00, 0x00,0x03,
+            /* Offset 12: _ipp._tcp.local PTR HP-Test._ipp._tcp.local (uses C0 0C pointer!) */
+            4,'_','i','p','p', 4,'_','t','c','p', 5,'l','o','c','a','l', 0,
+            0x00,0x0C, 0x00,0x01, 0x00,0x00,0x00,0x78, 0x00,0x0A,
+            7,'H','P','-','T','e','s','t', 0xC0,0x0C,
+            /* SRV: ptr to instance (0x27), port 631, target printer.local */
+            0xC0,0x27, 0x00,0x21, 0x00,0x01, 0x00,0x00,0x00,0x78, 0x00,0x10,
+            0,0, 0,0, 0x02,0x77, 7,'p','r','i','n','t','e','r', 0xC0,0x16,
+            /* TXT: rp=ipp/print, pdl=image/pwg-raster, ty=HP LaserJet */
+            0xC0,0x27, 0x00,0x10, 0x00,0x01, 0x00,0x00,0x00,0x78, 0x00,0x2E,
+            12,'r','p','=','i','p','p','/','p','r','i','n','t',
+            20,'p','d','l','=','i','m','a','g','e','/','p','w','g','-','r','a','s','t','e','r',
+            11,'t','y','=','H','P',' ','L','a','s','e','r',
+            /* A: 10.0.2.2 */
+            0xC0,0x27, 0x00,0x01, 0x00,0x01, 0x00,0x00,0x00,0x78, 0x00,0x04,
+            10,0,2,2
+        };
+        prn_discovered_t mdevs[4];
+        int mn = prn_mdns_parse_response(mresp, (uint32_t)sizeof(mresp), mdevs, 4);
+        CHECK(mn == 1 && mdevs[0].port == 631U &&
+              strcmp(mdevs[0].host, "10.0.2.2") == 0 &&
+              strcmp(mdevs[0].uri_path, "/ipp/print") == 0 &&
+              mdevs[0].vendor == PRN_VENDOR_HP &&
+              mdevs[0].rec_driver == PRN_DRV_HP_PCL3,
+              "PRN mDNS parse compressed PTR/SRV/TXT/A");
+
+        /* 19f. Universal Print Preview renderer across ALL 10 drivers */
+        const char *pv_txt = "AmigaOS68k Pre-Print Preview Text\nLine 2\nLine 3\n";
+        for (uint8_t d = 0; d <= PRN_DRV_MAX; d++) {
+            prn_pdl_opts_t po;
+            prn_preview_info_t pi;
+            ULONG *px = NULL;
+            uint32_t pw = 0, ph = 0, tl = 0;
+            char *ot = NULL;
+
+            /* Colour ARGB preview (AUTO_RGB) */
+            memset(&po, 0, sizeof(po));
+            po.driver_mode = d;
+            po.quality = 1;
+            po.copies = 1;
+            po.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+            CHECK(prn_vendor_render_preview("SYS:Samples/test.ilbm", NULL, 0, rgb_img, 16U, 16U,
+                                            &po, &pi, &px, &pw, &ph, &ot, &tl) == 0 &&
+                  px != NULL && pw == 16U && ph == 16U && ot == NULL &&
+                  pi.page_w_pt > 0U && pi.page_h_pt > 0U && pi.dpi > 0U &&
+                  pi.driver_name[0] != '\0',
+                  "PRN preview colour AUTO_RGB");
+            if (d != PRN_DRV_RAW && d != PRN_DRV_ESCP2 && d != PRN_DRV_EPSON_ESCP2 &&
+                d != PRN_DRV_HP_PCL3 && d != PRN_DRV_CANON_BJC) {
+                CHECK(pi.is_mono == 0U, "PRN preview colour-capable is_mono==0");
+            }
+            wb_free(px); px = NULL;
+
+            /* Gray8 preview */
+            po.color_mode = PRN_PDF_COLOR_GRAY8;
+            CHECK(prn_vendor_render_preview("SYS:Samples/test.ilbm", NULL, 0, rgb_img, 16U, 16U,
+                                            &po, &pi, &px, &pw, &ph, &ot, &tl) == 0 &&
+                  px != NULL && pi.is_mono == 1U,
+                  "PRN preview Gray8");
+            wb_free(px); px = NULL;
+
+            /* 1-bit Bayer MONO1 preview */
+            po.color_mode = PRN_PDF_COLOR_MONO1;
+            po.dither_mode = PRN_PDF_DITHER_ORDERED;
+            CHECK(prn_vendor_render_preview("SYS:Samples/test.ilbm", NULL, 0, rgb_img, 16U, 16U,
+                                            &po, &pi, &px, &pw, &ph, &ot, &tl) == 0 &&
+                  px != NULL && pi.is_mono == 1U && pi.bpc == 1U,
+                  "PRN preview Mono1 bpc==1");
+            if (px) {
+                int bad_px = 0;
+                for (uint32_t k = 0; k < pw * ph; k++) {
+                    if (px[k] != 0xFF101010UL && px[k] != 0xFFFFFFFFUL) bad_px++;
+                }
+                CHECK(bad_px == 0, "PRN preview Mono1 binary pixels");
+                wb_free(px); px = NULL;
+            }
+
+            /* Text document preview */
+            po.color_mode = PRN_PDF_COLOR_AUTO_RGB;
+            CHECK(prn_vendor_render_preview("SYS:Samples/readme.txt", (const uint8_t *)pv_txt,
+                                            (uint32_t)strlen(pv_txt), NULL, 0, 0,
+                                            &po, &pi, &px, &pw, &ph, &ot, &tl) == 0 &&
+                  ot != NULL && tl > 0U && pi.is_text == 1U && pi.pages >= 1U &&
+                  strstr(ot, "Pre-Print Preview") != NULL,
+                  "PRN preview text document");
+            wb_free(ot); ot = NULL;
+        }
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

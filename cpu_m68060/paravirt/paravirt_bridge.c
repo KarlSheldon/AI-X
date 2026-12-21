@@ -332,6 +332,27 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 s->prn_res = (uint32_t)(p->reset ? p->reset() : 0);
             } else if (val == 3) {
                 s->prn_res = (uint32_t)(p->flush_job ? p->flush_job() : 0);
+            } else if (val == 4) {
+                uint32_t maxb = (s->prn_len > 512U) ? 512U : s->prn_len;
+                if (maxb == 0 || (uint64_t)s->prn_buf_pa + maxb > s->ram_size) {
+                    s->prn_res = 0;
+                } else if (p->get_device_info) {
+                    char *dst = (char *)(s->ram + s->prn_buf_pa);
+                    int rc = p->get_device_info(dst, maxb);
+                    s->prn_res = (rc > 0) ? (uint32_t)rc : 0U;
+                } else {
+                    s->prn_res = 0;
+                }
+            } else if (val == 5) {
+                uint32_t maxb = (s->prn_len > 4096U) ? 4096U : s->prn_len;
+                if (maxb == 0 || (uint64_t)s->prn_buf_pa + maxb > s->ram_size) {
+                    s->prn_res = 0;
+                } else if (p->read_bytes) {
+                    int rc = p->read_bytes(s->ram + s->prn_buf_pa, maxb);
+                    s->prn_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                } else {
+                    s->prn_res = 0;
+                }
             } else {
                 s->prn_res = 1;
             }

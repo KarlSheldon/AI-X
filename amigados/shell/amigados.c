@@ -1220,6 +1220,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "PRINTFILES") == 0)   return cmd_printfiles(args);
     if (k68_stricmp(cmd, "GRAPHICDUMP") == 0)  return cmd_graphicdump(args);
     if (k68_stricmp(cmd, "PRINTPREVIEW") == 0) return cmd_printpreview(args);
+    if (k68_stricmp(cmd, "PRINTDIALOG") == 0)  return cmd_printdialog(args);
     if (k68_stricmp(cmd, "PRINTERPREFS") == 0 ||
         k68_stricmp(cmd, "PRINTER") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);

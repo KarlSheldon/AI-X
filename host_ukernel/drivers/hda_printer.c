@@ -22,6 +22,12 @@ static int spool_reset(void) { g_prn_spool_len = 0; return 0; }
 static int spool_flush(void) { g_prn_jobs++; return 0; }
 static uint32_t spool_total(void) { return g_prn_total; }
 static uint32_t spool_jobs(void) { return g_prn_jobs; }
+static int spool_get_info(char *out, uint32_t max_len) {
+    if (!out || max_len == 0) return -1;
+    ksnprintf(out, max_len,
+              "spooler|vid=0000|pid=0000|vendor=Virtual|status=0x18|id=MFG:AmigaOS68k;MDL:PDF-Spooler;CMD:PDF,ESCP2,PCL,BJC;");
+    return (int)kstrlen(out);
+}
 
 static const uk_printer_ops_t g_default_prn = {
     .name = "spooler_prt",
@@ -31,6 +37,8 @@ static const uk_printer_ops_t g_default_prn = {
     .flush_job = spool_flush,
     .total_bytes = spool_total,
     .job_count = spool_jobs,
+    .read_bytes = NULL,
+    .get_device_info = spool_get_info,
 };
 
 #define HDA_PCM_CAP       (1024U * 1024U)
@@ -400,20 +408,170 @@ int printer_driver_init(void) {
     return 0;
 }
 
-/* USB Printer class (0x07) hook */
-static uk_usb_iface_t *g_usb_prn = NULL;
-static int usb_prn_write(const void *data, uint32_t len) {
-    if (!g_usb_prn || !g_usb_prn->ep_out) return spool_write(data, len);
-    uint32_t act = 0;
-    return xhci_bulk_xfer(g_usb_prn, false, (void *)data, len, &act) == 0 ? (int)act : -1;
+/* USB Printer Class 1.0 (0x07) Driver — Epson, HP, Canon & Generic */
+typedef struct {
+    bool           used;
+    uk_usb_iface_t iface;
+    uint16_t       vid;
+    uint16_t       pid;
+    char           vendor[16];
+    char           dev_id[256];
+    uint8_t        last_port_status;
+    uint32_t       total_bytes;
+    uint32_t       job_count;
+} usb_prn_dev_t;
+
+static usb_prn_dev_t g_usb_prns[4];
+static int g_usb_prn_count = 0;
+
+static bool up_ci_contains(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    for (int i = 0; hay[i]; i++) {
+        int k = 0;
+        while (needle[k] && hay[i + k]) {
+            char a = hay[i + k];
+            char b = needle[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            k++;
+        }
+        if (!needle[k]) return true;
+    }
+    return false;
 }
+
+static const char *usb_prn_vendor_name(uint16_t vid, const char *dev_id) {
+    if (vid == 0x04B8U) return "Epson";
+    if (vid == 0x03F0U) return "HP";
+    if (vid == 0x04A9U) return "Canon";
+    if (up_ci_contains(dev_id, "EPSON")) return "Epson";
+    if (up_ci_contains(dev_id, "HEWLETT") || up_ci_contains(dev_id, "MFG:HP")) return "HP";
+    if (up_ci_contains(dev_id, "CANON")) return "Canon";
+    return "USB-Generic";
+}
+
+static void usb_prn_query_id(usb_prn_dev_t *d) {
+    uint8_t idbuf[258];
+    kmemset(idbuf, 0, sizeof(idbuf));
+    uint16_t widx = (uint16_t)((uint16_t)d->iface.iface_num << 8);
+    if (xhci_control_xfer(&d->iface, 0xA1, 0x00, 0, widx, idbuf, 256) == 0) {
+        uint16_t idlen = (uint16_t)(((uint16_t)idbuf[0] << 8) | idbuf[1]);
+        if (idlen >= 2U) {
+            uint32_t pay = (uint32_t)(idlen - 2U);
+            if (pay > 255U) pay = 255U;
+            for (uint32_t i = 0; i < pay; i++) {
+                uint8_t c = idbuf[2U + i];
+                if (c < 0x20U || c > 0x7EU) c = ' ';
+                d->dev_id[i] = (char)c;
+            }
+            d->dev_id[pay] = '\0';
+        }
+    }
+}
+
+static int usb_prn_get_status(void) {
+    if (g_usb_prn_count <= 0) return 1;
+    usb_prn_dev_t *d = &g_usb_prns[0];
+    uint8_t st = 0x18U;
+    if (xhci_control_xfer(&d->iface, 0xA1, 0x01, 0, d->iface.iface_num, &st, 1) == 0) {
+        d->last_port_status = st;
+        if ((st & 0x18U) == 0x18U && !(st & 0x20U)) return 0; /* online & ready */
+        return (int)(st ? st : 1U);
+    }
+    return 0; /* fallback online if control poll unsupported */
+}
+
+static int usb_prn_reset(void) {
+    if (g_usb_prn_count <= 0) return -1;
+    usb_prn_dev_t *d = &g_usb_prns[0];
+    int rc = xhci_control_xfer(&d->iface, 0x21, 0x02, 0, d->iface.iface_num, NULL, 0);
+    return (rc == 0) ? 0 : -1;
+}
+
+static int usb_prn_write(const void *data, uint32_t len) {
+    if (g_usb_prn_count <= 0) return spool_write(data, len);
+    usb_prn_dev_t *d = &g_usb_prns[0];
+    if (!d->iface.ep_out) return spool_write(data, len);
+    if (!data || len == 0) return 0;
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t chunk = len - done;
+        if (chunk > 16384U) chunk = 16384U;
+        uint32_t act = 0;
+        int rc = xhci_bulk_xfer(&d->iface, false, (void *)(p + done), chunk, &act);
+        if (rc != 0) return -1;
+        uint32_t step = (act > 0) ? act : chunk;
+        done += step;
+        d->total_bytes += step;
+    }
+    return (int)done;
+}
+
+static int usb_prn_read(void *buf, uint32_t max_len) {
+    if (g_usb_prn_count <= 0 || !buf || max_len == 0) return 0;
+    usb_prn_dev_t *d = &g_usb_prns[0];
+    if (!d->iface.ep_in) return 0;
+    uint32_t want = (max_len > 4096U) ? 4096U : max_len;
+    uint32_t act = 0;
+    int rc = xhci_bulk_xfer(&d->iface, true, buf, want, &act);
+    return (rc == 0) ? (int)act : 0;
+}
+
+static int usb_prn_flush(void) {
+    if (g_usb_prn_count > 0) g_usb_prns[0].job_count++;
+    return 0;
+}
+
+static uint32_t usb_prn_total(void) {
+    return (g_usb_prn_count > 0) ? g_usb_prns[0].total_bytes : 0U;
+}
+
+static uint32_t usb_prn_jobs(void) {
+    return (g_usb_prn_count > 0) ? g_usb_prns[0].job_count : 0U;
+}
+
+static int usb_prn_get_info(char *out_buf, uint32_t max_len) {
+    if (!out_buf || max_len == 0 || g_usb_prn_count <= 0) return -1;
+    usb_prn_dev_t *d = &g_usb_prns[0];
+    ksnprintf(out_buf, max_len,
+              "usb|vid=%04x|pid=%04x|vendor=%s|status=0x%02x|id=%s",
+              (unsigned)d->vid, (unsigned)d->pid, d->vendor,
+              (unsigned)d->last_port_status, d->dev_id);
+    return (int)kstrlen(out_buf);
+}
+
 static const uk_printer_ops_t g_usb_prn_ops = {
     .name = "usb_printer",
     .write_bytes = usb_prn_write,
-    .get_status = spool_status,
+    .get_status = usb_prn_get_status,
+    .reset = usb_prn_reset,
+    .flush_job = usb_prn_flush,
+    .total_bytes = usb_prn_total,
+    .job_count = usb_prn_jobs,
+    .read_bytes = usb_prn_read,
+    .get_device_info = usb_prn_get_info,
 };
+
 void usb_printer_bind(uk_usb_iface_t *u) {
-    g_usb_prn = u;
-    uk_printer_register(&g_usb_prn_ops);
-    kprintf("[USB-PRN] Bound USB Printer Class device slot=%u ep_out=%u\n", u->slot_id, u->ep_out);
+    if (!u || g_usb_prn_count >= 4) return;
+    usb_prn_dev_t *d = &g_usb_prns[g_usb_prn_count++];
+    kmemset(d, 0, sizeof(*d));
+    d->used = true;
+    d->iface = *u; /* deep copy — caller's uk_usb_iface_t is stack-allocated */
+    d->vid = u->vendor_id;
+    d->pid = u->product_id;
+    d->last_port_status = 0x18U;
+    usb_prn_query_id(d);
+    const char *vname = usb_prn_vendor_name(d->vid, d->dev_id);
+    kstrncpy(d->vendor, vname, sizeof(d->vendor) - 1);
+    d->vendor[sizeof(d->vendor) - 1] = '\0';
+    (void)usb_prn_get_status();
+    if (g_usb_prn_count == 1) {
+        uk_printer_register(&g_usb_prn_ops);
+    }
+    kprintf("[USB-PRN] Bound %s USB Printer slot=%u iface=%u vid=%04x pid=%04x ep_out=%u ep_in=%u status=0x%02x id='%s'\n",
+            d->vendor, u->slot_id, u->iface_num, d->vid, d->pid,
+            u->ep_out, u->ep_in, (unsigned)d->last_port_status, d->dev_id);
 }

@@ -972,6 +972,23 @@ def main():
             f.write(f"$VER: {pn} 47.1 (20.12.2026) AmigaOS68k Printer Driver\nPRINTER={pn}\nCOLOR=YES\n")
         with open(pp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (135, 145, 160)))
+    vendor_printers = [
+        ("Epson_ESCP2", "EPSON", "ESCP2", "USB,WIFI"),
+        ("Epson_ESCPR", "EPSON", "ESCPR", "USB,WIFI"),
+        ("HP_PCL3_DeskJet", "HP", "PCL3GUI", "USB,WIFI"),
+        ("HP_PCL5_LaserJet", "HP", "PCL5C", "USB,WIFI"),
+        ("Canon_BJC_PIXMA", "CANON", "BJC", "USB,WIFI"),
+        ("Canon_AirPrint_PWG", "CANON", "PWG-RASTER", "USB,WIFI"),
+    ]
+    for pn, vnd, pdl, trans in vendor_printers:
+        pp = os.path.join(sys_dir, "Devs", "Printers", pn)
+        with open(pp, "w") as f:
+            f.write(
+                f"$VER: {pn} 47.2 (21.12.2026) AmigaOS68k Vendor Printer Driver\n"
+                f"PRINTER={pn}\nVENDOR={vnd}\nPDL={pdl}\nTRANSPORT={trans}\nCOLOR=YES\n"
+            )
+        with open(pp + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (115, 145, 180)))
     for pn in ["CanonBJ", "Epson_Stylus", "OKI_92"]:
         pp = os.path.join(sys_dir, "Storage", "Printers", pn)
         with open(pp, "w") as f:

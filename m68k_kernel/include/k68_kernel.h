@@ -360,10 +360,7 @@ int cmd_pluginctl(const char *args);
 int cmd_posixsh(const char *args);
 
 /* Clean-room printer.device spooler & Prefs/Printer API (default: Graphics PDF 1.4) */
-#define PRN_DRV_PDF          0U
-#define PRN_DRV_ESCP2        1U
-#define PRN_DRV_PS           2U
-#define PRN_DRV_RAW          3U
+#include "libraries/printer_vendors.h"
 
 #define PRN_COLOR_AUTO_RGB   0U
 #define PRN_COLOR_GRAY8      1U
@@ -371,17 +368,24 @@ int cmd_posixsh(const char *args);
 #define PRN_COLOR_FORCE_RGB  3U
 
 typedef struct {
-    uint8_t driver_mode;      /* 0=Graphics PDF (default), 1=ESC/P2, 2=PostScript, 3=Raw Text */
-    uint8_t paper_size;       /* 0=A4, 1=US Letter, 2=Fanfold */
-    uint8_t orientation;      /* 0=Portrait, 1=Landscape */
-    uint8_t quality;          /* 0=Draft (150 DPI), 1=Letter/High (300 DPI) */
-    uint8_t color_mode;       /* 0=Colour Auto, 1=Mono Gray8, 2=Mono 1-bit B&W, 3=Force RGB24 */
-    uint8_t dither_mode;      /* 0=Ordered Bayer, 1=Threshold, 2=Halftone */
-    uint8_t margin_pt;        /* 18, 36 (default), 54, 72 */
-    uint8_t copies;           /* 1..5 (default 1) */
-    uint8_t preview;          /* 0=Off, 1=Show Print Preview (default 1) */
-    uint8_t reserved[3];
-    char    output_path[128]; /* Default "/tmp/PrintSpool/output.pdf" */
+    uint8_t  driver_mode;      /* PRN_DRV_* (0=PDF default, 1..3 legacy, 4..9 Epson/HP/Canon) */
+    uint8_t  paper_size;       /* 0=A4, 1=US Letter, 2=Fanfold */
+    uint8_t  orientation;      /* 0=Portrait, 1=Landscape */
+    uint8_t  quality;          /* 0=Draft (150 DPI), 1=Letter/High (300 DPI) */
+    uint8_t  color_mode;       /* 0=Colour Auto, 1=Mono Gray8, 2=Mono 1-bit B&W, 3=Force RGB24 */
+    uint8_t  dither_mode;      /* 0=Ordered Bayer, 1=Threshold, 2=Halftone */
+    uint8_t  margin_pt;        /* 18, 36 (default), 54, 72 */
+    uint8_t  copies;           /* 1..5 (default 1) */
+    uint8_t  preview;          /* 0=Off, 1=Show Print Preview (default 1) */
+    uint8_t  reserved[3];
+    char     output_path[128]; /* Default "/tmp/PrintSpool/output.pdf" */
+    /* Extended fields appended at offset 140 for backward compatibility with legacy printer.prefs */
+    uint8_t  transport;        /* PRN_TRANS_* (0=File, 1=USB, 2=WiFi IPP, 3=Raw9100, 4=BJNP) */
+    uint8_t  wifi_proto;       /* Reserved / mirror of IPP/Raw9100/BJNP protocol */
+    uint16_t net_port;         /* 631 (IPP), 9100 (Raw), 8611 (BJNP) */
+    char     net_host[64];     /* WiFi printer IPv4 or hostname */
+    char     ipp_path[64];     /* Default "/ipp/print" */
+    char     model_hint[48];   /* Detected IEEE-1284 / mDNS model name */
 } k68_prn_prefs_t;
 
 struct prn_pdf_result;
@@ -391,6 +395,7 @@ void prn_get_prefs(k68_prn_prefs_t *out);
 void prn_set_prefs(const k68_prn_prefs_t *in);
 int  prn_save_prefs_iff(const k68_prn_prefs_t *in);
 void prn_get_last_job(char *path_out, size_t path_sz, struct prn_pdf_result *res_out);
+void prn_get_last_source(char *src_out, size_t src_sz, k68_prn_prefs_t *prefs_out);
 int  prn_reset(char *status_out, size_t status_sz);
 int  prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
                       const char *out_override, const k68_prn_prefs_t *prefs_override,
@@ -416,6 +421,7 @@ int  cmd_printfiles(const char *args);
 int  cmd_graphicdump(const char *args);
 int  cmd_initprinter(const char *args);
 int  cmd_printpreview(const char *args);
+int  cmd_printdialog(const char *args);
 int  cmd_printerprefs(const char *args);
 
 /* Kickstart 3.1 ROM Builder Table Initializer */

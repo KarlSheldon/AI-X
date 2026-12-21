@@ -1230,7 +1230,27 @@ static void pref_msg(const char *t, const char *m) {
     struct EasyStruct es = { sizeof(es), 0, (STRPTR)t, (STRPTR)m, (STRPTR)"OK" };
     EasyRequestArgs(NULL, &es, NULL, NULL);
 }
-static const char *const g_prn_drivers[5] = { "Graphics PDF (Default)", "Generic ESC/P2", "PostScript PS", "Raw Text / USB", NULL };
+static const char *const g_prn_drivers[11] = {
+    "Graphics PDF (Default)",
+    "Generic ESC/P2",
+    "PostScript PS",
+    "Raw Text / USB",
+    "Epson ESC/P2 (USB/WiFi)",
+    "Epson ESC/P-R (WiFi)",
+    "HP PCL 3 / GUI",
+    "HP PCL 5c / PJL",
+    "Canon BJ/BJC/PIXMA",
+    "Canon AirPrint PWG",
+    NULL
+};
+static const char *const g_prn_transports[6] = {
+    "File / Spool",
+    "USB Printer",
+    "WiFi IPP/2.0",
+    "WiFi Raw 9100",
+    "WiFi Canon BJNP",
+    NULL
+};
 static const char *const g_prn_colors[4]  = { "Colour (Auto RGB/Mono)", "Mono (8-bit Gray)", "Mono (1-bit B&W)", NULL };
 static const char *const g_prn_dithers[4] = { "Ordered (Bayer 4x4)", "Threshold (50%)", "Halftone (Cluster)", NULL };
 static const char *const g_prn_papers[4]  = { "A4 (210x297mm)", "US Letter", "Fanfold", NULL };
@@ -1241,8 +1261,10 @@ static const char *const g_prn_copies[6]  = { "1", "2", "3", "4", "5", NULL };
 static const uint8_t g_margin_vals[4] = { 18, 36, 54, 72 };
 
 static k68_prn_prefs_t g_prn_edit;
+static char            g_prn_port_str[12] = "631";
 static struct Window  *g_prn_win = NULL;
-static struct Gadget  *g_prn_g_drv = NULL, *g_prn_g_path = NULL, *g_prn_g_prev = NULL;
+static struct Gadget  *g_prn_g_drv = NULL, *g_prn_g_trn = NULL, *g_prn_g_port = NULL;
+static struct Gadget  *g_prn_g_path = NULL, *g_prn_g_uri = NULL, *g_prn_g_prev = NULL;
 static struct Gadget  *g_prn_g_col = NULL, *g_prn_g_dit = NULL, *g_prn_g_pap = NULL;
 static struct Gadget  *g_prn_g_ori = NULL, *g_prn_g_qua = NULL, *g_prn_g_mar = NULL, *g_prn_g_cpy = NULL;
 
@@ -1253,19 +1275,45 @@ static int prn_margin_idx(uint8_t pt) {
     return 3;
 }
 
-static void prn_sync_path_from_gadget(void) {
+static void prn_sync_strings_from_gadgets(void) {
     if (g_prn_g_path && g_prn_g_path->SpecialInfo) {
         struct StringInfo *si = (struct StringInfo *)g_prn_g_path->SpecialInfo;
+        if (si->Buffer) {
+            if (g_prn_edit.transport >= PRN_TRANS_WIFI_IPP) {
+                wb_strncpy(g_prn_edit.net_host, si->Buffer, sizeof(g_prn_edit.net_host) - 1);
+                g_prn_edit.net_host[sizeof(g_prn_edit.net_host) - 1] = '\0';
+            } else if (si->Buffer[0]) {
+                wb_strncpy(g_prn_edit.output_path, si->Buffer, sizeof(g_prn_edit.output_path) - 1);
+                g_prn_edit.output_path[sizeof(g_prn_edit.output_path) - 1] = '\0';
+            }
+        }
+    }
+    if (g_prn_g_port && g_prn_g_port->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)g_prn_g_port->SpecialInfo;
         if (si->Buffer && si->Buffer[0]) {
-            wb_strncpy(g_prn_edit.output_path, si->Buffer, sizeof(g_prn_edit.output_path) - 1);
-            g_prn_edit.output_path[sizeof(g_prn_edit.output_path) - 1] = '\0';
+            int p = wb_atoi(si->Buffer);
+            if (p > 0 && p < 65536) g_prn_edit.net_port = (uint16_t)p;
+        }
+    }
+    if (g_prn_g_uri && g_prn_g_uri->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)g_prn_g_uri->SpecialInfo;
+        if (si->Buffer && si->Buffer[0]) {
+            wb_strncpy(g_prn_edit.ipp_path, si->Buffer, sizeof(g_prn_edit.ipp_path) - 1);
+            g_prn_edit.ipp_path[sizeof(g_prn_edit.ipp_path) - 1] = '\0';
         }
     }
 }
 
 static void prn_refresh_all_gadgets(struct Window *w) {
-    if (g_prn_g_drv) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.driver_mode }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_drv, w, NULL, t); }
-    if (g_prn_g_path) { struct TagItem t[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_edit.output_path }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_path, w, NULL, t); }
+    const char *path_or_host = (g_prn_edit.transport >= PRN_TRANS_WIFI_IPP)
+                               ? g_prn_edit.net_host : g_prn_edit.output_path;
+    wb_snprintf(g_prn_port_str, sizeof(g_prn_port_str), "%u",
+                (unsigned)(g_prn_edit.net_port ? g_prn_edit.net_port : PRN_PORT_IPP));
+    if (g_prn_g_drv) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.driver_mode <= PRN_DRV_MAX ? g_prn_edit.driver_mode : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_drv, w, NULL, t); }
+    if (g_prn_g_trn) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.transport <= PRN_TRANS_MAX ? g_prn_edit.transport : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_trn, w, NULL, t); }
+    if (g_prn_g_port) { struct TagItem t[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_port_str }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_port, w, NULL, t); }
+    if (g_prn_g_path) { struct TagItem t[] = { { GTST_String, (ULONG)(uintptr_t)path_or_host }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_path, w, NULL, t); }
+    if (g_prn_g_uri) { struct TagItem t[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_edit.ipp_path }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_uri, w, NULL, t); }
     if (g_prn_g_prev) { struct TagItem t[] = { { GTCB_Checked, g_prn_edit.preview ? 1 : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_prev, w, NULL, t); }
     if (g_prn_g_col) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.color_mode <= 2 ? g_prn_edit.color_mode : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_col, w, NULL, t); }
     if (g_prn_g_dit) { struct TagItem t[] = { { GTCY_Active, g_prn_edit.dither_mode <= 2 ? g_prn_edit.dither_mode : 0 }, { TAG_DONE, 0 } }; GT_SetGadgetAttrsA(g_prn_g_dit, w, NULL, t); }
@@ -1287,23 +1335,24 @@ static void prn_pref_draw(struct Window *w, struct RastPort *rp) {
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
     gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
 
-    /* Group 1: Driver & PDF Output */
-    gfx_draw_bevel(rp, 8, 10, iw - 16, 96, TRUE, 0xFFFFFFFFU, 0xFF333333U);
-    gfx_fill_rect_argb(rp, 16, 4, 162, 13, 0xFFBBBBBCU);
-    gfx_draw_text_argb(rp, 20, 14, "Driver & PDF Output", -1, 0xFF102850U, 0, FALSE);
+    /* Group 1: Driver & Connection */
+    gfx_draw_bevel(rp, 8, 10, iw - 16, 126, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_fill_rect_argb(rp, 16, 4, 168, 13, 0xFFBBBBBCU);
+    gfx_draw_text_argb(rp, 20, 14, "Driver & Connection", -1, 0xFF102850U, 0, FALSE);
 
     /* Group 2: Graphics & Page Setup */
-    gfx_draw_bevel(rp, 8, 118, iw - 16, 156, TRUE, 0xFFFFFFFFU, 0xFF333333U);
-    gfx_fill_rect_argb(rp, 16, 112, 178, 13, 0xFFBBBBBCU);
-    gfx_draw_text_argb(rp, 20, 122, "Graphics & Page Setup", -1, 0xFF102850U, 0, FALSE);
+    gfx_draw_bevel(rp, 8, 148, iw - 16, 152, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_fill_rect_argb(rp, 16, 142, 178, 13, 0xFFBBBBBCU);
+    gfx_draw_text_argb(rp, 20, 152, "Graphics & Page Setup", -1, 0xFF102850U, 0, FALSE);
 
     /* Status bar */
     uint32_t tb = 0, jb = 0; bool redir = false;
     prn_get_stats(&tb, &jb, &redir);
     gfx_fill_rect_argb(rp, 8, ih - 26, iw - 16, 20, 0xFF2B4C7EU);
-    char sb[128];
-    wb_snprintf(sb, sizeof(sb), "printer.device ONLINE | jobs=%u | kmod=%u B | %s",
-                jb, tb, redir ? "FILE ONLY" : "PDF+KMOD");
+    char sb[160];
+    wb_snprintf(sb, sizeof(sb), "%s | %s | jobs=%u | %u B",
+                prn_vendor_driver_name(g_prn_edit.driver_mode),
+                prn_vendor_transport_name(g_prn_edit.transport), jb, tb);
     gfx_draw_text_argb(rp, 14, ih - 12, sb, -1, 0xFFFFFFFFU, 0, FALSE);
 }
 
@@ -1313,9 +1362,25 @@ static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
         switch (g->GadgetID) {
-            case 1: g_prn_edit.driver_mode = (uint8_t)g->gt_Value; break;
-            case 2: prn_sync_path_from_gadget(); break;
+            case 1: g_prn_edit.driver_mode = (uint8_t)g->gt_Value; intuition_redraw_all(); break;
+            case 17: {
+                prn_sync_strings_from_gadgets();
+                g_prn_edit.transport = (uint8_t)g->gt_Value;
+                if (g_prn_edit.transport == PRN_TRANS_WIFI_IPP) g_prn_edit.net_port = PRN_PORT_IPP;
+                else if (g_prn_edit.transport == PRN_TRANS_WIFI_RAW9100) g_prn_edit.net_port = PRN_PORT_RAW9100;
+                else if (g_prn_edit.transport == PRN_TRANS_WIFI_BJNP) g_prn_edit.net_port = PRN_PORT_BJNP;
+                prn_refresh_all_gadgets(w);
+                break;
+            }
+            case 18:
+            case 20:
+            case 2: prn_sync_strings_from_gadgets(); break;
             case 3: {
+                if (g_prn_edit.transport >= PRN_TRANS_WIFI_IPP) {
+                    prn_sync_strings_from_gadgets();
+                    pref_msg("WiFi Printer Host", "Enter printer IPv4/hostname in Out/Host, then click Probe.");
+                    break;
+                }
                 struct TagItem tags[] = {
                     { ASLFR_TitleText, (ULONG)(uintptr_t)"Select PDF Output File" },
                     { ASLFR_InitialDrawer, (ULONG)(uintptr_t)"/tmp/PrintSpool" },
@@ -1334,6 +1399,72 @@ static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
                 }
                 break;
             }
+            case 19: { /* Probe */
+                prn_sync_strings_from_gadgets();
+                if (g_prn_edit.transport == PRN_TRANS_USB) {
+                    prn_discovered_t udev;
+                    char msg[256];
+                    if (prn_usb_query_device(&udev) == 0) {
+                        wb_snprintf(msg, sizeof(msg), "%s vid=%04X pid=%04X rec=%s\n%s",
+                                    prn_vendor_name(udev.vendor), (unsigned)udev.usb_vid, (unsigned)udev.usb_pid,
+                                    prn_vendor_driver_name(udev.rec_driver), udev.model[0] ? udev.model : udev.raw_id);
+                        g_prn_edit.driver_mode = udev.rec_driver;
+                        prn_refresh_all_gadgets(w);
+                    } else {
+                        wb_strncpy(msg, "No USB printer responded.", sizeof(msg) - 1);
+                    }
+                    pref_msg("USB Probe", msg);
+                } else if (g_prn_edit.net_host[0]) {
+                    prn_ipp_status_t ist;
+                    char msg[256];
+                    if (g_prn_edit.transport == PRN_TRANS_WIFI_BJNP) {
+                        prn_discovered_t bdev;
+                        if (prn_wifi_bjnp_query(g_prn_edit.net_host, g_prn_edit.net_port, &bdev) == 0) {
+                            wb_snprintf(msg, sizeof(msg), "Canon BJNP OK: %s (%s:%u)", bdev.model, bdev.host, (unsigned)bdev.port);
+                        } else wb_snprintf(msg, sizeof(msg), "Canon BJNP probe failed: %s:%u", g_prn_edit.net_host, (unsigned)g_prn_edit.net_port);
+                    } else if (prn_wifi_ipp_query(g_prn_edit.net_host, g_prn_edit.net_port, g_prn_edit.ipp_path, &ist) == 0) {
+                        wb_snprintf(msg, sizeof(msg), "IPP OK: %s (state=%u)\n%s",
+                                    ist.make_model[0] ? ist.make_model : ist.printer_name,
+                                    (unsigned)ist.printer_state, ist.doc_formats);
+                    } else {
+                        wb_snprintf(msg, sizeof(msg), "No IPP response from %s:%u%s",
+                                    g_prn_edit.net_host, (unsigned)g_prn_edit.net_port, g_prn_edit.ipp_path);
+                    }
+                    pref_msg("WiFi Probe", msg);
+                } else {
+                    pref_msg("Printer Probe", "Select USB or enter a WiFi printer IP in Out/Host.");
+                }
+                break;
+            }
+            case 21: { /* Discover */
+                prn_sync_strings_from_gadgets();
+                prn_discovered_t devs[6];
+                int n = prn_discover_all(g_prn_edit.net_host, devs, 6);
+                char msg[384];
+                if (n <= 0) {
+                    wb_strncpy(msg, "No USB or WiFi printers discovered.", sizeof(msg) - 1);
+                } else {
+                    int off = wb_snprintf(msg, sizeof(msg), "Found %d printer(s):\n", n);
+                    for (int i = 0; i < n && off < (int)sizeof(msg) - 64; i++) {
+                        off += wb_snprintf(msg + off, sizeof(msg) - (size_t)off,
+                                           "- %s %s %s (%s)\n",
+                                           prn_vendor_transport_name(devs[i].transport),
+                                           prn_vendor_name(devs[i].vendor),
+                                           devs[i].model[0] ? devs[i].model : devs[i].host,
+                                           prn_vendor_driver_name(devs[i].rec_driver));
+                    }
+                    g_prn_edit.driver_mode = devs[0].rec_driver;
+                    g_prn_edit.transport = devs[0].transport;
+                    if (devs[0].port) g_prn_edit.net_port = devs[0].port;
+                    if (devs[0].transport >= PRN_TRANS_WIFI_IPP && devs[0].host[0]) {
+                        wb_strncpy(g_prn_edit.net_host, devs[0].host, sizeof(g_prn_edit.net_host) - 1);
+                    }
+                    if (devs[0].uri_path[0]) wb_strncpy(g_prn_edit.ipp_path, devs[0].uri_path, sizeof(g_prn_edit.ipp_path) - 1);
+                    prn_refresh_all_gadgets(w);
+                }
+                pref_msg("Discover Printers", msg);
+                break;
+            }
             case 4: g_prn_edit.preview = g->gt_Value ? 1 : 0; break;
             case 5: g_prn_edit.color_mode = (uint8_t)g->gt_Value; break;
             case 6: g_prn_edit.dither_mode = (uint8_t)g->gt_Value; break;
@@ -1342,29 +1473,21 @@ static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
             case 9: g_prn_edit.quality = (uint8_t)g->gt_Value; break;
             case 10: g_prn_edit.margin_pt = g_margin_vals[g->gt_Value & 3]; break;
             case 11: g_prn_edit.copies = (uint8_t)((g->gt_Value % 5) + 1); break;
-            case 12: { /* Test Page */
-                prn_sync_path_from_gadget();
+            case 12: { /* Test Page — always open Preview & Output Settings before printing */
+                prn_sync_strings_from_gadgets();
                 prn_set_prefs(&g_prn_edit);
-                char used[160] = "", msg[256];
-                if (prn_print_test_page(g_prn_edit.output_path, &g_prn_edit, used, sizeof(used), NULL, msg, sizeof(msg)) == 0) {
-                    wb_desktop_set_status(msg);
-                    if (g_prn_edit.preview) wb_app_print_preview(used, NULL, NULL, 0, 0);
-                    else pref_msg("Printer Test Page", msg);
-                } else {
-                    pref_msg("Printer Test Page", msg);
-                }
-                intuition_redraw_all();
+                wb_app_print_requester(NULL, NULL, 0, 0, "Printer Test Page", &g_prn_edit, TRUE, FALSE);
                 break;
             }
             case 13: /* Save */
-                prn_sync_path_from_gadget();
+                prn_sync_strings_from_gadgets();
                 prn_set_prefs(&g_prn_edit);
                 save_pref_iff("ENVARC:Sys/printer.prefs", MAKE_ID('P','R','N','T'), &g_prn_edit, (ULONG)sizeof(g_prn_edit));
                 wb_desktop_set_status("Saved Printer Preferences to ENVARC:Sys/printer.prefs");
                 prn_pref_close(w);
                 break;
             case 14: /* Use */
-                prn_sync_path_from_gadget();
+                prn_sync_strings_from_gadgets();
                 prn_set_prefs(&g_prn_edit);
                 wb_desktop_set_status("Applied Printer Preferences for session.");
                 prn_pref_close(w);
@@ -1388,67 +1511,89 @@ void wb_app_prefs_printer(void) {
         return;
     }
     prn_get_prefs(&g_prn_edit);
+    wb_snprintf(g_prn_port_str, sizeof(g_prn_port_str), "%u",
+                (unsigned)(g_prn_edit.net_port ? g_prn_edit.net_port : PRN_PORT_IPP));
+    const char *path_or_host = (g_prn_edit.transport >= PRN_TRANS_WIFI_IPP)
+                               ? g_prn_edit.net_host : g_prn_edit.output_path;
+
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
 
-    /* Group 1: Driver & PDF Output */
-    struct NewGadget n1 = { 104, 42, 340, 20, (STRPTR)"Driver:", NULL, 1, 0, NULL, NULL };
-    struct TagItem t1[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_drivers }, { GTCY_Active, g_prn_edit.driver_mode <= 3 ? g_prn_edit.driver_mode : 0 }, { TAG_DONE, 0 } };
+    /* Group 1: Driver & Connection */
+    struct NewGadget n1 = { 108, 42, 380, 20, (STRPTR)"Driver:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_drivers }, { GTCY_Active, g_prn_edit.driver_mode <= PRN_DRV_MAX ? g_prn_edit.driver_mode : 0 }, { TAG_DONE, 0 } };
     g_prn_g_drv = g = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
 
-    struct NewGadget n2 = { 104, 68, 306, 20, (STRPTR)"PDF File:", NULL, 2, 0, NULL, NULL };
-    struct TagItem t2[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_edit.output_path }, { GTST_MaxChars, 127 }, { TAG_DONE, 0 } };
+    struct NewGadget n17 = { 108, 68, 228, 20, (STRPTR)"Transport:", NULL, 17, 0, NULL, NULL };
+    struct TagItem t17[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_transports }, { GTCY_Active, g_prn_edit.transport <= PRN_TRANS_MAX ? g_prn_edit.transport : 0 }, { TAG_DONE, 0 } };
+    g_prn_g_trn = g = CreateGadgetA(CYCLE_KIND, g, &n17, t17);
+
+    struct NewGadget n18 = { 404, 68, 84, 20, (STRPTR)"Port:", NULL, 18, 0, NULL, NULL };
+    struct TagItem t18[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_port_str }, { GTST_MaxChars, 6 }, { TAG_DONE, 0 } };
+    g_prn_g_port = g = CreateGadgetA(STRING_KIND, g, &n18, t18);
+
+    struct NewGadget n2 = { 108, 94, 294, 20, (STRPTR)"Out/Host:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (ULONG)(uintptr_t)path_or_host }, { GTST_MaxChars, 127 }, { TAG_DONE, 0 } };
     g_prn_g_path = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
 
-    struct NewGadget n3 = { 414, 68, 30, 20, (STRPTR)"...", NULL, 3, 0, NULL, NULL };
+    struct NewGadget n3 = { 406, 94, 30, 20, (STRPTR)"...", NULL, 3, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
 
-    struct NewGadget n4 = { 104, 94, 20, 18, (STRPTR)"Show Print Preview", NULL, 4, 0, NULL, NULL };
+    struct NewGadget n19 = { 440, 94, 48, 20, (STRPTR)"Probe", NULL, 19, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n19, NULL);
+
+    struct NewGadget n20 = { 108, 120, 210, 20, (STRPTR)"IPP URI:", NULL, 20, 0, NULL, NULL };
+    struct TagItem t20[] = { { GTST_String, (ULONG)(uintptr_t)g_prn_edit.ipp_path }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    g_prn_g_uri = g = CreateGadgetA(STRING_KIND, g, &n20, t20);
+
+    struct NewGadget n4 = { 336, 121, 20, 18, (STRPTR)"Show Preview", NULL, 4, 0, NULL, NULL };
     struct TagItem t4[] = { { GTCB_Checked, g_prn_edit.preview ? 1 : 0 }, { TAG_DONE, 0 } };
     g_prn_g_prev = g = CreateGadgetA(CHECKBOX_KIND, g, &n4, t4);
 
     /* Group 2: Graphics & Page Setup */
-    struct NewGadget n5 = { 104, 150, 340, 20, (STRPTR)"Color:", NULL, 5, 0, NULL, NULL };
+    struct NewGadget n5 = { 108, 180, 380, 20, (STRPTR)"Color:", NULL, 5, 0, NULL, NULL };
     struct TagItem t5[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_colors }, { GTCY_Active, g_prn_edit.color_mode <= 2 ? g_prn_edit.color_mode : 0 }, { TAG_DONE, 0 } };
     g_prn_g_col = g = CreateGadgetA(CYCLE_KIND, g, &n5, t5);
 
-    struct NewGadget n6 = { 104, 176, 340, 20, (STRPTR)"Dither:", NULL, 6, 0, NULL, NULL };
+    struct NewGadget n6 = { 108, 206, 380, 20, (STRPTR)"Dither:", NULL, 6, 0, NULL, NULL };
     struct TagItem t6[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_dithers }, { GTCY_Active, g_prn_edit.dither_mode <= 2 ? g_prn_edit.dither_mode : 0 }, { TAG_DONE, 0 } };
     g_prn_g_dit = g = CreateGadgetA(CYCLE_KIND, g, &n6, t6);
 
-    struct NewGadget n7 = { 104, 202, 150, 20, (STRPTR)"Paper:", NULL, 7, 0, NULL, NULL };
+    struct NewGadget n7 = { 108, 232, 164, 20, (STRPTR)"Paper:", NULL, 7, 0, NULL, NULL };
     struct TagItem t7[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_papers }, { GTCY_Active, g_prn_edit.paper_size <= 2 ? g_prn_edit.paper_size : 0 }, { TAG_DONE, 0 } };
     g_prn_g_pap = g = CreateGadgetA(CYCLE_KIND, g, &n7, t7);
 
-    struct NewGadget n8 = { 320, 202, 124, 20, (STRPTR)"Orient:", NULL, 8, 0, NULL, NULL };
+    struct NewGadget n8 = { 344, 232, 144, 20, (STRPTR)"Orient:", NULL, 8, 0, NULL, NULL };
     struct TagItem t8[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_orients }, { GTCY_Active, g_prn_edit.orientation ? 1 : 0 }, { TAG_DONE, 0 } };
     g_prn_g_ori = g = CreateGadgetA(CYCLE_KIND, g, &n8, t8);
 
-    struct NewGadget n9 = { 104, 228, 150, 20, (STRPTR)"Quality:", NULL, 9, 0, NULL, NULL };
+    struct NewGadget n9 = { 108, 258, 164, 20, (STRPTR)"Quality:", NULL, 9, 0, NULL, NULL };
     struct TagItem t9[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_quals }, { GTCY_Active, g_prn_edit.quality ? 1 : 0 }, { TAG_DONE, 0 } };
     g_prn_g_qua = g = CreateGadgetA(CYCLE_KIND, g, &n9, t9);
 
-    struct NewGadget n10 = { 320, 228, 124, 20, (STRPTR)"Margin:", NULL, 10, 0, NULL, NULL };
+    struct NewGadget n10 = { 344, 258, 144, 20, (STRPTR)"Margin:", NULL, 10, 0, NULL, NULL };
     struct TagItem t10[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_margins }, { GTCY_Active, (ULONG)prn_margin_idx(g_prn_edit.margin_pt) }, { TAG_DONE, 0 } };
     g_prn_g_mar = g = CreateGadgetA(CYCLE_KIND, g, &n10, t10);
 
-    struct NewGadget n11 = { 104, 254, 100, 20, (STRPTR)"Copies:", NULL, 11, 0, NULL, NULL };
+    struct NewGadget n11 = { 108, 284, 110, 20, (STRPTR)"Copies:", NULL, 11, 0, NULL, NULL };
     struct TagItem t11[] = { { GTCY_Labels, (ULONG)(uintptr_t)g_prn_copies }, { GTCY_Active, (g_prn_edit.copies >= 1 && g_prn_edit.copies <= 5) ? (ULONG)(g_prn_edit.copies - 1) : 0 }, { TAG_DONE, 0 } };
     g_prn_g_cpy = g = CreateGadgetA(CYCLE_KIND, g, &n11, t11);
 
     /* Action Buttons */
-    struct NewGadget nb1 = { 14, 304, 88, 22, (STRPTR)"Test Page", NULL, 12, 0, NULL, NULL };
+    struct NewGadget nb0 = { 14, 328, 78, 22, (STRPTR)"Discover", NULL, 21, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &nb0, NULL);
+    struct NewGadget nb1 = { 98, 328, 82, 22, (STRPTR)"Test Page", NULL, 12, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &nb1, NULL);
-    struct NewGadget nb2 = { 110, 304, 76, 22, (STRPTR)"Save", NULL, 13, 0, NULL, NULL };
+    struct NewGadget nb2 = { 186, 328, 68, 22, (STRPTR)"Save", NULL, 13, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &nb2, NULL);
-    struct NewGadget nb3 = { 194, 304, 76, 22, (STRPTR)"Use", NULL, 14, 0, NULL, NULL };
+    struct NewGadget nb3 = { 260, 328, 68, 22, (STRPTR)"Use", NULL, 14, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &nb3, NULL);
-    struct NewGadget nb4 = { 278, 304, 76, 22, (STRPTR)"Reset", NULL, 15, 0, NULL, NULL };
+    struct NewGadget nb4 = { 334, 328, 72, 22, (STRPTR)"Reset", NULL, 15, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &nb4, NULL);
-    struct NewGadget nb5 = { 362, 304, 86, 22, (STRPTR)"Cancel", NULL, 16, 0, NULL, NULL };
+    struct NewGadget nb5 = { 412, 328, 82, 22, (STRPTR)"Cancel", NULL, 16, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &nb5, NULL);
 
     struct TagItem wt[] = {
-        { WA_Left, 240 }, { WA_Top, 104 }, { WA_Width, 468 }, { WA_Height, 368 },
+        { WA_Left, 210 }, { WA_Top, 68 }, { WA_Width, 516 }, { WA_Height, 400 },
         { WA_Title, (ULONG)(uintptr_t)"Printer Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }

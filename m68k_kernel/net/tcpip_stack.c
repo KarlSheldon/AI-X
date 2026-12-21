@@ -322,6 +322,13 @@ static bool resolve_mac(uint32_t dst_ip, uint8_t out_mac[6]) {
         k68_memset(out_mac, 0xFF, 6);
         return true;
     }
+    if ((dst_ip & 0xF0000000U) == 0xE0000000U) {
+        out_mac[0] = 0x01; out_mac[1] = 0x00; out_mac[2] = 0x5E;
+        out_mac[3] = (uint8_t)((dst_ip >> 16) & 0x7FU);
+        out_mac[4] = (uint8_t)((dst_ip >> 8) & 0xFFU);
+        out_mac[5] = (uint8_t)(dst_ip & 0xFFU);
+        return true;
+    }
     uint32_t nh = route_next_hop(dst_ip);
     if (arp_lookup(nh, out_mac)) return true;
 
@@ -1231,6 +1238,18 @@ int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
     const uint8_t *p = (const uint8_t *)buf;
     uint32_t sent = 0;
     while (sent < len) {
+#ifndef K68_NET_HOST_TEST
+        if (s->state == TCP_ESTABLISHED && !s->peer_rst &&
+            (uint32_t)(s->snd_nxt - s->snd_una) >= 8192U) {
+            uint64_t pt0 = net_now_ms();
+            while ((uint32_t)(s->snd_nxt - s->snd_una) >= 8192U &&
+                   s->state == TCP_ESTABLISHED && !s->peer_rst &&
+                   (net_now_ms() - pt0) < 500ULL) {
+                net_poll();
+            }
+            if (s->peer_rst) break;
+        }
+#endif
         uint32_t ch = (len - sent) > 1400U ? 1400U : (len - sent);
         if (send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                          s->snd_nxt, s->rcv_nxt, TCP_ACK | TCP_PSH, p + sent, ch) != 0) {

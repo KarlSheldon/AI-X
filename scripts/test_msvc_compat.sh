@@ -57,6 +57,7 @@ WB_SRCS=(
   m68k_kernel/rtg/rtg_cgx_p96.c
   m68k_kernel/audio/ahi_device.c
   kickstart/libs/printer_pdf.c
+  m68k_kernel/printer/printer_vendors.c
   kickstart/libs/datatypes_lib.c
   kickstart/libs/dt_audio_codecs.c
   kickstart/libs/dt_video_codecs.c
@@ -150,6 +151,7 @@ host_files = [
     "m68k_kernel/rtg/rtg_cgx_p96.c",
     "m68k_kernel/audio/ahi_device.c",
     "kickstart/libs/printer_pdf.c",
+    "m68k_kernel/printer/printer_vendors.c",
     "kickstart/libs/datatypes_lib.c",
     "kickstart/libs/dt_audio_codecs.c",
     "kickstart/libs/dt_video_codecs.c",

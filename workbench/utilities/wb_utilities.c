@@ -56,7 +56,14 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
     char hdr[180];
     wb_snprintf(hdr, sizeof(hdr), "[%s] %s", ms->dto->dt_Type.dtn_Header.dth_BaseName, ms->path);
     gfx_fill_rect_argb(rp, 0, 0, iw, 18, 0xFF2B4C7EU);
-    gfx_draw_text_argb(rp, 6, 13, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
+    int hdr_max = (int)((iw - 58) / 8);
+    if (hdr_max < 8) hdr_max = 8;
+    gfx_draw_text_argb(rp, 6, 13, hdr, hdr_max, 0xFFFFFFFFU, 0, FALSE);
+    if (iw > 72) {
+        gfx_fill_rect_argb(rp, iw - 46, 2, 42, 14, 0xFFCCCCCCU);
+        gfx_draw_bevel(rp, iw - 46, 2, 42, 14, FALSE, 0xFFFFFFFFU, 0xFF222222U);
+        gfx_draw_text_argb(rp, iw - 41, 13, "Print", -1, 0xFF000000U, 0, FALSE);
+    }
 
     if (ms->dto->dt_GroupID == GID_PICTURE) {
         ULONG *px = ms->dto->pic_argb;
@@ -230,6 +237,10 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
         LONG iy = m->MouseY - w->BorderTop;
         LONG iw = w->Width - w->BorderLeft - w->BorderRight;
         LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        if (ms->dto && iw > 72 && ix >= iw - 46 && ix < iw - 4 && iy >= 2 && iy < 16) {
+            wb_app_printfiles(ms->path);
+            return;
+        }
         if (ms->ag && ag_click(ms->ag, ix, iy)) {
             intuition_redraw_window(w);
         } else if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) {

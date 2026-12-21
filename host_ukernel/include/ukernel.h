@@ -309,6 +309,8 @@ typedef struct {
     int (*flush_job)(void);
     uint32_t (*total_bytes)(void);
     uint32_t (*job_count)(void);
+    int (*read_bytes)(void *buf, uint32_t max_len);
+    int (*get_device_info)(char *out_buf, uint32_t max_len);
 } uk_printer_ops_t;
 void uk_printer_register(const uk_printer_ops_t *ops);
 const uk_printer_ops_t *uk_printer_get(void);

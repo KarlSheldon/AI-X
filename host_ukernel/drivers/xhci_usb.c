@@ -725,8 +725,8 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     uint8_t cfg_hdr[9];
     if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0200, 0, cfg_hdr, 9) != 0) return;
     uint16_t tot_len = (uint16_t)(cfg_hdr[2] | (cfg_hdr[3] << 8));
-    if (tot_len > 256) tot_len = 256;
-    uint8_t cfg[256];
+    if (tot_len > 512) tot_len = 512;
+    uint8_t cfg[512];
     kmemset(cfg, 0, sizeof(cfg));
     if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0200, 0, cfg, tot_len) != 0) return;
     uint8_t cfg_val = cfg[5];

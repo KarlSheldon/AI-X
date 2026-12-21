@@ -1452,13 +1452,24 @@ static k68_prn_prefs_t g_prn_prefs = {
     PRN_DRV_PDF, 0, 0, 1,
     PRN_COLOR_AUTO_RGB, 0, 36, 1, 1,
     { 0, 0, 0 },
-    "/tmp/PrintSpool/output.pdf"
+    "/tmp/PrintSpool/output.pdf",
+    PRN_TRANS_FILE, 0, PRN_PORT_IPP,
+    "", "/ipp/print", ""
 };
 static bool             g_prn_redirect_file = false;
 static uint32_t         g_prn_job_seq = 0;
 static char             g_prn_last_path[160] = "/tmp/PrintSpool/output.pdf";
+static char             g_prn_last_src[160] = "";
+static k68_prn_prefs_t  g_prn_last_prefs;
+static bool             g_prn_has_last_prefs = false;
 static prn_pdf_result_t g_prn_last_res;
 static bool             g_prn_has_last = false;
+
+static uint16_t prn_default_port_for_trans(uint8_t trans) {
+    if (trans == PRN_TRANS_WIFI_RAW9100) return PRN_PORT_RAW9100;
+    if (trans == PRN_TRANS_WIFI_BJNP)    return PRN_PORT_BJNP;
+    return PRN_PORT_IPP;
+}
 
 void prn_reset_default_prefs(k68_prn_prefs_t *out) {
     if (!out) return;
@@ -1473,6 +1484,12 @@ void prn_reset_default_prefs(k68_prn_prefs_t *out) {
     out->copies      = 1;
     out->preview     = 1;
     k68_strcpy(out->output_path, "/tmp/PrintSpool/output.pdf");
+    out->transport   = PRN_TRANS_FILE;
+    out->wifi_proto  = 0;
+    out->net_port    = PRN_PORT_IPP;
+    out->net_host[0] = '\0';
+    k68_strcpy(out->ipp_path, "/ipp/print");
+    out->model_hint[0] = '\0';
 }
 
 void prn_get_prefs(k68_prn_prefs_t *out) {
@@ -1481,7 +1498,7 @@ void prn_get_prefs(k68_prn_prefs_t *out) {
 
 void prn_set_prefs(const k68_prn_prefs_t *in) {
     if (!in) return;
-    g_prn_prefs.driver_mode = (in->driver_mode <= PRN_DRV_RAW) ? in->driver_mode : PRN_DRV_PDF;
+    g_prn_prefs.driver_mode = (in->driver_mode <= PRN_DRV_MAX) ? in->driver_mode : PRN_DRV_PDF;
     g_prn_prefs.paper_size  = (in->paper_size <= 2) ? in->paper_size : 0;
     g_prn_prefs.orientation = (in->orientation <= 1) ? in->orientation : 0;
     g_prn_prefs.quality     = (in->quality <= 1) ? in->quality : 1;
@@ -1496,6 +1513,19 @@ void prn_set_prefs(const k68_prn_prefs_t *in) {
     } else if (!g_prn_prefs.output_path[0]) {
         k68_strcpy(g_prn_prefs.output_path, "/tmp/PrintSpool/output.pdf");
     }
+    g_prn_prefs.transport  = (in->transport <= PRN_TRANS_MAX) ? in->transport : PRN_TRANS_FILE;
+    g_prn_prefs.wifi_proto = in->wifi_proto;
+    g_prn_prefs.net_port   = in->net_port ? in->net_port : prn_default_port_for_trans(g_prn_prefs.transport);
+    k68_strncpy(g_prn_prefs.net_host, in->net_host, sizeof(g_prn_prefs.net_host) - 1);
+    g_prn_prefs.net_host[sizeof(g_prn_prefs.net_host) - 1] = '\0';
+    if (in->ipp_path[0]) {
+        k68_strncpy(g_prn_prefs.ipp_path, in->ipp_path, sizeof(g_prn_prefs.ipp_path) - 1);
+        g_prn_prefs.ipp_path[sizeof(g_prn_prefs.ipp_path) - 1] = '\0';
+    } else {
+        k68_strcpy(g_prn_prefs.ipp_path, "/ipp/print");
+    }
+    k68_strncpy(g_prn_prefs.model_hint, in->model_hint, sizeof(g_prn_prefs.model_hint) - 1);
+    g_prn_prefs.model_hint[sizeof(g_prn_prefs.model_hint) - 1] = '\0';
 }
 
 int prn_save_prefs_iff(const k68_prn_prefs_t *in) {
@@ -1529,6 +1559,35 @@ void prn_get_last_job(char *path_out, size_t path_sz, struct prn_pdf_result *res
     if (res_out) {
         if (g_prn_has_last) *res_out = g_prn_last_res;
         else k68_memset(res_out, 0, sizeof(*res_out));
+    }
+}
+
+static void prn_record_last(const char *src_path, const char *out_path, const k68_prn_prefs_t *pp) {
+    if (out_path && out_path[0]) {
+        k68_strncpy(g_prn_last_path, out_path, sizeof(g_prn_last_path) - 1);
+        g_prn_last_path[sizeof(g_prn_last_path) - 1] = '\0';
+    }
+    if (src_path && src_path[0]) {
+        k68_strncpy(g_prn_last_src, src_path, sizeof(g_prn_last_src) - 1);
+        g_prn_last_src[sizeof(g_prn_last_src) - 1] = '\0';
+    } else if (out_path && out_path[0]) {
+        k68_strncpy(g_prn_last_src, out_path, sizeof(g_prn_last_src) - 1);
+        g_prn_last_src[sizeof(g_prn_last_src) - 1] = '\0';
+    }
+    if (pp) {
+        g_prn_last_prefs = *pp;
+        g_prn_has_last_prefs = true;
+    }
+}
+
+void prn_get_last_source(char *src_out, size_t src_sz, k68_prn_prefs_t *prefs_out) {
+    if (src_out && src_sz > 0) {
+        const char *s = g_prn_last_src[0] ? g_prn_last_src : g_prn_last_path;
+        k68_strncpy(src_out, s, src_sz - 1);
+        src_out[src_sz - 1] = '\0';
+    }
+    if (prefs_out) {
+        *prefs_out = g_prn_has_last_prefs ? g_prn_last_prefs : g_prn_prefs;
     }
 }
 
@@ -1566,6 +1625,87 @@ static void prn_send_file_head(const char *path) {
         prn_send_buf(head, rd);
     }
     pv_w32(KPV_PRN_BASE + 0x10, 3); /* FLUSH_JOB */
+}
+
+static int prn_dispatch_transport(const k68_prn_prefs_t *pp, const char *job_name,
+                                  const uint8_t *data, uint32_t len,
+                                  char *tinfo_out, size_t tinfo_sz) {
+    if (!pp || !data || len == 0) return -1;
+    if (pp->transport == PRN_TRANS_FILE) {
+        uint32_t head_n = (len > 4096U) ? 4096U : len;
+        prn_send_buf(data, head_n);
+        if (!g_prn_redirect_file) pv_w32(KPV_PRN_BASE + 0x10, 3); /* FLUSH_JOB */
+        if (tinfo_out && tinfo_sz) k68_snprintf(tinfo_out, tinfo_sz, "via=FILE");
+        return 0;
+    }
+    if (pp->transport == PRN_TRANS_USB) {
+        prn_send_buf(data, len);
+        pv_w32(KPV_PRN_BASE + 0x10, 3); /* FLUSH_JOB */
+        uint32_t st = pv_r32(KPV_PRN_BASE + 0x04);
+        if (tinfo_out && tinfo_sz) {
+            k68_snprintf(tinfo_out, tinfo_sz, "via=USB(%uB,%s)", len, st == 0 ? "OK" : "ERR");
+        }
+        return (st == 0) ? 0 : -1;
+    }
+    if (!pp->net_host[0]) {
+        if (tinfo_out && tinfo_sz) k68_snprintf(tinfo_out, tinfo_sz, "via=ERR(no-host)");
+        return -1;
+    }
+    if (pp->transport == PRN_TRANS_WIFI_IPP) {
+        prn_ipp_status_t ist;
+        k68_memset(&ist, 0, sizeof(ist));
+        uint16_t port = pp->net_port ? pp->net_port : PRN_PORT_IPP;
+        int rc = prn_wifi_ipp_print(pp->net_host, port, pp->ipp_path,
+                                    prn_vendor_mime_type(pp->driver_mode),
+                                    job_name ? job_name : "AmigaOS68k",
+                                    data, len, &ist);
+        if (tinfo_out && tinfo_sz) {
+            k68_snprintf(tinfo_out, tinfo_sz, "via=IPP(%s:%u,st=0x%04x,job=%u)",
+                         pp->net_host, (unsigned)port, (unsigned)ist.status_code, (unsigned)ist.job_id);
+        }
+        return rc;
+    }
+    if (pp->transport == PRN_TRANS_WIFI_RAW9100) {
+        uint16_t port = pp->net_port ? pp->net_port : PRN_PORT_RAW9100;
+        int rc = prn_wifi_raw9100_send(pp->net_host, port, data, len);
+        if (tinfo_out && tinfo_sz) {
+            k68_snprintf(tinfo_out, tinfo_sz, "via=RAW9100(%s:%u,%uB,%s)",
+                         pp->net_host, (unsigned)port, len, rc == 0 ? "OK" : "ERR");
+        }
+        return rc;
+    }
+    if (pp->transport == PRN_TRANS_WIFI_BJNP) {
+        uint16_t port = pp->net_port ? pp->net_port : PRN_PORT_BJNP;
+        int rc = prn_wifi_bjnp_print(pp->net_host, port, job_name ? job_name : "AmigaOS68k", data, len);
+        if (tinfo_out && tinfo_sz) {
+            k68_snprintf(tinfo_out, tinfo_sz, "via=BJNP(%s:%u,%uB,%s)",
+                         pp->net_host, (unsigned)port, len, rc == 0 ? "OK" : "ERR");
+        }
+        return rc;
+    }
+    return -1;
+}
+
+static int prn_dispatch_file(const k68_prn_prefs_t *pp, const char *job_name,
+                             const char *path, char *tinfo_out, size_t tinfo_sz) {
+    if (!pp || !path) return -1;
+    if (pp->transport == PRN_TRANS_FILE) {
+        prn_send_file_head(path);
+        if (tinfo_out && tinfo_sz) k68_snprintf(tinfo_out, tinfo_sz, "via=FILE");
+        return 0;
+    }
+    fs_stat_t st;
+    if (vfs_stat(path, &st) != 0 || st.size > (4U * 1024U * 1024U)) return -1;
+    uint32_t sz = (uint32_t)st.size;
+    uint8_t *buf = (uint8_t *)k68_malloc(sz ? sz : 1U);
+    if (!buf) return -1;
+    uint32_t got = 0;
+    int rc = -1;
+    if (vfs_read_all(path, buf, sz, &got) == 0 && got > 0) {
+        rc = prn_dispatch_transport(pp, job_name, buf, got, tinfo_out, tinfo_sz);
+    }
+    k68_free(buf);
+    return rc;
 }
 
 static void prn_ensure_spool_dir(char *dir_out, size_t dir_sz) {
@@ -1611,11 +1751,25 @@ static void prn_fill_pdf_opts(const k68_prn_prefs_t *pp, const char *title, prn_
     out->title       = title;
 }
 
+static void prn_fill_pdl_opts(const k68_prn_prefs_t *pp, const char *title, prn_pdl_opts_t *out) {
+    k68_memset(out, 0, sizeof(*out));
+    out->driver_mode = pp->driver_mode;
+    out->paper_size  = pp->paper_size;
+    out->orientation = pp->orientation;
+    out->quality     = pp->quality;
+    out->color_mode  = pp->color_mode;
+    out->dither_mode = pp->dither_mode;
+    out->margin_pt   = pp->margin_pt ? pp->margin_pt : 36;
+    out->copies      = pp->copies ? pp->copies : 1;
+    out->title       = title;
+}
+
 static const char *prn_drv_name(uint8_t d) {
-    if (d == PRN_DRV_PDF)   return "Graphics PDF 1.4";
-    if (d == PRN_DRV_ESCP2) return "Generic ESC/P2";
-    if (d == PRN_DRV_PS)    return "PostScript Level 2";
-    return "Raw Text / USB";
+    return prn_vendor_driver_name(d);
+}
+
+static bool prn_is_vendor_drv(uint8_t d) {
+    return (d >= PRN_DRV_EPSON_ESCP2 && d <= PRN_DRV_CANON_PWG);
 }
 
 int prn_reset(char *status_out, size_t status_sz) {
@@ -1625,8 +1779,11 @@ int prn_reset(char *status_out, size_t status_sz) {
     uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
     if (status_out && status_sz > 0) {
         k68_snprintf(status_out, status_sz,
-                     "printer.device reset (ESC @): status=%s drv=%s jobs=%u total=%u B",
-                     st == 0 ? "ONLINE" : "OFFLINE", prn_drv_name(g_prn_prefs.driver_mode), jb, tb);
+                     "printer.device reset: status=%s drv=%s trans=%s jobs=%u total=%u B",
+                     st == 0 ? "ONLINE" : "OFFLINE",
+                     prn_drv_name(g_prn_prefs.driver_mode),
+                     prn_vendor_transport_name(g_prn_prefs.transport),
+                     jb, tb);
     }
     return (st == 0) ? 0 : -1;
 }
@@ -1638,6 +1795,7 @@ int prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw
                      char *summary_out, size_t summary_sz) {
     k68_prn_prefs_t pp = prefs_override ? *prefs_override : g_prn_prefs;
     uint32_t job_id = ++g_prn_job_seq;
+    char tinfo[96] = "via=FILE";
 
     if (pp.driver_mode == PRN_DRV_PDF) {
         char dir[48], out_path[160];
@@ -1665,9 +1823,8 @@ int prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw
             }
             return -1;
         }
-        prn_send_file_head(out_path);
-        k68_strncpy(g_prn_last_path, out_path, sizeof(g_prn_last_path) - 1);
-        g_prn_last_path[sizeof(g_prn_last_path) - 1] = '\0';
+        int trc = prn_dispatch_file(&pp, src_path ? src_path : "Document", out_path, tinfo, sizeof(tinfo));
+        prn_record_last(src_path, out_path, &pp);
         g_prn_last_res = res;
         g_prn_has_last = true;
         if (out_path_used && out_path_sz) {
@@ -1679,12 +1836,55 @@ int prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw
         uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
         if (summary_out && summary_sz) {
             k68_snprintf(summary_out, summary_sz,
-                         "Job #%u [PDF %s] %u B (%ux%u pt, %u pg) -> %s (kmod jobs=%u total=%u B)",
+                         "Job #%u [PDF %s] %u B (%ux%u pt, %u pg) -> %s %s (kmod jobs=%u total=%u B)",
                          job_id, prn_pdf_color_label(res.is_mono, res.bpc),
                          res.pdf_bytes, res.page_w_pt, res.page_h_pt, (unsigned)res.pages,
-                         out_path, jb, tb);
+                         out_path, tinfo, jb, tb);
         }
-        return 0;
+        return trc;
+    }
+
+    if (prn_is_vendor_drv(pp.driver_mode)) {
+        char dir[48], out_path[160];
+        if (out_override && out_override[0]) {
+            k68_strncpy(out_path, out_override, sizeof(out_path) - 1);
+            out_path[sizeof(out_path) - 1] = '\0';
+            prn_ensure_parent_dir(out_path);
+        } else {
+            prn_ensure_spool_dir(dir, sizeof(dir));
+            k68_snprintf(out_path, sizeof(out_path), "%s/job_%04u.%s",
+                         dir, job_id, prn_vendor_driver_ext(pp.driver_mode));
+        }
+        prn_pdl_opts_t popts;
+        prn_fill_pdl_opts(&pp, src_path ? src_path : "Document", &popts);
+        uint8_t *enc = NULL;
+        uint32_t enc_len = 0;
+        prn_pdl_job_t job;
+        if (prn_vendor_encode_file(src_path, raw_data, raw_len, &popts, &enc, &enc_len, &job) != 0 || !enc) {
+            if (summary_out && summary_sz) {
+                k68_snprintf(summary_out, summary_sz, "PrintFiles: failed encoding %s for %s",
+                             src_path ? src_path : "(memory)", prn_drv_name(pp.driver_mode));
+            }
+            return -1;
+        }
+        (void)vfs_write_all(out_path, enc, enc_len);
+        int trc = prn_dispatch_transport(&pp, src_path ? src_path : "Document", enc, enc_len, tinfo, sizeof(tinfo));
+        prn_record_last(src_path, out_path, &pp);
+        k68_free(enc);
+        if (out_path_used && out_path_sz) {
+            k68_strncpy(out_path_used, out_path, out_path_sz - 1);
+            out_path_used[out_path_sz - 1] = '\0';
+        }
+        uint32_t tb = pv_r32(KPV_PRN_BASE + 0x14);
+        uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
+        if (summary_out && summary_sz) {
+            k68_snprintf(summary_out, summary_sz,
+                         "Job #%u [%s %s] %u B -> %s %s (kmod jobs=%u total=%u B)",
+                         job_id, prn_drv_name(pp.driver_mode),
+                         job.is_mono ? "Mono" : "Colour",
+                         enc_len, out_path, tinfo, jb, tb);
+        }
+        return trc;
     }
 
     uint8_t *owned = NULL;
@@ -1752,8 +1952,8 @@ int prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw
     }
 
     (void)vfs_write_all(out_path, fmt, flen);
-    prn_send_buf(fmt, flen);
-    if (!g_prn_redirect_file) pv_w32(KPV_PRN_BASE + 0x10, 3); /* FLUSH_JOB */
+    int trc = prn_dispatch_transport(&pp, src_path ? src_path : "Document", fmt, flen, tinfo, sizeof(tinfo));
+    prn_record_last(src_path, out_path, &pp);
 
     if (out_path_used && out_path_sz) {
         k68_strncpy(out_path_used, out_path, out_path_sz - 1);
@@ -1765,12 +1965,12 @@ int prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw
         const char *mode_s = (pp.driver_mode == PRN_DRV_PS) ? "PostScript" :
                              (pp.driver_mode == PRN_DRV_ESCP2) ? "ESC/P2" : "RawText";
         k68_snprintf(summary_out, summary_sz,
-                     "Job #%u [%s] %u B -> %s (kmod jobs=%u total=%u B)",
-                     job_id, mode_s, flen, out_path, jb, tb);
+                     "Job #%u [%s] %u B -> %s %s (kmod jobs=%u total=%u B)",
+                     job_id, mode_s, flen, out_path, tinfo, jb, tb);
     }
     k68_free(fmt);
     if (owned) k68_free(owned);
-    return 0;
+    return trc;
 }
 
 int prn_write_job(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
@@ -1785,7 +1985,7 @@ int prn_graphic_dump_ex(const uint32_t *argb, uint32_t w, uint32_t h,
                         char *summary_out, size_t summary_sz) {
     if (!argb || w == 0 || h == 0) return -1;
     k68_prn_prefs_t pp = prefs_override ? *prefs_override : g_prn_prefs;
-    char dir[48], out_path[160];
+    char dir[48], out_path[160], tinfo[96] = "via=FILE";
 
     if (pp.driver_mode == PRN_DRV_PDF) {
         if (out_override && out_override[0]) {
@@ -1807,16 +2007,13 @@ int prn_graphic_dump_ex(const uint32_t *argb, uint32_t w, uint32_t h,
             return -1;
         }
         int wrc = vfs_write_all(out_path, pdf, pdf_len);
-        uint32_t send_n = (pdf_len > 4096U) ? 4096U : pdf_len;
-        prn_send_buf(pdf, send_n);
-        if (!g_prn_redirect_file) pv_w32(KPV_PRN_BASE + 0x10, 3);
+        int trc = prn_dispatch_transport(&pp, "GraphicDump", pdf, pdf_len, tinfo, sizeof(tinfo));
         k68_free(pdf);
         if (wrc != 0) {
             if (summary_out && summary_sz) k68_snprintf(summary_out, summary_sz, "GraphicDump: write failed (%s)", out_path);
             return -1;
         }
-        k68_strncpy(g_prn_last_path, out_path, sizeof(g_prn_last_path) - 1);
-        g_prn_last_path[sizeof(g_prn_last_path) - 1] = '\0';
+        prn_record_last(NULL, out_path, &pp);
         g_prn_last_res = res;
         g_prn_has_last = true;
         if (out_path_used && out_path_sz) {
@@ -1828,11 +2025,49 @@ int prn_graphic_dump_ex(const uint32_t *argb, uint32_t w, uint32_t h,
         uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
         if (summary_out && summary_sz) {
             k68_snprintf(summary_out, summary_sz,
-                         "GraphicDump: [PDF %s] %ux%u (%u B, %u pg) -> %s (kmod jobs=%u total=%u B)",
+                         "GraphicDump: [PDF %s] %ux%u (%u B, %u pg) -> %s %s (kmod jobs=%u total=%u B)",
                          prn_pdf_color_label(res.is_mono, res.bpc), w, h, res.pdf_bytes,
-                         (unsigned)res.pages, out_path, jb, tb);
+                         (unsigned)res.pages, out_path, tinfo, jb, tb);
         }
-        return 0;
+        return trc;
+    }
+
+    if (prn_is_vendor_drv(pp.driver_mode)) {
+        if (out_override && out_override[0]) {
+            k68_strncpy(out_path, out_override, sizeof(out_path) - 1);
+            out_path[sizeof(out_path) - 1] = '\0';
+            prn_ensure_parent_dir(out_path);
+        } else {
+            prn_ensure_spool_dir(dir, sizeof(dir));
+            k68_snprintf(out_path, sizeof(out_path), "%s/graphic_dump.%s",
+                         dir, prn_vendor_driver_ext(pp.driver_mode));
+        }
+        prn_pdl_opts_t popts;
+        prn_fill_pdl_opts(&pp, "Screen GraphicDump", &popts);
+        uint8_t *enc = NULL;
+        uint32_t enc_len = 0;
+        prn_pdl_job_t job;
+        if (prn_vendor_encode_image((const ULONG *)argb, w, h, &popts, &enc, &enc_len, &job) != 0 || !enc) {
+            if (summary_out && summary_sz) k68_snprintf(summary_out, summary_sz, "GraphicDump: vendor encode failed");
+            return -1;
+        }
+        (void)vfs_write_all(out_path, enc, enc_len);
+        int trc = prn_dispatch_transport(&pp, "GraphicDump", enc, enc_len, tinfo, sizeof(tinfo));
+        prn_record_last(NULL, out_path, &pp);
+        k68_free(enc);
+        if (out_path_used && out_path_sz) {
+            k68_strncpy(out_path_used, out_path, out_path_sz - 1);
+            out_path_used[out_path_sz - 1] = '\0';
+        }
+        uint32_t tb = pv_r32(KPV_PRN_BASE + 0x14);
+        uint32_t jb = pv_r32(KPV_PRN_BASE + 0x18);
+        if (summary_out && summary_sz) {
+            k68_snprintf(summary_out, summary_sz,
+                         "GraphicDump: [%s %s] %ux%u (%u B) -> %s %s (kmod jobs=%u total=%u B)",
+                         prn_drv_name(pp.driver_mode), job.is_mono ? "Mono" : "Colour",
+                         job.img_w, job.img_h, enc_len, out_path, tinfo, jb, tb);
+        }
+        return trc;
     }
 
     if (out_override && out_override[0]) {
@@ -1898,6 +2133,46 @@ int prn_print_test_page(const char *out_override, const k68_prn_prefs_t *prefs_o
                         struct prn_pdf_result *res_out,
                         char *summary_out, size_t summary_sz) {
     k68_prn_prefs_t pp = prefs_override ? *prefs_override : g_prn_prefs;
+    char tinfo[96] = "via=FILE";
+    if (prn_is_vendor_drv(pp.driver_mode)) {
+        char dir[48], out_path[160];
+        if (out_override && out_override[0]) {
+            k68_strncpy(out_path, out_override, sizeof(out_path) - 1);
+            out_path[sizeof(out_path) - 1] = '\0';
+            prn_ensure_parent_dir(out_path);
+        } else {
+            prn_ensure_spool_dir(dir, sizeof(dir));
+            k68_snprintf(out_path, sizeof(out_path), "%s/testpage.%s",
+                         dir, prn_vendor_driver_ext(pp.driver_mode));
+        }
+        ULONG *px = NULL;
+        uint32_t pw = 0, ph = 0;
+        if (prn_pdf_build_testpage_argb(&px, &pw, &ph) != 0 || !px) return -1;
+        prn_pdl_opts_t popts;
+        prn_fill_pdl_opts(&pp, "Printer Test Page", &popts);
+        uint8_t *enc = NULL;
+        uint32_t enc_len = 0;
+        prn_pdl_job_t job;
+        int rc = prn_vendor_encode_image(px, pw, ph, &popts, &enc, &enc_len, &job);
+        k68_free(px);
+        if (rc != 0 || !enc) return -1;
+        (void)vfs_write_all(out_path, enc, enc_len);
+        int trc = prn_dispatch_transport(&pp, "TestPage", enc, enc_len, tinfo, sizeof(tinfo));
+        prn_record_last(NULL, out_path, &pp);
+        k68_free(enc);
+        if (out_path_used && out_path_sz) {
+            k68_strncpy(out_path_used, out_path, out_path_sz - 1);
+            out_path_used[out_path_sz - 1] = '\0';
+        }
+        if (summary_out && summary_sz) {
+            k68_snprintf(summary_out, summary_sz,
+                         "TestPage [%s %s] %u B -> %s %s",
+                         prn_drv_name(pp.driver_mode), job.is_mono ? "Mono" : "Colour",
+                         enc_len, out_path, tinfo);
+        }
+        return trc;
+    }
+
     char out_path[160];
     if (out_override && out_override[0]) {
         k68_strncpy(out_path, out_override, sizeof(out_path) - 1);
@@ -1917,9 +2192,8 @@ int prn_print_test_page(const char *out_override, const k68_prn_prefs_t *prefs_o
         if (summary_out && summary_sz) k68_snprintf(summary_out, summary_sz, "TestPage: failed writing %s", out_path);
         return -1;
     }
-    prn_send_file_head(out_path);
-    k68_strncpy(g_prn_last_path, out_path, sizeof(g_prn_last_path) - 1);
-    g_prn_last_path[sizeof(g_prn_last_path) - 1] = '\0';
+    int trc = prn_dispatch_file(&pp, "TestPage", out_path, tinfo, sizeof(tinfo));
+    prn_record_last(NULL, out_path, &pp);
     g_prn_last_res = res;
     g_prn_has_last = true;
     if (out_path_used && out_path_sz) {
@@ -1929,11 +2203,12 @@ int prn_print_test_page(const char *out_override, const k68_prn_prefs_t *prefs_o
     if (res_out) *res_out = res;
     if (summary_out && summary_sz) {
         k68_snprintf(summary_out, summary_sz,
-                     "TestPage [PDF %s] %u B (%ux%u pt, %u pg) -> %s",
+                     "TestPage [PDF %s] %u B (%ux%u pt, %u pg) -> %s %s",
                      prn_pdf_color_label(res.is_mono, res.bpc),
-                     res.pdf_bytes, res.page_w_pt, res.page_h_pt, (unsigned)res.pages, out_path);
+                     res.pdf_bytes, res.page_w_pt, res.page_h_pt, (unsigned)res.pages,
+                     out_path, tinfo);
     }
-    return 0;
+    return trc;
 }
 
 static const char *prn_next_tok(const char **p, char *tok, size_t tok_sz) {
@@ -1955,7 +2230,9 @@ static const char *prn_next_tok(const char **p, char *tok, size_t tok_sz) {
 
 static void prn_apply_cli_tokens(const char *args, char *src_out, size_t src_sz,
                                  char *out_out, size_t out_sz, k68_prn_prefs_t *pp,
-                                 bool *do_save, bool *do_reset, bool *do_testpage, bool *do_show) {
+                                 bool *do_save, bool *do_reset, bool *do_testpage, bool *do_show,
+                                 bool *do_drivers, bool *do_discover, bool *do_status,
+                                 bool *do_request, char *disc_host, size_t disc_sz) {
     const char *p = args ? args : "";
     char tok[160], val[160];
     while (prn_next_tok(&p, tok, sizeof(tok))) {
@@ -1967,6 +2244,37 @@ static void prn_apply_cli_tokens(const char *args, char *src_out, size_t src_sz,
             else if (k68_stricmp(val, "ESCP2") == 0 || k68_stricmp(val, "ESCP") == 0) pp->driver_mode = PRN_DRV_ESCP2;
             else if (k68_stricmp(val, "PS") == 0 || k68_stricmp(val, "POSTSCRIPT") == 0) pp->driver_mode = PRN_DRV_PS;
             else if (k68_stricmp(val, "RAW") == 0 || k68_stricmp(val, "TEXT") == 0) pp->driver_mode = PRN_DRV_RAW;
+            else if (k68_stricmp(val, "EPSON_ESCP2") == 0 || k68_stricmp(val, "EPSON") == 0) pp->driver_mode = PRN_DRV_EPSON_ESCP2;
+            else if (k68_stricmp(val, "EPSON_ESCPR") == 0 || k68_stricmp(val, "ESCPR") == 0) pp->driver_mode = PRN_DRV_EPSON_ESCPR;
+            else if (k68_stricmp(val, "HP_PCL3") == 0 || k68_stricmp(val, "PCL3") == 0 || k68_stricmp(val, "DESKJET") == 0) pp->driver_mode = PRN_DRV_HP_PCL3;
+            else if (k68_stricmp(val, "HP_PCL5") == 0 || k68_stricmp(val, "PCL5") == 0 || k68_stricmp(val, "LASERJET") == 0) pp->driver_mode = PRN_DRV_HP_PCL5;
+            else if (k68_stricmp(val, "CANON_BJC") == 0 || k68_stricmp(val, "CANON") == 0 || k68_stricmp(val, "BJC") == 0 || k68_stricmp(val, "PIXMA") == 0) pp->driver_mode = PRN_DRV_CANON_BJC;
+            else if (k68_stricmp(val, "CANON_PWG") == 0 || k68_stricmp(val, "PWG") == 0 || k68_stricmp(val, "AIRPRINT") == 0) pp->driver_mode = PRN_DRV_CANON_PWG;
+        } else if ((k68_stricmp(tok, "TRANSPORT") == 0 || k68_stricmp(tok, "PORT") == 0) &&
+                   prn_next_tok(&p, val, sizeof(val))) {
+            if (k68_stricmp(val, "FILE") == 0 || k68_stricmp(val, "SPOOL") == 0) pp->transport = PRN_TRANS_FILE;
+            else if (k68_stricmp(val, "USB") == 0) pp->transport = PRN_TRANS_USB;
+            else if (k68_stricmp(val, "IPP") == 0 || k68_stricmp(val, "WIFI_IPP") == 0) {
+                pp->transport = PRN_TRANS_WIFI_IPP;
+                pp->net_port = PRN_PORT_IPP;
+            } else if (k68_stricmp(val, "RAW9100") == 0 || k68_stricmp(val, "TCP9100") == 0 || k68_stricmp(val, "WIFI_RAW") == 0) {
+                pp->transport = PRN_TRANS_WIFI_RAW9100;
+                pp->net_port = PRN_PORT_RAW9100;
+            } else if (k68_stricmp(val, "BJNP") == 0 || k68_stricmp(val, "WIFI_BJNP") == 0) {
+                pp->transport = PRN_TRANS_WIFI_BJNP;
+                pp->net_port = PRN_PORT_BJNP;
+            }
+        } else if ((k68_stricmp(tok, "HOST") == 0 || k68_stricmp(tok, "IP") == 0) &&
+                   prn_next_tok(&p, val, sizeof(val))) {
+            k68_strncpy(pp->net_host, val, sizeof(pp->net_host) - 1);
+            pp->net_host[sizeof(pp->net_host) - 1] = '\0';
+        } else if (k68_stricmp(tok, "NETPORT") == 0 && prn_next_tok(&p, val, sizeof(val))) {
+            int np = k68_atoi(val);
+            if (np > 0 && np < 65536) pp->net_port = (uint16_t)np;
+        } else if ((k68_stricmp(tok, "URI") == 0 || k68_stricmp(tok, "IPPPPATH") == 0) &&
+                   prn_next_tok(&p, val, sizeof(val))) {
+            k68_strncpy(pp->ipp_path, val, sizeof(pp->ipp_path) - 1);
+            pp->ipp_path[sizeof(pp->ipp_path) - 1] = '\0';
         } else if (k68_stricmp(tok, "COLOR") == 0 || k68_stricmp(tok, "COLOUR") == 0) {
             pp->color_mode = PRN_COLOR_AUTO_RGB;
         } else if (k68_stricmp(tok, "RGB") == 0) {
@@ -2014,6 +2322,25 @@ static void prn_apply_cli_tokens(const char *args, char *src_out, size_t src_sz,
             *do_testpage = true;
         } else if (k68_stricmp(tok, "SHOW") == 0 && do_show) {
             *do_show = true;
+        } else if (k68_stricmp(tok, "DRIVERS") == 0 && do_drivers) {
+            *do_drivers = true;
+        } else if (k68_stricmp(tok, "STATUS") == 0 && do_status) {
+            *do_status = true;
+        } else if ((k68_stricmp(tok, "REQUEST") == 0 || k68_stricmp(tok, "DIALOG") == 0 ||
+                    k68_stricmp(tok, "PROMPT") == 0) && do_request) {
+            *do_request = true;
+        } else if (k68_stricmp(tok, "DISCOVER") == 0 && do_discover) {
+            *do_discover = true;
+            const char *save = p;
+            if (prn_next_tok(&p, val, sizeof(val)) && disc_host && disc_sz) {
+                if (k68_stricmp(val, "SAVE") == 0 || k68_stricmp(val, "SHOW") == 0 ||
+                    k68_stricmp(val, "TESTPAGE") == 0) {
+                    p = save;
+                } else {
+                    k68_strncpy(disc_host, val, disc_sz - 1);
+                    disc_host[disc_sz - 1] = '\0';
+                }
+            }
         } else if (src_out && src_sz && !src_out[0]) {
             k68_strncpy(src_out, tok, src_sz - 1);
             src_out[src_sz - 1] = '\0';
@@ -2023,7 +2350,7 @@ static void prn_apply_cli_tokens(const char *args, char *src_out, size_t src_sz,
 
 int cmd_initprinter(const char *args) {
     (void)args;
-    char msg[160];
+    char msg[192];
     int rc = prn_reset(msg, sizeof(msg));
     kcon_printf("%s\n", msg);
     return rc == 0 ? 0 : 10;
@@ -2033,14 +2360,28 @@ int cmd_printfiles(const char *args) {
     k68_prn_prefs_t pp;
     prn_get_prefs(&pp);
     char src[160] = "", out[160] = "";
-    prn_apply_cli_tokens(args, src, sizeof(src), out, sizeof(out), &pp, NULL, NULL, NULL, NULL);
+    bool do_request = false;
+    const char *a = args ? args : "";
+    while (*a == ' ' || *a == '\t') a++;
+    prn_apply_cli_tokens(a, src, sizeof(src), out, sizeof(out), &pp,
+                         NULL, NULL, NULL, NULL, NULL, NULL, NULL, &do_request, NULL, 0);
     if (!src[0]) k68_strcpy(src, "SYS:Samples/readme.txt");
-    char used[160] = "", msg[256];
+    if (out[0]) {
+        k68_strncpy(pp.output_path, out, sizeof(pp.output_path) - 1);
+        pp.output_path[sizeof(pp.output_path) - 1] = '\0';
+    }
+    if (wb_desktop_is_running() && (do_request || !*a)) {
+        wb_app_print_requester(src, NULL, 0, 0, src, &pp, FALSE, FALSE);
+        kcon_printf("PrintRequester: opened preview & output settings for %s [%s via %s] (click Print to send)\n",
+                    src, prn_drv_name(pp.driver_mode), prn_vendor_transport_name(pp.transport));
+        return 0;
+    }
+    char used[160] = "", msg[320];
     prn_pdf_result_t res;
     int rc = prn_write_job_ex(src, NULL, 0, out[0] ? out : NULL, &pp, used, sizeof(used), &res, msg, sizeof(msg));
     kcon_printf("%s\n", msg);
-    if (rc == 0 && pp.driver_mode == PRN_DRV_PDF && pp.preview && wb_desktop_is_running()) {
-        wb_app_print_preview(used, src, NULL, 0, 0);
+    if (rc == 0 && pp.preview && wb_desktop_is_running()) {
+        wb_app_print_requester(src, NULL, 0, 0, src, &pp, FALSE, TRUE);
     }
     return rc == 0 ? 0 : 10;
 }
@@ -2050,16 +2391,28 @@ int cmd_graphicdump(const char *args) {
     k68_prn_prefs_t pp;
     prn_get_prefs(&pp);
     char out[160] = "";
-    prn_apply_cli_tokens(args, NULL, 0, out, sizeof(out), &pp, NULL, NULL, NULL, NULL);
+    bool do_request = false;
+    prn_apply_cli_tokens(args, NULL, 0, out, sizeof(out), &pp,
+                         NULL, NULL, NULL, NULL, NULL, NULL, NULL, &do_request, NULL, 0);
+    if (out[0]) {
+        k68_strncpy(pp.output_path, out, sizeof(pp.output_path) - 1);
+        pp.output_path[sizeof(pp.output_path) - 1] = '\0';
+    }
     unsigned long w = 0, h = 0;
     const unsigned long *px = gfx_get_screen_pixels(&w, &h);
-    char used[160] = "", msg[256];
+    if (wb_desktop_is_running() && do_request) {
+        wb_app_print_requester(NULL, (const ULONG *)px, (ULONG)w, (ULONG)h, "Screen GraphicDump", &pp, FALSE, FALSE);
+        kcon_printf("PrintRequester: opened preview & output settings for GraphicDump [%s via %s] (click Print to send)\n",
+                    prn_drv_name(pp.driver_mode), prn_vendor_transport_name(pp.transport));
+        return 0;
+    }
+    char used[160] = "", msg[320];
     prn_pdf_result_t res;
     int rc = prn_graphic_dump_ex((const uint32_t *)px, (uint32_t)w, (uint32_t)h,
                                  out[0] ? out : NULL, &pp, used, sizeof(used), &res, msg, sizeof(msg));
     kcon_printf("%s\n", msg);
-    if (rc == 0 && pp.driver_mode == PRN_DRV_PDF && pp.preview && wb_desktop_is_running()) {
-        wb_app_print_preview(used, NULL, (const ULONG *)px, (ULONG)w, (ULONG)h);
+    if (rc == 0 && pp.preview && wb_desktop_is_running()) {
+        wb_app_print_requester(NULL, (const ULONG *)px, (ULONG)w, (ULONG)h, "Screen GraphicDump", &pp, FALSE, TRUE);
     }
     return rc == 0 ? 0 : 10;
 }
@@ -2068,18 +2421,40 @@ int cmd_printpreview(const char *args) {
     const char *p = args ? args : "";
     while (*p == ' ' || *p == '\t') p++;
     char path[160] = "";
+    k68_prn_prefs_t pp;
+    prn_get_last_source(path, sizeof(path), &pp);
     if (*p) {
         k68_strncpy(path, p, sizeof(path) - 1);
         path[sizeof(path) - 1] = '\0';
-    } else {
-        k68_strncpy(path, g_prn_last_path, sizeof(path) - 1);
-        path[sizeof(path) - 1] = '\0';
+        prn_get_prefs(&pp);
     }
     if (wb_desktop_is_running()) {
-        wb_app_print_preview(path, NULL, NULL, 0, 0);
-        kcon_printf("PrintPreview: opened %s\n", path);
+        wb_app_print_requester(path, NULL, 0, 0, path, &pp, FALSE, TRUE);
+        kcon_printf("PrintPreview: opened %s [%s]\n", path, prn_drv_name(pp.driver_mode));
     } else {
         kcon_printf("PrintPreview: %s (start Workbench to view GUI preview)\n", path);
+    }
+    return 0;
+}
+
+int cmd_printdialog(const char *args) {
+    k68_prn_prefs_t pp;
+    prn_get_prefs(&pp);
+    char src[160] = "", out[160] = "";
+    bool do_request = false;
+    prn_apply_cli_tokens(args, src, sizeof(src), out, sizeof(out), &pp,
+                         NULL, NULL, NULL, NULL, NULL, NULL, NULL, &do_request, NULL, 0);
+    if (!src[0]) k68_strcpy(src, "SYS:Samples/boing.ilbm");
+    if (out[0]) {
+        k68_strncpy(pp.output_path, out, sizeof(pp.output_path) - 1);
+        pp.output_path[sizeof(pp.output_path) - 1] = '\0';
+    }
+    if (wb_desktop_is_running()) {
+        wb_app_print_requester(src, NULL, 0, 0, src, &pp, FALSE, FALSE);
+        kcon_printf("PrintRequester: opened preview & output settings for %s [%s via %s] (click Print to send)\n",
+                    src, prn_drv_name(pp.driver_mode), prn_vendor_transport_name(pp.transport));
+    } else {
+        kcon_printf("PrintDialog: start Workbench to view preview & output settings requester\n");
     }
     return 0;
 }
@@ -2091,17 +2466,21 @@ static void prn_print_settings(const k68_prn_prefs_t *pp) {
     uint32_t tb = 0, jb = 0; bool redir = false;
     prn_get_stats(&tb, &jb, &redir);
     kcon_printf("=== Printer Preferences (printer.device v40.2) ===\n");
-    kcon_printf("  Driver:   %s\n", prn_drv_name(pp->driver_mode));
-    kcon_printf("  Color:    %s\n", cn[pp->color_mode & 3U]);
-    kcon_printf("  Dither:   %s\n", dn[pp->dither_mode <= 2 ? pp->dither_mode : 0]);
-    kcon_printf("  Paper:    %s\n", pn[pp->paper_size <= 2 ? pp->paper_size : 0]);
-    kcon_printf("  Orient:   %s\n", pp->orientation ? "Landscape" : "Portrait");
-    kcon_printf("  Quality:  %s\n", pp->quality ? "Letter / High (300 DPI)" : "Draft (150 DPI)");
-    kcon_printf("  Margin:   %u pt\n", (unsigned)(pp->margin_pt ? pp->margin_pt : 36));
-    kcon_printf("  Copies:   %u\n", (unsigned)(pp->copies ? pp->copies : 1));
-    kcon_printf("  Preview:  %s\n", pp->preview ? "ON" : "OFF");
-    kcon_printf("  PDF File: %s\n", pp->output_path[0] ? pp->output_path : "/tmp/PrintSpool/output.pdf");
-    kcon_printf("  Status:   ONLINE (jobs=%u total=%u B redirect=%s)\n", jb, tb, redir ? "FILE" : "KMOD");
+    kcon_printf("  Driver:    %s\n", prn_drv_name(pp->driver_mode));
+    kcon_printf("  Transport: %s\n", prn_vendor_transport_name(pp->transport));
+    kcon_printf("  Host/Port: %s:%u%s\n", pp->net_host[0] ? pp->net_host : "(none)",
+                (unsigned)(pp->net_port ? pp->net_port : PRN_PORT_IPP),
+                (pp->transport == PRN_TRANS_WIFI_IPP && pp->ipp_path[0]) ? pp->ipp_path : "");
+    kcon_printf("  Color:     %s\n", cn[pp->color_mode & 3U]);
+    kcon_printf("  Dither:    %s\n", dn[pp->dither_mode <= 2 ? pp->dither_mode : 0]);
+    kcon_printf("  Paper:     %s\n", pn[pp->paper_size <= 2 ? pp->paper_size : 0]);
+    kcon_printf("  Orient:    %s\n", pp->orientation ? "Landscape" : "Portrait");
+    kcon_printf("  Quality:   %s\n", pp->quality ? "Letter / High (300 DPI)" : "Draft (150 DPI)");
+    kcon_printf("  Margin:    %u pt\n", (unsigned)(pp->margin_pt ? pp->margin_pt : 36));
+    kcon_printf("  Copies:    %u\n", (unsigned)(pp->copies ? pp->copies : 1));
+    kcon_printf("  Preview:   %s\n", pp->preview ? "ON" : "OFF");
+    kcon_printf("  PDF File:  %s\n", pp->output_path[0] ? pp->output_path : "/tmp/PrintSpool/output.pdf");
+    kcon_printf("  Status:    ONLINE (jobs=%u total=%u B redirect=%s)\n", jb, tb, redir ? "FILE" : "KMOD");
 }
 
 int cmd_printerprefs(const char *args) {
@@ -2113,9 +2492,62 @@ int cmd_printerprefs(const char *args) {
         return 0;
     }
     k68_prn_prefs_t pp = g_prn_prefs;
-    char out[160] = "";
+    char out[160] = "", disc_host[64] = "";
     bool do_save = false, do_reset = false, do_testpage = false, do_show = false;
-    prn_apply_cli_tokens(p, NULL, 0, out, sizeof(out), &pp, &do_save, &do_reset, &do_testpage, &do_show);
+    bool do_drivers = false, do_discover = false, do_status = false, do_request = false;
+    prn_apply_cli_tokens(p, NULL, 0, out, sizeof(out), &pp,
+                         &do_save, &do_reset, &do_testpage, &do_show,
+                         &do_drivers, &do_discover, &do_status, &do_request,
+                         disc_host, sizeof(disc_host));
+    if (do_drivers) {
+        kcon_printf("Available Printer Drivers (printer.device v40.2):\n");
+        for (uint8_t i = 0; i <= PRN_DRV_MAX; i++) {
+            kcon_printf("  [%u] %-20s ext=.%-5s mime=%s\n",
+                        (unsigned)i, prn_vendor_driver_name(i),
+                        prn_vendor_driver_ext(i), prn_vendor_mime_type(i));
+        }
+        return 0;
+    }
+    if (do_discover) {
+        prn_discovered_t devs[8];
+        int n = prn_discover_all(disc_host[0] ? disc_host : pp.net_host, devs, 8);
+        kcon_printf("Discovered Printers (%d):\n", n);
+        for (int i = 0; i < n; i++) {
+            kcon_printf("  [%d] %s | %s | %s:%u%s | vid=%04X pid=%04X | rec=%s | %s\n",
+                        i, prn_vendor_transport_name(devs[i].transport),
+                        prn_vendor_name(devs[i].vendor),
+                        devs[i].host[0] ? devs[i].host : "local",
+                        (unsigned)devs[i].port,
+                        devs[i].uri_path[0] ? devs[i].uri_path : "",
+                        (unsigned)devs[i].usb_vid, (unsigned)devs[i].usb_pid,
+                        prn_vendor_driver_name(devs[i].rec_driver),
+                        devs[i].model[0] ? devs[i].model : devs[i].raw_id);
+        }
+        return 0;
+    }
+    if (do_status) {
+        prn_discovered_t udev;
+        if (prn_usb_query_device(&udev) == 0) {
+            kcon_printf("Local/USB: %s vid=%04X pid=%04X vendor=%s status=0x%02X online=%u id=%s\n",
+                        prn_vendor_transport_name(udev.transport),
+                        (unsigned)udev.usb_vid, (unsigned)udev.usb_pid,
+                        prn_vendor_name(udev.vendor), (unsigned)udev.status_byte,
+                        (unsigned)udev.online, udev.raw_id);
+        }
+        if (pp.transport == PRN_TRANS_WIFI_IPP && pp.net_host[0]) {
+            prn_ipp_status_t ist;
+            if (prn_wifi_ipp_query(pp.net_host, pp.net_port, pp.ipp_path, &ist) == 0) {
+                kcon_printf("WiFi IPP:  %s:%u%s state=%u name=%s model=%s fmts=%s\n",
+                            pp.net_host, (unsigned)pp.net_port, pp.ipp_path,
+                            (unsigned)ist.printer_state, ist.printer_name,
+                            ist.make_model, ist.doc_formats);
+            } else {
+                kcon_printf("WiFi IPP:  %s:%u%s UNREACHABLE\n", pp.net_host, (unsigned)pp.net_port, pp.ipp_path);
+            }
+        }
+        prn_print_settings(&g_prn_prefs);
+        return 0;
+    }
     if (do_reset) prn_reset_default_prefs(&pp);
     if (out[0]) {
         k68_strncpy(pp.output_path, out, sizeof(pp.output_path) - 1);
@@ -2127,12 +2559,18 @@ int cmd_printerprefs(const char *args) {
         kcon_printf("PrinterPrefs: %s ENVARC:Sys/printer.prefs\n", sr == 0 ? "saved" : "failed to save");
     }
     if (do_testpage) {
-        char used[160] = "", msg[256];
+        if (do_request && wb_desktop_is_running()) {
+            wb_app_print_requester(NULL, NULL, 0, 0, "Printer Test Page", &pp, TRUE, FALSE);
+            kcon_printf("PrintRequester: opened preview & output settings for TestPage [%s via %s] (click Print to send)\n",
+                        prn_drv_name(pp.driver_mode), prn_vendor_transport_name(pp.transport));
+            return 0;
+        }
+        char used[160] = "", msg[320];
         prn_pdf_result_t res;
         int tr = prn_print_test_page(out[0] ? out : NULL, &pp, used, sizeof(used), &res, msg, sizeof(msg));
         kcon_printf("%s\n", msg);
         if (tr == 0 && pp.preview && wb_desktop_is_running()) {
-            wb_app_print_preview(used, NULL, NULL, 0, 0);
+            wb_app_print_requester(NULL, NULL, 0, 0, "Printer Test Page", &pp, TRUE, TRUE);
         }
         return tr == 0 ? 0 : 10;
     }

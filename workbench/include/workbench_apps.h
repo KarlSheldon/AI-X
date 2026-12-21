@@ -49,6 +49,9 @@ void wb_app_cmd(void);
 void wb_app_graphicdump(void);
 void wb_app_initprinter(void);
 void wb_app_print_preview(const char *pdf_path, const char *src_path, const ULONG *src_argb, ULONG src_w, ULONG src_h);
+void wb_app_print_requester(const char *src_path, const ULONG *src_argb, ULONG src_w, ULONG src_h,
+                            const char *job_title, const void *prefs_override,
+                            BOOL is_testpage, BOOL already_printed);
 void wb_app_prepcard(void);
 void wb_app_lacer(void);
 void wb_app_colors(void);
