@@ -77,6 +77,7 @@ _vec_access_fault:
     /* If fault happened in supervisor mode (SR bit 13 set), handle safely in place */
     btst    #5, (%sp)
     bne.s   .sup_fault
+    ori.w   #0x0700, %sr
     sub.l   #80, %sp
     movem.l %d0-%d7/%a0-%a6, (%sp)
     move.l  %usp, %a0
@@ -93,10 +94,11 @@ _vec_access_fault:
     bra     _restore_tf_and_rte
 .sup_fault:
     movem.l %d0-%d7/%a0-%a6, -(%sp)
-    move.l  72(%sp), -(%sp)            /* FSLW */
-    move.l  72(%sp), -(%sp)            /* FA */
+    move.l  62(%sp), -(%sp)            /* PC */
+    move.l  76(%sp), -(%sp)            /* FSLW */
+    move.l  76(%sp), -(%sp)            /* FA */
     jsr     mmu68_handle_access_fault
-    addq.l  #8, %sp
+    lea     12(%sp), %sp
     tst.l   %d0
     beq.s   .sup_ok
     movem.l (%sp)+, %d0-%d7/%a0-%a6
@@ -135,6 +137,7 @@ _vec_timer_irq:
 _vec_trap0_posix:
     btst    #5, (%sp)
     bne.s   .sup_trap0
+    ori.w   #0x0700, %sr
     sub.l   #80, %sp
     movem.l %d0-%d7/%a0-%a6, (%sp)
     move.l  %usp, %a0
@@ -164,6 +167,7 @@ _vec_trap0_posix:
     rte
 
 _restore_tf_and_rte:
+    ori.w   #0x0700, %sr
     move.l  %a0, %d0
     beq.s   _return_to_shell_asm
     /* Copy trapframe to static scratch so switching SSP cannot overlap source */
@@ -191,6 +195,7 @@ _restore_tf_and_rte:
 
 _return_to_shell_asm:
     movea.l saved_shell_ksp, %sp
+    move.w  saved_shell_sr, %sr
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     move.l  g_last_user_rc, %d0
     rts
@@ -202,6 +207,7 @@ _vec_default:
 _vec_cpu_exception:
     btst    #5, (%sp)
     bne.s   .sup_cpu_exc
+    ori.w   #0x0700, %sr
     sub.l   #80, %sp
     movem.l %d0-%d7/%a0-%a6, (%sp)
     move.l  %usp, %a0
@@ -602,6 +608,7 @@ k68_enter_user_mode:
     move.l  4(%sp), %a0
     movem.l %d2-%d7/%a2-%a6, -(%sp)
     move.l  %sp, saved_shell_ksp
+    move.w  %sr, saved_shell_sr
     bra     _restore_tf_and_rte
 
 .global k68_save_fpu
@@ -826,6 +833,8 @@ lvo_bsd_gethostid:
 .align 4
 saved_ksp:       .long 0
 saved_shell_ksp: .long 0
+saved_shell_sr:  .word 0
+.align 4
 _tf_scratch:     .space 80
 
 .section .note.GNU-stack,"",@progbits

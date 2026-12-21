@@ -67,5 +67,11 @@ ULONG SetAttrsA(APTR obj, const struct TagItem *tags);
 ULONG GetAttr(ULONG attrID, APTR obj, ULONG *storagePtr);
 ULONG DoMethodA(APTR obj, Msg message);
 ULONG DoSuperMethodA(struct IClass *cl, APTR obj, Msg message);
+ULONG IDoMethodA(APTR obj, Msg message);
+ULONG IDoSuperMethodA(struct IClass *cl, APTR obj, Msg message);
+struct IClass *OpenClass(ClassID name, ULONG version, struct IClass **classPtr);
+void CloseClass(struct IClass *cl);
+APTR NextObject(APTR objectPtrPtr);
+void intuition_register_base_classes(void);
 
 #endif

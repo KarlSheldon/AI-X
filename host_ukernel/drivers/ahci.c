@@ -3,6 +3,8 @@
 /* Clean-room SATA/AHCI HBA Block Driver */
 #define HBA_GHC        0x04
 #define HBA_PI         0x0C
+#define HBA_CAP2       0x24
+#define HBA_BOHC       0x28
 #define HBA_PORT_BASE  0x100
 #define HBA_PORT_SIZE  0x80
 
@@ -215,6 +217,18 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
     pci_enable_busmaster(d);
     vmm_map_mmio(abar, 0x2000);
     volatile uint8_t *hba = (volatile uint8_t *)(uintptr_t)abar;
+    /* BIOS/OS handoff when CAP2.BOH (bit 0) is supported */
+    if (pr32(hba, HBA_CAP2) & 1U) {
+        pw32(hba, HBA_BOHC, pr32(hba, HBA_BOHC) | (1U << 1)); /* OOS=1 */
+        for (int t = 0; t < 2000 && (pr32(hba, HBA_BOHC) & (1U << 0)); t++) {
+            timer_sleep_ms(1); /* wait for BOS=0 */
+        }
+        if (pr32(hba, HBA_BOHC) & (1U << 4)) {
+            for (int t = 0; t < 2000 && (pr32(hba, HBA_BOHC) & (1U << 4)); t++) {
+                timer_sleep_ms(1); /* wait for BB=0 */
+            }
+        }
+    }
     pw32(hba, HBA_GHC, pr32(hba, HBA_GHC) | (1U << 31)); /* AE=1 */
     uint32_t pi = pr32(hba, HBA_PI);
     for (int i = 0; i < 32 && g_ahci_count < 8; i++) {

@@ -1707,6 +1707,97 @@ int main(int argc, char **argv) {
               up_out.ahiup_AudioMode == 0x001E0002UL, "AHI unit prefs round-trip");
     }
 
+    /* ==================== Merged Graphics Regions, RastPort/Pen & Icon 3.1/3.2 APIs ==================== */
+    {
+        /* 1. Regions: NewRegion, OrRectRegion, AndRectRegion, ClearRectRegion, ClearRegion, DisposeRegion */
+        struct Region *reg = NewRegion();
+        CHECK(reg != NULL && reg->RegionRectangle == NULL, "NewRegion empty");
+        struct Rectangle r1 = { 10, 20, 50, 60 };
+        struct Rectangle r2 = { 40, 50, 90, 80 };
+        CHECK(OrRectRegion(reg, &r1) == TRUE, "OrRectRegion r1");
+        CHECK(OrRectRegion(reg, &r2) == TRUE, "OrRectRegion r2");
+        CHECK(reg->bounds.MinX == 10 && reg->bounds.MinY == 20 &&
+              reg->bounds.MaxX == 90 && reg->bounds.MaxY == 80, "Region union bounds");
+        struct Rectangle clip = { 30, 30, 60, 70 };
+        CHECK(AndRectRegion(reg, &clip) == TRUE, "AndRectRegion");
+        CHECK(reg->bounds.MinX == 30 && reg->bounds.MinY == 30 &&
+              reg->bounds.MaxX == 60 && reg->bounds.MaxY == 70, "Region intersection bounds");
+        struct Rectangle hole = { 35, 35, 45, 45 };
+        CHECK(ClearRectRegion(reg, &hole) == TRUE && reg->RegionRectangle != NULL, "ClearRectRegion punch-out");
+        CHECK(ClearRectRegion(reg, &clip) == TRUE && reg->RegionRectangle == NULL &&
+              reg->bounds.MinX == 0 && reg->bounds.MaxX == 0, "ClearRectRegion empties region");
+        CHECK(OrRectRegion(reg, &r1) == TRUE && reg->RegionRectangle != NULL, "OrRectRegion re-add");
+        ClearRegion(reg);
+        CHECK(reg->RegionRectangle == NULL && reg->bounds.MinX == 0 && reg->bounds.MaxY == 0, "ClearRegion");
+        DisposeRegion(reg);
+
+        /* 2. RastPort pen/fill helpers & ObtainPen/ReleasePen */
+        struct ColorMap *cm = GetColorMap(16);
+        CHECK(cm != NULL && cm->Count == 16, "GetColorMap(16)");
+        LONG p_fix = ObtainPen(cm, 10, 0x11000000UL, 0x22000000UL, 0x33000000UL, 0);
+        CHECK(p_fix == 10 && (cm->ColorTable[10] & 0x00FFFFFFUL) == 0x00112233UL, "ObtainPen fixed slot");
+        CHECK(ObtainPen(cm, 10, 0, 0, 0, 0) == -1, "ObtainPen rejects already locked slot");
+        ReleasePen(cm, 10);
+        LONG p_re = ObtainPen(cm, 10, 0xAA000000UL, 0xBB000000UL, 0xCC000000UL, 0);
+        CHECK(p_re == 10 && (cm->ColorTable[10] & 0x00FFFFFFUL) == 0x00AABBCCUL, "ReleasePen allows reuse");
+        LONG p_any = ObtainPen(cm, (ULONG)-1, 0x44000000UL, 0x55000000UL, 0x66000000UL, 0);
+        CHECK(p_any >= 0 && p_any != 10, "ObtainPen(-1) allocates free slot");
+        ReleasePen(cm, (ULONG)p_any);
+        ReleasePen(cm, 10);
+
+        struct BitMap *rbm = AllocBitMap(32, 24, 32, BMF_CLEAR, NULL);
+        struct RastPort rrp;
+        memset(&rrp, 0, sizeof(rrp));
+        InitRastPort(&rrp);
+        rrp.BitMap = rbm;
+        rrp.ColorMap = cm;
+        SetAPen(&rrp, 3);
+        SetBPen(&rrp, 1);
+        SetDrMd(&rrp, JAM2);
+        CHECK(GetAPen(&rrp) == 3 && GetBPen(&rrp) == 1 && GetDrMd(&rrp) == JAM2, "GetAPen/GetBPen/GetDrMd");
+        SetRast(&rrp, 10);
+        CHECK(rbm->bm_ARGB[5 * rbm->bm_Stride + 5] == cm->ColorTable[10], "SetRast fills bitmap with pen");
+        SetBPen(&rrp, 2);
+        EraseRect(&rrp, 4, 4, 12, 12);
+        CHECK(rbm->bm_ARGB[6 * rbm->bm_Stride + 6] == cm->ColorTable[2] &&
+              rbm->bm_ARGB[2 * rbm->bm_Stride + 2] == cm->ColorTable[10], "EraseRect fills bg pen inside rect");
+
+        /* 3. Icon 3.1/3.2 APIs */
+        char rev1[64], rev2[64], rev3[64];
+        memset(rev1, 0, sizeof(rev1));
+        memset(rev2, 0, sizeof(rev2));
+        memset(rev3, 0, sizeof(rev3));
+        CHECK(BumpRevision(rev1, "foo") != NULL && strcmp(rev1, "Copy_of_foo") == 0, "BumpRevision 1");
+        CHECK(BumpRevision(rev2, rev1) != NULL && strcmp(rev2, "Copy_2_of_foo") == 0, "BumpRevision 2");
+        CHECK(BumpRevision(rev3, rev2) != NULL && strcmp(rev3, "Copy_3_of_foo") == 0, "BumpRevision 3");
+
+        struct DiskObject *def_in = GetDefDiskObject(WBTOOL);
+        CHECK(def_in != NULL && def_in->do_Type == WBTOOL, "GetDefDiskObject(WBTOOL)");
+        if (def_in) {
+            def_in->do_StackSize = 32768;
+            CHECK(PutDefDiskObject(def_in) == TRUE, "PutDefDiskObject");
+            struct DiskObject *def_out = GetDefDiskObject(WBTOOL);
+            CHECK(def_out != NULL && def_out->do_StackSize == 32768, "GetDefDiskObject cached copy");
+            struct Rectangle irect;
+            memset(&irect, 0, sizeof(irect));
+            CHECK(GetIconRectangleA(&rrp, def_out, "Demo", &irect, NULL) == TRUE &&
+                  irect.MaxX >= 31 && irect.MaxY >= 35, "GetIconRectangleA");
+            DrawIconStateA(&rrp, def_out, "Demo", 0, 0, 0, NULL);
+            const char *tag_base = "/tmp/wb_test_icon_tag";
+            const char *tag_info = "/tmp/wb_test_icon_tag.info";
+            remove(tag_info);
+            CHECK(PutIconTagList(tag_base, def_out, NULL) == TRUE, "PutIconTagList");
+            struct DiskObject *tag_rd = GetIconTagList(tag_base, NULL);
+            CHECK(tag_rd != NULL && tag_rd->do_Type == WBTOOL && tag_rd->do_StackSize == 32768, "GetIconTagList round-trip");
+            if (tag_rd) FreeDiskObject(tag_rd);
+            remove(tag_info);
+            if (def_out) FreeDiskObject(def_out);
+            FreeDiskObject(def_in);
+        }
+        FreeBitMap(rbm);
+        FreeColorMap(cm);
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

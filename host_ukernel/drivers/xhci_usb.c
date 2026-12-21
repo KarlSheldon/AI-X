@@ -804,6 +804,34 @@ int xhci_driver_init(void) {
     x->max_ports = (hcs1 >> 24) & 0xFF;
     x->ctx_size  = (hcc1 & (1U << 2)) ? 64 : 32;
 
+    /* BIOS-to-OS ownership handoff via xHCI Extended Capabilities (USBLEGSUP, ID=1) */
+    uint32_t xecp = ((hcc1 >> 16) & 0xFFFFU) << 2;
+    uint32_t mapped_len = 0x10000U;
+    for (int hops = 0; hops < 32 && xecp != 0 && xecp < 0x100000U; hops++) {
+        if (xecp + 8U > mapped_len) {
+            vmm_map_mmio(d->bar[0] + (xecp & ~0xFFFULL), 0x2000);
+            if (xecp + 0x2000U > mapped_len) mapped_len = xecp + 0x2000U;
+        }
+        uint32_t cap_val = xr32(x->cap, xecp);
+        if ((cap_val & 0xFFU) == 1U) {
+            bool bios_owned = (cap_val & (1U << 16)) != 0;
+            xw32(x->cap, xecp, cap_val | (1U << 24)); /* HC OS Owned Semaphore */
+            if (bios_owned) {
+                for (int t = 0; t < 1000 && (xr32(x->cap, xecp) & (1U << 16)); t++) {
+                    timer_sleep_ms(1);
+                }
+            }
+            uint32_t ctl = xr32(x->cap, xecp + 4U); /* USBLEGCTLSTS */
+            ctl &= ~0x0000E011U; /* Disable legacy SMI enables */
+            ctl |= 0xE0000000U;  /* Clear RW1C SMI status bits */
+            xw32(x->cap, xecp + 4U, ctl);
+            break;
+        }
+        uint32_t next = ((cap_val >> 8) & 0xFFU) << 2;
+        if (next == 0) break;
+        xecp += next;
+    }
+
     /* Halt & Reset xHCI */
     xw32(x->op, 0x00, xr32(x->op, 0x00) & ~1U);
     for (int t = 0; t < 200000 && !(xr32(x->op, 0x04) & 1U); t++) cpu_pause();
@@ -833,7 +861,7 @@ int xhci_driver_init(void) {
     kprintf("[XHCI] USB 3.x online: %u slots, %u ports, ctx=%uB\n",
             x->max_slots, x->max_ports, x->ctx_size);
     timer_sleep_ms(10);
-    for (uint8_t p = 1; p <= x->max_ports && p <= 16; p++) {
+    for (uint8_t p = 1; p <= x->max_ports && p <= 32; p++) {
         xhci_enum_port(x, p);
     }
     hid_register_poller(usb_hid_poll_all);

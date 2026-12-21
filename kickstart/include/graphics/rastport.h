@@ -66,6 +66,12 @@ ULONG gfx_pen_to_argb(const struct RastPort *rp, ULONG pen);
 
 LONG WritePixel(struct RastPort *rp, LONG x, LONG y);
 LONG ReadPixel(struct RastPort *rp, LONG x, LONG y);
+ULONG GetAPen(const struct RastPort *rp);
+ULONG GetBPen(const struct RastPort *rp);
+ULONG GetDrMd(const struct RastPort *rp);
+void SetRast(struct RastPort *rp, ULONG pen);
+void EraseRect(struct RastPort *rp, LONG xMin, LONG yMin, LONG xMax, LONG yMax);
+LONG ObtainPen(struct ColorMap *cm, ULONG n, ULONG r, ULONG g, ULONG b, LONG f);
 void Move(struct RastPort *rp, LONG x, LONG y);
 void Draw(struct RastPort *rp, LONG x, LONG y);
 void RectFill(struct RastPort *rp, LONG xMin, LONG yMin, LONG xMax, LONG yMax);

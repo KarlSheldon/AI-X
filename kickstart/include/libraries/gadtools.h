@@ -91,8 +91,11 @@ void GT_BeginRefresh(struct Window *win);
 void GT_EndRefresh(struct Window *win, BOOL complete);
 struct IntuiMessage *GT_GetIMsg(struct MsgPort *mp);
 void GT_ReplyIMsg(struct IntuiMessage *imsg);
+struct IntuiMessage *GT_FilterIMsg(const struct IntuiMessage *imsg);
+struct IntuiMessage *GT_PostFilterIMsg(struct IntuiMessage *imsg);
 struct Menu *CreateMenusA(const struct NewMenu *newmenu, const struct TagItem *tags);
 void FreeMenus(struct Menu *menu);
+BOOL LayoutMenuItemsA(struct MenuItem *firstitem, APTR vi, const struct TagItem *tags);
 BOOL LayoutMenusA(struct Menu *firstmenu, APTR vi, const struct TagItem *tags);
 void DrawBevelBoxA(struct RastPort *rport, LONG left, LONG top, LONG width, LONG height, const struct TagItem *tags);
 

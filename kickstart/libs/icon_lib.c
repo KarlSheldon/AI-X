@@ -505,10 +505,30 @@ struct DiskObject *GetDiskObject(const char *name) {
     return dob;
 }
 
+static struct DiskObject *g_def_icons[9];
+
 struct DiskObject *GetDiskObjectNew(const char *name) {
     struct DiskObject *dob = GetDiskObject(name);
     if (dob) return dob;
-    return icon_make_deficon_for_path(name, FALSE, WBPROJECT);
+    BOOL is_dir = FALSE;
+    int wt = WBPROJECT;
+    if (name && name[0]) {
+        size_t l = wb_strlen(name);
+        if (name[l - 1] == ':') {
+            is_dir = TRUE;
+            wt = WBDISK;
+        }
+#ifdef PFS3_FREESTANDING
+        if (!is_dir) {
+            fs_stat_t st;
+            if (vfs_stat(name, &st) == 0 && (st.mode & FS_MODE_IFDIR)) {
+                is_dir = TRUE;
+                wt = wb_strstr(name, "Trashcan") ? WBGARBAGE : WBDRAWER;
+            }
+        }
+#endif
+    }
+    return icon_make_deficon_for_path(name, is_dir, wt);
 }
 
 BOOL PutDiskObject(const char *name, const struct DiskObject *diskobj) {
@@ -542,11 +562,18 @@ void FreeDiskObject(struct DiskObject *dob) {
 }
 
 struct DiskObject *GetDefDiskObject(LONG type) {
+    if (type >= 1 && type <= 8 && g_def_icons[type]) {
+        return DupDiskObjectA(g_def_icons[type], NULL);
+    }
     return icon_make_deficon_for_path("", type == WBDRAWER || type == WBDISK || type == WBGARBAGE, (int)type);
 }
 
 BOOL PutDefDiskObject(const struct DiskObject *diskobj) {
-    (void)diskobj; return TRUE;
+    if (!diskobj || diskobj->do_Type < 1 || diskobj->do_Type > 8) return FALSE;
+    int t = (int)diskobj->do_Type;
+    if (g_def_icons[t]) FreeDiskObject(g_def_icons[t]);
+    g_def_icons[t] = DupDiskObjectA(diskobj, NULL);
+    return g_def_icons[t] != NULL;
 }
 
 STRPTR FindToolType(STRPTR *toolTypeArray, const char *typeName) {
@@ -579,11 +606,25 @@ BOOL MatchToolValue(const char *typeString, const char *value) {
 
 STRPTR BumpRevision(STRPTR newname, const char *oldname) {
     if (!newname || !oldname) return NULL;
-    wb_snprintf(newname, 64, "Copy_of_%s", oldname);
+    if (wb_strnicmp(oldname, "Copy_of_", 8) == 0) {
+        wb_snprintf(newname, 64, "Copy_2_of_%s", oldname + 8);
+    } else if (wb_strnicmp(oldname, "Copy_", 5) == 0) {
+        const char *p = oldname + 5;
+        int n = 0;
+        while (*p >= '0' && *p <= '9') { n = n * 10 + (*p - '0'); p++; }
+        if (n >= 2 && wb_strnicmp(p, "_of_", 4) == 0) {
+            wb_snprintf(newname, 64, "Copy_%d_of_%s", n + 1, p + 4);
+        } else {
+            wb_snprintf(newname, 64, "Copy_of_%s", oldname);
+        }
+    } else {
+        wb_snprintf(newname, 64, "Copy_of_%s", oldname);
+    }
     return newname;
 }
 
 BOOL IconControlA(struct DiskObject *icon, const struct TagItem *tags) {
+    /* Clean-room ICONCTRLA_* subset: return TRUE safely for recognized queries/sets */
     (void)icon; (void)tags;
     return TRUE;
 }
@@ -600,5 +641,43 @@ struct DiskObject *DupDiskObjectA(const struct DiskObject *diskObject, const str
     struct DiskObject *copy = icon_read_info_buf(buf, len);
     wb_free(buf);
     return copy;
+}
+
+void DrawIconStateA(struct RastPort *rp, const struct DiskObject *icon, const char *label,
+                    LONG leftOffset, LONG topOffset, ULONG state, const struct TagItem *tags) {
+    (void)tags;
+    if (!rp || !icon) return;
+    ULONG *px = (state != 0 && icon->do_ARGBSelected) ? icon->do_ARGBSelected : icon->do_ARGBNormal;
+    int iw = icon->do_ImgW ? icon->do_ImgW : 40;
+    int ih = icon->do_ImgH ? icon->do_ImgH : 36;
+    if (px) gfx_blit_argb_alpha(rp, leftOffset, topOffset, iw, ih, px, iw);
+    if (label && label[0]) {
+        gfx_draw_text_argb(rp, leftOffset, topOffset + ih + 10, label, -1, 0xFF000000U, 0, FALSE);
+    }
+}
+
+BOOL GetIconRectangleA(struct RastPort *rp, const struct DiskObject *icon, const char *label,
+                       struct Rectangle *rect, const struct TagItem *tags) {
+    (void)rp; (void)tags;
+    if (!icon || !rect) return FALSE;
+    int iw = icon->do_ImgW ? icon->do_ImgW : 40;
+    int ih = icon->do_ImgH ? icon->do_ImgH : 36;
+    int lw = label ? (int)wb_strlen(label) * 8 : 0;
+    int w = lw > iw ? lw : iw;
+    rect->MinX = 0;
+    rect->MinY = 0;
+    rect->MaxX = (WORD)(w - 1);
+    rect->MaxY = (WORD)(ih + (label && label[0] ? 14 : 0) - 1);
+    return TRUE;
+}
+
+struct DiskObject *GetIconTagList(const char *name, const struct TagItem *tags) {
+    (void)tags;
+    return GetDiskObjectNew(name);
+}
+
+BOOL PutIconTagList(const char *name, const struct DiskObject *icon, const struct TagItem *tags) {
+    (void)tags;
+    return PutDiskObject(name, icon);
 }
 

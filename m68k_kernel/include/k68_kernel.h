@@ -186,7 +186,7 @@ int      mmu68_translate_user(uint32_t urp, uint32_t va, bool write, uint32_t *o
 int      copy_from_user(uint32_t urp, void *dst, uint32_t uva, size_t n);
 int      copy_to_user(uint32_t urp, uint32_t uva, const void *src, size_t n);
 int      copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max);
-int      mmu68_handle_access_fault(uint32_t fa, uint32_t fslw);
+int      mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc);
 void     mmu68_switch_urp(uint32_t urp);
 uint32_t mmu68_current_urp(void);
 

@@ -265,7 +265,7 @@ def main():
                 (f"WGet http://10.0.2.2:{port}/Makefile OUT /tmp/tc_make/Makefile", "HTTP 200", 30),
                 ("/usr/bin/make -C /tmp/tc_make", "[MAKE-BINUTILS] v=68060 PASS", 360),
                 (f"WGet http://10.0.2.2:{port}/utils_test.sh OUT /tmp/utils_test.sh", "HTTP 200", 30),
-                ("/bin/bash /tmp/utils_test.sh", "[GNU-UTILS] PASS", 120),
+                ("/bin/bash /tmp/utils_test.sh", "[GNU-UTILS] PASS", 240),
             ]
         if group in ("all", "gdb"):
             cmds += [

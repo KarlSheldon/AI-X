@@ -295,6 +295,8 @@ if(BUILD_M68K_OS)
     file(GLOB KS_HDRS
         ${CMAKE_SOURCE_DIR}/kickstart/include/*.h
         ${CMAKE_SOURCE_DIR}/kickstart/include/*/*.h
+        ${CMAKE_SOURCE_DIR}/workbench/include/*.h
+        ${CMAKE_SOURCE_DIR}/amigados/shell/*.h
         ${CMAKE_SOURCE_DIR}/m68k_kernel/include/*.h
         ${CMAKE_SOURCE_DIR}/filesystems/include/*.h
     )
@@ -305,7 +307,7 @@ if(BUILD_M68K_OS)
         add_custom_command(
             OUTPUT ${obj}
             COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-stack-protector
-                    -fno-builtin -Wall -DPFS3_FREESTANDING
+                    -fno-builtin -ffunction-sections -fdata-sections -Wall -DPFS3_FREESTANDING
                     -I${CMAKE_SOURCE_DIR}/kickstart/include
                     -I${CMAKE_SOURCE_DIR}/workbench/include
                     -I${CMAKE_SOURCE_DIR}/m68k_kernel/include
@@ -321,7 +323,7 @@ if(BUILD_M68K_OS)
     set(KS_EXT ${CMAKE_BINARY_DIR}/kickstart31_ext.rom)
     add_custom_command(
         OUTPUT ${KS_ROM} ${KS_EXT}
-        COMMAND ${M68K_GCC} -m68060 -nostdlib -Wl,--build-id=none -T ${CMAKE_SOURCE_DIR}/m68k_kernel/kickstart31.ld
+        COMMAND ${M68K_GCC} -m68060 -nostdlib -Wl,--build-id=none -Wl,--gc-sections -T ${CMAKE_SOURCE_DIR}/m68k_kernel/kickstart31.ld
                 ${KS_OBJS} -lgcc -o ${KS_ELF}
         COMMAND ${M68K_OBJCOPY} -O binary -j .vectors -j .text -j .data --pad-to=0x01000000 --gap-fill=0xFF ${KS_ELF} ${KS_ROM}
         COMMAND ${M68K_OBJCOPY} -O binary -j .extrom --pad-to=0x00E80000 --gap-fill=0xFF ${KS_ELF} ${KS_EXT}

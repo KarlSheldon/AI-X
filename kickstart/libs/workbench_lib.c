@@ -119,3 +119,52 @@ void UpdateWorkbench(const char *name, APTR lock, LONG action) {
     wb_desktop_redraw_all();
 #endif
 }
+
+LONG wb_appwin_count(void) { return g_appwin_cnt; }
+struct AppWindow *wb_appwin_get(int idx) { return (idx >= 0 && idx < g_appwin_cnt) ? g_appwins[idx] : NULL; }
+
+static ULONG g_wb_def_stack = 4096U;
+
+BOOL WBInfo(BPTR lock, const char *name, struct Screen *screen) {
+    (void)lock;
+    if (!name || !name[0]) return FALSE;
+    struct EasyStruct es;
+    es.es_StructSize = sizeof(es);
+    es.es_Flags = 0;
+    es.es_Title = (STRPTR)"Icon Information";
+    es.es_TextFormat = (STRPTR)name;
+    es.es_GadgetFormat = (STRPTR)"OK";
+    (void)EasyRequestArgs(screen ? screen->FirstWindow : NULL, &es, NULL, NULL);
+    return TRUE;
+}
+
+BOOL WorkbenchControlA(const char *name, const struct TagItem *tags) {
+    (void)name;
+    if (!tags) return FALSE;
+    struct TagItem *p = (struct TagItem *)tags, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        if (ti->ti_Tag == WBCTRLA_IsOpen && ti->ti_Data) {
+            *(ULONG *)(uintptr_t)ti->ti_Data = 0U;
+        } else if (ti->ti_Tag == WBCTRLA_GetDefaultStackSize && ti->ti_Data) {
+            *(ULONG *)(uintptr_t)ti->ti_Data = g_wb_def_stack;
+        } else if (ti->ti_Tag == WBCTRLA_SetDefaultStackSize && ti->ti_Data) {
+            g_wb_def_stack = (ULONG)ti->ti_Data;
+        }
+    }
+    return TRUE;
+}
+
+BOOL ChangeWorkbenchSelectionA(const char *name, struct Hook *hook, const struct TagItem *tags) {
+    (void)name; (void)hook; (void)tags;
+    return TRUE;
+}
+
+BOOL MakeWorkbenchObjectVisibleA(const char *name, const struct TagItem *tags) {
+    (void)name; (void)tags;
+    return TRUE;
+}
+
+ULONG WhichWorkbenchObjectA(struct Window *window, LONG x, LONG y, const struct TagItem *tags) {
+    (void)window; (void)x; (void)y; (void)tags;
+    return 0U;
+}

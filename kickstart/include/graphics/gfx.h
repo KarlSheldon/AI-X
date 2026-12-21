@@ -49,6 +49,13 @@ struct Region {
     struct RegionRectangle *RegionRectangle;
 };
 
+struct Region *NewRegion(void);
+void DisposeRegion(struct Region *region);
+BOOL OrRectRegion(struct Region *region, const struct Rectangle *rect);
+BOOL AndRectRegion(struct Region *region, const struct Rectangle *rect);
+BOOL ClearRectRegion(struct Region *region, const struct Rectangle *rect);
+void ClearRegion(struct Region *region);
+
 struct BitMap *AllocBitMap(ULONG sizex, ULONG sizey, ULONG depth, ULONG flags, struct BitMap *friend_bm);
 void FreeBitMap(struct BitMap *bm);
 void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height);

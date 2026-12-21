@@ -30,3 +30,12 @@ At the `1.SYS:>` prompt:
   HDInstall TARGET nvme0n1 AUTO
   ```
   This creates a GPT layout (64 MB FAT32 UEFI ESP + PFS3 `AmigaSys` `DH0:`), formats both volumes, copies `BOOTX64.EFI`, `ukernel.elf`, Kickstart ROMs, `.kmod` drivers, and `SYS:`, and verifies checksums. Reboot and remove the USB drive to boot directly from the internal disk.
+
+## Bare-Metal Post-2015 Intel/AMD Hardware Verification Checklist
+When booting on physical Intel/AMD UEFI hardware:
+1. Disable **Secure Boot** and select the flashed USB drive in the UEFI boot menu.
+2. Confirm **xHCI BIOS-to-OS ownership handoff** (`USBLEGSUP` ID=1, OS-Owned bit 24) completes cleanly and USB HID keyboard/mouse/tablet devices enumerate across up to 32 root-hub ports.
+3. Confirm **AHCI BIOS/OS handoff** (`CAP2.BOH` / `BOHC` `OOS`/`BOS`/`BB`) and NVMe controller probing detect internal SATA/NVMe drives in `HDPart LIST`.
+4. Confirm UEFI GOP display output, Workbench 3.2 desktop, **PicassoIV RTG** modes (`ScreenMode LIST`, `Picasso96Mode INFO`), and **Intel HDA / AHI v6.6** audio (`AHI INFO`, `NDK:Examples/AmigaOS68k/07_ahi_audio_demo`).
+5. Run `HDPart` / `HDInstall` against an empty test SSD/HDD, reboot with USB removed, and verify standalone boot into Workbench 3.2.
+

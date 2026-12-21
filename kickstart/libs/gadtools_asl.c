@@ -705,3 +705,36 @@ BOOL AslRequest(APTR req, const struct TagItem *tags) {
 
     return TRUE;
 }
+
+struct IntuiMessage *GT_FilterIMsg(const struct IntuiMessage *imsg) {
+    return (struct IntuiMessage *)imsg;
+}
+
+struct IntuiMessage *GT_PostFilterIMsg(struct IntuiMessage *imsg) {
+    return imsg;
+}
+
+BOOL LayoutMenuItemsA(struct MenuItem *firstitem, APTR vi, const struct TagItem *tags) {
+    (void)firstitem; (void)vi; (void)tags;
+    return TRUE;
+}
+
+APTR AllocFileRequest(void) {
+    return AllocAslRequest(ASL_FileRequest, NULL);
+}
+
+void FreeFileRequest(struct FileRequester *fileReq) {
+    FreeAslRequest(fileReq);
+}
+
+BOOL RequestFile(struct FileRequester *fileReq) {
+    return AslRequest(fileReq, NULL);
+}
+
+void AbortAslRequest(APTR requester) {
+    (void)requester;
+}
+
+void ActivateAslRequest(APTR requester) {
+    (void)requester;
+}

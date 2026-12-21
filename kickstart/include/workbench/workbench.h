@@ -85,6 +85,35 @@ struct AppMenuItem {
     void (*am_OnSelect)(ULONG id, ULONG userdata);
 };
 
+struct WBArg {
+    BPTR   wa_Lock;
+    STRPTR wa_Name;
+};
+
+#define AMTYPE_APPWINDOW   7U
+#define AMTYPE_APPICON     8U
+#define AMTYPE_APPMENUITEM 9U
+
+struct AppMessage {
+    struct Message am_Message;
+    UWORD  am_Type;
+    ULONG  am_UserData;
+    ULONG  am_ID;
+    LONG   am_NumArgs;
+    struct WBArg *am_ArgList;
+    UWORD  am_Version;
+    UWORD  am_Class;
+    WORD   am_MouseX;
+    WORD   am_MouseY;
+    ULONG  am_Seconds;
+    ULONG  am_Micros;
+    ULONG  am_Reserved[8];
+};
+
+#define WBCTRLA_IsOpen              (TAG_USER + 0xA0001U)
+#define WBCTRLA_GetDefaultStackSize (TAG_USER + 0xA0002U)
+#define WBCTRLA_SetDefaultStackSize (TAG_USER + 0xA0003U)
+
 /* icon.library API */
 struct DiskObject *GetDiskObject(const char *name);
 struct DiskObject *GetDiskObjectNew(const char *name);
@@ -97,6 +126,12 @@ STRPTR FindToolType(STRPTR *toolTypeArray, const char *typeName);
 BOOL MatchToolValue(const char *typeString, const char *value);
 STRPTR BumpRevision(STRPTR newname, const char *oldname);
 BOOL IconControlA(struct DiskObject *icon, const struct TagItem *tags);
+void DrawIconStateA(struct RastPort *rp, const struct DiskObject *icon, const char *label, LONG leftOffset, LONG topOffset, ULONG state, const struct TagItem *tags);
+BOOL GetIconRectangleA(struct RastPort *rp, const struct DiskObject *icon, const char *label, struct Rectangle *rect, const struct TagItem *tags);
+struct DiskObject *GetIconTagList(const char *name, const struct TagItem *tags);
+BOOL PutIconTagList(const char *name, const struct DiskObject *icon, const struct TagItem *tags);
+struct DiskObject *NewDiskObject(LONG type);
+struct DiskObject *DupDiskObjectA(const struct DiskObject *diskObject, const struct TagItem *tags);
 struct DiskObject *icon_make_deficon_for_path(const char *path, BOOL is_dir, int wb_type);
 BOOL icon_write_info_buf(const struct DiskObject *dob, UBYTE **out_buf, ULONG *out_len);
 struct DiskObject *icon_read_info_buf(const UBYTE *buf, ULONG len);
@@ -112,8 +147,15 @@ BOOL RemoveAppMenuItem(struct AppMenuItem *appMenuItem);
 BOOL OpenWorkbenchObjectA(const char *name, const struct TagItem *tags);
 BOOL CloseWorkbenchObjectA(const char *name, const struct TagItem *tags);
 void UpdateWorkbench(const char *name, APTR lock, LONG action);
+BOOL WBInfo(BPTR lock, const char *name, struct Screen *screen);
+BOOL WorkbenchControlA(const char *name, const struct TagItem *tags);
+BOOL ChangeWorkbenchSelectionA(const char *name, struct Hook *hook, const struct TagItem *tags);
+BOOL MakeWorkbenchObjectVisibleA(const char *name, const struct TagItem *tags);
+ULONG WhichWorkbenchObjectA(struct Window *window, LONG x, LONG y, const struct TagItem *tags);
 LONG wb_appicon_count(void);
 struct AppIcon *wb_appicon_get(int idx);
+LONG wb_appwin_count(void);
+struct AppWindow *wb_appwin_get(int idx);
 LONG wb_appmenu_count(void);
 struct AppMenuItem *wb_appmenu_get(int idx);
 

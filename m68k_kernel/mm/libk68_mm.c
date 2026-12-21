@@ -700,11 +700,11 @@ int copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max) {
     return (int)(max - 1);
 }
 
-int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw) {
+int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc) {
     if ((fslw & (1U << 11)) && mmu68_resolve_cow(g_urp, fa) == 0) {
         return 0;
     }
-    kcon_printf("\n[68060 MMU FAULT] fa=0x%08x fslw=0x%08x\n", fa, fslw);
+    kcon_printf("\n[68060 MMU FAULT] fa=0x%08x fslw=0x%08x pc=0x%08x\n", fa, fslw, pc);
     return -1;
 }
 

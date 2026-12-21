@@ -31,3 +31,11 @@ Then open `build\vs2022-msvc-host\AmigaOS68k.sln` in Visual Studio.
 
 ## Running in VirtualBox
 The `vbox_vm` CMake target (included in `ALL` when `qemu-img` is installed) automatically produces ready-to-import VirtualBox 6.x/7.x packages under `build/linux-full/`. See [VIRTUALBOX_VM.md](VIRTUALBOX_VM.md) for import, USB Tablet seamless mouse, Intel HDA audio, and `HDInstall` instructions.
+
+## Native Windows 11 Visual Studio Verification Checklist
+When building natively on a Windows 11 host (outside Linux `clang -fms-compatibility` CI):
+1. Configure `vs2022-msvc-host` in Visual Studio (or `cmake --preset vs2022-msvc-host`) with zero WSL dependencies.
+2. Build all 6 host targets (`test_m68060`, `test_m68060_jit`, `run_68060_host`, `fs_host_tool`, `test_workbench_subsystems`, `test_tcpip_stack`) at `/W4` and confirm 0 warnings/errors.
+3. Run `ctest --preset vs2022-msvc-host --output-on-failure` and confirm all 5 suites pass, including `mc68060_jit_equiv_and_bench` (Win64 `VirtualAlloc`/`FlushInstructionCache` JIT backend).
+4. Optionally configure and build `vs2022-clang-uefi` with *C++ Clang Compiler for Windows* to verify native `BOOTX64.EFI` and `ukernel.elf` output.
+

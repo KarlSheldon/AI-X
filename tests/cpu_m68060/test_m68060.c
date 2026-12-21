@@ -35,7 +35,8 @@ static void setup(uint32_t pc) {
     memset(g_ram, 0, sizeof(g_ram));
     w32(0x0000, 0x00010000); /* SSP */
     w32(0x0004, pc);         /* PC */
-    m68k_host_ops_t ops = { host_p2h, NULL, NULL, NULL, NULL, NULL };
+    m68k_host_ops_t ops = {0};
+    ops.phys_to_host = host_p2h;
     m68060_init(&g_cpu, &ops);
 }
 

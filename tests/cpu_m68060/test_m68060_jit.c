@@ -761,6 +761,64 @@ static void test_direct_chaining_and_smc(void) {
     CHECK((g_cj.d[0] % 5U) == 0 && g_cj.d[0] >= 5U, "URP table B unpatched xpage chain and ran PA 0x7000 (+5)");
 }
 
+/* 14b. Same-URP cross-page PTE remap + PFLUSHA invalidates direct user xpage chain */
+static void test_pflusha_same_urp_xpage_remap(void) {
+    setup_pair(0x1000, 0x00010000);
+    w32(g_ram_i, 0x20000, 0x21000 | 3); w32(g_ram_i, 0x21000, 0x22000 | 3);
+    for (uint32_t p = 0; p < 32; p++) {
+        w32(g_ram_i, 0x22000 + p * 4, (p << 12) | 1);
+    }
+    w32(g_ram_i, 0x22000 + 5 * 4, 0x00006000U | 1U);
+
+    /* User caller at 0x4FF8 (page 4) cross-page BRA.W -> 0x5000 (page 5) */
+    w16(g_ram_i, 0x4FF8, 0x6000); w16(g_ram_i, 0x4FFA, 0x0006);
+    /* PA 0x6000: ADDQ.L #1, D0; BRA.W 0x4FF8 */
+    w16(g_ram_i, 0x6000, 0x5280);
+    w16(g_ram_i, 0x6002, 0x6000); w16(g_ram_i, 0x6004, (uint16_t)(int16_t)(0x4FF8 - 0x5004));
+    /* PA 0x7000: ADDQ.L #7, D0; BRA.W 0x4FF8 */
+    w16(g_ram_i, 0x7000, 0x5E80);
+    w16(g_ram_i, 0x7002, 0x6000); w16(g_ram_i, 0x7004, (uint16_t)(int16_t)(0x4FF8 - 0x5004));
+
+    asm_t a = { g_ram_i, 0x1000 };
+    ew16(&a, 0x203C); ew32(&a, 0x00020000U);
+    ew16(&a, 0x4E7B); ew16(&a, 0x0806); /* MOVEC D0, URP */
+    ew16(&a, 0x4E7B); ew16(&a, 0x0807); /* MOVEC D0, SRP */
+    ew16(&a, 0x203C); ew32(&a, 0x00008000U);
+    ew16(&a, 0x4E7B); ew16(&a, 0x0003); /* MOVEC D0, TC */
+    ew16(&a, 0xF518);                   /* PFLUSHA */
+    ew16(&a, 0x7000);                   /* D0 = 0 */
+    ew16(&a, 0x4267);
+    ew16(&a, 0x2F3C); ew32(&a, 0x00004FF8U);
+    ew16(&a, 0x3F3C); ew16(&a, 0x0000U);
+    ew16(&a, 0x4E73);
+
+    uint32_t remap_va = 0x1100;
+    a.p = remap_va;
+    /* Keep exact same URP (0x20000), only execute PFLUSHA and drop back to user mode */
+    ew16(&a, 0xF518);                   /* PFLUSHA */
+    ew16(&a, 0x7000);                   /* D0 = 0 */
+    ew16(&a, 0x4267);
+    ew16(&a, 0x2F3C); ew32(&a, 0x00004FF8U);
+    ew16(&a, 0x3F3C); ew16(&a, 0x0000U);
+    ew16(&a, 0x4E73);
+    sync_ram();
+
+    g_ci.usp = g_cj.usp = 0x00018000U;
+    run_pair(24);
+    assert_equiv("test_pflusha_same_urp_phase1");
+    CHECK(g_cj.d[0] > 0 && g_cj.d[0] <= 10, "Same-URP phase 1 ran PA 0x6000 (+1)");
+
+    /* Remap VA 0x5000 -> PA 0x7000 inside the exact same URP page table */
+    w32(g_ram_i, 0x22000 + 5 * 4, 0x00007000U | 1U);
+    w32(g_ram_j, 0x22000 + 5 * 4, 0x00007000U | 1U);
+    g_ci.sr = g_cj.sr = 0x2700;
+    g_ci.pc = g_cj.pc = remap_va;
+    g_ci.stopped = g_cj.stopped = false;
+    run_pair(24);
+    assert_equiv("test_pflusha_same_urp_phase2");
+    CHECK((g_cj.d[0] % 7U) == 0 && g_cj.d[0] >= 7U, "Same-URP PFLUSHA unpatched xpage chain and ran PA 0x7000 (+7)");
+}
+
 /* Helper encoders for F-line instructions */
 static void ef_imm_f(asm_t *a, int fdst, int fop, float v) {
     uint32_t b; memcpy(&b, &v, 4);
@@ -976,6 +1034,7 @@ int main(void) {
     test_rotated_superblock();
     test_mmu_va_remap_without_flush();
     test_direct_chaining_and_smc();
+    test_pflusha_same_urp_xpage_remap();
     test_x87_fpu_equiv();
     test_benchmark();
     test_chained_fpu_benchmark();

@@ -1140,6 +1140,7 @@ static void ofile_put(int idx) {
     if (of->kind == OF_SOCKET && of->sock_id >= 0) {
         bsd_close_socket(of->sock_id);
         of->sock_id = -1;
+        wake_io_waiters();
     } else if (of->kind == OF_UNIX_SOCK && of->sock_id >= 0) {
         usock_close(of->sock_id);
         of->sock_id = -1;
@@ -1466,12 +1467,29 @@ static int u_copy_to(proc_t *p, uint32_t uva, const void *src, size_t n) {
 }
 
 static int u_copy_str(proc_t *p, char *dst, uint32_t uva, size_t max) {
-    if (!uva) return -EFAULT;
-    int rc = copy_str_from_user(p->urp, dst, uva, max);
-    if (rc < 0 && proc_demand_page(p, uva, false) == 0) {
-        rc = copy_str_from_user(p->urp, dst, uva, max);
+    if (!uva || !max) return -EFAULT;
+    size_t i = 0;
+    while (i + 1 < max) {
+        uint32_t cur = uva + (uint32_t)i;
+        if (i > 0 && cur < uva) return -EFAULT;
+        uint32_t pa = 0;
+        if (mmu68_translate_user(p->urp, cur, false, &pa) != 0) {
+            if (proc_demand_page(p, cur, false) != 0 ||
+                mmu68_translate_user(p->urp, cur, false, &pa) != 0) {
+                return -EFAULT;
+            }
+        }
+        uint32_t off = cur & 0xFFFU;
+        const char *kp = (const char *)k68_phys_to_kva(pa);
+        uint32_t lim = PAGE_SZ - off;
+        for (uint32_t k = 0; k < lim && i + 1 < max; k++) {
+            char c = kp[k];
+            dst[i++] = c;
+            if (c == '\0') return (int)(i - 1);
+        }
     }
-    return rc;
+    dst[max - 1] = '\0';
+    return (int)(max - 1);
 }
 
 static bool has_amiga_volume_prefix(const char *in) {
@@ -3590,6 +3608,7 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
             if (e == EAGAIN && !(of->flags & L_O_NONBLOCK) && would_block) *would_block = true;
             return -e;
         }
+        if (s > 0) wake_io_waiters();
         return s;
     }
     if (of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) {
@@ -6241,6 +6260,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (of->kind != OF_SOCKET) { res = -EBADF; break; }
                 int rc = (nr == SYS_BIND) ? bsd_bind(of->sock_id, sa, al)
                                           : bsd_connect(of->sock_id, sa, al);
+                if (nr == SYS_CONNECT && rc == 0) wake_io_waiters();
                 res = (rc < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_LISTEN) {
                 ofile_t *of = proc_get_of(p, (int)d1);
@@ -6347,6 +6367,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (al && u_copy_from(p, sa, d5, al) != 0) { k68_free(buf); res = -EFAULT; break; }
                 int r = bsd_sendto(of->sock_id, buf, blen, d4, al ? sa : NULL, al);
                 k68_free(buf);
+                if (r > 0) wake_io_waiters();
                 if (r < 0 && bsd_errno() == EPIPE && !(d4 & L_MSG_NOSIGNAL)) proc_set_sig_pending(p, 13);
                 res = (r < 0) ? -bsd_errno() : r;
             } else if (nr == SYS_RECVFROM) {
@@ -6480,7 +6501,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = 0; break;
                 }
                 if (of->kind != OF_SOCKET) { res = -EBADF; break; }
-                res = (bsd_shutdown(of->sock_id, (int)d2) < 0) ? -bsd_errno() : 0;
+                int rc = bsd_shutdown(of->sock_id, (int)d2);
+                if (rc == 0) wake_io_waiters();
+                res = (rc < 0) ? -bsd_errno() : 0;
             } else if (nr == SYS_SETSOCKOPT) {
                 ofile_t *of = proc_get_of(p, (int)d1);
                 if (!of) { res = -EBADF; break; }
@@ -6606,7 +6629,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 DisposeDTObject(dto);
                 res = (u_copy_to(p, d3, &info, sizeof(info)) == 0) ? 0 : -EFAULT;
             } else if (d1 == 6) {
-                res = (int32_t)(*(volatile uint32_t *)4U);
+                volatile uintptr_t abs4 = 4U;
+                res = (int32_t)(*(volatile uint32_t *)abs4);
             } else {
                 res = -EINVAL;
             }

@@ -85,25 +85,20 @@ static void rtg_ensure_tables(void) {
 }
 
 /* ==================== Big-Endian NDK Field Access Helpers ==================== */
-static inline void rtg_wr16(UBYTE *p, UWORD v) { p[0] = (UBYTE)(v >> 8); p[1] = (UBYTE)(v & 0xFFU); }
-static inline void rtg_wr32(UBYTE *p, ULONG v) {
-    p[0] = (UBYTE)(v >> 24); p[1] = (UBYTE)((v >> 16) & 0xFFU);
-    p[2] = (UBYTE)((v >> 8) & 0xFFU); p[3] = (UBYTE)(v & 0xFFU);
-}
-static inline UWORD rtg_rd16(const UBYTE *p) { return (UWORD)(((UWORD)p[0] << 8) | p[1]); }
-static inline ULONG rtg_rd32(const UBYTE *p) {
-    return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
-}
 #ifdef __m68k__
-static inline void rtg_wr_u16_nat(UBYTE *p, UWORD v) { rtg_wr16(p, v); }
-static inline void rtg_wr_u32_nat(UBYTE *p, ULONG v) { rtg_wr32(p, v); }
-static inline UWORD rtg_rd_u16_nat(const UBYTE *p) { return rtg_rd16(p); }
-static inline ULONG rtg_rd_u32_nat(const UBYTE *p) { return rtg_rd32(p); }
+static inline void rtg_wr_u16_nat(UBYTE *p, UWORD v) {
+    p[0] = (UBYTE)(v >> 8);
+    p[1] = (UBYTE)(v & 0xFFU);
+}
+static inline void rtg_wr_u32_nat(UBYTE *p, ULONG v) {
+    p[0] = (UBYTE)(v >> 24);
+    p[1] = (UBYTE)((v >> 16) & 0xFFU);
+    p[2] = (UBYTE)((v >> 8) & 0xFFU);
+    p[3] = (UBYTE)(v & 0xFFU);
+}
 #else
 static inline void rtg_wr_u16_nat(UBYTE *p, UWORD v) { wb_memcpy(p, &v, 2); }
 static inline void rtg_wr_u32_nat(UBYTE *p, ULONG v) { wb_memcpy(p, &v, 4); }
-static inline UWORD rtg_rd_u16_nat(const UBYTE *p) { UWORD v; wb_memcpy(&v, p, 2); return v; }
-static inline ULONG rtg_rd_u32_nat(const UBYTE *p) { ULONG v; wb_memcpy(&v, p, 4); return v; }
 #endif
 
 /* ==================== Format Mapping Helpers ==================== */

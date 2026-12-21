@@ -392,7 +392,31 @@ LONG ObtainBestPenA(struct ColorMap *cm, ULONG r, ULONG g, ULONG b, const struct
     return best;
 }
 
-void ReleasePen(struct ColorMap *cm, ULONG n) { (void)cm; (void)n; }
+void ReleasePen(struct ColorMap *cm, ULONG n) {
+    if (cm && cm->PenLocked && n < cm->Count) cm->PenLocked[n] = 0;
+}
+
+LONG ObtainPen(struct ColorMap *cm, ULONG n, ULONG r, ULONG g, ULONG b, LONG f) {
+    (void)f;
+    if (!cm || cm->Count == 0) return -1;
+    if (n == (ULONG)-1) {
+        for (ULONG i = 0; i < cm->Count; i++) {
+            if (cm->PenLocked && !cm->PenLocked[i]) {
+                cm->PenLocked[i] = 1;
+                ULONG cr = r >> 24, cg = g >> 24, cb = b >> 24;
+                cm->ColorTable[i] = 0xFF000000U | (cr << 16) | (cg << 8) | cb;
+                return (LONG)i;
+            }
+        }
+        return -1;
+    }
+    if (n >= cm->Count) return -1;
+    if (cm->PenLocked && cm->PenLocked[n]) return -1;
+    if (cm->PenLocked) cm->PenLocked[n] = 1;
+    ULONG cr = r >> 24, cg = g >> 24, cb = b >> 24;
+    cm->ColorTable[n] = 0xFF000000U | (cr << 16) | (cg << 8) | cb;
+    return (LONG)n;
+}
 
 extern void rtg_attach_bitmap_from_alloc(struct BitMap *bm, ULONG flags, struct BitMap *friend_bm);
 
@@ -606,6 +630,17 @@ void SetDrMd(struct RastPort *rp, ULONG mode) { if (rp) rp->DrawMode = (UBYTE)mo
 void SetABPenDrMd(struct RastPort *rp, ULONG a, ULONG b, ULONG m) {
     if (!rp) return;
     rp->FgPen = (UBYTE)a; rp->BgPen = (UBYTE)b; rp->DrawMode = (UBYTE)m; rp->UseFgARGB = FALSE;
+}
+ULONG GetAPen(const struct RastPort *rp) { return rp ? (ULONG)rp->FgPen : 0U; }
+ULONG GetBPen(const struct RastPort *rp) { return rp ? (ULONG)rp->BgPen : 0U; }
+ULONG GetDrMd(const struct RastPort *rp) { return rp ? (ULONG)rp->DrawMode : 0U; }
+void SetRast(struct RastPort *rp, ULONG pen) {
+    if (!rp || !rp->BitMap) return;
+    gfx_fill_rect_argb(rp, -rp->OriginX, -rp->OriginY, (LONG)rp->BitMap->bm_Width, (LONG)rp->BitMap->bm_Height, gfx_pen_to_argb(rp, pen));
+}
+void EraseRect(struct RastPort *rp, LONG xMin, LONG yMin, LONG xMax, LONG yMax) {
+    if (!rp) return;
+    gfx_fill_rect_argb(rp, xMin, yMin, xMax - xMin + 1, yMax - yMin + 1, gfx_pen_to_argb(rp, rp->BgPen));
 }
 void gfx_set_fg_argb(struct RastPort *rp, ULONG argb) { if (rp) { rp->UseFgARGB = TRUE; rp->FgARGB = argb; } }
 void gfx_set_bg_argb(struct RastPort *rp, ULONG argb) { if (rp) rp->BgARGB = argb; }
@@ -823,6 +858,22 @@ void gfx_draw_pattern_rect(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, 
     LONG x1 = x0 + w, y1 = y0 + h;
     if (!clip_rect(rp, &x0, &y0, &x1, &y1)) return;
     ULONG stride = rp->BitMap->bm_Stride;
+    if (rp->Layer) {
+        for (LONG py = y0; py < y1; py++) {
+            ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * stride;
+            for (LONG px = x0; px < x1; px++) {
+                if (!Layer_PointVisible(rp->Layer, px, py)) continue;
+                BOOL alt = FALSE;
+                if (pattern_id == 1) alt = (((py & 15) == 0) || ((px & 15) == 0));
+                else if (pattern_id == 2) alt = (((px ^ py) & 1) != 0);
+                else if (pattern_id == 3) alt = (((px + py) & 7) == 0 || ((px - py) & 7) == 0);
+                else if (pattern_id == 4) alt = ((py & 3) == 0);
+                row[px] = alt ? c1 : c0;
+            }
+        }
+        gfx_invalidate_rect(x0, y0, x1 - x0, y1 - y0);
+        return;
+    }
     if (pattern_id == 1) {
         for (LONG py = y0; py < y1; py++) {
             ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * stride;
@@ -1014,20 +1065,67 @@ void ScrollRaster(struct RastPort *rp, LONG dx, LONG dy, LONG xMin, LONG yMin, L
     ULONG stride = rp->BitMap->bm_Stride;
     ULONG bg = gfx_pen_to_argb(rp, rp->BgPen);
     if (dy > 0) {
+        if (dy >= h) { gfx_fill_rect_argb(rp, xMin, yMin, w, h, bg); return; }
         for (LONG y = y0; y < y1 - dy; y++) {
-            wb_memmove(rp->BitMap->bm_ARGB + (ULONG)y * stride + (ULONG)x0,
-                       rp->BitMap->bm_ARGB + (ULONG)(y + dy) * stride + (ULONG)x0, (size_t)w * 4U);
+            ULONG *dst = rp->BitMap->bm_ARGB + (ULONG)y * stride;
+            ULONG *src = rp->BitMap->bm_ARGB + (ULONG)(y + dy) * stride;
+            if (!rp->Layer) {
+                wb_memmove(dst + x0, src + x0, (size_t)w * 4U);
+            } else {
+                for (LONG x = x0; x < x1; x++) {
+                    if (Layer_PointVisible(rp->Layer, x, y) && Layer_PointVisible(rp->Layer, x, y + dy))
+                        dst[x] = src[x];
+                }
+            }
         }
         gfx_fill_rect_argb(rp, xMin, yMax - dy + 1, w, dy, bg);
     } else if (dy < 0) {
         LONG sdy = -dy;
+        if (sdy >= h) { gfx_fill_rect_argb(rp, xMin, yMin, w, h, bg); return; }
         for (LONG y = y1 - 1; y >= y0 + sdy; y--) {
-            wb_memmove(rp->BitMap->bm_ARGB + (ULONG)y * stride + (ULONG)x0,
-                       rp->BitMap->bm_ARGB + (ULONG)(y - sdy) * stride + (ULONG)x0, (size_t)w * 4U);
+            ULONG *dst = rp->BitMap->bm_ARGB + (ULONG)y * stride;
+            ULONG *src = rp->BitMap->bm_ARGB + (ULONG)(y - sdy) * stride;
+            if (!rp->Layer) {
+                wb_memmove(dst + x0, src + x0, (size_t)w * 4U);
+            } else {
+                for (LONG x = x0; x < x1; x++) {
+                    if (Layer_PointVisible(rp->Layer, x, y) && Layer_PointVisible(rp->Layer, x, y - sdy))
+                        dst[x] = src[x];
+                }
+            }
         }
         gfx_fill_rect_argb(rp, xMin, yMin, w, sdy, bg);
     }
-    (void)dx;
+    if (dx > 0) {
+        if (dx >= w) { gfx_fill_rect_argb(rp, xMin, yMin, w, h, bg); return; }
+        for (LONG y = y0; y < y1; y++) {
+            ULONG *row = rp->BitMap->bm_ARGB + (ULONG)y * stride;
+            if (!rp->Layer) {
+                wb_memmove(row + x0, row + x0 + dx, (size_t)(w - dx) * 4U);
+            } else {
+                for (LONG x = x0; x < x1 - dx; x++) {
+                    if (Layer_PointVisible(rp->Layer, x, y) && Layer_PointVisible(rp->Layer, x + dx, y))
+                        row[x] = row[x + dx];
+                }
+            }
+        }
+        gfx_fill_rect_argb(rp, xMax - dx + 1, yMin, dx, h, bg);
+    } else if (dx < 0) {
+        LONG sdx = -dx;
+        if (sdx >= w) { gfx_fill_rect_argb(rp, xMin, yMin, w, h, bg); return; }
+        for (LONG y = y0; y < y1; y++) {
+            ULONG *row = rp->BitMap->bm_ARGB + (ULONG)y * stride;
+            if (!rp->Layer) {
+                wb_memmove(row + x0 + sdx, row + x0, (size_t)(w - sdx) * 4U);
+            } else {
+                for (LONG x = x1 - 1; x >= x0 + sdx; x--) {
+                    if (Layer_PointVisible(rp->Layer, x, y) && Layer_PointVisible(rp->Layer, x - sdx, y))
+                        row[x] = row[x - sdx];
+                }
+            }
+        }
+        gfx_fill_rect_argb(rp, xMin, yMin, sdx, h, bg);
+    }
     gfx_invalidate_rect(x0, y0, w, h);
 }
 
@@ -1328,6 +1426,17 @@ void Layer_RebuildClipRects(struct Layer_Info *li) {
 BOOL Layer_PointVisible(const struct Layer *layer, LONG x, LONG y) {
     if (!layer) return TRUE;
     if (x < layer->bounds.MinX || x > layer->bounds.MaxX || y < layer->bounds.MinY || y > layer->bounds.MaxY) return FALSE;
+    if (layer->ClipRegion) {
+        BOOL in_reg = FALSE;
+        for (struct RegionRectangle *rr = layer->ClipRegion->RegionRectangle; rr; rr = rr->Next) {
+            if (x >= layer->bounds.MinX + rr->bounds.MinX && x <= layer->bounds.MinX + rr->bounds.MaxX &&
+                y >= layer->bounds.MinY + rr->bounds.MinY && y <= layer->bounds.MinY + rr->bounds.MaxY) {
+                in_reg = TRUE;
+                break;
+            }
+        }
+        if (!in_reg) return FALSE;
+    }
     for (struct ClipRect *cr = layer->ClipRect; cr; cr = cr->Next) {
         if (!cr->lobs && x >= cr->bounds.MinX && x <= cr->bounds.MaxX &&
             y >= cr->bounds.MinY && y <= cr->bounds.MaxY) return TRUE;
@@ -1600,15 +1709,22 @@ void LoadRGB4(struct ViewPort *vp, const UWORD *colors, LONG count) {
 void WriteChunkyPixels(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG xstop, ULONG ystop,
                        const UBYTE *array, LONG bytesperrow) {
     if (!rp || !rp->BitMap || !rp->BitMap->bm_ARGB || !array || bytesperrow <= 0) return;
-    struct ColorMap *cm = g_global_cm;
-    for (ULONG y = ystart; y <= ystop && y < rp->BitMap->bm_Height; y++) {
+    struct ColorMap *cm = rp->ColorMap ? rp->ColorMap : g_global_cm;
+    LONG ox = rp->OriginX, oy = rp->OriginY;
+    for (ULONG y = ystart; y <= ystop; y++) {
+        LONG py = (LONG)y + oy;
+        if (py < 0 || py >= (LONG)rp->BitMap->bm_Height) continue;
         const UBYTE *row = array + (y - ystart) * (ULONG)bytesperrow;
-        for (ULONG x = xstart; x <= xstop && x < rp->BitMap->bm_Width; x++) {
+        for (ULONG x = xstart; x <= xstop; x++) {
+            LONG px = (LONG)x + ox;
+            if (px < 0 || px >= (LONG)rp->BitMap->bm_Width) continue;
             UBYTE pen = row[x - xstart];
             ULONG col = (cm && pen < cm->Count) ? cm->ColorTable[pen] : g_preset_os31[pen & 7U];
-            rp->BitMap->bm_ARGB[y * rp->BitMap->bm_Stride + x] = col;
+            put_px_clip(rp, px, py, col);
         }
     }
+    gfx_invalidate_rect((LONG)xstart + ox, (LONG)ystart + oy,
+                        (LONG)(xstop - xstart + 1), (LONG)(ystop - ystart + 1));
 }
 
 struct MonitorSpec *OpenMonitor(const char *monitorName, ULONG displayID) {
@@ -1792,4 +1908,121 @@ ULONG BestModeIDA(const struct TagItem *tags) {
 
 void LockLayerInfo(struct Layer_Info *li)   { (void)li; }
 void UnlockLayerInfo(struct Layer_Info *li) { (void)li; }
+
+/* ==================== Region APIs ==================== */
+struct Region *NewRegion(void) {
+    return (struct Region *)wb_zalloc(sizeof(struct Region));
+}
+
+void ClearRegion(struct Region *region) {
+    if (!region) return;
+    struct RegionRectangle *rr = region->RegionRectangle;
+    while (rr) {
+        struct RegionRectangle *nx = rr->Next;
+        wb_free(rr);
+        rr = nx;
+    }
+    region->RegionRectangle = NULL;
+    region->bounds.MinX = region->bounds.MinY = 0;
+    region->bounds.MaxX = region->bounds.MaxY = 0;
+}
+
+void DisposeRegion(struct Region *region) {
+    if (!region) return;
+    ClearRegion(region);
+    wb_free(region);
+}
+
+static void reg_recalc_bounds(struct Region *region) {
+    struct RegionRectangle *rr = region->RegionRectangle;
+    if (!rr) {
+        region->bounds.MinX = region->bounds.MinY = 0;
+        region->bounds.MaxX = region->bounds.MaxY = 0;
+        return;
+    }
+    region->bounds = rr->bounds;
+    for (rr = rr->Next; rr; rr = rr->Next) {
+        if (rr->bounds.MinX < region->bounds.MinX) region->bounds.MinX = rr->bounds.MinX;
+        if (rr->bounds.MinY < region->bounds.MinY) region->bounds.MinY = rr->bounds.MinY;
+        if (rr->bounds.MaxX > region->bounds.MaxX) region->bounds.MaxX = rr->bounds.MaxX;
+        if (rr->bounds.MaxY > region->bounds.MaxY) region->bounds.MaxY = rr->bounds.MaxY;
+    }
+}
+
+BOOL OrRectRegion(struct Region *region, const struct Rectangle *rect) {
+    if (!region || !rect || rect->MaxX < rect->MinX || rect->MaxY < rect->MinY) return FALSE;
+    struct RegionRectangle *rr = (struct RegionRectangle *)wb_zalloc(sizeof(struct RegionRectangle));
+    if (!rr) return FALSE;
+    rr->bounds = *rect;
+    rr->Next = region->RegionRectangle;
+    if (region->RegionRectangle) region->RegionRectangle->Prev = rr;
+    region->RegionRectangle = rr;
+    reg_recalc_bounds(region);
+    return TRUE;
+}
+
+BOOL AndRectRegion(struct Region *region, const struct Rectangle *rect) {
+    if (!region || !rect) return FALSE;
+    struct RegionRectangle *rr = region->RegionRectangle;
+    struct RegionRectangle *out = NULL;
+    while (rr) {
+        struct RegionRectangle *nx = rr->Next;
+        WORD x0 = rr->bounds.MinX > rect->MinX ? rr->bounds.MinX : rect->MinX;
+        WORD y0 = rr->bounds.MinY > rect->MinY ? rr->bounds.MinY : rect->MinY;
+        WORD x1 = rr->bounds.MaxX < rect->MaxX ? rr->bounds.MaxX : rect->MaxX;
+        WORD y1 = rr->bounds.MaxY < rect->MaxY ? rr->bounds.MaxY : rect->MaxY;
+        if (x1 >= x0 && y1 >= y0) {
+            rr->bounds.MinX = x0; rr->bounds.MinY = y0;
+            rr->bounds.MaxX = x1; rr->bounds.MaxY = y1;
+            rr->Prev = NULL; rr->Next = out;
+            if (out) out->Prev = rr;
+            out = rr;
+        } else {
+            wb_free(rr);
+        }
+        rr = nx;
+    }
+    region->RegionRectangle = out;
+    reg_recalc_bounds(region);
+    return TRUE;
+}
+
+BOOL ClearRectRegion(struct Region *region, const struct Rectangle *rect) {
+    if (!region || !rect) return FALSE;
+    struct RegionRectangle *rr = region->RegionRectangle;
+    struct RegionRectangle *out = NULL;
+    while (rr) {
+        struct RegionRectangle *nx = rr->Next;
+        if (!rects_overlap(&rr->bounds, rect)) {
+            rr->Prev = NULL; rr->Next = out;
+            if (out) out->Prev = rr;
+            out = rr;
+        } else {
+            struct Rectangle r = rr->bounds;
+            wb_free(rr);
+            if (rect->MinY > r.MinY) {
+                struct RegionRectangle *c = (struct RegionRectangle *)wb_zalloc(sizeof(*c));
+                if (c) { c->bounds.MinX = r.MinX; c->bounds.MinY = r.MinY; c->bounds.MaxX = r.MaxX; c->bounds.MaxY = (WORD)(rect->MinY - 1); c->Next = out; if (out) out->Prev = c; out = c; }
+            }
+            if (rect->MaxY < r.MaxY) {
+                struct RegionRectangle *c = (struct RegionRectangle *)wb_zalloc(sizeof(*c));
+                if (c) { c->bounds.MinX = r.MinX; c->bounds.MinY = (WORD)(rect->MaxY + 1); c->bounds.MaxX = r.MaxX; c->bounds.MaxY = r.MaxY; c->Next = out; if (out) out->Prev = c; out = c; }
+            }
+            WORD my0 = rect->MinY > r.MinY ? rect->MinY : r.MinY;
+            WORD my1 = rect->MaxY < r.MaxY ? rect->MaxY : r.MaxY;
+            if (rect->MinX > r.MinX) {
+                struct RegionRectangle *c = (struct RegionRectangle *)wb_zalloc(sizeof(*c));
+                if (c) { c->bounds.MinX = r.MinX; c->bounds.MinY = my0; c->bounds.MaxX = (WORD)(rect->MinX - 1); c->bounds.MaxY = my1; c->Next = out; if (out) out->Prev = c; out = c; }
+            }
+            if (rect->MaxX < r.MaxX) {
+                struct RegionRectangle *c = (struct RegionRectangle *)wb_zalloc(sizeof(*c));
+                if (c) { c->bounds.MinX = (WORD)(rect->MaxX + 1); c->bounds.MinY = my0; c->bounds.MaxX = r.MaxX; c->bounds.MaxY = my1; c->Next = out; if (out) out->Prev = c; out = c; }
+            }
+        }
+        rr = nx;
+    }
+    region->RegionRectangle = out;
+    reg_recalc_bounds(region);
+    return TRUE;
+}
 

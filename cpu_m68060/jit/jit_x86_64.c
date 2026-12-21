@@ -2537,6 +2537,14 @@ void m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size) {
     if (invalidated) jit->stats.flushes++;
 }
 
+void m68060_jit_on_pflush(m68060_cpu_t *cpu) {
+    if (!cpu || !cpu->jit) return;
+    struct m68k_jit *jit = cpu->jit;
+    if (jit->user_xpage_chains > 0) jit_unpatch_user_xpage_chains(jit);
+    jit->active_user_urp = 0;
+    jit->last_slot_valid = 0;
+}
+
 void m68060_jit_note_interp(m68060_cpu_t *cpu) {
     if (cpu && cpu->jit) {
         cpu->jit->last_slot_valid = 0;
@@ -2662,6 +2670,7 @@ void     m68060_jit_get_stats(const m68060_cpu_t *cpu, m68k_jit_stats_t *out) {
 }
 bool     m68060_jit_page_has_code(const m68060_cpu_t *cpu, uint32_t pa_page) { (void)cpu; (void)pa_page; return false; }
 void     m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size) { (void)cpu; (void)pa; (void)size; }
+void     m68060_jit_on_pflush(m68060_cpu_t *cpu) { (void)cpu; }
 void     m68060_jit_note_interp(m68060_cpu_t *cpu) { (void)cpu; }
 uint64_t m68060_jit_exec_block(m68060_cpu_t *cpu, uint64_t max_insns) { (void)cpu; (void)max_insns; return 0; }
 

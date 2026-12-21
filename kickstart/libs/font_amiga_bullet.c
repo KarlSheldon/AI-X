@@ -946,8 +946,10 @@ struct TextFont *font_open_bdf_psf(const char *path, UWORD req_ysize, UBYTE styl
         fbx = wb_atoi(q); while (*q && *q != ' ') q++; while (*q == ' ') q++;
         fby = wb_atoi(q);
     }
-    if (fbw < 2) fbw = 8; if (fbw > 48) fbw = 48;
-    if (fbh < 4) fbh = 12; if (fbh > 48) fbh = 48;
+    if (fbw < 2) fbw = 8;
+    if (fbw > 48) fbw = 48;
+    if (fbh < 4) fbh = 12;
+    if (fbh > 48) fbh = 48;
     const int lo = 32, hi = 255, nchars = hi - lo + 1;
     int modulo = ((nchars * fbw) + 15) / 16 * 2;
     ULONG cd_sz = (ULONG)modulo * (ULONG)fbh;
@@ -1631,7 +1633,7 @@ struct FontContentsHeader *NewFontContents(APTR fontsLock, const char *fontName)
         if (v >= 4 && v <= 128) sizes[valid++] = (UWORD)v;
     }
     wb_free(ents);
-    if (valid == 0) return NULL;
+    if (valid <= 0 || valid > 32) return NULL;
     /* Sort ascending */
     for (int a = 0; a < valid; a++) {
         for (int b = a + 1; b < valid; b++) {

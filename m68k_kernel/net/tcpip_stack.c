@@ -174,7 +174,9 @@ static uint16_t g_dns_sport = 53001;
 static uint32_t g_dns_result_ip = 0;
 static bool     g_dns_got = false;
 
+#ifndef K68_NET_HOST_TEST
 static uint8_t  g_tx_frame[1536];
+#endif
 static uint8_t  g_rx_frame[1536];
 static char     g_ntoa_buf[20];
 static char     g_hostname[64] = "amiga060";
@@ -819,8 +821,10 @@ int net_dhcp_acquire(uint32_t timeout_ms) {
     g_dhcp_xid++;
     g_dhcp_offer_ip = 0;
 
+#ifndef K68_NET_HOST_TEST
     uint64_t t0 = net_now_ms();
     uint64_t next_retry = 600;
+#endif
     dhcp_send_pkt(1 /* DISCOVER */, 0, 0);
     bool sent_req = false;
     while (g_dhcp_stage < 3) {
@@ -960,7 +964,9 @@ int net_dns_resolve(const char *host, uint32_t *out_ip_be) {
     g_dns_result_ip = 0;
     send_udp(g_net.ip_be, g_dns_sport, g_net.dns_be, 53, q, o);
 
+#ifndef K68_NET_HOST_TEST
     uint64_t t0 = net_now_ms();
+#endif
     for (int spin = 0; spin < 50000; spin++) {
         net_poll();
         if (g_dns_got) break;
@@ -1081,8 +1087,10 @@ int bsd_accept_nb(int sid, void *addr, uint32_t *addrlen) {
 int bsd_accept(int sid, void *addr, uint32_t *addrlen) {
     k68_sock_t *ls = sock_get(sid);
     if (!ls || ls->state != TCP_LISTEN) { g_bsd_errno = 22; return -1; }
+#ifndef K68_NET_HOST_TEST
     uint64_t t0 = net_now_ms();
     uint32_t lim = ls->rcvtimeo_ms ? ls->rcvtimeo_ms : 5000U;
+#endif
     while (ls->accept_cnt == 0) {
         net_poll();
         if (ls->nonblock) { g_bsd_errno = 11; return -1; }
@@ -1149,7 +1157,9 @@ int bsd_connect(int sid, const void *addr, uint32_t addrlen) {
     for (int retry = 0; retry < 6; retry++) {
         send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                      s->snd_nxt, 0, TCP_SYN, NULL, 0);
+#ifndef K68_NET_HOST_TEST
         uint64_t t0 = net_now_ms();
+#endif
         while (s->state == TCP_SYN_SENT && !s->peer_rst) {
             net_poll();
 #ifdef K68_NET_HOST_TEST
@@ -1279,8 +1289,10 @@ int bsd_recvfrom(int sid, void *buf, uint32_t len, uint32_t flags,
     k68_sock_t *s = sock_get(sid);
     if (!s || !buf) { g_bsd_errno = 9; return -1; }
     bool nb = s->nonblock || ((flags & K68_MSG_DONTWAIT) != 0);
+#ifndef K68_NET_HOST_TEST
     uint64_t t0 = net_now_ms();
     uint32_t lim = s->rcvtimeo_ms ? s->rcvtimeo_ms : 5000U;
+#endif
     for (;;) {
         int rc = bsd_recvfrom_nb(sid, buf, len, flags, from, fromlen);
         if (rc >= 0 || g_bsd_errno != 11) return rc;
@@ -1733,6 +1745,7 @@ int cmd_nslookup(const char *args) {
     return 0;
 }
 
+#ifndef K68_NET_HOST_TEST
 static const char *http_mime_for(const char *path) {
     size_t l = k68_strlen(path);
     if (l >= 5 && k68_stricmp(path + l - 5, ".html") == 0) return "text/html";
@@ -1743,6 +1756,7 @@ static const char *http_mime_for(const char *path) {
     if (l >= 4 && k68_stricmp(path + l - 4, ".png") == 0)  return "image/png";
     return "application/octet-stream";
 }
+#endif
 
 int cmd_httpserve(const char *args) {
 #ifdef K68_NET_HOST_TEST

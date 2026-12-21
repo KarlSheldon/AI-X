@@ -18,6 +18,7 @@ COMMON_FLAGS=(
   -Wextra
   -Wno-unused-parameter
   -Wno-sign-compare
+  -Werror
   -fsyntax-only
 )
 

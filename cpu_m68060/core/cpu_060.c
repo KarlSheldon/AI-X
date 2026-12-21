@@ -469,18 +469,18 @@ static bool movec_write(m68060_cpu_t *c, uint16_t reg, uint32_t val) {
         case 0x000: c->sfc = val & 7; return true;
         case 0x001: c->dfc = val & 7; return true;
         case 0x002: c->cacr = val; m68060_jit_flush(c); return true;
-        case 0x003: c->tc = val; m68060_atc_flush_all(c); return true;
-        case 0x004: c->itt0 = val; m68060_atc_flush_all(c); return true;
-        case 0x005: c->itt1 = val; m68060_atc_flush_all(c); return true;
-        case 0x006: c->dtt0 = val; m68060_atc_flush_all(c); return true;
-        case 0x007: c->dtt1 = val; m68060_atc_flush_all(c); return true;
+        case 0x003: c->tc = val; m68060_atc_flush_all(c); m68060_jit_on_pflush(c); return true;
+        case 0x004: c->itt0 = val; m68060_atc_flush_all(c); m68060_jit_on_pflush(c); return true;
+        case 0x005: c->itt1 = val; m68060_atc_flush_all(c); m68060_jit_on_pflush(c); return true;
+        case 0x006: c->dtt0 = val; m68060_atc_flush_all(c); m68060_jit_on_pflush(c); return true;
+        case 0x007: c->dtt1 = val; m68060_atc_flush_all(c); m68060_jit_on_pflush(c); return true;
         case 0x008: return true; /* BUSCR */
         case 0x800: c->usp = val; return true;
         case 0x801: c->vbr = val; return true;
         case 0x803: c->msp = val; return true;
         case 0x804: c->isp = val; return true;
-        case 0x806: c->urp = val; m68060_atc_flush_user(c); return true;
-        case 0x807: c->srp = val; m68060_atc_flush_all(c); return true;
+        case 0x806: c->urp = val; m68060_atc_flush_user(c); m68060_jit_on_pflush(c); return true;
+        case 0x807: c->srp = val; m68060_atc_flush_all(c); m68060_jit_on_pflush(c); return true;
         case 0x808: c->pcr = (c->pcr & 0xFFFF0000U) | (val & 0x0000FFFFU); return true;
     }
     return false;
@@ -1313,8 +1313,10 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
                 c->a[reg] = pa;
             } else if ((op & 0x0018U) == 0x0018U || (op & 0x0018U) == 0x0010U) {
                 m68060_atc_flush_all(c);
+                m68060_jit_on_pflush(c);
             } else {
                 m68060_atc_flush_page(c, c->a[reg]);
+                m68060_jit_on_pflush(c);
             }
             return 1;
         }

@@ -597,6 +597,12 @@ void sys_libs_register_all(void) {
         exp_AddConfigDev(piv);
     }
     rtg_seed_picasso_modes();
+#ifdef PFS3_FREESTANDING
+    {
+        extern void intuition_register_base_classes(void);
+        intuition_register_base_classes();
+    }
+#endif
     /* Pre-register all 16 OS 3.2 ReAction/BOOPSI class libraries */
     for (int i = 0; i < 16; i++) {
         exec_register_library(g_reaction_names[i], 47, 10, g_reaction_names[i], NULL, 60);
