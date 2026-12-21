@@ -249,6 +249,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         extern LONG midi_dev_dispatch(struct IORequest *ior);
         return midi_dev_dispatch(ior);
     }
+    if (k68_stricmp(devName, "scanner.device") == 0) {
+        extern LONG scanner_dev_dispatch(struct IORequest *ior);
+        return scanner_dev_dispatch(ior);
+    }
 
     if (k68_stricmp(devName, "audio.device") == 0) {
         if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Length > 0) {

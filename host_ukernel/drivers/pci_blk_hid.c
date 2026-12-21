@@ -193,6 +193,9 @@ const uk_midi_ops_t *uk_midi_get(void) { return g_midi_ops; }
 void uk_midi_poll(void) {
     if (g_midi_ops && g_midi_ops->poll) g_midi_ops->poll();
 }
+static const uk_scanner_ops_t *g_scanner_ops = NULL;
+void uk_scanner_register(const uk_scanner_ops_t *ops) { g_scanner_ops = ops; }
+const uk_scanner_ops_t *uk_scanner_get(void) { return g_scanner_ops; }
 
 /* Non-inline port I/O wrappers exported to loadable .kmod drivers */
 uint8_t  uk_inb(uint16_t port) { return inb(port); }

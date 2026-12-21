@@ -47,6 +47,11 @@ Configured via `SYS:Prefs/Printer` (persisted as EA IFF-85 `FORM PREF / PRNT` in
 Class `0x01`/SubClass `0x03` USB-MIDI 1.0 host driver with `virtual-usb-midi` fallback under QEMU, bridged via `PV_MIDI` (`0xFF00A000`) to `midi.device` v40.1 and `camd.library` v40.1 (clusters `usbmidi.in.0`, `usbmidi.out.0`, `usbmidi.thru.0`, `in.0`, `out.0`).
 - Supports MIDI IN/OUT/THROUGH routing, SysEx, loopback, `SYS:Prefs/MIDI`, `MidiCtl`, `MidiPlay`, and the `MIDI` DataType (`MThd`/`RMID`). See `docs/MIDI_DRIVER.md`.
 
+## Canon, HP & Epson USB / WiFi Scanners (`DEVS:Scanners/`)
+
+Class `0x06` (Still Image) + vendor Class `0xFF` (`0x04B8` Epson, `0x03F0` HP, `0x04A9` Canon) USB bulk driver with `virtual-usb-scanner` fallback under QEMU, bridged via `PV_SCAN` (`0xFF00B000`) to `scanner.device` v40.1.
+- Supports WiFi eSCL AirScan (HTTP/XML + mDNS `_uscan._tcp.local`) and Canon BJNP-Scan (`8612`) over Ethernet/bridged LAN, 10 `GID_PICTURE` DataType encoders (`PNG`/`JPEG`/`BMP`/`ILBM`/`GIF`/`WebP`/`TGA`/`PNM`/`QOI`/`ICO`), crop & exact pixel scaling, direct Scan-to-PDF, and Copy-to-Printer with pre-print requester. See `docs/SCANNER_DRIVERS.md`.
+
 ## Filesystems & Virtual Mountable Containers
 
 Native partition/filesystem drivers:

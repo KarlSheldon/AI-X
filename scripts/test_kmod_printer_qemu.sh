@@ -120,8 +120,8 @@ def main():
             ("PrintFiles SYS:Samples/boing.ilbm TO /tmp/PrintSpool/boing_mono.pdf MONO", "boing_mono.pdf", "pdf_preview_mono"),
             ("PrintFiles SYS:Samples/mono_1bit.ilbm TO /tmp/PrintSpool/mono_1bit.pdf NOPREVIEW", "mono_1bit.pdf", None),
             ("PrintFiles SYS:Samples/readme.txt TO /tmp/PrintSpool/readme.pdf NOPREVIEW", "readme.pdf", None),
-            ("GraphicDump TO /tmp/PrintSpool/screen_dump.pdf NOPREVIEW", "screen_dump.pdf", None),
-            ("GraphicDump TO /tmp/PrintSpool/screen_bw.pdf BW NOPREVIEW", "screen_bw.pdf", None),
+            ("GraphicDump TO /tmp/PrintSpool/screen_dump.pdf NOPREVIEW", "GraphicDump: [PDF Colour RGB24]", None),
+            ("GraphicDump TO /tmp/PrintSpool/screen_bw.pdf BW NOPREVIEW", "GraphicDump: [PDF Mono 1-bit]", None),
             ("PrintFiles SYS:Samples/readme.txt DRIVER ESCP2", "escp", None),
             ("Dir /tmp/PrintSpool", "screen_bw.pdf", None),
         ]

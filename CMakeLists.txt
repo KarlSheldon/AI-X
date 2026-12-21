@@ -83,6 +83,8 @@ if(BUILD_HOST_TESTS)
         m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/printer_pdf.c
         m68k_kernel/printer/printer_vendors.c
+        m68k_kernel/scanner/dt_pic_encoders.c
+        m68k_kernel/scanner/scanner_vendors.c
         kickstart/libs/datatypes_lib.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
@@ -196,6 +198,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/ps2_hid.c
         host_ukernel/drivers/hda_printer.c
         host_ukernel/drivers/usb_midi.c
+        host_ukernel/drivers/usb_scanner.c
         host_ukernel/drivers/net_e1000_virtio.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c
@@ -263,6 +266,8 @@ if(BUILD_M68K_OS)
         kickstart/libs/gadtools_asl.c
         kickstart/libs/printer_pdf.c
         m68k_kernel/printer/printer_vendors.c
+        m68k_kernel/scanner/dt_pic_encoders.c
+        m68k_kernel/scanner/scanner_vendors.c
         kickstart/libs/datatypes_lib.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
@@ -278,6 +283,7 @@ if(BUILD_M68K_OS)
         workbench/utilities/wb_utilities.c
         workbench/utilities/wb_tools.c
         workbench/utilities/wb_commodities.c
+        workbench/utilities/wb_scanner.c
         workbench/prefs/wb_prefs.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c

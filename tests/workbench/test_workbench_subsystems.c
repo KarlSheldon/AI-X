@@ -23,6 +23,7 @@
 #include "rtg/rtg_api.h"
 #include "devices/ahi_api.h"
 #include "devices/midi_api.h"
+#include "libraries/scanner_vendors.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
 
@@ -2272,6 +2273,169 @@ int main(int argc, char **argv) {
               "midi_play_smf_to_usb streams events");
         ncap = midi_usb_read_tx_capture(cap, 8);
         CHECK(ncap >= 5, "midi_play_smf_to_usb TX capture populated");
+    }
+
+    /* ---- 21. Wave 3: Canon/HP/Epson Scanners, 10 Picture Encoders, Crop/Scale & PDF ---- */
+    {
+        /* 21a. Synthetic 64x48 colour test pattern */
+        scan_prefs_t sp;
+        Scan_GetPrefs(&sp);
+        sp.driver_id = SCAN_DRV_EPSON_ESCI;
+        sp.transport = SCAN_TRANS_VIRTUAL;
+        sp.color_mode = SCAN_MODE_COLOR;
+        sp.dpi = 150U;
+        Scan_SetPrefs(&sp);
+
+        scan_image_t raw;
+        CHECK(Scan_Acquire(&sp, &raw) == 0 && raw.argb != NULL && raw.w >= 64U && raw.h >= 48U,
+              "Scan_Acquire virtual chart");
+
+        /* 21b. Round-trip ALL 10 GID_PICTURE encoders through dt_open_memory() in Colour & B&W */
+        static const uint8_t modes[2] = { SCAN_MODE_COLOR, SCAN_MODE_BW };
+        for (int mi = 0; mi < 2; mi++) {
+            uint8_t mode = modes[mi];
+            for (uint8_t fmt = 0; fmt < DT_PIC_FMT_COUNT; fmt++) {
+                UBYTE *enc = NULL;
+                ULONG elen = 0U;
+                char fn[48], msg[96];
+                snprintf(fn, sizeof(fn), "scan_%d.%s", mi, dt_pic_fmt_ext(fmt));
+                int erc = dt_encode_picture(fmt, raw.argb, 48U, 32U, mode, &enc, &elen);
+                snprintf(msg, sizeof(msg), "encode %s mode=%u", dt_pic_fmt_name(fmt), (unsigned)mode);
+                CHECK(erc == 0 && enc != NULL && elen > 16U, msg);
+                if (enc && elen > 0U) {
+                    dt_object_t *dto = dt_open_memory(fn, enc, elen);
+                    snprintf(msg, sizeof(msg), "decode %s mode=%u (%ux%u)",
+                             dt_pic_fmt_name(fmt), (unsigned)mode,
+                             dto ? (unsigned)dto->pic_w : 0U, dto ? (unsigned)dto->pic_h : 0U);
+                    CHECK(dto != NULL && dto->dt_GroupID == GID_PICTURE &&
+                          dto->pic_argb != NULL && dto->pic_w == 48U && dto->pic_h == 32U, msg);
+                    if (dto) DisposeDTObject(dto);
+                    free(enc);
+                }
+            }
+        }
+
+        /* 21c. Gray8 round-trip sanity check + ILBM/PNM/GIF */
+        {
+            UBYTE *enc = NULL; ULONG elen = 0U;
+            CHECK(dt_encode_picture(DT_PIC_FMT_PNM, raw.argb, 32U, 24U, SCAN_MODE_GRAY, &enc, &elen) == 0 &&
+                  enc != NULL && elen > 10U && enc[0] == 'P' && enc[1] == '5', "PNM P5 Gray8 encode");
+            if (enc) {
+                dt_object_t *dto = dt_open_memory("gray.pgm", enc, elen);
+                CHECK(dto != NULL && dto->pic_w == 32U && dto->pic_h == 24U, "PNM P5 Gray8 decode");
+                if (dto) DisposeDTObject(dto);
+                free(enc);
+            }
+        }
+
+        /* 21d. Crop + exact pixel scale (free & keep_aspect) + brightness/contrast + B&W strict 0/255 */
+        scan_crop_rect_t crop = { 10U, 8U, 80U, 40U }; /* 2:1 aspect */
+        sp.out_scale_w = 100U; sp.out_scale_h = 80U;
+        sp.keep_aspect = 0U; sp.brightness = 10; sp.contrast = 10; sp.color_mode = SCAN_MODE_COLOR;
+        scan_image_t cs_free;
+        CHECK(Scan_CropScale(&raw, &crop, &sp, &cs_free) == 0 && cs_free.argb != NULL &&
+              cs_free.w == 100U && cs_free.h == 80U, "CropScale free exact 100x80");
+        if (cs_free.argb) free(cs_free.argb);
+
+        sp.keep_aspect = 1U; sp.out_scale_w = 100U; sp.out_scale_h = 100U;
+        scan_image_t cs_asp;
+        CHECK(Scan_CropScale(&raw, &crop, &sp, &cs_asp) == 0 && cs_asp.argb != NULL &&
+              cs_asp.w == 100U && cs_asp.h == 50U, "CropScale keep_aspect 2:1 -> 100x50");
+        if (cs_asp.argb) free(cs_asp.argb);
+
+        sp.keep_aspect = 0U; sp.out_scale_w = 32U; sp.out_scale_h = 24U; sp.color_mode = SCAN_MODE_BW;
+        sp.brightness = 0; sp.contrast = 0;
+        scan_image_t cs_bw;
+        CHECK(Scan_CropScale(&raw, &crop, &sp, &cs_bw) == 0 && cs_bw.argb != NULL &&
+              cs_bw.w == 32U && cs_bw.h == 24U, "CropScale B&W 32x24");
+        if (cs_bw.argb) {
+            int strict_bw = 1;
+            for (uint32_t i = 0; i < cs_bw.w * cs_bw.h; i++) {
+                uint32_t r = (cs_bw.argb[i] >> 16) & 0xFFU;
+                uint32_t g = (cs_bw.argb[i] >> 8) & 0xFFU;
+                uint32_t b = cs_bw.argb[i] & 0xFFU;
+                if (!((r == 0U && g == 0U && b == 0U) || (r == 255U && g == 255U && b == 255U))) {
+                    strict_bw = 0; break;
+                }
+            }
+            CHECK(strict_bw == 1, "CropScale B&W strict 0/255 pixels");
+            free(cs_bw.argb);
+        }
+
+        /* 21e. Direct Scan-to-PDF build + header/EOF + dt_open_memory */
+        prn_pdf_opts_t po; memset(&po, 0, sizeof(po));
+        po.paper_size = PRN_PDF_PAPER_A4;
+        po.color_mode = PRN_PDF_COLOR_FORCE_RGB;
+        po.margin_pt = 36U; po.copies = 1U; po.title = "ScanTest";
+        uint8_t *pdf = NULL; uint32_t plen = 0U;
+        CHECK(prn_pdf_build_image(raw.argb, 48U, 32U, &po, &pdf, &plen, NULL) == 0 &&
+              pdf != NULL && plen > 200U && memcmp(pdf, "%PDF-1.4", 8) == 0, "Direct Scan-to-PDF build");
+        if (pdf) {
+            CHECK(strstr((const char *)(pdf + plen - 16U), "%%EOF") != NULL, "Direct Scan-to-PDF %%EOF");
+            dt_object_t *dpdf = dt_open_memory("scan.pdf", pdf, plen);
+            CHECK(dpdf != NULL, "Direct Scan-to-PDF dt_open_memory");
+            if (dpdf) DisposeDTObject(dpdf);
+            free(pdf);
+        }
+
+        /* 21f. eSCL XML, BJNP-Scan, mDNS _uscan._tcp.local, USB cmd builders */
+        char xml[768];
+        int xl = scan_escl_build_job_xml(300U, SCAN_MODE_COLOR, 160U, 120U, xml, sizeof(xml));
+        CHECK(xl > 0 && strstr(xml, "RGB24") != NULL && strstr(xml, "<scan:XResolution>300</scan:XResolution>") != NULL,
+              "eSCL ScanSettings XML builder");
+        scan_discovered_t disc;
+        const char *caps = "<scan:ScannerCapabilities><pwg:MakeAndModel>Canon PIXMA TS8350</pwg:MakeAndModel></scan:ScannerCapabilities>";
+        CHECK(scan_escl_parse_caps(caps, &disc) == 0 && disc.vendor == SCAN_VENDOR_CANON &&
+              disc.rec_driver == SCAN_DRV_CANON_ESCL, "eSCL caps parser Canon");
+
+        uint8_t *bpkt = NULL; uint32_t bplen = 0U;
+        CHECK(scan_bjnp_build_packet(0x02U, 0x10U, 7U, 42U, (const uint8_t *)"PIXMA", 5U, &bpkt, &bplen) == 0 &&
+              bpkt != NULL && bplen == 21U, "BJNP-Scan packet build");
+        if (bpkt) {
+            uint8_t tp = 0, cm = 0; uint32_t sq = 0, pll = 0; uint16_t ss = 0; const uint8_t *pl = NULL;
+            CHECK(scan_bjnp_parse_packet(bpkt, bplen, &tp, &cm, &sq, &ss, &pl, &pll) == 0 &&
+                  tp == 0x02U && cm == 0x10U && sq == 7U && ss == 42U && pll == 5U &&
+                  memcmp(pl, "PIXMA", 5) == 0, "BJNP-Scan packet parse");
+            free(bpkt);
+        }
+
+        uint8_t mq[128];
+        int mql = scan_mdns_build_query(0x1234U, mq, sizeof(mq));
+        CHECK(mql > 20 && mq[0] == 0x12U && mq[1] == 0x34U && mq[5] == 1U, "mDNS _uscan query build");
+        /* Synthetic mDNS response with PTR -> SRV -> A */
+        static const uint8_t mresp[] = {
+            0x12,0x34, 0x84,0x00, 0x00,0x00, 0x00,0x03, 0x00,0x00, 0x00,0x00,
+            /* PTR _uscan._tcp.local -> HP_ScanJet._uscan._tcp.local */
+            6,'_','u','s','c','a','n', 4,'_','t','c','p', 5,'l','o','c','a','l', 0,
+            0x00,12, 0x00,1, 0,0,0,60, 0,12,
+            10,'H','P','_','S','c','a','n','J','e','t', 0,
+            /* SRV port 8080 */
+            10,'H','P','_','S','c','a','n','J','e','t', 0,
+            0x00,33, 0x00,1, 0,0,0,60, 0,9,
+            0,0, 0,0, 0x1F,0x90, 1,'h',0,
+            /* A 192.168.1.50 */
+            1,'h',0,
+            0x00,1, 0x00,1, 0,0,0,60, 0,4,
+            192,168,1,50
+        };
+        scan_discovered_t mlist[4];
+        int mn = scan_mdns_parse_response(mresp, (uint32_t)sizeof(mresp), mlist, 4);
+        CHECK(mn == 1 && mlist[0].vendor == SCAN_VENDOR_HP && mlist[0].port == 8080U &&
+              strcmp(mlist[0].host, "192.168.1.50") == 0, "mDNS _uscan response parse");
+
+        char ucmd[64];
+        CHECK(scan_build_usb_cmd(SCAN_DRV_EPSON_ESCI, 160U, 120U, 0U, 150U, ucmd, sizeof(ucmd)) > 0 &&
+              strncmp(ucmd, "SCAN ", 5) == 0, "USB ESC/I cmd builder");
+        CHECK(scan_build_usb_cmd(SCAN_DRV_HP_SCL, 160U, 120U, 1U, 300U, ucmd, sizeof(ucmd)) > 0 &&
+              strncmp(ucmd, "SCL ", 4) == 0, "USB HP SCL cmd builder");
+        CHECK(scan_build_usb_cmd(SCAN_DRV_CANON_PIXMA, 160U, 120U, 2U, 150U, ucmd, sizeof(ucmd)) > 0 &&
+              strncmp(ucmd, "PIXMA ", 6) == 0, "USB Canon PIXMA cmd builder");
+
+        /* Host Scan_Discover + Scan_CopyToPrinter encode path */
+        CHECK(Scan_Discover(NULL, mlist, 4) >= 1, "Scan_Discover host virtual");
+        sp.copy_printer_drv = PRN_DRV_EPSON_ESCP2;
+        CHECK(Scan_CopyToPrinter(&raw, &sp) == 0, "Scan_CopyToPrinter host encode");
+        free(raw.argb);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

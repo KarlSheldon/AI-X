@@ -52,6 +52,8 @@ void wb_app_print_preview(const char *pdf_path, const char *src_path, const ULON
 void wb_app_print_requester(const char *src_path, const ULONG *src_argb, ULONG src_w, ULONG src_h,
                             const char *job_title, const void *prefs_override,
                             BOOL is_testpage, BOOL already_printed);
+void wb_app_scanner(void);
+void wb_app_scanner_ex(int mode_override, int cx, int cy, int cw, int ch, int sw, int sh, BOOL open_copy_req);
 void wb_app_prepcard(void);
 void wb_app_lacer(void);
 void wb_app_colors(void);
@@ -86,6 +88,7 @@ void wb_app_prefs_workbench(void);
 void wb_app_prefs_reaction(void);
 void wb_app_prefs_ahi(void);
 void wb_app_prefs_midi(void);
+void wb_app_prefs_scanner(void);
 void wb_app_prefs_picasso96mode(void);
 
 /* Global active Workbench font/theme/display config */

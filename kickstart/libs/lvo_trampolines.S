@@ -934,4 +934,14 @@ LVO0 lvo2_camd_rethink,    RethinkCAMD
 LVO1 lvo2_camd_startnot,   StartClusterNotify, %a0
 LVO1 lvo2_camd_endnot,     EndClusterNotify,   %a0
 
+/* scanner.device v40.1 (-42..-84) */
+LVO1 lvo2_scan_getprefs,   Scan_GetPrefs,      %a0
+LVO1 lvo2_scan_setprefs,   Scan_SetPrefs,      %a0
+LVO3 lvo2_scan_discover,   Scan_Discover,      %a0, %a1, %d0
+LVO2 lvo2_scan_acquire,    Scan_Acquire,       %a0, %a1
+LVO4 lvo2_scan_cropscale,  Scan_CropScale,     %a0, %a1, %a2, %a3
+LVO3 lvo2_scan_savefmt,    Scan_SaveFormat,    %a0, %a1, %d0
+LVO2 lvo2_scan_savepdf,    Scan_SavePDF,       %a0, %a1
+LVO2 lvo2_scan_copyprn,    Scan_CopyToPrinter, %a0, %a1
+
 .section .note.GNU-stack,"",@progbits

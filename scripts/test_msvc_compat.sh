@@ -59,6 +59,8 @@ WB_SRCS=(
   m68k_kernel/midi/midi_subsystem.c
   kickstart/libs/printer_pdf.c
   m68k_kernel/printer/printer_vendors.c
+  m68k_kernel/scanner/dt_pic_encoders.c
+  m68k_kernel/scanner/scanner_vendors.c
   kickstart/libs/datatypes_lib.c
   kickstart/libs/dt_audio_codecs.c
   kickstart/libs/dt_video_codecs.c
@@ -154,6 +156,8 @@ host_files = [
     "m68k_kernel/midi/midi_subsystem.c",
     "kickstart/libs/printer_pdf.c",
     "m68k_kernel/printer/printer_vendors.c",
+    "m68k_kernel/scanner/dt_pic_encoders.c",
+    "m68k_kernel/scanner/scanner_vendors.c",
     "kickstart/libs/datatypes_lib.c",
     "kickstart/libs/dt_audio_codecs.c",
     "kickstart/libs/dt_video_codecs.c",

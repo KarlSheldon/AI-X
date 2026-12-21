@@ -8,7 +8,7 @@ POSIX_FLAGS ?=
 
 .PHONY: all clean
 
-all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo
+all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo
 
 01_hello_hunk: 01_hello_hunk.c
 	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
@@ -34,6 +34,9 @@ all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_ami
 08_midi_camd_demo: 08_midi_camd_demo.c
 	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
 
+09_scanner_demo: 09_scanner_demo.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
 clean:
-	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo
+	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo
 	$(MAKE) -C 03_flexcat_locale clean

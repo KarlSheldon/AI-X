@@ -28,6 +28,7 @@ typedef struct {
     uint32_t prn_buf_pa, prn_len, prn_res;
     uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
     uint32_t midi_arg0, midi_buf_pa, midi_len, midi_res;
+    uint32_t scan_arg0, scan_buf_pa, scan_len, scan_res;
 
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
@@ -175,6 +176,14 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
         if (off == PV_MIDI_TX_CNT)   return (m && m->tx_count) ? m->tx_count() : 0U;
         if (off == PV_MIDI_RX_CNT)   return (m && m->rx_count) ? m->rx_count() : 0U;
         if (off == PV_MIDI_THRU_CNT) return (m && m->thru_count) ? m->thru_count() : 0U;
+    } else if (page == PV_SCAN_BASE) {
+        const uk_scanner_ops_t *sc = uk_scanner_get();
+        if (off == PV_SCAN_STATUS)  return (sc && sc->get_status) ? (uint32_t)sc->get_status() : 0U;
+        if (off == PV_SCAN_ARG0)    return s->scan_arg0;
+        if (off == PV_SCAN_BUF_PA)  return s->scan_buf_pa;
+        if (off == PV_SCAN_LEN)     return s->scan_len;
+        if (off == PV_SCAN_RES)     return s->scan_res;
+        if (off == PV_SCAN_VID_PID) return (sc && sc->get_vid_pid) ? sc->get_vid_pid() : 0U;
     }
     return 0;
 }
@@ -468,6 +477,47 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 } else s->midi_res = 0;
             } else {
                 s->midi_res = 1;
+            }
+        }
+    } else if (page == PV_SCAN_BASE) {
+        const uk_scanner_ops_t *sc = uk_scanner_get();
+        if (off == PV_SCAN_ARG0)        s->scan_arg0 = val;
+        else if (off == PV_SCAN_BUF_PA) s->scan_buf_pa = val;
+        else if (off == PV_SCAN_LEN)    s->scan_len = val;
+        else if (off == PV_SCAN_CMD) {
+            if (!sc) { s->scan_res = 0xFFFFFFFFU; return; }
+            if (val == 1U) { /* RESET */
+                s->scan_res = (uint32_t)(sc->reset ? sc->reset() : 0);
+            } else if (val == 2U) { /* GET_INFO */
+                uint32_t maxb = (s->scan_len > 256U) ? 256U : s->scan_len;
+                if (maxb == 0U || (uint64_t)s->scan_buf_pa + maxb > s->ram_size) s->scan_res = 0U;
+                else if (sc->get_info) {
+                    int rc = sc->get_info((char *)(s->ram + s->scan_buf_pa), maxb);
+                    s->scan_res = (rc > 0) ? (uint32_t)rc : 0U;
+                } else s->scan_res = 0U;
+            } else if (val == 3U) { /* XFER_OUT */
+                if (s->scan_len == 0U || (uint64_t)s->scan_buf_pa + s->scan_len > s->ram_size) s->scan_res = 0U;
+                else if (sc->xfer_out) {
+                    int rc = sc->xfer_out(s->ram + s->scan_buf_pa, s->scan_len, s->scan_arg0);
+                    s->scan_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                } else s->scan_res = 0xFFFFFFFFU;
+            } else if (val == 4U) { /* XFER_IN */
+                if (s->scan_len == 0U || (uint64_t)s->scan_buf_pa + s->scan_len > s->ram_size) s->scan_res = 0U;
+                else if (sc->xfer_in) {
+                    int rc = sc->xfer_in(s->ram + s->scan_buf_pa, s->scan_len, s->scan_arg0);
+                    if (rc > 0 && g_cpu.jit) {
+                        uint32_t pg0 = s->scan_buf_pa >> 12;
+                        uint32_t pg1 = (s->scan_buf_pa + (uint32_t)rc - 1U) >> 12;
+                        for (uint32_t pg = pg0; pg <= pg1; pg++) {
+                            if (m68060_jit_page_has_code(&g_cpu, pg << 12)) {
+                                m68060_jit_on_write(&g_cpu, pg << 12, 4096U);
+                            }
+                        }
+                    }
+                    s->scan_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                } else s->scan_res = 0xFFFFFFFFU;
+            } else {
+                s->scan_res = 0xFFFFFFFFU;
             }
         }
     }

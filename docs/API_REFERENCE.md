@@ -26,6 +26,7 @@ All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-
 | `Picasso96API.library` v2.40 / `rtg.library` v40.3994 | All 28 Picasso96 RTG LVOs (`p96AllocBitMap`, `p96LockBitMap`, `p96OpenScreenTagList`, `p96WritePixelArray`/`p96ReadPixelArray`, `p96PIP_OpenTagList` live Workbench PIP windows, `p96GetRTGDataTagList`, `p96GetBoardDataTagList`, `p96EncodeColor`); PicassoIV Zorro III Autoconfig (`2167`/`24`, 16 MiB @ `0x40000000`) |
 | `ahi.device` v6.6 / `DEVS:AHI/intelhda.audio` | Device-level (`CMD_WRITE` M8S/M8U/S8S/M16S/S16S/M32S/S32S) & all 20 Low-level LVOs (32-ch fixed-point mixer, pan/vol, master volume/echo DSP, `FORM AHIM` `AHI_LoadModeFile`), plus 15 AHIsub driver LVOs & `ENV:/ENVARC:Sys/ahi.prefs` (`AHIU`/`AHIG`) |
 | `camd.library` v40.1 / `midi.device` v40.1 | All 34 CAMD LVOs (`-30..-228`), USB-MIDI 1.0 clusters (`usbmidi.in.0`/`out.0`/`thru.0`, `in.0`/`out.0`), `PutMidi`/`GetMidi`/`PutSysEx`/`GetSysEx`, IN→THRU→OUT routing, `MidiCtl`/`MidiPlay`/`MidiPrefs` |
+| `scanner.device` v40.1 | 8 LVOs (`-42..-84`), Canon/HP/Epson USB & WiFi (eSCL/BJNP-Scan) drivers, 10 `GID_PICTURE` encoders, crop/scale, direct Scan-to-PDF, Copy-to-Printer |
 | `mathieeedoub*` / `mathffp` | IEEE 754 & Motorola FFP math |
 
 ## DataTypes v47.2 Extensions (`<amigaos68k/datatypes_ext.h>`)
@@ -76,6 +77,7 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 - `mount_container.h` — Container mount CLI & `FS_TYPE_ARCHIVE` (`16`)
 - `printer_pdf.h` — `amiga_prn_prefs_t`, paper/color/dither constants
 - `printer_vendors.h` — Epson/HP/Canon USB & WiFi printer drivers & pre-print preview/requester API
+- `scanner_vendors.h` — Canon/HP/Epson USB & WiFi scanner drivers, 10-format picture encoders, PDF & copy API
 - `midi_usb.h` — USB-MIDI 1.0 packetizer/parser, `midi.device` commands, CAMD v40.1 structs/tags
 - `plugin.h` — AMPL `.plugin` manifest constants
 - `kmod.h` — Host x86_64 `.kmod` module descriptor ABI

@@ -347,6 +347,15 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_MIDI_RX_CNT     0x24 /* RO: total RX packets */
 #define PV_MIDI_THRU_CNT   0x28 /* RO: total THRU forwarded packets */
 
+#define PV_SCAN_BASE       0xFF00B000U
+#define PV_SCAN_STATUS     0x00 /* RO: bit0=present, bit1=usb_hw, bit2=rx_ready */
+#define PV_SCAN_CMD        0x04 /* WO: 1=RESET, 2=GET_INFO, 3=XFER_OUT, 4=XFER_IN */
+#define PV_SCAN_ARG0       0x08 /* RW: command argument */
+#define PV_SCAN_BUF_PA     0x0C /* RW: guest phys buffer */
+#define PV_SCAN_LEN        0x10 /* RW: buffer length */
+#define PV_SCAN_RES        0x14 /* RO: command result */
+#define PV_SCAN_VID_PID    0x18 /* RO: (vid << 16) | pid for USB hardware */
+
 #define PV_TMR_PERIOD_MS   0x00 /* RW: 0 disables, else Level 6 IRQ period */
 #define PV_TMR_ACK         0x04 /* WO: acknowledge Level 6 timer IRQ */
 

@@ -798,6 +798,11 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
                 else if (cur.iface_class == 0x08 && cur.iface_proto == 0x50) usb_msc_bind(&cur);
                 else if (cur.iface_class == 0x07) usb_printer_bind(&cur);
                 else if (cur.iface_class == 0x01 && cur.iface_subclass == 0x03) usb_midi_bind(&cur);
+                else if (cur.ep_in && cur.ep_out &&
+                         (cur.iface_class == 0x06 ||
+                          (cur.iface_class == 0xFF &&
+                           (cur.vendor_id == 0x04B8 || cur.vendor_id == 0x03F0 || cur.vendor_id == 0x04A9))))
+                    usb_scanner_bind(&cur);
             }
             kmemset(&cur, 0, sizeof(cur));
             cur.slot_id = slot_id;
@@ -827,6 +832,11 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
         else if (cur.iface_class == 0x08 && cur.iface_proto == 0x50) usb_msc_bind(&cur);
         else if (cur.iface_class == 0x07) usb_printer_bind(&cur);
         else if (cur.iface_class == 0x01 && cur.iface_subclass == 0x03) usb_midi_bind(&cur);
+        else if (cur.ep_in && cur.ep_out &&
+                 (cur.iface_class == 0x06 ||
+                  (cur.iface_class == 0xFF &&
+                   (cur.vendor_id == 0x04B8 || cur.vendor_id == 0x03F0 || cur.vendor_id == 0x04A9))))
+            usb_scanner_bind(&cur);
     }
 }
 

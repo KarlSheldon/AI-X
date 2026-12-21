@@ -235,6 +235,65 @@ static void emit_pdf_header(pdf_buf_t *pb) {
     pb_bytes(pb, hdr, (uint32_t)sizeof(hdr));
 }
 
+/* Pack ARGB image pixels into RGB24 / Gray8 / Mono1 PDF raster bytes */
+static void pack_argb_raster(const ULONG *argb, uint32_t w, uint32_t h,
+                             uint8_t is_mono, uint8_t bpc, uint8_t do_dither,
+                             uint8_t dither_mode, uint32_t row_bytes, uint8_t *dst) {
+    static const uint8_t bayer4[4][4] = {
+        {   8, 136,  40, 168 },
+        { 200,  72, 232, 104 },
+        {  56, 184,  24, 152 },
+        { 248, 120, 216,  88 }
+    };
+    static const uint8_t halftone4[4][4] = {
+        { 216, 136, 152, 232 },
+        { 120,  24,  40, 168 },
+        { 104,  56,   8, 184 },
+        { 248, 200,  72,  88 }
+    };
+
+    if (!is_mono) {
+        uint8_t *dp = dst;
+        uint32_t total = w * h;
+        for (uint32_t i = 0; i < total; i++) {
+            uint32_t px = argb[i];
+            *dp++ = (uint8_t)((px >> 16) & 0xFFU);
+            *dp++ = (uint8_t)((px >> 8) & 0xFFU);
+            *dp++ = (uint8_t)(px & 0xFFU);
+        }
+    } else if (bpc == 8) {
+        uint8_t *dp = dst;
+        uint32_t total = w * h;
+        for (uint32_t i = 0; i < total; i++) {
+            uint32_t px = argb[i];
+            uint32_t r = (px >> 16) & 0xFFU;
+            uint32_t g = (px >> 8) & 0xFFU;
+            uint32_t b = px & 0xFFU;
+            *dp++ = (uint8_t)((77U * r + 150U * g + 29U * b + 128U) >> 8);
+        }
+    } else {
+        wb_memset(dst, 0, (size_t)row_bytes * h);
+        for (uint32_t y = 0; y < h; y++) {
+            uint8_t *drow = dst + y * row_bytes;
+            const ULONG *srow = argb + y * w;
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t px = srow[x];
+                uint32_t r = (px >> 16) & 0xFFU;
+                uint32_t g = (px >> 8) & 0xFFU;
+                uint32_t b = px & 0xFFU;
+                uint32_t lum = (77U * r + 150U * g + 29U * b + 128U) >> 8;
+                uint32_t thr = 128U;
+                if (do_dither) {
+                    if (dither_mode == PRN_PDF_DITHER_THRESHOLD) thr = 128U;
+                    else if (dither_mode == PRN_PDF_DITHER_HALFTONE) thr = halftone4[y & 3U][x & 3U];
+                    else thr = bayer4[y & 3U][x & 3U];
+                }
+                if (lum >= thr) drow[x >> 3] |= (uint8_t)(0x80U >> (x & 7U));
+            }
+        }
+    }
+}
+
 /* ==================== Build Graphics Raster PDF ==================== */
 int prn_pdf_build_image(const ULONG *argb, uint32_t w, uint32_t h,
                         const prn_pdf_opts_t *opts,
@@ -262,74 +321,26 @@ int prn_pdf_build_image(const ULONG *argb, uint32_t w, uint32_t h,
     else row_bytes = (w + 7U) >> 3;
 
     uint32_t raw_sz = row_bytes * h;
-    uint8_t *raw = (uint8_t *)wb_malloc(raw_sz);
-    if (!raw) return -1;
-
-    static const uint8_t bayer4[4][4] = {
-        {   8, 136,  40, 168 },
-        { 200,  72, 232, 104 },
-        {  56, 184,  24, 152 },
-        { 248, 120, 216,  88 }
-    };
-    static const uint8_t halftone4[4][4] = {
-        { 216, 136, 152, 232 },
-        { 120,  24,  40, 168 },
-        { 104,  56,   8, 184 },
-        { 248, 200,  72,  88 }
-    };
-
-    if (!is_mono) {
-        uint8_t *dp = raw;
-        uint32_t total = w * h;
-        for (uint32_t i = 0; i < total; i++) {
-            uint32_t px = argb[i];
-            *dp++ = (uint8_t)((px >> 16) & 0xFFU);
-            *dp++ = (uint8_t)((px >> 8) & 0xFFU);
-            *dp++ = (uint8_t)(px & 0xFFU);
-        }
-    } else if (bpc == 8) {
-        uint8_t *dp = raw;
-        uint32_t total = w * h;
-        for (uint32_t i = 0; i < total; i++) {
-            uint32_t px = argb[i];
-            uint32_t r = (px >> 16) & 0xFFU;
-            uint32_t g = (px >> 8) & 0xFFU;
-            uint32_t b = px & 0xFFU;
-            *dp++ = (uint8_t)((77U * r + 150U * g + 29U * b + 128U) >> 8);
-        }
-    } else {
-        wb_memset(raw, 0, raw_sz);
-        for (uint32_t y = 0; y < h; y++) {
-            uint8_t *drow = raw + y * row_bytes;
-            const ULONG *srow = argb + y * w;
-            for (uint32_t x = 0; x < w; x++) {
-                uint32_t px = srow[x];
-                uint32_t r = (px >> 16) & 0xFFU;
-                uint32_t g = (px >> 8) & 0xFFU;
-                uint32_t b = px & 0xFFU;
-                uint32_t lum = (77U * r + 150U * g + 29U * b + 128U) >> 8;
-                uint32_t thr = 128U;
-                if (do_dither) {
-                    if (dither_mode == PRN_PDF_DITHER_THRESHOLD) thr = 128U;
-                    else if (dither_mode == PRN_PDF_DITHER_HALFTONE) thr = halftone4[y & 3U][x & 3U];
-                    else thr = bayer4[y & 3U][x & 3U];
-                }
-                if (lum >= thr) drow[x >> 3] |= (uint8_t)(0x80U >> (x & 7U));
-            }
-        }
-    }
-
-    uint8_t *stream_data = raw;
-    uint32_t stream_len = raw_sz;
+    uint8_t *raw = NULL;
     uint8_t *comp = NULL;
+    uint8_t *stream_data = NULL;
+    uint32_t stream_len = raw_sz;
     uint8_t compressed = 0;
-    if (pdf_rle_encode(raw, raw_sz, &comp, &stream_len) == 0 && comp && stream_len < (raw_sz * 9U) / 10U) {
-        stream_data = comp;
-        compressed = 1;
-    } else {
-        if (comp) { wb_free(comp); comp = NULL; }
-        stream_data = raw;
-        stream_len = raw_sz;
+
+    if (raw_sz <= 1048576U) {
+        raw = (uint8_t *)wb_malloc(raw_sz);
+        if (!raw) return -1;
+        pack_argb_raster(argb, w, h, is_mono, bpc, do_dither, dither_mode, row_bytes, raw);
+        if (pdf_rle_encode(raw, raw_sz, &comp, &stream_len) == 0 && comp && stream_len < (raw_sz * 9U) / 10U) {
+            stream_data = comp;
+            compressed = 1;
+            wb_free(raw);
+            raw = NULL;
+        } else {
+            if (comp) { wb_free(comp); comp = NULL; }
+            stream_data = raw;
+            stream_len = raw_sz;
+        }
     }
 
     /* Aspect-preserving fit inside margins (in hundredths of a point) */
@@ -409,7 +420,12 @@ int prn_pdf_build_image(const ULONG *argb, uint32_t w, uint32_t h,
               (unsigned)bpc,
               compressed ? " /Filter /RunLengthDecode" : "",
               (unsigned)stream_len);
-    pb_bytes(&pb, stream_data, stream_len);
+    if (stream_data) {
+        pb_bytes(&pb, stream_data, stream_len);
+    } else if (pb_reserve(&pb, raw_sz) == 0) {
+        pack_argb_raster(argb, w, h, is_mono, bpc, do_dither, dither_mode, row_bytes, pb.data + pb.len);
+        pb.len += raw_sz;
+    }
     pb_str(&pb, "\nendstream\nendobj\n");
 
     offs[6] = pb.len;
@@ -434,7 +450,7 @@ int prn_pdf_build_image(const ULONG *argb, uint32_t w, uint32_t h,
 
     pb_free(&content);
     if (comp) wb_free(comp);
-    wb_free(raw);
+    if (raw) wb_free(raw);
 
     if (pb.oom) { pb_free(&pb); return -1; }
     *out_pdf = pb.data;

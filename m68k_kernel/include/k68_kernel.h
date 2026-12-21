@@ -20,6 +20,7 @@
 #define KPV_TMR_BASE    0xFF008000U
 #define KPV_NET_BASE    0xFF009000U
 #define KPV_MIDI_BASE   0xFF00A000U
+#define KPV_SCAN_BASE   0xFF00B000U
 
 static inline uint32_t pv_r32(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t *)addr = val; }
@@ -427,6 +428,9 @@ int  cmd_printerprefs(const char *args);
 int  cmd_midictl(const char *args);
 int  cmd_midiplay(const char *args);
 int  cmd_midiprefs(const char *args);
+int  cmd_scanner(const char *args);
+int  cmd_scannerprefs(const char *args);
+int  cmd_scan(const char *args);
 
 /* Kickstart 3.1 ROM Builder Table Initializer */
 void kickstart_register_all_modules(void);

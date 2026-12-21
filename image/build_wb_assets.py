@@ -695,7 +695,7 @@ def main():
         "Fonts", "Fonts/_Bullet", "Fonts/_TrueType", "Fonts/_OpenType",
         "Prefs", "Prefs/Presets", "Prefs/Env-Archive/Sys",
         "System", "Tools", "Tools/Commodities", "Utilities", "WBStartup",
-        "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes", "Devs/MIDI",
+        "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes", "Devs/MIDI", "Devs/Scanners",
         "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers",
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
@@ -1101,6 +1101,24 @@ def main():
                 "IN=YES\nOUT=YES\nTHRU=YES\n")
     with open(os.path.join(sys_dir, "Devs", "MIDI", "usbmidi.info"), "wb") as f:
         f.write(build_info_bytes(4, (65, 165, 115)))
+
+    with open(os.path.join(sys_dir, "Devs", "scanner.device"), "w") as f:
+        f.write("$VER: scanner.device 40.1 (21.12.2026) AmigaOS68k Canon/HP/Epson USB+WiFi ROM-resident\n")
+    scanner_descs = [
+        ("Epson_ESCI",  "Epson", "ESC/I",      "USB",       "0x04B8", "0x0130"),
+        ("Epson_eSCL",  "Epson", "eSCL",       "WiFi-eSCL", "0x04B8", "0x0000"),
+        ("HP_SCL",      "HP",    "SCL",        "USB",       "0x03F0", "0x0101"),
+        ("HP_eSCL",     "HP",    "eSCL",       "WiFi-eSCL", "0x03F0", "0x0000"),
+        ("Canon_PIXMA", "Canon", "PIXMA/MFNP", "USB/BJNP",  "0x04A9", "0x1700"),
+        ("Canon_eSCL",  "Canon", "eSCL",       "WiFi-eSCL", "0x04A9", "0x0000"),
+    ]
+    for sname, smfg, sproto, strans, svid, spid in scanner_descs:
+        with open(os.path.join(sys_dir, "Devs", "Scanners", sname), "w") as f:
+            f.write(f"$VER: {sname} 40.1 (21.12.2026) AmigaOS68k Scanner Driver\n"
+                    f"VENDOR={smfg}\nPROTOCOL={sproto}\nTRANSPORT={strans}\n"
+                    f"USB_VID={svid}\nUSB_PID={spid}\nMODES=COLOUR,GRAY8,BW1\n")
+        with open(os.path.join(sys_dir, "Devs", "Scanners", f"{sname}.info"), "wb") as f:
+            f.write(build_info_bytes(4, (90, 145, 195)))
 
     def build_ahim_iff(drv_name, mode_defs):
         def iff_chunk(cid, payload):
@@ -1722,7 +1740,7 @@ def main():
         ("Fonts", (110,110,190)), ("Samples", (60,150,170)), ("Trashcan", (130,130,135)),
         ("WBStartup", (80,160,120)), ("Devs", (95,120,165)), ("Devs/Monitors", (60,120,195)),
         ("Devs/DOSDrivers", (105,130,165)), ("Devs/Keymaps", (130,100,175)), ("Devs/Printers", (135,145,160)),
-        ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Devs/MIDI", (65,165,115)), ("Libs/Picasso96", (55,115,205)),
+        ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Devs/MIDI", (65,165,115)), ("Devs/Scanners", (90,145,195)), ("Libs/Picasso96", (55,115,205)),
         ("Devs/DataTypes", (100,140,200)), ("Storage", (115,125,135)), ("Storage/Monitors", (85,115,160)),
         ("Storage/DOSDrivers", (110,125,150)), ("Storage/Keymaps", (125,100,155)), ("Storage/Printers", (130,135,145)),
         ("Locale", (60,145,100)), ("Classes", (125,95,150)), ("Expansion", (115,115,125)),
@@ -1748,7 +1766,7 @@ def main():
             ("Calculator",(68,170,85)), ("IconEdit",(200,100,60)), ("TextEdit",(70,120,190)),
             ("MEmacs",(70,120,190)), ("EditPad",(80,130,185)), ("Colors",(210,95,85)),
             ("ShowConfig",(120,120,140)), ("KeyShow",(140,100,180)), ("FontViewer",(220,170,40)),
-            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("CMD",(150,150,155)),
+            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("CMD",(150,150,155)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
         ],
         "Tools/Commodities": [
@@ -1760,14 +1778,15 @@ def main():
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
-            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
+            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)),
         ],
     }
     for sub, items in apps.items():
         for nm, col in items:
             p = os.path.join(sys_dir, sub, nm)
-            with open(p, "w") as f: f.write(f"WBAPP={nm}\n")
+            wbapp = "ScannerPrefs" if (sub == "Prefs" and nm == "Scanner") else nm
+            with open(p, "w") as f: f.write(f"WBAPP={wbapp}\n")
             with open(p + ".info", "wb") as f: f.write(build_info_bytes(3, col))
 
     # Populate WBStartup commodities with authentic DONOTWAIT / STARTPRI / CX_POPUP ToolTypes

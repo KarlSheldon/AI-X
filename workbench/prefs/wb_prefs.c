@@ -2552,4 +2552,220 @@ void wb_app_prefs_midi(void) {
     intuition_redraw_all();
 }
 
+/* ==================== Scanner Preferences (Canon / HP / Epson USB+WiFi) ==================== */
+#include "libraries/printer_vendors.h"
+#include "libraries/scanner_vendors.h"
 
+static const char *const g_scan_drv_lbls[] = {
+    "Epson ESC/I (USB)", "Epson eSCL AirScan",
+    "HP SCL (USB)", "HP eSCL AirScan",
+    "Canon PIXMA (USB)", "Canon eSCL AirScan", NULL
+};
+static const char *const g_scan_tr_lbls[] = {
+    "USB", "WiFi-eSCL", "WiFi-BJNP", "Virtual", NULL
+};
+static const char *const g_scan_mode_lbls[] = {
+    "Colour", "Gray8", "B&W 1-bit", NULL
+};
+static const char *const g_scan_dpi_lbls[] = {
+    "75", "150", "300", "600", NULL
+};
+static const char *const g_scan_fmt_lbls[] = {
+    "PNG", "JPEG", "BMP", "ILBM", "GIF", "WebP", "TGA", "PNM", "QOI", "ICO", NULL
+};
+static const char *const g_scan_prn_lbls[] = {
+    "PDF File", "Epson ESC/P2", "Epson ESC/P-R", "Epson PWG",
+    "HP PCL3", "HP PCL5", "HP PWG", "Canon BJC", "Canon BJNP", "Canon PWG", NULL
+};
+static const char *const g_scan_prntr_lbls[] = {
+    "File/PDF", "USB", "WiFi-IPP", "WiFi-RAW9100", "WiFi-BJNP", NULL
+};
+static const uint16_t g_scan_dpi_vals[4] = { 75U, 150U, 300U, 600U };
+
+typedef struct scanp_st {
+    struct Gadget *glist;
+    struct Gadget *g_drv, *g_tr, *g_host, *g_port, *g_mode, *g_dpi, *g_fmt;
+    struct Gadget *g_pdrv, *g_ptr, *g_phost, *g_pport, *g_prev;
+    scan_prefs_t ed;
+    char status[96];
+} scanp_st_t;
+
+static int scanp_dpi_idx(uint16_t dpi) {
+    for (int i = 0; i < 4; i++) if (g_scan_dpi_vals[i] == dpi) return i;
+    return 1;
+}
+
+static void scanp_sync(scanp_st_t *st) {
+    if (!st) return;
+    if (st->g_drv)  st->ed.driver_id = (uint8_t)(st->g_drv->gt_Value % (SCAN_DRV_MAX + 1U));
+    if (st->g_tr)   st->ed.transport = (uint8_t)(st->g_tr->gt_Value % (SCAN_TRANS_MAX + 1U));
+    if (st->g_host && st->g_host->SpecialInfo) {
+        wb_strncpy(st->ed.net_host, ((struct StringInfo *)st->g_host->SpecialInfo)->Buffer, sizeof(st->ed.net_host) - 1);
+        st->ed.net_host[sizeof(st->ed.net_host) - 1] = '\0';
+    }
+    if (st->g_port && st->g_port->SpecialInfo) {
+        int pt = wb_atoi(((struct StringInfo *)st->g_port->SpecialInfo)->Buffer);
+        if (pt > 0 && pt < 65536) st->ed.net_port = (uint16_t)pt;
+    }
+    if (st->g_mode) st->ed.color_mode = (uint8_t)(st->g_mode->gt_Value % 3U);
+    if (st->g_dpi)  st->ed.dpi = g_scan_dpi_vals[st->g_dpi->gt_Value & 3U];
+    if (st->g_fmt)  st->ed.out_format = (uint8_t)(st->g_fmt->gt_Value % DT_PIC_FMT_COUNT);
+    if (st->g_pdrv) st->ed.copy_printer_drv = (uint8_t)(st->g_pdrv->gt_Value % (PRN_DRV_MAX + 1U));
+    if (st->g_ptr)  st->ed.copy_printer_trans = (uint8_t)(st->g_ptr->gt_Value % (PRN_TRANS_MAX + 1U));
+    if (st->g_phost && st->g_phost->SpecialInfo) {
+        wb_strncpy(st->ed.copy_printer_host, ((struct StringInfo *)st->g_phost->SpecialInfo)->Buffer, sizeof(st->ed.copy_printer_host) - 1);
+        st->ed.copy_printer_host[sizeof(st->ed.copy_printer_host) - 1] = '\0';
+    }
+    if (st->g_pport && st->g_pport->SpecialInfo) {
+        int pt = wb_atoi(((struct StringInfo *)st->g_pport->SpecialInfo)->Buffer);
+        if (pt > 0 && pt < 65536) st->ed.copy_printer_port = (uint16_t)pt;
+    }
+    if (st->g_prev) st->ed.preview_before_copy = st->g_prev->gt_Value ? 1U : 0U;
+}
+
+static void scanp_draw(struct Window *w, struct RastPort *rp) {
+    scanp_st_t *st = (scanp_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    gfx_draw_bevel(rp, 8, 8, iw - 16, 52, TRUE, 0xFFFFFFFFU, 0xFF555555U);
+    gfx_draw_text_argb(rp, 14, 22, "Canon / HP / Epson Scanners (scanner.device v40.1)", -1, 0xFF003366U, 0, FALSE);
+    if (!st) return;
+    char l1[96], l2[96];
+    wb_snprintf(l1, sizeof(l1), "Active: %.22s | %s | %.18s:%u",
+                scan_driver_name(st->ed.driver_id), scan_transport_name(st->ed.transport),
+                st->ed.net_host[0] ? st->ed.net_host : "local", (unsigned)st->ed.net_port);
+    wb_snprintf(l2, sizeof(l2), "Mode: %s | %u DPI | Out: %s | Copy: %.16s",
+                scan_mode_name(st->ed.color_mode), (unsigned)st->ed.dpi,
+                dt_pic_fmt_name(st->ed.out_format), prn_vendor_driver_name(st->ed.copy_printer_drv));
+    gfx_draw_text_argb(rp, 14, 38, l1, -1, 0xFF111111U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 53, l2, -1, 0xFF004422U, 0, FALSE);
+    gfx_fill_rect_argb(rp, 8, ih - 24, iw - 16, 18, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 14, ih - 11, st->status[0] ? st->status : "Ready.", -1, 0xFFFFFFFFU, 0, FALSE);
+}
+
+static void scanp_close(struct Window *w) {
+    scanp_st_t *st = (scanp_st_t *)w->UserData;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (st) { if (st->glist) FreeGadgets(st->glist); wb_free(st); }
+}
+
+static void scanp_ev(struct Window *w, struct IntuiMessage *m) {
+    scanp_st_t *st = (scanp_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { scanp_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        scanp_sync(st);
+        if (gid >= 1 && gid <= 12) {
+            intuition_redraw_window(w);
+        } else if (gid == 20) {
+            scan_discovered_t devs[4];
+            char probe[80];
+            wb_snprintf(probe, sizeof(probe), "%s:%u", st->ed.net_host, (unsigned)st->ed.net_port);
+            int n = scan_discover_all(st->ed.net_host[0] ? probe : NULL, st->ed.net_port, devs, 4);
+            if (n > 0) {
+                wb_snprintf(st->status, sizeof(st->status), "Found %d: %s %s (%s)",
+                            n, devs[0].mfg, devs[0].model, devs[0].proto);
+            } else {
+                wb_strcpy(st->status, "No scanners responded.");
+            }
+            intuition_redraw_window(w);
+        } else if (gid == 21) {
+            scan_prefs_set(&st->ed);
+            wb_app_scanner();
+        } else if (gid == 30) {
+            scan_prefs_set(&st->ed);
+            (void)scan_prefs_save(TRUE);
+            scanp_close(w);
+        } else if (gid == 31) {
+            scan_prefs_set(&st->ed);
+            (void)scan_prefs_save(FALSE);
+            scanp_close(w);
+        } else if (gid == 32) {
+            scanp_close(w);
+        }
+    }
+}
+
+void wb_app_prefs_scanner(void) {
+    scanp_st_t *st = (scanp_st_t *)wb_zalloc(sizeof(scanp_st_t));
+    if (!st) return;
+    scan_prefs_get(&st->ed);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+
+    struct NewGadget n1 = { 84, 90, 198, 20, (STRPTR)"Driver:", NULL, 1, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_scan_drv_lbls }, { GTCY_Active, (IPTR)st->ed.driver_id }, { TAG_DONE, 0 } };
+    g = st->g_drv = CreateGadgetA(CYCLE_KIND, g, &n1, t1);
+
+    struct NewGadget n2 = { 346, 90, 152, 20, (STRPTR)"Trans:", NULL, 2, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t2[] = { { GTCY_Labels, (IPTR)g_scan_tr_lbls }, { GTCY_Active, (IPTR)st->ed.transport }, { TAG_DONE, 0 } };
+    g = st->g_tr = CreateGadgetA(CYCLE_KIND, g, &n2, t2);
+
+    struct NewGadget n3 = { 84, 118, 198, 20, (STRPTR)"Host:", NULL, 3, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t3[] = { { GTST_String, (IPTR)st->ed.net_host }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    g = st->g_host = CreateGadgetA(STRING_KIND, g, &n3, t3);
+
+    struct NewGadget n4 = { 346, 118, 86, 20, (STRPTR)"Port:", NULL, 4, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t4[] = { { GTIN_Number, (IPTR)st->ed.net_port }, { GTIN_MaxChars, 6 }, { TAG_DONE, 0 } };
+    g = st->g_port = CreateGadgetA(INTEGER_KIND, g, &n4, t4);
+
+    struct NewGadget n5 = { 84, 146, 116, 20, (STRPTR)"Mode:", NULL, 5, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t5[] = { { GTCY_Labels, (IPTR)g_scan_mode_lbls }, { GTCY_Active, (IPTR)st->ed.color_mode }, { TAG_DONE, 0 } };
+    g = st->g_mode = CreateGadgetA(CYCLE_KIND, g, &n5, t5);
+
+    struct NewGadget n6 = { 250, 146, 78, 20, (STRPTR)"DPI:", NULL, 6, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t6[] = { { GTCY_Labels, (IPTR)g_scan_dpi_lbls }, { GTCY_Active, (IPTR)scanp_dpi_idx(st->ed.dpi) }, { TAG_DONE, 0 } };
+    g = st->g_dpi = CreateGadgetA(CYCLE_KIND, g, &n6, t6);
+
+    struct NewGadget n7 = { 398, 146, 100, 20, (STRPTR)"Format:", NULL, 7, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t7[] = { { GTCY_Labels, (IPTR)g_scan_fmt_lbls }, { GTCY_Active, (IPTR)st->ed.out_format }, { TAG_DONE, 0 } };
+    g = st->g_fmt = CreateGadgetA(CYCLE_KIND, g, &n7, t7);
+
+    struct NewGadget n8 = { 84, 174, 198, 20, (STRPTR)"CopyPrn:", NULL, 8, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t8[] = { { GTCY_Labels, (IPTR)g_scan_prn_lbls }, { GTCY_Active, (IPTR)st->ed.copy_printer_drv }, { TAG_DONE, 0 } };
+    g = st->g_pdrv = CreateGadgetA(CYCLE_KIND, g, &n8, t8);
+
+    struct NewGadget n9 = { 346, 174, 152, 20, (STRPTR)"PrnTr:", NULL, 9, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t9[] = { { GTCY_Labels, (IPTR)g_scan_prntr_lbls }, { GTCY_Active, (IPTR)st->ed.copy_printer_trans }, { TAG_DONE, 0 } };
+    g = st->g_ptr = CreateGadgetA(CYCLE_KIND, g, &n9, t9);
+
+    struct NewGadget n10 = { 84, 202, 198, 20, (STRPTR)"PrnHost:", NULL, 10, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t10[] = { { GTST_String, (IPTR)st->ed.copy_printer_host }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    g = st->g_phost = CreateGadgetA(STRING_KIND, g, &n10, t10);
+
+    struct NewGadget n11 = { 346, 202, 86, 20, (STRPTR)"PrnPt:", NULL, 11, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t11[] = { { GTIN_Number, (IPTR)st->ed.copy_printer_port }, { GTIN_MaxChars, 6 }, { TAG_DONE, 0 } };
+    g = st->g_pport = CreateGadgetA(INTEGER_KIND, g, &n11, t11);
+
+    struct NewGadget n12 = { 18, 232, 20, 16, (STRPTR)"Preview Print Requester before Copy", NULL, 12, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t12[] = { { GTCB_Checked, st->ed.preview_before_copy ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_prev = CreateGadgetA(CHECKBOX_KIND, g, &n12, t12);
+
+    struct NewGadget bdisc = { 18, 260, 112, 22, (STRPTR)"Discover", NULL, 20, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bdisc, NULL);
+    struct NewGadget bopen = { 140, 260, 128, 22, (STRPTR)"Open Scanner", NULL, 21, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bopen, NULL);
+
+    struct NewGadget bsave = { 18, 294, 92, 22, (STRPTR)"Save", NULL, 30, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bsave, NULL);
+    struct NewGadget buse  = { 212, 294, 92, 22, (STRPTR)"Use", NULL, 31, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &buse, NULL);
+    struct NewGadget bcan  = { 406, 294, 92, 22, (STRPTR)"Cancel", NULL, 32, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bcan, NULL);
+
+    st->glist = glist;
+    wb_strcpy(st->status, "ScannerPrefs ready (USB / WiFi-eSCL / WiFi-BJNP).");
+    struct TagItem wt[] = {
+        { WA_Left, 180 }, { WA_Top, 72 }, { WA_Width, 516 }, { WA_Height, 380 },
+        { WA_Title, (IPTR)"Scanner Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = scanp_draw; w->OnEvent = scanp_ev; w->OnClose = scanp_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}

@@ -51,6 +51,7 @@ void ukernel_main(BootInfo *bi) {
     hda_driver_init();
     printer_driver_init();
     midi_driver_init();
+    scanner_driver_init();
     net_driver_init();
 
     /* Dynamically load all ELF64 .kmod expansion modules staged in \boot\kmods\ */

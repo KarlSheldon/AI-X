@@ -188,6 +188,8 @@ extern void lvo2_camd_waitmidi(void), lvo2_camd_putsysex(void), lvo2_camd_getsys
 extern void lvo2_camd_skipsysex(void), lvo2_camd_geterr(void), lvo2_camd_msgtype(void), lvo2_camd_msglen(void);
 extern void lvo2_camd_parsemidi(void), lvo2_camd_opendev(void), lvo2_camd_closedev(void), lvo2_camd_rethink(void);
 extern void lvo2_camd_startnot(void), lvo2_camd_endnot(void);
+extern void lvo2_scan_getprefs(void), lvo2_scan_setprefs(void), lvo2_scan_discover(void), lvo2_scan_acquire(void);
+extern void lvo2_scan_cropscale(void), lvo2_scan_savefmt(void), lvo2_scan_savepdf(void), lvo2_scan_copyprn(void);
 extern void lvo2_df_newfc(void), lvo2_df_dispfc(void), lvo2_df_scaled(void), lvo2_df_getctrl(void), lvo2_df_setctrl(void);
 extern void lvo2_df_eopen(void), lvo2_df_eclose(void), lvo2_df_eset(void), lvo2_df_eobtain(void), lvo2_df_erelease(void);
 extern void lvo2_df_openout(void), lvo2_df_closeout(void), lvo2_df_writefc(void), lvo2_df_charset(void);
@@ -1093,6 +1095,13 @@ static const lvo_ent_t g_camd_lvos[] = {
     { 222, (APTR)lvo2_camd_startnot },   { 228, (APTR)lvo2_camd_endnot },
 };
 
+static const lvo_ent_t g_scanner_lvos[] = {
+    { 42, (APTR)lvo2_scan_getprefs },  { 48, (APTR)lvo2_scan_setprefs },
+    { 54, (APTR)lvo2_scan_discover },  { 60, (APTR)lvo2_scan_acquire },
+    { 66, (APTR)lvo2_scan_cropscale }, { 72, (APTR)lvo2_scan_savefmt },
+    { 78, (APTR)lvo2_scan_savepdf },   { 84, (APTR)lvo2_scan_copyprn },
+};
+
 static const lvo_ent_t g_df_lvos[] = {
     { 30, (APTR)lvo_df_open },       { 36, (APTR)lvo_df_avail },
     { 42, (APTR)lvo2_df_newfc },     { 48, (APTR)lvo2_df_dispfc },
@@ -1305,6 +1314,7 @@ void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id
     UWORD nsz = 60;
     if (k68_stricmp(name, "timer.device") == 0) nsz = 72;
     else if (k68_stricmp(name, "ahi.device") == 0) nsz = 180;
+    else if (k68_stricmp(name, "scanner.device") == 0) nsz = 96;
     struct Library *dev = alloc_lib_with_lvos(name, ver, rev, id, nsz, NT_DEVICE);
     if (!dev) return;
     uint8_t *b = (uint8_t *)dev;
@@ -1318,6 +1328,8 @@ void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id
         set_lvo(b, 48, (APTR)lvo2_con_rawkey);
     } else if (k68_stricmp(name, "ahi.device") == 0) {
         SET_LVOS(b, nsz, g_ahi_lvos);
+    } else if (k68_stricmp(name, "scanner.device") == 0) {
+        SET_LVOS(b, nsz, g_scanner_lvos);
     }
     exec_add_tail(&g_sysbase->DeviceList, &dev->lib_Node);
 }
@@ -1460,6 +1472,7 @@ void kickstart_register_all_modules(void) {
     exec_register_device("ahi.device",       6,  6, "ahi 6.6 (Intel HDA AHIsub)");
     exec_register_device("midi.device",      40, 1, "midi 40.1 (USB-MIDI)");
     exec_register_device("printer.device",   40, 2, "printer 40.2 (PDF/Spooler)");
+    exec_register_device("scanner.device",   40, 1, "scanner 40.1 (Epson/HP/Canon USB+WiFi)");
     exec_register_device("serial.device",    40, 1, "serial 40.1 (COM1)");
     exec_register_device("parallel.device",  40, 1, "parallel 40.1");
     exec_register_device("clipboard.device", 40, 1, "clipboard 40.1");

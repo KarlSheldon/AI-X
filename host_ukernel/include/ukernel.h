@@ -337,6 +337,19 @@ void uk_midi_register(const uk_midi_ops_t *ops);
 const uk_midi_ops_t *uk_midi_get(void);
 void uk_midi_poll(void);
 
+/* USB Scanner Interface (Class 0x06 Still Image / Epson/HP/Canon 0xFF Bulk + Virtual Fallback) */
+typedef struct uk_scanner_ops {
+    const char *name;
+    int      (*get_status)(void);
+    int      (*get_info)(char *out_buf, uint32_t max_len);
+    int      (*reset)(void);
+    int      (*xfer_out)(const uint8_t *buf, uint32_t len, uint32_t arg0);
+    int      (*xfer_in)(uint8_t *buf, uint32_t max_len, uint32_t arg0);
+    uint32_t (*get_vid_pid)(void);
+} uk_scanner_ops_t;
+void uk_scanner_register(const uk_scanner_ops_t *ops);
+const uk_scanner_ops_t *uk_scanner_get(void);
+
 uint8_t  uk_inb(uint16_t port);
 void     uk_outb(uint16_t port, uint8_t val);
 uint16_t uk_inw(uint16_t port);
@@ -389,6 +402,7 @@ int ps2_hid_init(void);
 int hda_driver_init(void);
 int printer_driver_init(void);
 int midi_driver_init(void);
+int scanner_driver_init(void);
 int net_driver_init(void);
 
 /* USB class registration inside xHCI */
@@ -420,6 +434,7 @@ void usb_hid_bind(uk_usb_iface_t *u);
 void usb_msc_bind(uk_usb_iface_t *u);
 void usb_printer_bind(uk_usb_iface_t *u);
 void usb_midi_bind(uk_usb_iface_t *u);
+void usb_scanner_bind(uk_usb_iface_t *u);
 
 /* Launch MC68060 Emulator & Unified Kernel */
 void m68060_boot_and_run(const BootInfo *bi);
