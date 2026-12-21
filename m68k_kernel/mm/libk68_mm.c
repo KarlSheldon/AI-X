@@ -157,6 +157,11 @@ int k68_vsnprintf(char *buf, size_t sz, const char *fmt, va_list ap) {
         }
         if (left) pad = ' ';
         int w = 0; while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; }
+        int prec = -1;
+        if (*fmt == '.') {
+            fmt++; prec = 0;
+            while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; }
+        }
         if (*fmt == 'l') fmt++;
         if (*fmt == 'l') fmt++;
         switch (*fmt) {
@@ -165,8 +170,9 @@ int k68_vsnprintf(char *buf, size_t sz, const char *fmt, va_list ap) {
             case 's': {
                 const char *s = va_arg(ap, const char *); if (!s) s = "(null)";
                 int len = (int)k68_strlen(s);
+                if (prec >= 0 && len > prec) len = prec;
                 if (!left) { while (len < w) { emit_ch(&p, end, ' '); w--; } }
-                while (*s) emit_ch(&p, end, *s++);
+                for (int si = 0; si < len; si++) emit_ch(&p, end, s[si]);
                 if (left) { while (len < w) { emit_ch(&p, end, ' '); len++; } }
                 break;
             }

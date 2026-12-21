@@ -1,0 +1,94 @@
+# AmigaOS68k Developer Guide
+
+Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating system running on post-2015 x86_64 Intel/AMD PCs via a bare-metal UEFI microkernel and JIT/MMU MC68060 emulation.
+
+## Architecture Overview
+
+```
++----------------------------------------------------------------------+
+|  User Applications                                                    |
+|   - Classic AmigaOS 3.1/3.2 Hunk binaries (0x000003F3, Exec LVOs)    |
+|   - POSIX / glibc 2.39 / GNU m68k ELF32 binaries (TRAP #0 syscalls)  |
+|   - Hybrid POSIX + AmigaOS ELF32 apps (libamiga_elf.a, syscall #499) |
+|   - ARexx scripts (RexxMast MsgPort IPC) & AMPL OS Plugins           |
++----------------------------------------------------------------------+
+|  Kickstart 40.68 / Workbench 47.10 Clean-Room Libraries (ROM/.extrom)|
+|   exec, dos, intuition, graphics, layers, utility, datatypes v47.2,  |
+|   icon, diskfont, bullet (CGI2/TTF/OTF/WOFF), gadtools, asl,         |
+|   commodities, amigaguide, locale, keymap, iffparse, workbench,      |
+|   rexxsyslib, bsdsocket, cybergraphics, printer PDF 1.4 driver       |
++----------------------------------------------------------------------+
+|  Multi-FS & Container VFS (PFS3, OFS/FFS, ISO9660+Joliet/RR, FAT,    |
+|   exFAT, NTFS, ext2/3/4, HFS+, ArchiveFS, raw 2352B Mode1/2 BIN/CUE) |
++----------------------------------------------------------------------+
+|  MC68060 CPU/FPU/MMU Engine + x86_64 JIT (cpu_m68060/)               |
+|  Host x86_64 UEFI Microkernel + Loadable .kmod Drivers (host_ukernel)|
++----------------------------------------------------------------------+
+```
+
+## Dual-ABI Execution Model
+
+AmigaOS68k natively executes two binary formats via `exec_any_binary()`:
+
+1. **AmigaDOS Hunk Executables (`HUNK_HEADER` = `0x000003F3`)**
+   - Loaded by `hunk_amiga_exec()` (up to 2 MiB, 16 hunks, `HUNK_CODE`, `HUNK_DATA`, `HUNK_BSS`, `HUNK_RELOC32`, `HUNK_RELOC32SHORT`, `HUNK_DREL32`; skips `HUNK_SYMBOL`, `HUNK_DEBUG`, `HUNK_NAME`, `HUNK_EXT`).
+   - Entry receives CLI argument string in `A0` (newline-terminated) and length in `D0`, returning status code in `D0`.
+   - `AbsExecBase` is mapped at address `$00000004`.
+   - Built with `ndk-gcc` (default mode) using `amiga_hunk.ld`, `crt0_amiga.o`, `libamiga.a`, and `elf2hunk`.
+
+2. **POSIX / glibc 2.39 ELF32 Executables (`\x7fELF`, `EM_68K`)**
+   - Executed in isolated MC68060 MMU user address space (`0x01000000`–`0xBFFFFFFF`).
+   - Supports static and dynamically linked glibc 2.39 binaries (`PT_INTERP` `/lib/ld.so.1`), full `fork`/`execve`/`mmap`/`epoll`/`pthread`/BSD sockets.
+   - Hybrid programs link `-lamiga_elf` (`ndk-gcc --posix`) to call AmigaOS libraries, probe DataTypes, and mount/unmount disk images or archives through syscall `#499` (`SYS_AMIGA_LVO`).
+
+## Memory Map (Guest MC68060)
+
+| Range | Purpose |
+| --- | --- |
+| `0x00000004` | `AbsExecBase` (`SysBase`) pointer |
+| `0x00100000`–`0x002FFFFF` | Kernel `.data` / `.bss` |
+| `0x00300000`–`0x00DFFFFF` | Kernel heap (`K68_KHEAP_BASE`, 11 MiB) |
+| `0x00E00000`–`0x00E7FFFF` | Extended ROM (`.extrom`, 512 KiB max) |
+| `0x00F80000`–`0x00FFFFFF` | Kickstart 3.1 ROM (`.vectors` + `.text`, 512 KiB max) |
+| `0x01000000`–`0xBFFFFFFF` | POSIX user VA space (stack top `0xBFF00000`, `mmap` at `0x40000000`) |
+| `0xD0000000`–`0xD0FFFFFF` | Shared Exec window (`PA 0x01000000..0x01FFFFFF`) |
+| `0xE0000000`+ | Supervisor linear physical RAM window (`PA >= 0x02000000`) |
+| `0xFF000000`–`0xFF009FFF` | Paravirtualized hardware bridge MMIO |
+
+> **Important for hybrid apps:** Kernel `SYS_AMIGA_LVO` automatically translates user pointers in `[0x01000000, 0xC0000000)` through the process MMU table and `k68_phys_to_kva()`.
+
+## `SYS:NDK` Layout & Assigns
+
+Boot `S:Startup-Sequence` sets:
+- `NDK:` → `SYS:NDK`
+- `INCLUDE:` → `NDK:Include_H`
+- `AUTODOCS:` → `NDK:Autodocs`
+- `NDK:Tools` added to `Path` (and `FlexCat`, `elf2hunk`, `ndk-gcc` copied to `C:` and `/usr/local/bin`).
+
+| Directory | Contents |
+| --- | --- |
+| `NDK:Include_H/` | GNU GCC 13.3.0-adapted NDK 3.2R4 headers, regenerated `inline/*.h` & `proto/*.h`, `SDI_*.h`, Warp3D/CyberGraphX/MUI extras, and `amigaos68k/*.h` OS extension headers |
+| `NDK:Include_I/` | MC68060 assembly includes and regenerated `lvo/*_lib.i` equates |
+| `NDK:Autodocs/` | Text & AmigaGuide (`AG/`) Autodocs from NDK 3.2R4 |
+| `NDK:FD/`, `NDK:SFD/` | Library Function Descriptor & SFD tables (81+ SFDs) |
+| `NDK:Lib/` | `crt0_amiga.o`, `libamiga.a`, `libamiga_elf.a`, `amiga_hunk.ld`, `flexcat/` |
+| `NDK:Tools/` | `ndk-gcc`, `elf2hunk`, `FlexCat` |
+| `NDK:FlexCat/` | All 35 `.sd` source description templates from `AmigaSDK-gcc` |
+| `NDK:Docs/` | Developer guides (`.md` + `.guide`), `INDEX.guide`, and `DevKits/` (Warp3D, Installer, NSDPatch, NDK 3.9 tutorials) |
+| `NDK:Examples/AmigaOS68k/` | 5 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, and POSIX-hybrid demos |
+
+## Quick Start
+
+```sh
+# Build a classic AmigaDOS Hunk executable
+ndk-gcc -o RAM:hello NDK:Examples/AmigaOS68k/01_hello_hunk.c
+RAM:hello world
+
+# Build a hybrid POSIX/glibc + AmigaOS LVO ELF32 executable
+ndk-gcc --posix -o RAM:hybrid NDK:Examples/AmigaOS68k/05_posix_amiga_hybrid.c
+RAM:hybrid
+
+# Compile a localization catalog with FlexCat
+FlexCat demo.cd demo_de.ct CATALOG=Catalogs/deutsch/demo.catalog \
+        demo_strings.h=NDK:FlexCat/C_h.sd demo_strings.c=NDK:FlexCat/C_c.sd
+```

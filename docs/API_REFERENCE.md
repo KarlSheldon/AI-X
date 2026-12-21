@@ -1,0 +1,77 @@
+# AmigaOS68k API Reference
+
+## Core Kickstart & Workbench Libraries (ROM-Resident)
+
+All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-gcc` 13.3.0 via the `__amiga_lvo_call()` trampoline (no Bebbo register-asm pointer casts required).
+
+| Library | Key Capabilities |
+| --- | --- |
+| `exec.library` v40+ | Tasks, memory pools, `AllocMem`/`FreeMem`, `MsgPort`, `PutMsg`/`GetMsg`, Semaphores, `OpenLibrary`/`CloseLibrary`, `OpenDevice`/`DoIO` |
+| `dos.library` v40+ | File I/O, Locks, `Examine`/`ExNext`, `ReadArgs`, `RunCommand`, `SystemTagList`, `LoadSeg`/`UnLoadSeg`, `PutStr`/`Printf`, local/global vars |
+| `intuition.library` v40+ | Screens, Windows, Gadgets, Menus, IDCMP events, ReAction/BOOPSI classes, `EasyRequestArgs` |
+| `graphics.library` v40+ | `BitMap`, `RastPort`, Blitter/ARGB alpha blits, text rendering, ModeID display database (RTG, VESA, PAL, NTSC, Multiscan, A2024) |
+| `layers.library` v40+ | Smart/simple clipping regions, `CreateUpfrontLayer`, `WhichLayer`, `LAYERHIDDEN`, z-order swap |
+| `utility.library` v40+ | `TagItem` traversal (`FindTagItem`, `NextTagItem`, `GetTagData`), `Stricmp`, 32-bit math, dates, Hooks |
+| `datatypes.library` v47.2 | `ObtainDataTypeA`, `NewDTObjectA`, `DisposeDTObject`, `GetDTAttrsA`, modern media/archive/disk-image decoders & writers |
+| `icon.library` v44+ | Classic planar + OS 3.5+ GlowIcons (`FORM ICON` ARGB), ToolTypes, DefIcons |
+| `diskfont.library` / `bullet.library` | 4 font engines: Amiga Bitmap (`.font`/DFH), Compugraphic Intellifont (`CGI2`), TrueType (`.ttf`/`.ttc`), OpenType CFF / WOFF 1.0 |
+| `gadtools.library` / `asl.library` | Classic gadgets, menus, file/font/screenmode requesters |
+| `commodities.library` | `CxBroker`, `ParseIX`, hotkey matching, Exchange integration |
+| `amigaguide.library` | Hypertext `.guide` parsing, node linking, retrace history |
+| `locale.library` / `keymap.library` | IFF `FORM CTLG` `.catalog` loading (`OpenCatalogA`, `GetCatalogStr`), keyboard maps |
+| `iffparse.library` | EA IFF-85 streaming parser & writer (`FORM`, `PREF`, `PRNT`, `CTLG`, `ILBM`, `8SVX`) |
+| `workbench.library` / `rexxsyslib.library` | AppIcons, AppWindows, ARexx `RexxMsg` & `Argstring` IPC |
+| `bsdsocket.library` | BSD TCP/IP sockets (`socket`, `connect`, `send`, `recv`, `WaitSelect`) |
+| `mathieeedoub*` / `mathffp` | IEEE 754 & Motorola FFP math |
+
+## DataTypes v47.2 Extensions (`<amigaos68k/datatypes_ext.h>`)
+
+- **Pictures (`GID_PICTURE`):** `ilbm`, `png` (incl. indexed+tRNS), `bmp`, `jpeg` (baseline & progressive), `gif` (animated GIF89a → `GID_ANIMATION`), `webp` (VP8L lossless), `tga`, `pnm`, `qoi`, `ico`, `pdf`.
+- **Audio (`GID_SOUND`):** `8svx`, `wav` (PCM 8/16/Float, IMA ADPCM), `aiff`, `au`, `mp3` (ID3v2 + ISO 11172-3 Layer III), `mp2`, `flac` (Vorbis comments).
+- **Video (`GID_MOVIE`):** `anim`, `avi` (MJPEG+PCM), `mpg` (MPEG-1 Video + MP2 Audio), `mp4` (H.264 Constrained Baseline + MP3).
+- **Archives (`GID_ARCHIVE` = `'arch'`):** `zip` (Deflate method 8), `7z`/`.7zip` (LZMA/LZMA2 + Copy writer), `gzip`, `bzip2`, `xz`, `tar` (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`), `lha` (`-lh0-`, `-lh5-`), `lhz`, `rar` (RAR4/RAR5 Store + RAR5 writer).
+- **Disk Images (`GID_DISKIMAGE` = `'disk'`):** `adf` (OFS/FFS), `adz` (gzip ADF), `hdf` (FFS/PFS3/RDB with `T_LIST` > 36 KiB support), `iso` (ISO 9660 + Joliet UCS-2BE + Rock Ridge), `bincue` (raw 2352-byte Mode 1 / Mode 2 XA), `diskimg` (`.img` FAT12/16/32, MBR/GPT).
+
+Query extended disk image attributes via `GetDTAttrsA()`:
+- `DIDTA_DiskFormat` (`DTA_Dummy + 0x200`)
+- `DIDTA_Filesystem` (`DTA_Dummy + 0x201`)
+- `DIDTA_VolumeLabel` (`DTA_Dummy + 0x202`)
+- `DIDTA_Sectors` (`DTA_Dummy + 0x203`)
+- `DIDTA_SectorSize` (`DTA_Dummy + 0x204`)
+- `DIDTA_Partitions` (`DTA_Dummy + 0x205`)
+- `DIDTA_MountedDev` (`DTA_Dummy + 0x206`)
+
+## Hybrid POSIX ↔ AmigaOS Bridge (`SYS_AMIGA_LVO` = `#499`)
+
+Header: `<amigaos68k/posix_bridge.h>` and `<amigaos68k/amiga_lvo.h>` (link with `-lamiga_elf`).
+
+| `op` (`d1`) | Constant | Arguments (`d2..d5`) | Returns (`d0`) |
+| --- | --- | --- | --- |
+| `0` | `AMIGA_LVO_OPENLIB` | `d2=name_uva`, `d3=version` | Library base pointer (or `0`) |
+| `1` | `AMIGA_LVO_CLOSELIB` | `d2=lib_base` | `0` |
+| `2` | `AMIGA_LVO_CALL` | `d2=lib_base`, `d3=neg_lvo`, `d4=regs14_uva`, `d5=ptr_mask` (`0xFFFFFFFF` = auto) | LVO return `d0` (also written to `regs14[0]`) |
+| `3` | `AMIGA_LVO_MOUNT` | `d2=image_uva`, `d3=dev_hint_uva`, `d4=out_dev32_uva` | `0` on success, negative errno on error |
+| `4` | `AMIGA_LVO_UNMOUNT` | `d2=dev_uva` | `0` on success, negative errno on error |
+| `5` | `AMIGA_LVO_DTPROBE` | `d2=path_uva`, `d3=amiga_dt_info_t_uva` | `0` or `-ENOENT` |
+| `6` | `AMIGA_LVO_SYSBASE` | — | `AbsExecBase` pointer |
+
+C wrapper functions in `libamiga_elf.a`:
+```c
+void *amiga_sysbase(void);
+void *amiga_open_library(const char *name, unsigned long version);
+void  amiga_close_library(void *lib_base);
+int   amiga_mount_container(const char *image_path, const char *dev_hint, char out_dev[32]);
+int   amiga_unmount_container(const char *dev_or_path);
+int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
+```
+
+## Public Extension Headers (`NDK:Include_H/amigaos68k/`)
+
+- `amiga_lvo.h` — `__amiga_lvo_call()`, `amiga_dt_info_t`, hybrid helpers
+- `datatypes_ext.h` — `GID_ARCHIVE`, `GID_DISKIMAGE`, `DIDTA_*`
+- `mount_container.h` — Container mount CLI & `FS_TYPE_ARCHIVE` (`16`)
+- `printer_pdf.h` — `amiga_prn_prefs_t`, paper/color/dither constants
+- `plugin.h` — AMPL `.plugin` manifest constants
+- `kmod.h` — Host x86_64 `.kmod` module descriptor ABI
+- `vesa.h` — VESA (`0x5001xxxx`), RTG (`0x5000xxxx`), PAL/NTSC/Multiscan/A2024 ModeIDs
+- `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes

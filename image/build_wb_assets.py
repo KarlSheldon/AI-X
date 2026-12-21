@@ -9,7 +9,7 @@ Clean-room AmigaOS Workbench 3.1 / 3.2 asset builder:
   - Generates authentic binary .info icons (planar + FORM ICON GlowIcons ARGB)
   - Generates DataType descriptors & real sample media (ILBM, PNG, BMP, JPEG, AmigaGuide, 8SVX, WAV, ANIM)
 """
-import math, os, shutil, struct, sys, zlib
+import bz2, gzip, lzma, math, os, shutil, struct, subprocess, sys, tarfile, tempfile, zipfile, zlib
 from PIL import Image, ImageDraw, ImageFont
 
 def wbe16(v): return struct.pack(">H", v & 0xFFFF)
@@ -766,6 +766,10 @@ def main():
         "SetDate", "SetEnv", "SetFont", "SetKeyboard", "SetMap", "SetPatch",
         "Skip", "Sort", "Stack", "Status", "Type", "UnAlias", "UnSet",
         "UnSetEnv", "Version", "Wait", "Which", "Why",
+        "Zip", "UnZip", "7z", "LHA", "DTInfo",
+        "MountImage", "Unmount", "Dismount", "Rar", "UnRar",
+        "GZip", "GunZip", "BZip2", "BunZip2", "XZ", "UnXZ",
+        "Tar", "UnArc", "FlexCat", "elf2hunk", "ndk-gcc",
     ]
     for cn in c_cmds:
         cp = os.path.join(sys_dir, "C", cn)
@@ -781,9 +785,12 @@ def main():
         os.chmod(rp, 0o755)
 
     # 5. DataType descriptors in SYS:Devs/DataTypes/
-    for dt in ["ILBM", "PNG", "BMP", "JPEG", "ASCII", "AmigaGuide", "8SVX", "WAV", "ANIM", "PDF"]:
+    for dt in ["ILBM", "PNG", "BMP", "JPEG", "GIF", "WEBP", "TGA", "PNM", "QOI", "ICO",
+               "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU",
+               "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
+               "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG"]:
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
-            f.write(f"DATATYPE={dt}\nVERSION=45.4\n$VER: {dt} 45.4 (20.12.2026)\n")
+            f.write(f"DATATYPE={dt}\nVERSION=47.2\n$VER: {dt} 47.2 (20.12.2026)\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
 
@@ -948,9 +955,13 @@ def main():
     with open(os.path.join(sys_dir, "Locale", "Help", "english", "Workbench.guide"), "w") as f:
         f.write("@database Workbench.guide\n@node MAIN \"Workbench 3.2 Reference\"\nUse ScreenMode Prefs and DEVS:Monitors/ to switch display modes.\n@endnode\n")
 
-    for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "ascii", "amigaguide", "8svx", "wav", "anim", "pdf", "picture", "sound", "text"]:
+    for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "webp", "tga", "pnm", "qoi", "ico",
+                 "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au",
+                 "anim", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
+                 "rar", "bzip2", "xz", "lhz", "adf", "adz", "hdf", "iso", "bincue", "diskimg",
+                 "picture", "sound", "text", "movie", "archive", "diskimage"]:
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
-            f.write(f"$VER: {dt_c}.datatype 45.4 (20.12.2026) ROM-resident\n")
+            f.write(f"$VER: {dt_c}.datatype 47.2 (20.12.2026) ROM-resident\n")
     for gc in ["button", "checkbox", "chooser", "clicktab", "fuelgauge", "getfile", "getfont", "getscreenmode", "integer", "layout", "listbrowser", "string"]:
         with open(os.path.join(sys_dir, "Classes", "Gadgets", f"{gc}.gadget"), "w") as f:
             f.write(f"$VER: {gc}.gadget 47.1 (20.12.2026) ROM-resident\n")
@@ -971,7 +982,14 @@ def main():
     for dfi, wt, col in [("def_disk", 1, (46,105,181)), ("def_RAM", 1, (185,155,40)), ("def_drawer", 2, (95,125,175)),
                          ("def_tool", 3, (150,150,155)), ("def_project", 4, (70,120,190)), ("def_trashcan", 5, (130,130,135)),
                          ("def_picture", 4, (200,70,70)), ("def_sound", 4, (65,165,90)), ("def_ascii", 4, (75,120,185)),
-                         ("def_guide", 4, (210,165,50)), ("def_pdf", 4, (190,55,55)), ("def_monitor", 3, (60,120,190))]:
+                         ("def_guide", 4, (210,165,50)), ("def_pdf", 4, (190,55,55)), ("def_monitor", 3, (60,120,190)),
+                         ("def_mp3", 4, (60,175,95)), ("def_flac", 4, (45,150,110)), ("def_mp4", 4, (215,115,40)),
+                         ("def_avi", 4, (205,100,45)), ("def_mpg", 4, (195,90,55)), ("def_movie", 4, (215,120,40)),
+                         ("def_gif", 4, (210,75,75)), ("def_webp", 4, (195,65,95)),
+                         ("def_zip", 4, (70,100,175)), ("def_7z", 4, (85,80,170)), ("def_archive", 4, (80,95,165)),
+                         ("def_rar", 4, (110,80,175)), ("def_bzip2", 4, (75,110,170)), ("def_xz", 4, (65,95,160)),
+                         ("def_adf", 4, (45,130,195)), ("def_hdf", 4, (55,115,180)), ("def_iso", 4, (80,145,205)),
+                         ("def_diskimage", 4, (50,125,190))]:
         with open(os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys", f"{dfi}.info"), "wb") as f:
             f.write(build_info_bytes(wt, col))
 
@@ -1054,8 +1072,11 @@ def main():
             "4. OpenType CFF / WOFF 1.0 (.otf/.woff: Loma)\n"
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
-            "@node DT \"DataTypes v45.4\"\n"
-            "Built-in decoders: ILBM, PNG, BMP, JPEG, PDF, ASCII, AmigaGuide, 8SVX, WAV, ANIM.\n"
+            "@node DT \"DataTypes v47.2\"\n"
+            "Pictures: ILBM, PNG, BMP, JPEG (Prog), GIF, WebP, TGA, PNM, QOI, ICO, PDF.\n"
+            "Audio: 8SVX, WAV (PCM/Float/ADPCM), AIFF, AU, MP3, MP2, FLAC.\n"
+            "Video: ANIM, AVI, MPG (MPEG-1+MP2), MP4 (H.264+MP3).\n"
+            "Archives: ZIP, 7z/7zip (LZMA/LZMA2), TAR.GZ, TAR, LHA.\n"
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
             "@node GNU \"POSIX + glibc 2.39 + Native GCC 13.3\"\n"
@@ -1063,6 +1084,468 @@ def main():
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
         )
+
+    # 6b. Modern Sample Images, Audio, Video & Archives
+    # Animated 4-frame GIF89a
+    g_frames = [make_boing_frame(160, 120, ox) for ox in (-24, 0, 24, 0)]
+    g_frames[0].save(os.path.join(samp, "anim_boing.gif"), save_all=True, append_images=g_frames[1:], duration=120, loop=0)
+    # Lossless VP8L WebP
+    boing.save(os.path.join(samp, "modern_lossless.webp"), "WEBP", lossless=True)
+    # Progressive JPEG
+    boing.save(os.path.join(samp, "progressive.jpg"), "JPEG", quality=85, progressive=True)
+    # Indexed PNG with tRNS transparency
+    p_rgba = boing.convert("RGBA")
+    p_idx = p_rgba.convert("P", palette=Image.ADAPTIVE, colors=32)
+    p_idx.save(os.path.join(samp, "pal_alpha.png"), "PNG", transparency=0)
+    # Uncompressed 24-bit TGA
+    boing.save(os.path.join(samp, "sample.tga"), "TGA")
+    # Clean-room QOI image
+    def write_qoi(im, out_p):
+        rgb_im = im.convert("RGB")
+        qw, qh = rgb_im.size
+        buf = bytearray(b"qoif" + wbe32(qw) + wbe32(qh) + bytes([3, 0]))
+        for r, g, b in (rgb_im.get_flattened_data() if hasattr(rgb_im, "get_flattened_data") else rgb_im.getdata()):
+            buf += bytes([0xFE, r, g, b])
+        buf += bytes([0, 0, 0, 0, 0, 0, 0, 1])
+        with open(out_p, "wb") as f: f.write(buf)
+    write_qoi(make_boing_frame(96, 72, 0), os.path.join(samp, "sample.qoi"))
+
+    # 16-bit stereo PCM WAV (440 Hz L / 660 Hz R chord, 0.5 s)
+    wav16_p = os.path.join(samp, "tone_16bit.wav")
+    rate16 = 22050
+    nf16 = rate16 // 2
+    s16_raw = bytearray()
+    for i in range(nf16):
+        t = i / float(rate16)
+        env = max(0.0, 1.0 - t * 1.4)
+        l = int(max(-32000, min(32000, 18000 * env * math.sin(2 * math.pi * 440.0 * t))))
+        r = int(max(-32000, min(32000, 18000 * env * math.sin(2 * math.pi * 660.0 * t))))
+        s16_raw += struct.pack("<hh", l, r)
+    fmt16 = struct.pack("<HHIIHH", 1, 2, rate16, rate16 * 4, 4, 16)
+    riff16 = b"WAVEfmt " + struct.pack("<I", 16) + fmt16 + b"data" + struct.pack("<I", len(s16_raw)) + bytes(s16_raw)
+    with open(wav16_p, "wb") as f: f.write(b"RIFF" + struct.pack("<I", len(riff16)) + riff16)
+
+    # Real ffmpeg/lame/7z samples (with clean fallbacks when tools are unavailable)
+    ffmpeg_bin = shutil.which("ffmpeg")
+    sevenz_bin = shutil.which("7z") or shutil.which("7zz")
+    if ffmpeg_bin:
+        with tempfile.TemporaryDirectory() as td:
+            # 1) IMA ADPCM WAV
+            subprocess.run([ffmpeg_bin, "-y", "-loglevel", "error", "-i", wav16_p, "-ac", "1", "-ar", "11025",
+                            "-c:a", "adpcm_ima_wav", os.path.join(samp, "tone_adpcm.wav")], check=True)
+            # 2) MP3 with ID3v2 Title/Artist metadata
+            subprocess.run([ffmpeg_bin, "-y", "-loglevel", "error", "-i", wav16_p, "-ac", "1", "-ar", "44100",
+                            "-b:a", "64k", "-metadata", "title=Amiga Chord", "-metadata", "artist=AmigaOS68k",
+                            os.path.join(samp, "melody.mp3")], check=True)
+            # 3) FLAC lossless audio
+            subprocess.run([ffmpeg_bin, "-y", "-loglevel", "error", "-i", wav16_p, "-ac", "1", "-ar", "22050",
+                            "-metadata", "TITLE=Amiga FLAC", "-metadata", "ARTIST=AmigaOS68k",
+                            os.path.join(samp, "lossless.flac")], check=True)
+            # 4) Build 16-frame animated PNG sequence for real H.264 MP4, MJPEG AVI, MPEG-1 MPG
+            for fi in range(16):
+                ox = int(32 * math.sin(2.0 * math.pi * fi / 16.0))
+                make_boing_frame(160, 120, ox).save(os.path.join(td, f"f_{fi:03d}.png"))
+            subprocess.run([ffmpeg_bin, "-y", "-loglevel", "error", "-framerate", "10",
+                            "-i", os.path.join(td, "f_%03d.png"), "-i", wav16_p, "-shortest",
+                            "-c:v", "mjpeg", "-q:v", "8", "-c:a", "pcm_s16le", "-ac", "1", "-ar", "11025",
+                            os.path.join(samp, "clip.avi")], check=True)
+            subprocess.run([ffmpeg_bin, "-y", "-loglevel", "error", "-framerate", "25",
+                            "-i", os.path.join(td, "f_%03d.png"), "-i", wav16_p, "-shortest",
+                            "-c:v", "mpeg1video", "-q:v", "6", "-c:a", "mp2", "-b:a", "64k", "-ar", "44100", "-ac", "1",
+                            os.path.join(samp, "movie.mpg")], check=True)
+            subprocess.run([ffmpeg_bin, "-y", "-loglevel", "error", "-framerate", "10",
+                            "-i", os.path.join(td, "f_%03d.png"), "-i", os.path.join(samp, "melody.mp3"), "-shortest",
+                            "-c:v", "libx264", "-profile:v", "baseline", "-level", "2.1", "-pix_fmt", "yuv420p",
+                            "-g", "16", "-bf", "0", "-crf", "26", "-c:a", "copy", "-movflags", "+faststart",
+                            os.path.join(samp, "demo_h264.mp4")], check=True)
+
+    # Multi-file archives: ZIP (DEFLATE), TAR.GZ, LHA (-lh0-), 7z (LZMA2)
+    with tempfile.TemporaryDirectory() as td:
+        f_a = os.path.join(td, "hello.txt")
+        f_b = os.path.join(td, "notes.txt")
+        with open(f_a, "w") as f: f.write("Hello from AmigaOS68k DataTypes v47.2 archive!\n")
+        with open(f_b, "w") as f: f.write("Clean-room ZIP, 7z/LZMA2, TAR.GZ, TAR, and LHA extraction.\n" * 4)
+        # ZIP (DEFLATE)
+        with zipfile.ZipFile(os.path.join(samp, "pack_demo.zip"), "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(f_a, "hello.txt")
+            zf.write(f_b, "sub/notes.txt")
+        # TAR.GZ
+        with tarfile.open(os.path.join(samp, "pack_demo.tar.gz"), "w:gz") as tf:
+            tf.add(f_a, arcname="hello.txt")
+            tf.add(f_b, arcname="sub/notes.txt")
+        # LHA (-lh0- level 0)
+        lha_buf = bytearray()
+        for arc_nm, src_p in [("hello.txt", f_a), ("notes.txt", f_b)]:
+            data = open(src_p, "rb").read()
+            nb = arc_nm.encode("ascii")
+            hdr_body = b"-lh0-" + struct.pack("<II", len(data), len(data)) + struct.pack("<I", 0) + bytes([0x20, 0x00, len(nb)]) + nb + struct.pack("<H", 0)
+            csum = sum(hdr_body) & 0xFF
+            lha_buf += bytes([len(hdr_body), csum]) + hdr_body + data
+        lha_buf += b"\x00"
+        with open(os.path.join(samp, "pack_demo.lha"), "wb") as f: f.write(lha_buf)
+        # 7z (LZMA2 via 7z CLI when present)
+        if sevenz_bin:
+            out_7z = os.path.join(samp, "pack_demo.7z")
+            if os.path.exists(out_7z): os.remove(out_7z)
+            subprocess.run([sevenz_bin, "a", "-t7z", "-m0=lzma2", "-mx=5", out_7z, "hello.txt", "notes.txt"],
+                           cwd=td, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        # TAR.BZ2 and TAR.XZ
+        with tarfile.open(os.path.join(samp, "pack_demo.tar.bz2"), "w:bz2") as tf:
+            tf.add(f_a, arcname="hello.txt")
+            tf.add(f_b, arcname="sub/notes.txt")
+        with tarfile.open(os.path.join(samp, "pack_demo.tar.xz"), "w:xz") as tf:
+            tf.add(f_a, arcname="hello.txt")
+            tf.add(f_b, arcname="sub/notes.txt")
+        # LHZ (-lh0- level 0)
+        with open(os.path.join(samp, "pack_demo.lhz"), "wb") as f:
+            f.write(lha_buf)
+        # RAR5 (Store, CRC32-verified headers and payloads matching dt_archive_codecs.c)
+        def rar5_vint(v):
+            out = bytearray()
+            while True:
+                b = v & 0x7F
+                v >>= 7
+                if v:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+        def rar5_hdr(body):
+            sz_b = rar5_vint(len(body))
+            crc = zlib.crc32(sz_b + body) & 0xFFFFFFFF
+            return struct.pack("<I", crc) + sz_b + body
+        rar_buf = bytearray(b"Rar!\x1A\x07\x01\x00")
+        rar_buf += rar5_hdr(rar5_vint(1) + rar5_vint(0) + rar5_vint(0)) # HEAD_MAIN
+        for arc_nm, src_p in [("hello.txt", f_a), ("sub/notes.txt", f_b)]:
+            payload = open(src_p, "rb").read()
+            nb = arc_nm.encode("utf-8")
+            fcrc = zlib.crc32(payload) & 0xFFFFFFFF
+            fb = (rar5_vint(2) + rar5_vint(0x02) + rar5_vint(len(payload)) +
+                  rar5_vint(0x04) + rar5_vint(len(payload)) + rar5_vint(0x20) +
+                  struct.pack("<I", fcrc) + rar5_vint(0) + rar5_vint(0) +
+                  rar5_vint(len(nb)) + nb)
+            rar_buf += rar5_hdr(fb) + payload
+        rar_buf += rar5_hdr(rar5_vint(5) + rar5_vint(0) + rar5_vint(0)) # HEAD_ENDARC
+        with open(os.path.join(samp, "pack_demo.rar"), "wb") as f:
+            f.write(rar_buf)
+
+    # 6c. Authentic Disk Image Containers (ADF, ADZ, HDF with T_LIST, ISO9660+Joliet, raw BIN/CUE, FAT12 IMG)
+    def amiga_blk_csum(blk):
+        s = 0
+        for i in range(128):
+            if i == 5: continue
+            s = (s + rbe32(blk, i * 4)) & 0xFFFFFFFF
+        return (-s) & 0xFFFFFFFF
+
+    def amiga_hash(name):
+        h = len(name)
+        for ch in name:
+            c = ord(ch)
+            if 97 <= c <= 122: c -= 32
+            h = ((h * 13) + c) & 0x7FF
+        return h % 72
+
+    def amiga_boot_csum(bb):
+        s = 0
+        for i in range(256):
+            if i == 1: continue
+            v = rbe32(bb, i * 4)
+            s += v
+            if s > 0xFFFFFFFF:
+                s = (s & 0xFFFFFFFF) + 1
+        return (~s) & 0xFFFFFFFF
+
+    def build_amiga_disk_image(total_blocks, vol_name, files, is_ffs):
+        img = bytearray(total_blocks * 512)
+        root_blk = total_blocks // 2
+        bm_blk = root_blk + 1
+        dpb = 512 if is_ffs else 488
+        # Bootblock
+        img[0:4] = b"DOS\x01" if is_ffs else b"DOS\x00"
+        struct.pack_into(">I", img, 8, root_blk)
+        struct.pack_into(">I", img, 4, amiga_boot_csum(img[0:1024]))
+        used = {0, 1, root_blk, bm_blk}
+        next_blk = [2]
+        def alloc_blk():
+            while next_blk[0] in used:
+                next_blk[0] += 1
+            b = next_blk[0]
+            assert b < total_blocks and b < (127 * 32 + 2), f"Amiga image out of bitmap range: {b}"
+            used.add(b)
+            next_blk[0] += 1
+            return b
+        def set_bname(blk, off, name):
+            nb = name.encode("ascii")[:30]
+            blk[off] = len(nb)
+            blk[off + 1:off + 1 + len(nb)] = nb
+        def finalize_blk(bn, blk):
+            struct.pack_into(">I", blk, 20, amiga_blk_csum(blk))
+            img[bn * 512:(bn + 1) * 512] = blk
+        # Root block
+        root = bytearray(512)
+        struct.pack_into(">I", root, 0, 2)       # T_HEADER
+        struct.pack_into(">I", root, 12, 72)     # ht_size
+        struct.pack_into(">I", root, 312, 0xFFFFFFFF) # bm_flag valid
+        struct.pack_into(">I", root, 316, bm_blk)     # bm_pages[0]
+        set_bname(root, 432, vol_name)
+        struct.pack_into(">I", root, 508, 1)     # ST_ROOT
+        dir_blks = {"": (root_blk, root)}
+        def link_entry(parent_blk, name, child_bn):
+            h = amiga_hash(name)
+            cur = rbe32(parent_blk, 24 + h * 4)
+            struct.pack_into(">I", parent_blk, 24 + h * 4, child_bn)
+            return cur
+        def ensure_dir(dpath):
+            if dpath in dir_blks:
+                return dir_blks[dpath]
+            parts = dpath.split("/")
+            pname = "/".join(parts[:-1])
+            dname = parts[-1]
+            p_bn, p_blk = ensure_dir(pname)
+            bn = alloc_blk()
+            chain = link_entry(p_blk, dname, bn)
+            db = bytearray(512)
+            struct.pack_into(">I", db, 0, 2)   # T_HEADER
+            struct.pack_into(">I", db, 4, bn)
+            set_bname(db, 432, dname)
+            struct.pack_into(">I", db, 496, chain)
+            struct.pack_into(">I", db, 500, p_bn)
+            struct.pack_into(">I", db, 508, 2) # ST_USERDIR
+            dir_blks[dpath] = (bn, db)
+            return bn, db
+        for fpath, data in files:
+            parts = fpath.split("/")
+            dpath = "/".join(parts[:-1])
+            fname = parts[-1]
+            p_bn, p_blk = ensure_dir(dpath)
+            hbn = alloc_blk()
+            chain = link_entry(p_blk, fname, hbn)
+            hdr = bytearray(512)
+            struct.pack_into(">I", hdr, 0, 2)          # T_HEADER
+            struct.pack_into(">I", hdr, 4, hbn)
+            struct.pack_into(">I", hdr, 12, 72)
+            struct.pack_into(">I", hdr, 324, len(data))
+            set_bname(hdr, 432, fname)
+            struct.pack_into(">I", hdr, 496, chain)
+            struct.pack_into(">I", hdr, 500, p_bn)
+            struct.pack_into(">I", hdr, 508, 0xFFFFFFFD) # ST_FILE
+            nblk = (len(data) + dpb - 1) // dpb
+            cur_ext_bn, cur_ext_buf, ext_cnt = hbn, hdr, 0
+            prev_db, prev_dblk = 0, None
+            first_db = 0
+            for i in range(nblk):
+                slot = i % 72
+                if i > 0 and slot == 0:
+                    new_ext = alloc_blk()
+                    struct.pack_into(">I", cur_ext_buf, 8, ext_cnt)
+                    struct.pack_into(">I", cur_ext_buf, 504, new_ext)
+                    if cur_ext_bn != hbn:
+                        finalize_blk(cur_ext_bn, cur_ext_buf)
+                    cur_ext_bn, ext_cnt = new_ext, 0
+                    cur_ext_buf = bytearray(512)
+                    struct.pack_into(">I", cur_ext_buf, 0, 16) # T_LIST
+                    struct.pack_into(">I", cur_ext_buf, 4, new_ext)
+                    struct.pack_into(">I", cur_ext_buf, 12, 72)
+                    struct.pack_into(">I", cur_ext_buf, 500, hbn)
+                    struct.pack_into(">I", cur_ext_buf, 508, 0xFFFFFFFD)
+                dbn = alloc_blk()
+                chunk = data[i * dpb:(i + 1) * dpb]
+                dblk = bytearray(512)
+                if is_ffs:
+                    dblk[:len(chunk)] = chunk
+                    img[dbn * 512:(dbn + 1) * 512] = dblk
+                else:
+                    struct.pack_into(">I", dblk, 0, 8)     # T_DATA
+                    struct.pack_into(">I", dblk, 4, hbn)
+                    struct.pack_into(">I", dblk, 8, i + 1)
+                    struct.pack_into(">I", dblk, 12, len(chunk))
+                    dblk[24:24 + len(chunk)] = chunk
+                    if prev_dblk is not None:
+                        struct.pack_into(">I", prev_dblk, 16, dbn)
+                        finalize_blk(prev_db, prev_dblk)
+                    prev_db, prev_dblk = dbn, dblk
+                if i == 0: first_db = dbn
+                struct.pack_into(">I", cur_ext_buf, 24 + (71 - slot) * 4, dbn)
+                ext_cnt += 1
+            if not is_ffs and prev_dblk is not None:
+                finalize_blk(prev_db, prev_dblk)
+            struct.pack_into(">I", cur_ext_buf, 8, ext_cnt)
+            if cur_ext_bn != hbn:
+                finalize_blk(cur_ext_bn, cur_ext_buf)
+            struct.pack_into(">I", hdr, 16, first_db)
+            finalize_blk(hbn, hdr)
+        for bn, blk in dir_blks.values():
+            finalize_blk(bn, blk)
+        # Bitmap block (bit=1 FREE, bit=0 USED)
+        bm = bytearray(512)
+        for b in range(2, min(total_blocks, 127 * 32 + 2)):
+            if b not in used:
+                bi = b - 2
+                lw = 1 + (bi // 32)
+                bit = bi % 32
+                struct.pack_into(">I", bm, lw * 4, rbe32(bm, lw * 4) | (1 << bit))
+        bsum = sum(rbe32(bm, i * 4) for i in range(1, 128)) & 0xFFFFFFFF
+        struct.pack_into(">I", bm, 0, (-bsum) & 0xFFFFFFFF)
+        img[bm_blk * 512:(bm_blk + 1) * 512] = bm
+        return bytes(img)
+
+    # 1) 880 KiB Amiga OFS floppy + .adz (gzip)
+    adf_bytes = build_amiga_disk_image(1760, "DemoFloppy", [
+        ("README.txt", b"Welcome to AmigaOS68k OFS Floppy Image (.adf)!\nMounted cleanly via container VFS.\n"),
+        ("SubDir/hello.txt", b"Hello from SubDir inside floppy_demo.adf / .adz!\n"),
+    ], is_ffs=False)
+    with open(os.path.join(samp, "floppy_demo.adf"), "wb") as f:
+        f.write(adf_bytes)
+    with open(os.path.join(samp, "floppy_demo.adz"), "wb") as f:
+        f.write(gzip.compress(adf_bytes, compresslevel=6))
+
+    # 2) 2 MiB Amiga FFS hard disk image with > 40 KiB file exercising T_LIST extension blocks
+    big_lines = [f"Line {i:04d}: AmigaOS68k FFS T_LIST extension block integrity test payload!\n" for i in range(620)]
+    big_data = "".join(big_lines).encode("ascii") # ~42 KiB > 36 KiB direct limit!
+    hdf_bytes = build_amiga_disk_image(4096, "AmigaHDF", [
+        ("SYS_INFO.txt", b"AmigaOS68k 2 MiB FFS Hard Disk Image (.hdf)\nSupports full R/W and T_LIST >36 KiB files.\n"),
+        ("BIGFILE.txt", big_data),
+    ], is_ffs=True)
+    with open(os.path.join(samp, "harddisk_demo.hdf"), "wb") as f:
+        f.write(hdf_bytes)
+
+    # 3) ISO 9660 + Joliet UCS-2BE CD-ROM image + raw 2352-byte Mode 1 BIN/CUE
+    def iso_both16(v): return struct.pack("<H", v) + struct.pack(">H", v)
+    def iso_both32(v): return struct.pack("<I", v) + struct.pack(">I", v)
+    def iso_dir_rec(lba, size, is_dir, ident):
+        rec = bytearray(33 + len(ident))
+        rec[2:10] = iso_both32(lba)
+        rec[10:18] = iso_both32(size)
+        rec[18:25] = bytes([126, 12, 20, 12, 0, 0, 0]) # 2026-12-20
+        rec[25] = 0x02 if is_dir else 0x00
+        rec[28:32] = iso_both16(1)
+        rec[32] = len(ident)
+        rec[33:33 + len(ident)] = ident
+        if len(rec) & 1: rec.append(0)
+        rec[0] = len(rec)
+        return bytes(rec)
+    iso_files = [
+        ("README.TXT;1", "README.TXT", b"Welcome to AmigaOS68k ISO 9660 + Joliet CD-ROM image!\n", False),
+        ("LONG_JOL.TXT;1", "Long_Joliet_Demo.txt", b"This file tests UCS-2BE Joliet long filename decoding inside AmigaOS68k.\n", False),
+        ("CD_INFO.TXT;1", "CD_INFO.TXT", b"Mounted from DOCS subdirectory inside cdrom_demo.iso / cdrom_raw.bin.\n", True),
+    ]
+    # Sectors: 16=PVD, 17=SVD(Joliet), 18=Term, 19=PVD root, 20=PVD DOCS, 21=Jol root, 22=Jol DOCS, 23+=files
+    cur_lba = 23
+    placed = []
+    for p_id, j_id, data, in_docs in iso_files:
+        placed.append((p_id, j_id, data, in_docs, cur_lba))
+        cur_lba += max(1, (len(data) + 2047) // 2048)
+    total_iso_secs = cur_lba + 2
+    iso_img = bytearray(total_iso_secs * 2048)
+    def build_dir_sec(self_lba, par_lba, docs_lba, is_docs, joliet):
+        b = bytearray(iso_dir_rec(self_lba, 2048, True, b"\x00"))
+        b += iso_dir_rec(par_lba, 2048, True, b"\x01")
+        if not is_docs:
+            did = "DOCS".encode("utf-16-be") if joliet else b"DOCS"
+            b += iso_dir_rec(docs_lba, 2048, True, did)
+        for p_id, j_id, data, in_docs, lba in placed:
+            if in_docs == is_docs:
+                fid = j_id.encode("utf-16-be") if joliet else p_id.encode("ascii")
+                b += iso_dir_rec(lba, len(data), False, fid)
+        return bytes(b).ljust(2048, b"\x00")
+    iso_img[19*2048:20*2048] = build_dir_sec(19, 19, 20, False, False)
+    iso_img[20*2048:21*2048] = build_dir_sec(20, 19, 20, True,  False)
+    iso_img[21*2048:22*2048] = build_dir_sec(21, 21, 22, False, True)
+    iso_img[22*2048:23*2048] = build_dir_sec(22, 21, 22, True,  True)
+    for _, _, data, _, lba in placed:
+        iso_img[lba*2048:lba*2048 + len(data)] = data
+    def make_vd(is_joliet, root_lba):
+        vd = bytearray(2048)
+        vd[0] = 2 if is_joliet else 1
+        vd[1:6] = b"CD001"
+        vd[6] = 1
+        if is_joliet:
+            vd[8:40] = "AMIGAOS68K".encode("utf-16-be").ljust(32, b"\x00")
+            vd[40:72] = "AMIGA_JOLIET".encode("utf-16-be").ljust(32, b"\x00")
+            vd[88:91] = b"%/E" # Joliet UCS-2 Level 3
+        else:
+            vd[8:40] = b"AMIGAOS68K".ljust(32, b" ")
+            vd[40:72] = b"AMIGA_DEMO_CD".ljust(32, b" ")
+        vd[80:88] = iso_both32(total_iso_secs)
+        vd[120:124] = iso_both16(1)
+        vd[124:128] = iso_both16(1)
+        vd[128:132] = iso_both16(2048)
+        vd[156:190] = iso_dir_rec(root_lba, 2048, True, b"\x00")[:34]
+        vd[881] = 1
+        return bytes(vd)
+    iso_img[16*2048:17*2048] = make_vd(False, 19)
+    iso_img[17*2048:18*2048] = make_vd(True,  21)
+    iso_img[18*2048:18*2048 + 7] = b"\xffCD001\x01"
+    with open(os.path.join(samp, "cdrom_demo.iso"), "wb") as f:
+        f.write(iso_img)
+    # Raw 2352-byte Mode 1 BIN + CUE
+    def bcd(x): return ((x // 10) << 4) | (x % 10)
+    raw_bin = bytearray()
+    sync = b"\x00" + b"\xff" * 10 + b"\x00"
+    for s in range(total_iso_secs):
+        lba_msf = s + 150
+        mm = lba_msf // 4500
+        ss = (lba_msf // 75) % 60
+        ff = lba_msf % 75
+        raw_bin += sync + bytes([bcd(mm), bcd(ss), bcd(ff), 0x01])
+        raw_bin += iso_img[s*2048:(s+1)*2048] + b"\x00" * 288
+    with open(os.path.join(samp, "cdrom_raw.bin"), "wb") as f:
+        f.write(raw_bin)
+    with open(os.path.join(samp, "cdrom_raw.cue"), "w") as f:
+        f.write('FILE "cdrom_raw.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+
+    # 4) 1.44 MiB FAT12 PC floppy image (.img)
+    fat_secs = 2880
+    fat_img = bytearray(fat_secs * 512)
+    fat_img[0:3] = b"\xEB\x3C\x90"
+    fat_img[3:11] = b"MSDOS5.0"
+    struct.pack_into("<HBHBHHBHHHII", fat_img, 11, 512, 1, 1, 2, 224, 2880, 0xF0, 9, 18, 2, 0, 0)
+    fat_img[36:39] = bytes([0, 0, 0x29])
+    struct.pack_into("<I", fat_img, 39, 0x12345678)
+    fat_img[43:54] = b"PCFLOPPY   "
+    fat_img[54:62] = b"FAT12   "
+    fat_img[510:512] = b"\x55\xAA"
+    fat_entries = [0xFF0, 0xFFF]
+    def fat_alloc_data(payload):
+        if not payload: return 0, 0
+        start_c = len(fat_entries)
+        n = (len(payload) + 511) // 512
+        for i in range(n):
+            c = start_c + i
+            fat_entries.append(0xFFF if i == n - 1 else c + 1)
+            sec = 33 + (c - 2)
+            chunk = payload[i*512:(i+1)*512]
+            fat_img[sec*512:sec*512 + len(chunk)] = chunk
+        return start_c, len(payload)
+    def fat_dirent(name83, attr, clus, size):
+        e = bytearray(32)
+        e[0:11] = name83.encode("ascii")[:11].ljust(11, b" ")
+        e[11] = attr
+        struct.pack_into("<HH", e, 22, 0x6000, 0x5D94) # 2026-12-20
+        struct.pack_into("<HI", e, 26, clus, size)
+        return bytes(e)
+    d1_data = b"Welcome to AmigaOS68k FAT12 PC Floppy Image (.img)!\n"
+    d2_data = b"Hello from SUB/PC_TEST.TXT inside pc_floppy.img!\n"
+    c_dos, s_dos = fat_alloc_data(d1_data)
+    c_sub = len(fat_entries); fat_entries.append(0xFFF)
+    c_pct, s_pct = fat_alloc_data(d2_data)
+    sub_dir = fat_dirent(".       ", 0x10, c_sub, 0) + fat_dirent("..      ", 0x10, 0, 0) + fat_dirent("PC_TEST TXT", 0x20, c_pct, s_pct)
+    fat_img[(33 + c_sub - 2)*512:(33 + c_sub - 2)*512 + len(sub_dir)] = sub_dir
+    root_dir = fat_dirent("PCFLOPPY   ", 0x08, 0, 0) + fat_dirent("DOSINFO TXT", 0x20, c_dos, s_dos) + fat_dirent("SUB        ", 0x10, c_sub, 0)
+    fat_img[19*512:19*512 + len(root_dir)] = root_dir
+    fat_tbl = bytearray(9 * 512)
+    for i in range(0, len(fat_entries), 2):
+        e0 = fat_entries[i]
+        e1 = fat_entries[i + 1] if i + 1 < len(fat_entries) else 0
+        o = (i // 2) * 3
+        fat_tbl[o] = e0 & 0xFF
+        fat_tbl[o + 1] = ((e0 >> 8) & 0x0F) | ((e1 & 0x0F) << 4)
+        fat_tbl[o + 2] = (e1 >> 4) & 0xFF
+    fat_img[1*512:10*512] = fat_tbl
+    fat_img[10*512:19*512] = fat_tbl
+    with open(os.path.join(samp, "pc_floppy.img"), "wb") as f:
+        f.write(fat_img)
 
     # 7. Authentic .info Icons for Disk, ALL Canonical Drawers, System, Utilities, Tools, Commodities, Prefs, WBStartup & Samples
     with open(os.path.join(sys_dir, "Disk.info"), "wb") as f: f.write(build_info_bytes(1, (46,105,181), drawer_pos=(90, 60, 560, 360)))
@@ -1076,6 +1559,7 @@ def main():
         ("Storage/DOSDrivers", (110,125,150)), ("Storage/Keymaps", (125,100,155)), ("Storage/Printers", (130,135,145)),
         ("Locale", (60,145,100)), ("Classes", (125,95,150)), ("Expansion", (115,115,125)),
         ("C", (75,110,150)), ("S", (130,120,80)), ("L", (90,110,140)), ("Libs", (100,105,165)), ("Rexxc", (145,95,155)),
+        ("NDK", (200,160,50)),
     ]
     for d, col in drawer_defs:
         wt = 5 if d == "Trashcan" else 2
@@ -1135,14 +1619,35 @@ def main():
         with open(p + ".info", "wb") as f:
             f.write(build_info_bytes(3, col, tooltypes=["DONOTWAIT", f"STARTPRI={pri}", "CX_POPUP=NO"]))
 
-    for nm, col in [("boing.ilbm",(210,50,50)), ("amiga_logo.png",(210,50,50)), ("palette_test.bmp",(210,110,40)),
-                    ("workbench_demo.jpg",(200,70,90)), ("mono_schematic.bmp",(120,120,120)), ("mono_1bit.ilbm",(60,60,60)),
-                    ("welcome.guide",(220,170,40)), ("chime.8svx",(60,170,90)),
-                    ("tone.wav",(60,170,90)), ("bounce.anim",(210,110,40)), ("readme.txt",(70,120,190))]:
-        with open(os.path.join(samp, nm + ".info"), "wb") as f:
-            f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/MultiView"))
+    mv_samples = [
+        ("boing.ilbm",(210,50,50)), ("amiga_logo.png",(210,50,50)), ("palette_test.bmp",(210,110,40)),
+        ("workbench_demo.jpg",(200,70,90)), ("mono_schematic.bmp",(120,120,120)), ("mono_1bit.ilbm",(60,60,60)),
+        ("welcome.guide",(220,170,40)), ("chime.8svx",(60,170,90)),
+        ("tone.wav",(60,170,90)), ("bounce.anim",(210,110,40)), ("readme.txt",(70,120,190)),
+        ("anim_boing.gif",(210,70,70)), ("modern_lossless.webp",(195,65,95)),
+        ("progressive.jpg",(200,75,90)), ("pal_alpha.png",(200,60,80)),
+        ("sample.tga",(190,80,70)), ("sample.qoi",(185,70,100)),
+        ("tone_16bit.wav",(60,170,90)), ("tone_adpcm.wav",(55,165,95)),
+        ("melody.mp3",(55,180,85)), ("lossless.flac",(45,155,105)),
+        ("demo_h264.mp4",(220,120,40)), ("clip.avi",(210,105,45)), ("movie.mpg",(200,90,55)),
+    ]
+    for nm, col in mv_samples:
+        if os.path.exists(os.path.join(samp, nm)):
+            with open(os.path.join(samp, nm + ".info"), "wb") as f:
+                f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/MultiView"))
+    for nm, col in [("pack_demo.zip",(70,100,175)), ("pack_demo.7z",(85,80,170)),
+                    ("pack_demo.tar.gz",(75,110,165)), ("pack_demo.lha",(85,95,155)),
+                    ("pack_demo.lhz",(85,95,155)), ("pack_demo.rar",(110,80,175)),
+                    ("pack_demo.tar.bz2",(75,110,170)), ("pack_demo.tar.xz",(65,95,160)),
+                    ("floppy_demo.adf",(45,130,195)), ("floppy_demo.adz",(45,130,195)),
+                    ("harddisk_demo.hdf",(55,115,180)), ("cdrom_demo.iso",(80,145,205)),
+                    ("cdrom_raw.bin",(80,145,205)), ("cdrom_raw.cue",(80,145,205)),
+                    ("pc_floppy.img",(50,125,190))]:
+        if os.path.exists(os.path.join(samp, nm)):
+            with open(os.path.join(samp, nm + ".info"), "wb") as f:
+                f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/UnArc"))
 
-    print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, Apps) in {sys_dir}")
+    print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.2, Samples + Containers) in {sys_dir}")
 
 if __name__ == "__main__":
     main()

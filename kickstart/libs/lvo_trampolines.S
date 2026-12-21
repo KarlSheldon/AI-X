@@ -538,7 +538,7 @@ LVO1 lvo2_iff_closeclip, CloseClipboard,    %a0
 LVO1 lvo2_dt_release,    ReleaseDataType,   %a0
 LVO2 lvo2_dt_newobj,     NewDTObjectA,      %d0, %a0
 LVO1 lvo2_dt_dispose,    DisposeDTObject,   %a0
-LVO2 lvo2_dt_getattrs,   GetDTAttrsA,       %a0, %a1
+LVO2 lvo2_dt_getattrs,   GetDTAttrsA,       %a0, %a2
 LVO3 lvo2_cx_create,     CreateCxObj,       %d0, %a0, %a1
 LVO2 lvo2_cx_broker,     CxBroker,          %a0, %d0
 LVO2 lvo2_cx_attach,     AttachCxObj,       %a0, %a1
@@ -675,5 +675,31 @@ LVO3 lvo2_rxs_fillmsg,    rxs_FillRexxMsg,     %a0, %d0, %d1
 LVO1 lvo2_rxs_ismsg,      rxs_IsRexxMsg,       %a0
 LVO1 lvo2_rxs_lockbase,   rxs_LockRexxBase,    %d0
 LVO1 lvo2_rxs_unlockbase, rxs_UnlockRexxBase,  %d0
+
+/* ==================== NDK Generic LVO & Hunk Entry Trampolines ==================== */
+.global k68_call_lvo
+k68_call_lvo:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a6
+    move.l  %a6, %a0
+    add.l   52(%sp), %a0
+    move.l  56(%sp), %a1
+    pea     .Lk68_lvo_ret(%pc)
+    move.l  %a0, -(%sp)
+    movem.l (%a1), %d0-%d7/%a0-%a5
+    rts
+.Lk68_lvo_ret:
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global k68_exec_hunk_entry
+k68_exec_hunk_entry:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a1
+    move.l  52(%sp), %a0
+    move.l  56(%sp), %d0
+    jsr     (%a1)
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
 
 .section .note.GNU-stack,"",@progbits

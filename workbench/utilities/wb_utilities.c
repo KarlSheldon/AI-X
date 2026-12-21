@@ -21,14 +21,27 @@ typedef struct mv_state {
     struct Window *win;
     char path[160];
     int scroll_y;
+    BOOL playing;
+    ULONG last_tick_ms;
+    ULONG *scaled_px;
+    ULONG scaled_w, scaled_h;
+    int scaled_frame;
+    char status[80];
 } mv_state_t;
 
 static void mv_free(mv_state_t *ms) {
     if (!ms) return;
-    if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_stop_sound();
+    if (ms->dto && (ms->dto->dt_GroupID == GID_SOUND || ms->dto->dt_GroupID == GID_MOVIE)) dt_stop_sound();
+    if (ms->scaled_px) wb_free(ms->scaled_px);
     if (ms->dto) DisposeDTObject(ms->dto);
     if (ms->ag) ag_free(ms->ag);
     wb_free(ms);
+}
+
+static void mv_draw_btn(struct RastPort *rp, LONG x, LONG y, LONG bw, LONG bh, const char *lbl) {
+    gfx_fill_rect_argb(rp, x, y, bw, bh, 0xFFCCCCCCU);
+    gfx_draw_bevel(rp, x, y, bw, bh, FALSE, 0xFFFFFFFFU, 0xFF000000U);
+    gfx_draw_text_argb(rp, x + 7, y + 13, lbl, -1, 0xFF000000U, 0, FALSE);
 }
 
 static void mv_draw(struct Window *w, struct RastPort *rp) {
@@ -40,29 +53,90 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
         gfx_draw_text_argb(rp, 14, 28, "MultiView: No file loaded. Use Project -> Open.", -1, 0xFF000000U, 0, FALSE);
         return;
     }
-    char hdr[160];
+    char hdr[180];
     wb_snprintf(hdr, sizeof(hdr), "[%s] %s", ms->dto->dt_Type.dtn_Header.dth_BaseName, ms->path);
     gfx_fill_rect_argb(rp, 0, 0, iw, 18, 0xFF2B4C7EU);
     gfx_draw_text_argb(rp, 6, 13, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
 
-    if (ms->dto->dt_GroupID == GID_PICTURE || ms->dto->dt_GroupID == GID_ANIMATION) {
+    if (ms->dto->dt_GroupID == GID_PICTURE) {
         ULONG *px = ms->dto->pic_argb;
         ULONG pw = ms->dto->pic_w, ph = ms->dto->pic_h;
-        if (ms->dto->dt_GroupID == GID_ANIMATION && ms->dto->anim_count > 0) {
-            int f = ms->dto->anim_cur % ms->dto->anim_count;
-            px = ms->dto->anim_frames[f].argb;
-            pw = ms->dto->anim_frames[f].w;
-            ph = ms->dto->anim_frames[f].h;
-        }
         if (px && pw && ph) {
+            LONG max_w = iw - 8, max_h = ih - 26;
+            if (max_w < 16) max_w = 16;
+            if (max_h < 16) max_h = 16;
+            if ((LONG)pw > max_w || (LONG)ph > max_h) {
+                if (ms->scaled_px) wb_free(ms->scaled_px);
+                dt_scale_argb_fit(px, pw, ph, (ULONG)max_w, (ULONG)max_h, &ms->scaled_px, &ms->scaled_w, &ms->scaled_h);
+                if (ms->scaled_px) { px = ms->scaled_px; pw = ms->scaled_w; ph = ms->scaled_h; }
+            }
             LONG ox = (iw > (LONG)pw) ? (iw - (LONG)pw) / 2 : 0;
             LONG oy = 22 + ((ih - 22 > (LONG)ph) ? (ih - 22 - (LONG)ph) / 2 : 0);
             gfx_blit_argb_alpha(rp, ox, oy, (LONG)pw, (LONG)ph, px, (LONG)pw);
         }
+    } else if (ms->dto->dt_GroupID == GID_ANIMATION || ms->dto->dt_GroupID == GID_MOVIE) {
+        ULONG *px = ms->dto->pic_argb;
+        ULONG pw = ms->dto->pic_w, ph = ms->dto->pic_h;
+        int f = 0;
+        if (ms->dto->anim_count > 0) {
+            f = ms->dto->anim_cur % ms->dto->anim_count;
+            px = ms->dto->anim_frames[f].argb;
+            pw = ms->dto->anim_frames[f].w;
+            ph = ms->dto->anim_frames[f].h;
+        }
+        char info[120];
+        wb_snprintf(info, sizeof(info), "%ux%u %ufps %s%s%s F:%d/%d",
+                    (unsigned)(ms->dto->orig_w ? ms->dto->orig_w : pw),
+                    (unsigned)(ms->dto->orig_h ? ms->dto->orig_h : ph),
+                    (unsigned)(ms->dto->anim_fps ? ms->dto->anim_fps : 10U),
+                    ms->dto->video_codec[0] ? ms->dto->video_codec : "ANIM",
+                    ms->dto->audio_codec[0] ? "+" : "",
+                    ms->dto->audio_codec[0] ? ms->dto->audio_codec : "",
+                    f + 1, ms->dto->anim_count > 0 ? ms->dto->anim_count : 1);
+        gfx_draw_text_argb(rp, 6, 33, info, -1, 0xFF002255U, 0, FALSE);
+        mv_draw_btn(rp, 6, ih - 24, 46, 18, ms->playing ? "Pause" : "Play");
+        mv_draw_btn(rp, 56, ih - 24, 44, 18, "Stop");
+        mv_draw_btn(rp, 104, ih - 24, 44, 18, "Step");
+        /* Progress bar */
+        LONG pbx = 154, pbw = iw - 162;
+        if (pbw > 20) {
+            gfx_fill_rect_argb(rp, pbx, ih - 19, pbw, 8, 0xFF333333U);
+            if (ms->dto->anim_count > 0) {
+                LONG fw = (pbw * (f + 1)) / ms->dto->anim_count;
+                if (fw > 0) gfx_fill_rect_argb(rp, pbx, ih - 19, fw, 8, 0xFF44AA66U);
+            }
+        }
+        if (px && pw && ph) {
+            LONG area_h = ih - 66; if (area_h < 20) area_h = 20;
+            LONG max_w = iw - 8; if (max_w < 20) max_w = 20;
+            if ((LONG)pw > max_w || (LONG)ph > area_h) {
+                if (ms->scaled_frame != f || !ms->scaled_px) {
+                    if (ms->scaled_px) wb_free(ms->scaled_px);
+                    dt_scale_argb_fit(px, pw, ph, (ULONG)max_w, (ULONG)area_h, &ms->scaled_px, &ms->scaled_w, &ms->scaled_h);
+                    ms->scaled_frame = f;
+                }
+                if (ms->scaled_px) { px = ms->scaled_px; pw = ms->scaled_w; ph = ms->scaled_h; }
+            }
+            LONG ox = (iw > (LONG)pw) ? (iw - (LONG)pw) / 2 : 0;
+            LONG oy = 38 + ((area_h > (LONG)ph) ? (area_h - (LONG)ph) / 2 : 0);
+            gfx_blit_argb_alpha(rp, ox, oy, (LONG)pw, (LONG)ph, px, (LONG)pw);
+        }
     } else if (ms->dto->dt_GroupID == GID_SOUND) {
-        char si[96];
-        wb_snprintf(si, sizeof(si), "%u Hz, %u-bit, %u smp",
-                    (unsigned)ms->dto->pcm_rate, (unsigned)ms->dto->pcm_bits, (unsigned)ms->dto->pcm_len);
+        /* Preserve exact waveform & Play/Stop coordinates for test_audio_qemu.sh */
+        char si[112];
+        if (ms->dto->meta_title[0] || ms->dto->meta_artist[0]) {
+            char lbl[96];
+            wb_snprintf(lbl, sizeof(lbl), "%s%s%s",
+                        ms->dto->meta_artist[0] ? ms->dto->meta_artist : "",
+                        (ms->dto->meta_artist[0] && ms->dto->meta_title[0]) ? " - " : "",
+                        ms->dto->meta_title);
+            int ll = 0; while (lbl[ll]) ll++;
+            const char *src = (ll > 17 && ms->dto->meta_title[0]) ? ms->dto->meta_title : lbl;
+            wb_snprintf(si, sizeof(si), "%.17s (%uHz)", src, (unsigned)ms->dto->pcm_rate);
+        } else {
+            wb_snprintf(si, sizeof(si), "%u Hz, %u-bit, %u smp",
+                        (unsigned)ms->dto->pcm_rate, (unsigned)ms->dto->pcm_bits, (unsigned)ms->dto->pcm_len);
+        }
         gfx_draw_text_argb(rp, 10, 35, si, -1, 0xFF000000U, 0, FALSE);
         gfx_fill_rect_argb(rp, iw - 118, 22, 50, 18, 0xFFCCCCCCU);
         gfx_draw_bevel(rp, iw - 118, 22, 50, 18, FALSE, 0xFFFFFFFFU, 0xFF000000U);
@@ -81,6 +155,33 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
                 gfx_draw_line_argb(rp, 12 + x, wy + wh / 2, 12 + x, py, 0xFF55FF88U);
             }
         }
+    } else if (ms->dto->dt_GroupID == GID_ARCHIVE || ms->dto->dt_GroupID == GID_DISKIMAGE) {
+        char info[140];
+        if (ms->dto->dt_GroupID == GID_DISKIMAGE) {
+            wb_snprintf(info, sizeof(info), "%s [%s] Label:%s %u s%s",
+                        ms->dto->disk_format, ms->dto->disk_fs, ms->dto->disk_label,
+                        (unsigned)ms->dto->disk_sectors,
+                        ms->dto->mounted_dev[0] ? " [MOUNTED]" : "");
+        } else {
+            wb_snprintf(info, sizeof(info), "Format: %s  Entries: %d  Total: %u B",
+                        ms->dto->arc_format, ms->dto->arc_count, (unsigned)ms->dto->arc_total_uncomp);
+        }
+        gfx_draw_text_argb(rp, 8, 34, info, -1, 0xFF002255U, 0, FALSE);
+        gfx_fill_rect_argb(rp, 8, 42, iw - 16, ih - 86, 0xFFFFFFFFU);
+        gfx_draw_bevel(rp, 8, 42, iw - 16, ih - 86, TRUE, 0xFFFFFFFFU, 0xFF444444U);
+        LONG py = 56 - ms->scroll_y;
+        for (int i = 0; i < ms->dto->arc_count && py < ih - 48; i++) {
+            const dt_arc_entry_t *e = &ms->dto->arc_entries[i];
+            if (py >= 52) {
+                char row[140];
+                wb_snprintf(row, sizeof(row), "%-26.26s %7u B %s", e->name, (unsigned)e->uncomp_size, e->is_dir ? "[DIR]" : "");
+                gfx_draw_text_argb(rp, 12, py, row, -1, 0xFF111111U, 0, FALSE);
+            }
+            py += 14;
+        }
+        mv_draw_btn(rp, 8, ih - 38, 108, 18, ms->dto->mounted_dev[0] ? "Unmount" : "Mount Volume");
+        mv_draw_btn(rp, 122, ih - 38, 124, 18, "Extract to RAM:");
+        if (ms->status[0]) gfx_draw_text_argb(rp, 8, ih - 8, ms->status, -1, 0xFF005522U, 0, FALSE);
     } else if (ms->ag) {
         ag_render(ms->ag, rp, 0, 20, iw, ih - 20);
     } else if (ms->dto->text_buf) {
@@ -100,9 +201,18 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
 
 static void mv_tick(struct Window *w) {
     mv_state_t *ms = (mv_state_t *)w->UserData;
-    if (ms && ms->dto && ms->dto->dt_GroupID == GID_ANIMATION && ms->dto->anim_count > 1) {
-        ms->dto->anim_cur = (ms->dto->anim_cur + 1) % ms->dto->anim_count;
-        w->NeedsRedraw = TRUE;
+    if (!ms || !ms->dto) return;
+    if ((ms->dto->dt_GroupID == GID_ANIMATION || ms->dto->dt_GroupID == GID_MOVIE) &&
+        ms->playing && ms->dto->anim_count > 1) {
+        ULONG fps = ms->dto->anim_fps ? ms->dto->anim_fps : 10U;
+        ULONG interval = 1000U / fps;
+        if (interval < 20U) interval = 20U;
+        ULONG now = wb_millis();
+        if (now - ms->last_tick_ms >= interval) {
+            ms->last_tick_ms = now;
+            ms->dto->anim_cur = (ms->dto->anim_cur + 1) % ms->dto->anim_count;
+            w->NeedsRedraw = TRUE;
+        }
     }
 }
 static void mv_event(struct Window *w, struct IntuiMessage *m) {
@@ -110,7 +220,7 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
     if (!ms) return;
     if (m->Class == IDCMP_CLOSEWINDOW) {
         w->UserData = NULL;
-        if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_stop_sound();
+        if (ms->dto && (ms->dto->dt_GroupID == GID_SOUND || ms->dto->dt_GroupID == GID_MOVIE)) dt_stop_sound();
         CloseWindow(w);
         mv_free(ms);
         return;
@@ -119,6 +229,7 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
         LONG ix = m->MouseX - w->BorderLeft;
         LONG iy = m->MouseY - w->BorderTop;
         LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
         if (ms->ag && ag_click(ms->ag, ix, iy)) {
             intuition_redraw_window(w);
         } else if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) {
@@ -127,9 +238,71 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
             } else if ((ix >= iw - 118 && ix < iw - 68 && iy >= 22 && iy < 40) || iy >= 48) {
                 dt_play_sound(ms->dto);
             }
+        } else if (ms->dto && (ms->dto->dt_GroupID == GID_MOVIE || ms->dto->dt_GroupID == GID_ANIMATION)) {
+            if (iy >= ih - 24 && iy < ih - 6) {
+                if (ix >= 6 && ix < 52) {
+                    ms->playing = !ms->playing;
+                    ms->last_tick_ms = wb_millis();
+                    if (ms->playing && ms->dto->pcm_samples) dt_play_sound(ms->dto);
+                    else dt_stop_sound();
+                    intuition_redraw_window(w);
+                } else if (ix >= 56 && ix < 100) {
+                    ms->playing = FALSE;
+                    ms->dto->anim_cur = 0;
+                    dt_stop_sound();
+                    intuition_redraw_window(w);
+                } else if (ix >= 104 && ix < 148 && ms->dto->anim_count > 0) {
+                    ms->playing = FALSE;
+                    dt_stop_sound();
+                    ms->dto->anim_cur = (ms->dto->anim_cur + 1) % ms->dto->anim_count;
+                    intuition_redraw_window(w);
+                }
+            }
+        } else if (ms->dto && (ms->dto->dt_GroupID == GID_ARCHIVE || ms->dto->dt_GroupID == GID_DISKIMAGE)) {
+            if (iy >= ih - 38 && iy < ih - 20) {
+                if (ix >= 8 && ix < 116) {
+#ifdef PFS3_FREESTANDING
+                    if (ms->dto->mounted_dev[0]) {
+                        if (vfs_unmount(ms->dto->mounted_dev) == 0) {
+                            wb_snprintf(ms->status, sizeof(ms->status), "Unmounted %s:", ms->dto->mounted_dev);
+                            ms->dto->mounted_dev[0] = 0;
+                        }
+                    } else {
+                        char dev[16] = "", mp[32] = "";
+                        if (vfs_mount_container(ms->path, NULL, -1, FALSE, dev, sizeof(dev), mp, sizeof(mp)) == 0) {
+                            wb_strncpy(ms->dto->mounted_dev, dev, sizeof(ms->dto->mounted_dev) - 1);
+                            wb_snprintf(ms->status, sizeof(ms->status), "Mounted as %s: (%s)", dev, mp);
+                        } else {
+                            wb_strcpy(ms->status, "Mount failed.");
+                        }
+                    }
+#endif
+                    intuition_redraw_window(w);
+                } else if (ix >= 122 && ix < 246) {
+                    int cnt = 0; char err[64]; err[0] = 0;
+                    if (ms->dto->dt_GroupID == GID_DISKIMAGE) {
+                        UBYTE *fbuf = NULL; ULONG flen = 0;
+                        if (wb_file_read_all(ms->path, &fbuf, &flen) == 0 &&
+                            dt_diskimage_extract_all(fbuf, flen, ms->path, "RAM:UnArc", &cnt) == 0) {
+                            wb_snprintf(ms->status, sizeof(ms->status), "Extracted %d file(s) to RAM:UnArc", cnt);
+                        } else {
+                            wb_strcpy(ms->status, "Extract failed.");
+                        }
+                        if (fbuf) wb_free(fbuf);
+                    } else {
+                        if (dt_archive_extract_all(ms->path, "RAM:UnArc", &cnt, err, sizeof(err)) == 0)
+                            wb_snprintf(ms->status, sizeof(ms->status), "Extracted %d file(s) to RAM:UnArc", cnt);
+                        else
+                            wb_snprintf(ms->status, sizeof(ms->status), "Err: %s", err[0] ? err : "failed");
+                    }
+                    intuition_redraw_window(w);
+                }
+            }
         }
     } else if (m->Class == IDCMP_RAWKEY) {
-        if ((m->Code & 0xFFU) == 0x45U && ms->dto && ms->dto->dt_GroupID == GID_SOUND) {
+        if ((m->Code & 0xFFU) == 0x45U && ms->dto &&
+            (ms->dto->dt_GroupID == GID_SOUND || ms->dto->dt_GroupID == GID_MOVIE)) {
+            ms->playing = FALSE;
             dt_stop_sound();
         }
     } else if (m->Class == IDCMP_MOUSEMOVE) {
@@ -140,7 +313,7 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
 static void mv_close(struct Window *w) {
     mv_state_t *ms = (mv_state_t *)w->UserData;
     w->UserData = NULL;
-    if (ms && ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_stop_sound();
+    if (ms && ms->dto && (ms->dto->dt_GroupID == GID_SOUND || ms->dto->dt_GroupID == GID_MOVIE)) dt_stop_sound();
     CloseWindow(w);
     mv_free(ms);
 }
@@ -160,17 +333,22 @@ void wb_app_multiview(const char *path) {
     }
     mv_state_t *ms = (mv_state_t *)wb_zalloc(sizeof(mv_state_t));
     wb_strncpy(ms->path, chosen, 159);
+    ms->scaled_frame = -1;
     ms->dto = NewDTObjectA(chosen, NULL);
     if (ms->dto && ms->dto->is_amigaguide && ms->dto->text_buf) {
         ms->ag = ag_load_memory(chosen, ms->dto->text_buf, (int)ms->dto->text_len);
+    }
+    if (ms->dto && (ms->dto->dt_GroupID == GID_ANIMATION || ms->dto->dt_GroupID == GID_MOVIE)) {
+        ms->playing = TRUE;
+        ms->last_tick_ms = wb_millis();
     }
 
     char ttl[180]; wb_snprintf(ttl, sizeof(ttl), "MultiView - %s", chosen);
     struct TagItem wt[] = {
         { WA_Left, 88 }, { WA_Top, 500 }, { WA_Width, 360 }, { WA_Height, 244 },
-        { WA_Title, (ULONG)(uintptr_t)ttl },
+        { WA_Title, (IPTR)ttl },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_ACTIVATE },
-        { WA_UserData, (ULONG)(uintptr_t)ms }, { TAG_DONE, 0 }
+        { WA_UserData, (IPTR)ms }, { TAG_DONE, 0 }
     };
     ms->win = OpenWindowTagList(NULL, wt);
     if (ms->win) {
@@ -655,15 +833,57 @@ void wb_app_nofastmem(void) {
 }
 
 /* ==================== UnArc & Installer ==================== */
-typedef struct arc_st { struct Gadget *glist, *g_arc, *g_dst; char msg[96]; } arc_st_t;
+typedef struct arc_st {
+    struct Gadget *glist, *g_arc, *g_dst;
+    dt_object_t *dto;
+    char msg[96];
+} arc_st_t;
+static void arc_reload(arc_st_t *st, const char *ap) {
+    if (st->dto) { DisposeDTObject(st->dto); st->dto = NULL; }
+    if (!ap || !ap[0]) return;
+    dt_object_t *o = NewDTObjectA(ap, NULL);
+    if (o && (o->dt_GroupID == GID_ARCHIVE || o->dt_GroupID == GID_DISKIMAGE)) {
+        st->dto = o;
+        if (o->dt_GroupID == GID_DISKIMAGE) {
+            wb_snprintf(st->msg, sizeof(st->msg), "%s [%s] Label:%s (%d entries)",
+                        o->disk_format, o->disk_fs, o->disk_label, o->arc_count);
+        } else {
+            wb_snprintf(st->msg, sizeof(st->msg), "%s: %d entries (%u B -> %u B)",
+                        o->arc_format, o->arc_count, (unsigned)o->arc_total_comp, (unsigned)o->arc_total_uncomp);
+        }
+    } else {
+        if (o) DisposeDTObject(o);
+        wb_strcpy(st->msg, "Not a recognized archive or disk image.");
+    }
+}
 static void arc_close(struct Window *w) {
-    arc_st_t *st = (arc_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
-    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
+    arc_st_t *st = (arc_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) { if (st->dto) DisposeDTObject(st->dto); wb_free(st); }
 }
 static void arc_draw(struct Window *w, struct RastPort *rp) {
     arc_st_t *st = (arc_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
-    if (st) gfx_draw_text_argb(rp, 14, 90, st->msg, -1, 0xFF002255U, 0, FALSE);
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 10, 82, iw - 20, ih - 122, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 10, 82, iw - 20, ih - 122, TRUE, 0xFFFFFFFFU, 0xFF444444U);
+    if (!st) return;
+    gfx_draw_text_argb(rp, 12, 74, st->msg, -1, 0xFF002255U, 0, FALSE);
+    if (st->dto && st->dto->arc_count > 0) {
+        LONG y = 98;
+        for (int i = 0; i < st->dto->arc_count && y < ih - 44; i++) {
+            const dt_arc_entry_t *e = &st->dto->arc_entries[i];
+            char row[140];
+            wb_snprintf(row, sizeof(row), "%-34.34s %7u B %s", e->name, (unsigned)e->uncomp_size, e->is_dir ? "[DIR]" : "");
+            gfx_draw_text_argb(rp, 16, y, row, -1, 0xFF111111U, 0, FALSE);
+            y += 14;
+        }
+    } else {
+        gfx_draw_text_argb(rp, 18, 104, "Click List to inspect archive or disk image contents.", -1, 0xFF666666U, 0, FALSE);
+    }
 }
 static void arc_ev(struct Window *w, struct IntuiMessage *m) {
     arc_st_t *st = (arc_st_t *)w->UserData;
@@ -674,14 +894,74 @@ static void arc_ev(struct Window *w, struct IntuiMessage *m) {
         if (!g) return;
         const char *ap = ((struct StringInfo *)st->g_arc->SpecialInfo)->Buffer;
         const char *dp = ((struct StringInfo *)st->g_dst->SpecialInfo)->Buffer;
-        if (g->GadgetID == 3 || g->GadgetID == 4) {
-            char cmd[192];
-            if (wb_strstr(ap, ".lha") || wb_strstr(ap, ".LHA"))
-                wb_snprintf(cmd, sizeof(cmd), "LHA %c %s %s", g->GadgetID == 3 ? 'x' : 'l', ap, dp);
+        if (g->GadgetID == 4) {
+            arc_reload(st, ap);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 3) {
+            int cnt = 0; char err[64]; err[0] = 0;
+            const char *dest = (dp && dp[0]) ? dp : "RAM:UnArc";
+            if (st->dto && st->dto->dt_GroupID == GID_DISKIMAGE) {
+                UBYTE *fbuf = NULL; ULONG flen = 0;
+                if (wb_file_read_all(ap, &fbuf, &flen) == 0 &&
+                    dt_diskimage_extract_all(fbuf, flen, ap, dest, &cnt) == 0)
+                    wb_snprintf(st->msg, sizeof(st->msg), "Extracted %d file(s) to %s.", cnt, dest);
+                else
+                    wb_strcpy(st->msg, "Disk image extract failed.");
+                if (fbuf) wb_free(fbuf);
+            } else {
+                if (dt_archive_extract_all(ap, dest, &cnt, err, sizeof(err)) == 0)
+                    wb_snprintf(st->msg, sizeof(st->msg), "Extracted %d file(s) to %s.", cnt, dest);
+                else
+                    wb_snprintf(st->msg, sizeof(st->msg), "Extract failed: %s", err[0] ? err : "error");
+            }
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 6) {
+#ifdef PFS3_FREESTANDING
+            char dev[16] = "", mp[32] = "";
+            if (vfs_mount_container(ap, NULL, -1, FALSE, dev, sizeof(dev), mp, sizeof(mp)) == 0)
+                wb_snprintf(st->msg, sizeof(st->msg), "Mounted as %s: (%s)", dev, mp);
             else
-                wb_snprintf(cmd, sizeof(cmd), "tar %s %s", g->GadgetID == 3 ? "-xf" : "-tf", ap);
-            int rc = dos_run_command_line(cmd);
-            wb_snprintf(st->msg, sizeof(st->msg), rc == 0 ? "Archive operation complete." : "Archive cmd returned rc=%d.", rc);
+                wb_strcpy(st->msg, "Mount failed (unsupported or already mounted).");
+#endif
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 7) {
+#ifdef PFS3_FREESTANDING
+            const char *src_dir = (dp && dp[0]) ? dp : "RAM:UnArc";
+            fs_dirent_t *ents = (fs_dirent_t *)wb_zalloc(32U * sizeof(fs_dirent_t));
+            int n = ents ? vfs_readdir(src_dir, ents, 32) : 0;
+            dt_pack_item_t items[32]; UBYTE *bufs[32]; int added = 0;
+            wb_memset(items, 0, sizeof(items)); wb_memset(bufs, 0, sizeof(bufs));
+            for (int i = 0; i < n && added < 32; i++) {
+                if (ents[i].is_dir) continue;
+                char fp[256];
+                size_t sl = wb_strlen(src_dir);
+                if (sl > 0 && (src_dir[sl - 1] == ':' || src_dir[sl - 1] == '/'))
+                    wb_snprintf(fp, sizeof(fp), "%s%s", src_dir, ents[i].name);
+                else
+                    wb_snprintf(fp, sizeof(fp), "%s/%s", src_dir, ents[i].name);
+                ULONG flen = 0;
+                if (wb_file_read_all(fp, &bufs[added], &flen) == 0) {
+                    items[added].name = ents[i].name;
+                    items[added].data = bufs[added];
+                    items[added].len = flen;
+                    added++;
+                }
+            }
+            if (added > 0) {
+                UBYTE *zout = NULL; ULONG zlen = 0;
+                if (dt_archive_create("zip", items, added, &zout, &zlen) == 0 &&
+                    wb_file_write_all("RAM:packed.zip", zout, zlen) == 0) {
+                    wb_snprintf(st->msg, sizeof(st->msg), "Packed %d file(s) -> RAM:packed.zip (%u B)", added, (unsigned)zlen);
+                } else {
+                    wb_strcpy(st->msg, "Pack failed.");
+                }
+                if (zout) wb_free(zout);
+            } else {
+                wb_snprintf(st->msg, sizeof(st->msg), "No files found in %s", src_dir);
+            }
+            for (int i = 0; i < added; i++) if (bufs[i]) wb_free(bufs[i]);
+            if (ents) wb_free(ents);
+#endif
             intuition_redraw_window(w);
         } else if (g->GadgetID == 5) arc_close(w);
     }
@@ -689,30 +969,36 @@ static void arc_ev(struct Window *w, struct IntuiMessage *m) {
 void wb_app_unarc(const char *path) {
     arc_st_t *st = (arc_st_t *)wb_zalloc(sizeof(arc_st_t));
     if (!st) return;
-    wb_strcpy(st->msg, "Supports .lha, .tar, .zip via Shell tools.");
+    const char *init_p = (path && path[0]) ? path : "SYS:Samples/pack_demo.zip";
+    wb_strcpy(st->msg, ".zip/.7z/.rar/.lha/.lhz/.gz/.bz2/.xz/.tar/.adf/.adz/.hdf/.iso/.bin/.img");
+    arc_reload(st, init_p);
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget n1 = { 84, 30, 270, 22, (STRPTR)"Archive:", NULL, 1, 0, NULL, NULL };
-    struct TagItem t1[] = { { GTST_String, (IPTR)(path && path[0] ? path : "RAM:archive.lha") }, { GTST_MaxChars, 95 }, { TAG_DONE, 0 } };
+    struct NewGadget n1 = { 84, 28, 360, 22, (STRPTR)"Source:", NULL, 1, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)init_p }, { GTST_MaxChars, 127 }, { TAG_DONE, 0 } };
     st->g_arc = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
-    struct NewGadget n2 = { 84, 58, 270, 22, (STRPTR)"Dest:", NULL, 2, 0, NULL, NULL };
-    struct TagItem t2[] = { { GTST_String, (IPTR)"RAM:" }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    struct NewGadget n2 = { 84, 56, 360, 22, (STRPTR)"Dest:", NULL, 2, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)"RAM:UnArc" }, { GTST_MaxChars, 95 }, { TAG_DONE, 0 } };
     st->g_dst = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
-    struct NewGadget n3 = { 14, 130, 96, 22, (STRPTR)"Extract", NULL, 3, 0, NULL, NULL };
+    struct NewGadget n3 = { 10, 234, 80, 22, (STRPTR)"Extract", NULL, 3, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
-    struct NewGadget n4 = { 134, 130, 96, 22, (STRPTR)"List", NULL, 4, 0, NULL, NULL };
+    struct NewGadget n4 = { 96, 234, 62, 22, (STRPTR)"List", NULL, 4, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
-    struct NewGadget n5 = { 258, 130, 96, 22, (STRPTR)"Close", NULL, 5, 0, NULL, NULL };
+    struct NewGadget n6 = { 164, 234, 98, 22, (STRPTR)"Mount Vol", NULL, 6, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
+    struct NewGadget n7 = { 268, 234, 110, 22, (STRPTR)"Pack->ZIP", NULL, 7, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
+    struct NewGadget n5 = { 384, 234, 64, 22, (STRPTR)"Close", NULL, 5, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 260 }, { WA_Top, 175 }, { WA_Width, 370 }, { WA_Height, 172 },
-        { WA_Title, (IPTR)"UnArc - Archive Extractor" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Left, 488 }, { WA_Top, 460 }, { WA_Width, 460 }, { WA_Height, 268 },
+        { WA_Title, (IPTR)"UnArc - Archive & Disk Image Manager" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
     if (w) { w->OnRedraw = arc_draw; w->OnEvent = arc_ev; w->OnClose = arc_close; }
-    else { FreeGadgets(glist); wb_free(st); }
+    else { FreeGadgets(glist); if (st->dto) DisposeDTObject(st->dto); wb_free(st); }
     intuition_redraw_all();
 }
 

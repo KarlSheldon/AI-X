@@ -34,7 +34,7 @@ static struct TextFont *g_scr_tf = NULL;
 static char g_last_msg[96] = "Amiga Workbench 3.2 ready.";
 
 /* Desktop volume/left-out icons */
-#define MAX_DESK_ICONS 16
+#define MAX_DESK_ICONS 24
 typedef struct desk_icon {
     char label[32];
     char path[128];
@@ -418,14 +418,20 @@ static void populate_desktop_icons(void) {
 
     add_desk_icon("AmigaSys", "SYS:", WBDISK, 24, 34);
     add_desk_icon("RAM Disk", "RAM:", WBDISK, 24, (WORD)(34 + step));
-    if (g_show_pc_vols) {
+    {
+        WORD vx = 24;
         WORD vy = (WORD)(34 + step * 2);
         for (int i = 0; i < vfs_mount_count(); i++) {
             k68_mount_t *mt = vfs_get_mount(i);
             if (!mt || !mt->mnt || mt->is_sys) continue;
-            if (vy + 64 > trash_y) break;
+            if (!mt->is_virtual && !g_show_pc_vols) continue;
+            if (vy + 64 > trash_y) {
+                vx = (WORD)(vx + 86);
+                vy = 34;
+                if (vx > rx - 96) break;
+            }
             char vp[24]; wb_snprintf(vp, sizeof(vp), "%s:", mt->dev_name);
-            add_desk_icon(mt->mnt->label[0] ? mt->mnt->label : mt->dev_name, vp, WBDISK, 24, vy);
+            add_desk_icon(mt->mnt->label[0] ? mt->mnt->label : mt->dev_name, vp, WBDISK, vx, vy);
             vy = (WORD)(vy + step);
         }
     }
@@ -450,6 +456,12 @@ static void populate_desktop_icons(void) {
         add_desk_icon(right_icons[i].lbl, right_icons[i].path, right_icons[i].wt, rx, ry);
         ry = (WORD)(ry + step);
     }
+}
+
+void wb_desktop_refresh_volumes(void) {
+    if (!g_wb_running) return;
+    populate_desktop_icons();
+    wb_desktop_redraw_all();
 }
 
 static void draw_icon_with_label(struct RastPort *rp, const struct DiskObject *dob,
@@ -760,9 +772,24 @@ void wb_desktop_open_file(const char *path) {
     }
     if (dob) FreeDiskObject(dob);
 
-    if (wb_strstr(base, ".guide")) wb_app_amigaguide(path);
-    else if (wb_strstr(base, ".lha") || wb_strstr(base, ".tar") || wb_strstr(base, ".zip")) wb_app_unarc(path);
-    else wb_app_multiview(path);
+    {
+        size_t bl = wb_strlen(base);
+        const char *ext = NULL;
+        for (size_t i = bl; i > 0; i--) { if (base[i - 1] == '.') { ext = base + i - 1; break; } }
+        if (ext && wb_stricmp(ext, ".guide") == 0) wb_app_amigaguide(path);
+        else if (ext && (wb_stricmp(ext, ".lha") == 0 || wb_stricmp(ext, ".lzh") == 0 ||
+                         wb_stricmp(ext, ".lhz") == 0 || wb_stricmp(ext, ".rar") == 0 ||
+                         wb_stricmp(ext, ".tar") == 0 || wb_stricmp(ext, ".zip") == 0 ||
+                         wb_stricmp(ext, ".7z") == 0  || wb_stricmp(ext, ".7zip") == 0 ||
+                         wb_stricmp(ext, ".gz") == 0  || wb_stricmp(ext, ".tgz") == 0 ||
+                         wb_stricmp(ext, ".bz2") == 0 || wb_stricmp(ext, ".tbz2") == 0 ||
+                         wb_stricmp(ext, ".xz") == 0  || wb_stricmp(ext, ".txz") == 0 ||
+                         wb_stricmp(ext, ".adf") == 0 || wb_stricmp(ext, ".adz") == 0 ||
+                         wb_stricmp(ext, ".hdf") == 0 || wb_stricmp(ext, ".iso") == 0 ||
+                         wb_stricmp(ext, ".bin") == 0 || wb_stricmp(ext, ".cue") == 0 ||
+                         wb_stricmp(ext, ".img") == 0 || wb_stricmp(ext, ".ima") == 0)) wb_app_unarc(path);
+        else wb_app_multiview(path);
+    }
 }
 
 void wb_launch_named_app(const char *app_name, const char *arg) {

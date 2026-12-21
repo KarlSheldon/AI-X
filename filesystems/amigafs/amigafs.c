@@ -338,7 +338,8 @@ static int amigafs_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
     }
     uint8_t hdr[512];
     fs_bdev_read(m->bdev, hblk, 1, hdr);
-    /* Free old direct data blocks */
+    /* Free old direct data blocks and any T_LIST extension chain */
+    uint32_t old_ext = fs_rd32be(hdr + 504);
     uint32_t old_cnt = fs_rd32be(hdr + 8);
     if (old_cnt > 72) old_cnt = 72;
     for (uint32_t i = 0; i < old_cnt; i++) {
@@ -346,14 +347,52 @@ static int amigafs_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
         if (db) amiga_free_blk(m, db);
         fs_wr32be(hdr + 24 + (71 - i) * 4, 0);
     }
+    fs_wr32be(hdr + 504, 0);
+    for (int hop = 0; hop < 256 && old_ext && old_ext < p->total_blocks; hop++) {
+        uint8_t eb[512];
+        if (fs_bdev_read(m->bdev, old_ext, 1, eb) != 0) break;
+        uint32_t ecnt = fs_rd32be(eb + 8);
+        if (ecnt > 72) ecnt = 72;
+        for (uint32_t i = 0; i < ecnt; i++) {
+            uint32_t db = fs_rd32be(eb + 24 + (71 - i) * 4);
+            if (db) amiga_free_blk(m, db);
+        }
+        uint32_t next_ext = fs_rd32be(eb + 504);
+        amiga_free_blk(m, old_ext);
+        old_ext = next_ext;
+    }
 
     uint32_t dpb = p->data_per_blk;
     uint32_t nblk = (len + dpb - 1) / dpb;
-    if (nblk > 72) nblk = 72;
     const uint8_t *src = (const uint8_t *)buf;
     uint32_t written = 0, first_d = 0, prev_d = 0;
+    uint32_t cur_ext_blk = hblk;
+    uint8_t cur_ext_buf[512];
+    uint32_t ext_slot_cnt = 0;
+    a_copy(cur_ext_buf, hdr, 512);
     uint8_t dblk_buf[512];
     for (uint32_t i = 0; i < nblk; i++) {
+        uint32_t slot = i % 72U;
+        if (i > 0 && slot == 0) {
+            uint32_t new_ext = amiga_alloc_blk(m);
+            if (!new_ext) break;
+            fs_wr32be(cur_ext_buf + 8, ext_slot_cnt);
+            fs_wr32be(cur_ext_buf + 504, new_ext);
+            if (cur_ext_blk == hblk) {
+                a_copy(hdr, cur_ext_buf, 512);
+            } else {
+                fs_wr32be(cur_ext_buf + 20, amiga_checksum(cur_ext_buf));
+                fs_bdev_write(m->bdev, cur_ext_blk, 1, cur_ext_buf);
+            }
+            cur_ext_blk = new_ext;
+            ext_slot_cnt = 0;
+            a_zero(cur_ext_buf, 512);
+            fs_wr32be(cur_ext_buf + 0, T_LIST);
+            fs_wr32be(cur_ext_buf + 4, new_ext);
+            fs_wr32be(cur_ext_buf + 12, 72);
+            fs_wr32be(cur_ext_buf + 500, hblk);
+            fs_wr32be(cur_ext_buf + 508, ST_FILE);
+        }
         uint32_t db = amiga_alloc_blk(m);
         if (!db) break;
         uint32_t chunk = (len - written > dpb) ? dpb : (len - written);
@@ -369,7 +408,8 @@ static int amigafs_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
             fs_wr32be(dblk_buf + 20, amiga_checksum(dblk_buf));
         }
         fs_bdev_write(m->bdev, db, 1, dblk_buf);
-        fs_wr32be(hdr + 24 + (71 - i) * 4, db);
+        fs_wr32be(cur_ext_buf + 24 + (71 - slot) * 4, db);
+        ext_slot_cnt++;
         if (i == 0) first_d = db;
         else if (!p->is_ffs) {
             uint8_t prev[512];
@@ -381,7 +421,13 @@ static int amigafs_write_file_op(fs_mount_t *m, const char *path, uint64_t off,
         prev_d = db;
         written += chunk;
     }
-    fs_wr32be(hdr + 8, nblk);
+    fs_wr32be(cur_ext_buf + 8, ext_slot_cnt);
+    if (cur_ext_blk == hblk) {
+        a_copy(hdr, cur_ext_buf, 512);
+    } else {
+        fs_wr32be(cur_ext_buf + 20, amiga_checksum(cur_ext_buf));
+        fs_bdev_write(m->bdev, cur_ext_blk, 1, cur_ext_buf);
+    }
     fs_wr32be(hdr + 16, first_d);
     fs_wr32be(hdr + 324, written);
     fs_wr32be(hdr + 20, amiga_checksum(hdr));
@@ -395,21 +441,39 @@ static int amigafs_read_file_op(fs_mount_t *m, const char *path, uint64_t off,
     amigafs_priv_t *p = (amigafs_priv_t *)m->priv;
     uint32_t hblk = amiga_resolve(m, path);
     if (!hblk) return -1;
-    uint8_t hdr[512], dblk_buf[512];
-    fs_bdev_read(m->bdev, hblk, 1, hdr);
+    uint8_t hdr[512], ext_hdr[512], dblk_buf[512];
+    if (fs_bdev_read(m->bdev, hblk, 1, hdr) != 0) return -1;
     uint32_t fsz = fs_rd32be(hdr + 324);
     if (off >= fsz) { if (out_rd) *out_rd = 0; return 0; }
     if (off + len > fsz) len = (uint32_t)(fsz - off);
     uint32_t dpb = p->data_per_blk;
+    if (dpb == 0) return -1;
     uint8_t *dst = (uint8_t *)buf;
     uint32_t done = 0;
+    uint32_t cur_ext_idx = 0;
+    uint32_t cur_ext_blk = hblk;
+    a_copy(ext_hdr, hdr, 512);
     while (done < len) {
         uint32_t idx = (uint32_t)((off + done) / dpb);
         uint32_t boff = (uint32_t)((off + done) % dpb);
-        if (idx >= 72) break;
-        uint32_t db = fs_rd32be(hdr + 24 + (71 - idx) * 4);
-        if (!db) break;
-        fs_bdev_read(m->bdev, db, 1, dblk_buf);
+        uint32_t ext_idx = idx / 72U;
+        uint32_t slot = idx % 72U;
+        if (ext_idx < cur_ext_idx) {
+            cur_ext_idx = 0;
+            cur_ext_blk = hblk;
+            a_copy(ext_hdr, hdr, 512);
+        }
+        while (cur_ext_idx < ext_idx) {
+            uint32_t next_ext = fs_rd32be(ext_hdr + 504);
+            if (!next_ext || next_ext >= p->total_blocks) { cur_ext_blk = 0; break; }
+            if (fs_bdev_read(m->bdev, next_ext, 1, ext_hdr) != 0) { cur_ext_blk = 0; break; }
+            cur_ext_blk = next_ext;
+            cur_ext_idx++;
+        }
+        if (!cur_ext_blk) break;
+        uint32_t db = fs_rd32be(ext_hdr + 24 + (71 - slot) * 4);
+        if (!db || db >= p->total_blocks) break;
+        if (fs_bdev_read(m->bdev, db, 1, dblk_buf) != 0) break;
         const uint8_t *payload = p->is_ffs ? dblk_buf : (dblk_buf + 24);
         uint32_t chunk = dpb - boff;
         if (chunk > len - done) chunk = len - done;

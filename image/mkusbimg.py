@@ -65,18 +65,9 @@ def main():
     fs_tool   = os.path.join(build_dir, "fs_host_tool")
 
     esp_mb = 64
-    if sysroot and os.path.isdir(sysroot):
-        sr_mb = dir_size_mb(sysroot)
-        raw_mb = max(64, int(math.ceil(sr_mb * 1.4)) + 64)
-        sys_mb = ((raw_mb + 15) // 16) * 16
-        print(f"[mkusbimg] Sysroot {sysroot}: {sr_mb:.1f} MiB -> PFS3 partition {sys_mb} MiB")
-    else:
-        sys_mb = 64
-    total_mb = 2 + esp_mb + sys_mb + 2
     esp_lba = 2048
     esp_secs = esp_mb * 2048
     sys_lba = esp_lba + esp_secs
-    sys_secs = sys_mb * 2048
 
     with tempfile.TemporaryDirectory() as td:
         # 1. Build FAT32 ESP
@@ -104,7 +95,8 @@ def main():
         for d in [
             "S", "C", "Libs", "Devs", "L", "Plugins", "REXX", "Rexxc", "Tests",
             "Classes", "Locale", "Storage", "Expansion", "System", "Tools",
-            "Utilities", "Prefs", "WBStartup", "Fonts", "bin", "etc", "tmp", "root"
+            "Utilities", "Prefs", "WBStartup", "Fonts", "NDK", "bin", "etc",
+            "tmp", "root", "usr/local/bin"
         ]:
             os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
 
@@ -113,7 +105,7 @@ def main():
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(
-                "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + Workbench 3.2 + POSIX)\n"
+                "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + Workbench 3.2 + POSIX + NDK)\n"
                 "SetPatch QUIET\n"
                 "If NOT EXISTS RAM:T\n  MakeDir RAM:T\nEndIf\n"
                 "If NOT EXISTS RAM:Clipboards\n  MakeDir RAM:Clipboards\nEndIf\n"
@@ -121,6 +113,9 @@ def main():
                 "If NOT EXISTS RAM:ENV/Sys\n  MakeDir RAM:ENV/Sys\nEndIf\n"
                 "Copy >NIL: ENVARC: RAM:ENV ALL NOREQ\n"
                 "Assign LIBS: SYS:Classes ADD\n"
+                "Assign NDK: SYS:NDK\n"
+                "Assign INCLUDE: NDK:Include_H\n"
+                "Assign AUTODOCS: NDK:Autodocs\n"
                 "BindDrivers\n"
                 "LoadMonDrvs\n"
                 "Mount >NIL: DEVS:DOSDrivers/#?\n"
@@ -128,7 +123,7 @@ def main():
                 "AddDataTypes REFRESH QUIET\n"
                 "IPrefs\n"
                 "ConClip\n"
-                "Path SYS:C SYS:System SYS:Utilities SYS:Tools SYS:Prefs SYS:Rexxc SYS:REXX SYS:Tests SYS:S ADD\n"
+                "Path SYS:C SYS:System SYS:Utilities SYS:Tools SYS:Prefs SYS:Rexxc SYS:REXX SYS:Tests SYS:S NDK:Tools ADD\n"
                 "If EXISTS S:User-Startup\n"
                 "  Execute S:User-Startup\n"
                 "EndIf\n"
@@ -153,10 +148,29 @@ def main():
             f.write("amiga060\n")
         with open(os.path.join(sys_dir, "etc", "os-release"), "w") as f:
             f.write("NAME=\"AmigaOS68k POSIX+Exec\"\nVERSION=\"3.2.47\"\nID=amigaos68k\nARCH=m68k\n")
+        with open(os.path.join(sys_dir, "etc", "profile"), "w") as f:
+            f.write(
+                "export NDK=/sys/NDK\n"
+                "export INCLUDE=/sys/NDK/Include_H\n"
+                "export PATH=/usr/local/bin:/usr/bin:/bin:/sys/NDK/Tools:$PATH\n"
+            )
 
         # Populate clean-room Workbench 3.1/3.2 Fonts (Bitmap/Intellifont/TTF/OTF), GlowIcons, DataTypes, Samples & Apps!
         wb_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_wb_assets.py")
         subprocess.check_call([sys.executable, wb_script, sys_dir])
+
+        # Populate GNU-adapted SYS:NDK and install FlexCat/elf2hunk/ndk-gcc into C: and /usr/local/bin
+        ndk_stage = os.path.join(build_dir, "ndk_stage")
+        if os.path.isdir(ndk_stage):
+            copy_tree_symlinks(ndk_stage, os.path.join(sys_dir, "NDK"))
+            for tname in ["FlexCat", "elf2hunk", "ndk-gcc"]:
+                tp = os.path.join(ndk_stage, "Tools", tname)
+                if os.path.isfile(tp):
+                    for dst_dir in [os.path.join(sys_dir, "C"), os.path.join(sys_dir, "usr", "local", "bin")]:
+                        dp = os.path.join(dst_dir, tname)
+                        shutil.copy2(tp, dp)
+                        os.chmod(dp, 0o755)
+            print(f"[mkusbimg] Staged SYS:NDK ({dir_size_mb(ndk_stage):.1f} MiB)")
 
         # 3 Sample AMPL OS Plugins
         with open(os.path.join(sys_dir, "Plugins", "hello_cmd.plugin"), "w") as f:
@@ -190,6 +204,14 @@ def main():
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
+
+        # Size PFS3 partition AFTER populating sys_dir (sysroot + wb_assets + SYS:NDK)
+        sr_mb = dir_size_mb(sys_dir)
+        raw_mb = max(96, int(math.ceil(sr_mb * 1.45)) + 64)
+        sys_mb = ((raw_mb + 15) // 16) * 16
+        sys_secs = sys_mb * 2048
+        total_mb = 2 + esp_mb + sys_mb + 2
+        print(f"[mkusbimg] Total populated sys_dir: {sr_mb:.1f} MiB -> PFS3 partition {sys_mb} MiB (image {total_mb} MiB)")
 
         # 3. Assemble final GPT USB disk image
         with open(out_img, "wb") as f:

@@ -426,12 +426,44 @@ void vfs_init(void) {
     vfs_assign_set("T",       "/ram/T", NULL);
     vfs_assign_set("CLIPS",   "/ram/Clipboards", NULL);
     vfs_assign_set("ENV",     "/ram/ENV", NULL);
-    vfs_assign_set("ENVARC",  "/sys/Prefs/Env-Archive", NULL);
+    vfs_assign_set("ENVARC",   "/sys/Prefs/Env-Archive", NULL);
+    vfs_assign_set("NDK",      "/sys/NDK", NULL);
+    vfs_assign_set("INCLUDE",  "/sys/NDK/Include_H", NULL);
+    vfs_assign_set("AUTODOCS", "/sys/NDK/Autodocs", NULL);
     /* Ensure /tmp exists on PFS3 SYS: */
     fs_stat_t st;
     if (g_mount_count > 0 && vfs_stat("/tmp", &st) != 0) {
         vfs_mkdir("/tmp");
     }
+}
+
+k68_mount_t *vfs_alloc_mount_slot(void) {
+    if (g_mount_count >= K68_MAX_MOUNTS) return NULL;
+    k68_mount_t *mt = &g_mounts[g_mount_count];
+    k68_memset(mt, 0, sizeof(*mt));
+    mt->buffers = 30;
+    return mt;
+}
+
+int vfs_commit_mount_slot(k68_mount_t *m) {
+    if (!m || m != &g_mounts[g_mount_count] || g_mount_count >= K68_MAX_MOUNTS) return -1;
+    g_mount_count++;
+    return 0;
+}
+
+int vfs_remove_mount_slot(int idx) {
+    if (idx < 0 || idx >= g_mount_count) return -1;
+    if (g_mounts[idx].mnt && g_mounts[idx].mnt->drv && g_mounts[idx].mnt->drv->unmount) {
+        g_mounts[idx].mnt->drv->unmount(g_mounts[idx].mnt);
+        g_mounts[idx].mnt = NULL;
+    }
+    if (g_mounts[idx].virt_cleanup && g_mounts[idx].virt_ctx) {
+        g_mounts[idx].virt_cleanup(g_mounts[idx].virt_ctx);
+        g_mounts[idx].virt_ctx = NULL;
+    }
+    for (int i = idx; i < g_mount_count - 1; i++) g_mounts[i] = g_mounts[i + 1];
+    g_mount_count--;
+    return 0;
 }
 
 int vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs) {
@@ -460,6 +492,9 @@ void vfs_rescan_and_mount(void) {
     for (int i = 0; i < g_mount_count; i++) {
         if (g_mounts[i].mnt && g_mounts[i].mnt->drv->unmount) {
             g_mounts[i].mnt->drv->unmount(g_mounts[i].mnt);
+        }
+        if (g_mounts[i].virt_cleanup && g_mounts[i].virt_ctx) {
+            g_mounts[i].virt_cleanup(g_mounts[i].virt_ctx);
         }
     }
     g_mount_count = 0;
@@ -748,6 +783,9 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
             else if (k68_stricmp(vol, "CLASSES") == 0)  fb = "/sys/Classes";
             else if (k68_stricmp(vol, "CLIPS") == 0)    fb = "/ram/Clipboards";
             else if (k68_stricmp(vol, "ENVARC") == 0)   fb = "/sys/Prefs/Env-Archive";
+            else if (k68_stricmp(vol, "NDK") == 0)      fb = "/sys/NDK";
+            else if (k68_stricmp(vol, "INCLUDE") == 0)  fb = "/sys/NDK/Include_H";
+            else if (k68_stricmp(vol, "AUTODOCS") == 0) fb = "/sys/NDK/Autodocs";
             if (fb) {
                 if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", fb, rest);
                 else k68_strncpy(raw, fb, sizeof(raw));

@@ -1,0 +1,30 @@
+NDK ?= /sys/NDK
+NDK_GCC ?= ndk-gcc
+FLEXCAT ?= FlexCat
+CC ?= m68k-linux-gnu-gcc
+ELF2HUNK ?= elf2hunk
+
+POSIX_FLAGS ?=
+
+.PHONY: all clean
+
+all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid
+
+01_hello_hunk: 01_hello_hunk.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
+02_datatypes_demo: 02_datatypes_demo.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
+03_flexcat:
+	$(MAKE) -C 03_flexcat_locale NDK=$(NDK) NDK_GCC=$(NDK_GCC) FLEXCAT=$(FLEXCAT) CC=$(CC) ELF2HUNK=$(ELF2HUNK)
+
+04_intuition_window: 04_intuition_window.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
+05_posix_amiga_hybrid: 05_posix_amiga_hybrid.c
+	$(NDK_GCC) --posix --ndk=$(NDK) --cc=$(CC) $(POSIX_FLAGS) -o $@ $<
+
+clean:
+	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid
+	$(MAKE) -C 03_flexcat_locale clean

@@ -111,6 +111,11 @@ upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VIRTUALBOX_VM.md"
 if [[ -f "$REPO_ROOT/docs/VM_FORMATS.md" ]]; then
   upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VM_FORMATS.md"
 fi
+for ddoc in DEVELOPER_GUIDE.md API_REFERENCE.md DRIVERS_AND_PLUGINS.md TOOLCHAIN_AND_TESTING.md; do
+  if [[ -f "$REPO_ROOT/docs/$ddoc" ]]; then
+    upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/$ddoc"
+  fi
+done
 
 if [[ -n "$USB_IMG" && -f "$USB_IMG" ]]; then
   sha256sum "$USB_IMG" > "${USB_IMG}.sha256"

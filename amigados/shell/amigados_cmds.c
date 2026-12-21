@@ -3,6 +3,7 @@
 #include "graphics/displayinfo.h"
 #include "libraries/keymap.h"
 #include "libraries/diskfont.h"
+#include "datatypes/datatypes.h"
 #include "workbench_apps.h"
 
 /* Complete Clean-Room AmigaDOS 3.1/3.2 C: Commands
@@ -583,7 +584,17 @@ int dcmd_assign(const char *args) {
         for (int i = 0; i < n; i++) print_assign_entry(&lst[i]);
         dos_free_args(ra); return 0;
     }
-    if ((arr[8] || arr[4]) && clean_nm[0]) { /* REMOVE or DISMOUNT */
+    if (arr[4] && clean_nm[0]) { /* DISMOUNT */
+        int urc = vfs_unmount(clean_nm);
+        if (urc == 0) {
+            kcon_printf("Dismounted %s:\n", clean_nm);
+            dos_free_args(ra);
+            return 0;
+        }
+        int rc = vfs_assign_remove(clean_nm) == 0 ? 0 : 5;
+        dos_free_args(ra); return rc;
+    }
+    if (arr[8] && clean_nm[0]) { /* REMOVE */
         int rc = vfs_assign_remove(clean_nm) == 0 ? 0 : 5;
         dos_free_args(ra); return rc;
     }
@@ -2512,6 +2523,7 @@ int dcmd_help(const char *args) {
     kcon_puts("  System:  Date Version CPU CPUCheck Avail Info Status Break ChangeTaskPri AddBuffers Relabel Lock Install SetClock\n");
     kcon_puts("  Env/Scr: Set Get Unset SetEnv GetEnv UnsetEnv Path Resident Alias Which Fault Why Wait If Execute Skip Ask Echo Eval\n");
     kcon_puts("  Disp/IO: LoadMonDrvs ScreenMode SetFont SetKeyboard AddDataTypes IPrefs ConClip FixFonts Mount ShowConfig More Format\n");
+    kcon_puts("  Media:   DTInfo MultiView UnArc Zip UnZip 7z LHA\n");
     kcon_puts("  ARexx:   RexxMast RX RXC RXLIB RXSET TS TE HI TCO TCC WaitForPort\n");
     return 0;
 }
@@ -2659,5 +2671,374 @@ int dcmd_rexxmast(const char *args) {
     }
     arexx_init();
     kcon_puts("RexxMast: ARexx resident server started (port REXX active).\n");
+    return 0;
+}
+
+/* ==================== Modern DataTypes & Archive CLI Commands ==================== */
+static void print_dt_group(ULONG gid, char out[16]) {
+    if (gid == GID_PICTURE) k68_strcpy(out, "PICTURE");
+    else if (gid == GID_SOUND) k68_strcpy(out, "SOUND");
+    else if (gid == GID_MOVIE) k68_strcpy(out, "MOVIE");
+    else if (gid == GID_ANIMATION) k68_strcpy(out, "ANIMATION");
+    else if (gid == GID_ARCHIVE) k68_strcpy(out, "ARCHIVE");
+    else if (gid == GID_DISKIMAGE) k68_strcpy(out, "DISKIMAGE");
+    else if (gid == GID_DOCUMENT) k68_strcpy(out, "DOCUMENT");
+    else k68_strcpy(out, "TEXT");
+}
+
+static int arc_cli_read_all(const char *path, UBYTE **out_buf, ULONG *out_len) {
+    fs_stat_t st;
+    if (vfs_stat(path, &st) != 0 || (st.mode & FS_MODE_IFDIR)) return -1;
+    uint32_t cap = (uint32_t)(st.size ? st.size : 1U);
+    UBYTE *b = (UBYTE *)k68_malloc(cap);
+    if (!b) return -1;
+    uint32_t got = 0;
+    if (st.size > 0 && vfs_read_all(path, b, (uint32_t)st.size, &got) != 0) {
+        k68_free(b);
+        return -1;
+    }
+    *out_buf = b;
+    *out_len = (ULONG)(st.size ? got : 0U);
+    return 0;
+}
+
+static int arc_cli_create_from_paths(const char *cmdname, const char *fmt, const char *out_arg, const char *rest_args) {
+    if (!out_arg || !out_arg[0]) {
+        kcon_printf("%s: missing output archive path\n", cmdname);
+        return 10;
+    }
+    char out_rp[256];
+    dos_resolve_rel(out_arg, out_rp, sizeof(out_rp));
+    const char *p = rest_args;
+    dt_pack_item_t items[16];
+    UBYTE *bufs[16];
+    char names[16][128];
+    k68_memset(items, 0, sizeof(items));
+    k68_memset(bufs, 0, sizeof(bufs));
+    int nf = 0;
+    while (nf < 16) {
+        char tk[160]; tk[0] = 0;
+        dos_tok(&p, tk, sizeof(tk));
+        if (!tk[0]) break;
+        char rp[256]; dos_resolve_rel(tk, rp, sizeof(rp));
+        ULONG flen = 0;
+        if (arc_cli_read_all(rp, &bufs[nf], &flen) != 0) {
+            kcon_printf("%s: cannot read '%s'\n", cmdname, tk);
+            continue;
+        }
+        const char *bn = tk;
+        for (const char *s = tk; *s; s++) if (*s == '/' || *s == ':' || *s == '\\') bn = s + 1;
+        k68_strncpy(names[nf], bn, sizeof(names[nf]) - 1);
+        names[nf][sizeof(names[nf]) - 1] = 0;
+        items[nf].name = names[nf];
+        items[nf].data = bufs[nf];
+        items[nf].len = flen;
+        items[nf].is_dir = FALSE;
+        nf++;
+    }
+    if (nf == 0) { kcon_printf("%s: specify at least one readable input file\n", cmdname); return 10; }
+    UBYTE *out = NULL; ULONG olen = 0;
+    int rc = 10;
+    if (dt_archive_create(fmt, items, nf, &out, &olen) == 0 && vfs_write_all(out_rp, out, (uint32_t)olen) == 0) {
+        kcon_printf("%s: created '%s' (%s, %d file(s), %u B).\n", cmdname, out_arg, fmt, nf, (unsigned)olen);
+        rc = 0;
+    } else {
+        kcon_printf("%s: failed to create '%s' (%s)\n", cmdname, out_arg, fmt);
+    }
+    if (out) k68_free(out);
+    for (int i = 0; i < nf; i++) if (bufs[i]) k68_free(bufs[i]);
+    return rc;
+}
+
+static int arc_cli_list_or_extract(const char *cmdname, const char *arc_arg, const char *dest_arg, int list_only) {
+    if (!arc_arg || !arc_arg[0]) {
+        kcon_printf("%s: usage: %s <archive> [dest]  (or %s l <archive>)\n", cmdname, cmdname, cmdname);
+        return 10;
+    }
+    char rp[256], dp[256];
+    dos_resolve_rel(arc_arg, rp, sizeof(rp));
+    if (list_only) {
+        dt_object_t *dto = NewDTObjectA(rp, NULL);
+        if (!dto || (dto->dt_GroupID != GID_ARCHIVE && dto->dt_GroupID != GID_DISKIMAGE)) {
+            if (dto) DisposeDTObject(dto);
+            kcon_printf("%s: '%s' is not a recognized archive or disk image\n", cmdname, arc_arg);
+            return 10;
+        }
+        if (dto->dt_GroupID == GID_DISKIMAGE) {
+            kcon_printf("DiskImage: %s (%s [%s] Label='%s', %d entries)\n",
+                        arc_arg, dto->disk_format, dto->disk_fs, dto->disk_label, dto->arc_count);
+        } else {
+            kcon_printf("Archive: %s (%s, %d entries, %u B -> %u B)\n",
+                        arc_arg, dto->arc_format, dto->arc_count,
+                        (unsigned)dto->arc_total_comp, (unsigned)dto->arc_total_uncomp);
+        }
+        kcon_puts("  Size      Comp     Type  Name\n");
+        for (int i = 0; i < dto->arc_count; i++) {
+            const dt_arc_entry_t *e = &dto->arc_entries[i];
+            kcon_printf("  %-8u  %-8u %-4s  %s\n",
+                        (unsigned)e->uncomp_size, (unsigned)e->comp_size,
+                        e->is_dir ? "DIR" : "FILE", e->name);
+        }
+        DisposeDTObject(dto);
+        return 0;
+    }
+    dos_resolve_rel((dest_arg && dest_arg[0]) ? dest_arg : g_cwd, dp, sizeof(dp));
+    int cnt = 0; char err[96]; err[0] = 0;
+    dt_object_t *probe = NewDTObjectA(rp, NULL);
+    BOOL is_disk = (probe && probe->dt_GroupID == GID_DISKIMAGE);
+    if (probe) DisposeDTObject(probe);
+    if (is_disk) {
+        UBYTE *fb = NULL; ULONG flen = 0;
+        if (arc_cli_read_all(rp, &fb, &flen) != 0 ||
+            dt_diskimage_extract_all(fb, flen, rp, dp, &cnt) != 0) {
+            if (fb) k68_free(fb);
+            kcon_printf("%s: disk image extract failed\n", cmdname);
+            return 10;
+        }
+        k68_free(fb);
+    } else if (dt_archive_extract_all(rp, dp, &cnt, err, sizeof(err)) != 0) {
+        kcon_printf("%s: extract failed: %s\n", cmdname, err[0] ? err : "codec/CRC error");
+        return 10;
+    }
+    kcon_printf("%s: extracted %d file(s) from '%s' to '%s'.\n", cmdname, cnt, arc_arg, dp);
+    return 0;
+}
+
+int dcmd_unzip(const char *args) {
+    char t1[160], t2[160], t3[160]; const char *p = args;
+    t1[0] = t2[0] = t3[0] = 0;
+    dos_tok(&p, t1, sizeof(t1)); dos_tok(&p, t2, sizeof(t2)); dos_tok(&p, t3, sizeof(t3));
+    if (k68_stricmp(t1, "-l") == 0 || k68_stricmp(t1, "l") == 0 || k68_stricmp(t1, "LIST") == 0)
+        return arc_cli_list_or_extract("UnZip", t2, NULL, 1);
+    if (k68_stricmp(t1, "-d") == 0)
+        return arc_cli_list_or_extract("UnZip", t3, t2, 0);
+    if (k68_stricmp(t2, "-d") == 0)
+        return arc_cli_list_or_extract("UnZip", t1, t3, 0);
+    if (k68_stricmp(t2, "LIST") == 0 || k68_stricmp(t2, "-l") == 0)
+        return arc_cli_list_or_extract("UnZip", t1, NULL, 1);
+    return arc_cli_list_or_extract("UnZip", t1, t2, 0);
+}
+
+int dcmd_zip(const char *args) {
+    char zpath[160]; const char *p = args; zpath[0] = 0;
+    dos_tok(&p, zpath, sizeof(zpath));
+    if (!zpath[0]) { kcon_puts("Zip: usage: Zip <out.zip> <file1> [file2 ...]\n"); return 10; }
+    return arc_cli_create_from_paths("Zip", "zip", zpath, p);
+}
+
+int dcmd_7z(const char *args) {
+    char op[32], arc[160], dst[160]; const char *p = args;
+    op[0] = arc[0] = dst[0] = 0;
+    dos_tok(&p, op, sizeof(op)); dos_tok(&p, arc, sizeof(arc));
+    if (k68_stricmp(op, "a") == 0) return arc_cli_create_from_paths("7z", "7z", arc, p);
+    dos_tok(&p, dst, sizeof(dst));
+    if (k68_stricmp(op, "l") == 0 || k68_stricmp(op, "LIST") == 0)
+        return arc_cli_list_or_extract("7z", arc, NULL, 1);
+    if (k68_stricmp(op, "x") == 0 || k68_stricmp(op, "e") == 0) {
+        if (k68_strnicmp(dst, "-o", 2) == 0) return arc_cli_list_or_extract("7z", arc, dst + 2, 0);
+        return arc_cli_list_or_extract("7z", arc, dst, 0);
+    }
+    return arc_cli_list_or_extract("7z", op, arc, 0);
+}
+
+int dcmd_lha(const char *args) {
+    char op[32], arc[160], dst[160]; const char *p = args;
+    op[0] = arc[0] = dst[0] = 0;
+    dos_tok(&p, op, sizeof(op)); dos_tok(&p, arc, sizeof(arc));
+    if (k68_stricmp(op, "a") == 0) return arc_cli_create_from_paths("LHA", "lha", arc, p);
+    dos_tok(&p, dst, sizeof(dst));
+    if (k68_stricmp(op, "l") == 0 || k68_stricmp(op, "v") == 0)
+        return arc_cli_list_or_extract("LHA", arc, NULL, 1);
+    if (k68_stricmp(op, "x") == 0 || k68_stricmp(op, "e") == 0)
+        return arc_cli_list_or_extract("LHA", arc, dst, 0);
+    return arc_cli_list_or_extract("LHA", op, arc, 0);
+}
+
+int dcmd_rar(const char *args) {
+    char op[32], arc[160], dst[160]; const char *p = args;
+    op[0] = arc[0] = dst[0] = 0;
+    dos_tok(&p, op, sizeof(op)); dos_tok(&p, arc, sizeof(arc));
+    if (k68_stricmp(op, "a") == 0) return arc_cli_create_from_paths("Rar", "rar", arc, p);
+    dos_tok(&p, dst, sizeof(dst));
+    if (k68_stricmp(op, "l") == 0 || k68_stricmp(op, "v") == 0)
+        return arc_cli_list_or_extract("Rar", arc, NULL, 1);
+    if (k68_stricmp(op, "x") == 0 || k68_stricmp(op, "e") == 0)
+        return arc_cli_list_or_extract("Rar", arc, dst, 0);
+    return arc_cli_list_or_extract("Rar", op, arc, 0);
+}
+
+int dcmd_unrar(const char *args) {
+    char op[32], arc[160], dst[160]; const char *p = args;
+    op[0] = arc[0] = dst[0] = 0;
+    dos_tok(&p, op, sizeof(op)); dos_tok(&p, arc, sizeof(arc)); dos_tok(&p, dst, sizeof(dst));
+    if (k68_stricmp(op, "l") == 0 || k68_stricmp(op, "v") == 0)
+        return arc_cli_list_or_extract("UnRar", arc, NULL, 1);
+    if (k68_stricmp(op, "x") == 0 || k68_stricmp(op, "e") == 0)
+        return arc_cli_list_or_extract("UnRar", arc, dst, 0);
+    return arc_cli_list_or_extract("UnRar", op, arc, 0);
+}
+
+static int single_codec_cmd(const char *cmd, const char *fmt, const char *ext, int decomp, const char *args) {
+    char t1[160], t2[160]; const char *p = args; t1[0] = t2[0] = 0;
+    dos_tok(&p, t1, sizeof(t1)); dos_tok(&p, t2, sizeof(t2));
+    if (k68_stricmp(t1, "-d") == 0) { decomp = 1; k68_strncpy(t1, t2, sizeof(t1) - 1); t2[0] = 0; dos_tok(&p, t2, sizeof(t2)); }
+    if (!t1[0]) { kcon_printf("%s: usage: %s [-d] <file> [dest]\n", cmd, cmd); return 10; }
+    if (decomp) return arc_cli_list_or_extract(cmd, t1, t2, 0);
+    char out_p[200];
+    if (t2[0]) k68_snprintf(out_p, sizeof(out_p), "%s", t2);
+    else k68_snprintf(out_p, sizeof(out_p), "%s%s", t1, ext);
+    return arc_cli_create_from_paths(cmd, fmt, out_p, t1);
+}
+
+int dcmd_gzip(const char *args)    { return single_codec_cmd("GZip",    "gz",  ".gz",  0, args); }
+int dcmd_gunzip(const char *args)  { return single_codec_cmd("GunZip",  "gz",  ".gz",  1, args); }
+int dcmd_bzip2(const char *args)   { return single_codec_cmd("BZip2",   "bz2", ".bz2", 0, args); }
+int dcmd_bunzip2(const char *args) { return single_codec_cmd("BunZip2", "bz2", ".bz2", 1, args); }
+int dcmd_xz(const char *args)      { return single_codec_cmd("XZ",      "xz",  ".xz",  0, args); }
+int dcmd_unxz(const char *args)    { return single_codec_cmd("UnXZ",    "xz",  ".xz",  1, args); }
+
+int dcmd_tar(const char *args) {
+    char flags[32], arc[160]; const char *p = args; flags[0] = arc[0] = 0;
+    dos_tok(&p, flags, sizeof(flags)); dos_tok(&p, arc, sizeof(arc));
+    if (!flags[0] || !arc[0]) {
+        kcon_puts("Tar: usage: Tar -cf|-tf|-xf|-czf|-tzf|-xzf|-cjf|-xjf|-cJf|-xJf <archive> [files|dest]\n");
+        return 10;
+    }
+    const char *f = (flags[0] == '-') ? (flags + 1) : flags;
+    BOOL is_c = (k68_strchr(f, 'c') != NULL);
+    BOOL is_t = (k68_strchr(f, 't') != NULL);
+    const char *fmt = "tar";
+    if (k68_strchr(f, 'z')) fmt = "tar.gz";
+    else if (k68_strchr(f, 'j')) fmt = "tar.bz2";
+    else if (k68_strchr(f, 'J')) fmt = "tar.xz";
+    if (is_c) return arc_cli_create_from_paths("Tar", fmt, arc, p);
+    if (is_t) return arc_cli_list_or_extract("Tar", arc, NULL, 1);
+    char dst[160]; dst[0] = 0;
+    dos_tok(&p, dst, sizeof(dst));
+    if (k68_strcmp(dst, "-C") == 0) { dst[0] = 0; dos_tok(&p, dst, sizeof(dst)); }
+    return arc_cli_list_or_extract("Tar", arc, dst, 0);
+}
+
+int dcmd_mountimage(const char *args) {
+    char tk[160], img[192] = "", dev[24] = "";
+    int part_idx = -1;
+    bool ro = false, list_only = false;
+    const char *p = args;
+    while (1) {
+        tk[0] = 0;
+        dos_tok(&p, tk, sizeof(tk));
+        if (!tk[0]) break;
+        if (k68_stricmp(tk, "LIST") == 0 || k68_stricmp(tk, "-l") == 0) list_only = true;
+        else if (k68_stricmp(tk, "RO") == 0 || k68_stricmp(tk, "READONLY") == 0) ro = true;
+        else if (k68_stricmp(tk, "AS") == 0) { dos_tok(&p, dev, sizeof(dev)); }
+        else if (k68_strnicmp(tk, "AS=", 3) == 0) { k68_strncpy(dev, tk + 3, sizeof(dev) - 1); }
+        else if (k68_stricmp(tk, "PART") == 0) { char nb[16]; nb[0] = 0; dos_tok(&p, nb, sizeof(nb)); part_idx = k68_atoi(nb); }
+        else if (k68_strnicmp(tk, "PART=", 5) == 0) { part_idx = k68_atoi(tk + 5); }
+        else if (k68_strnicmp(tk, "IMAGE=", 6) == 0) { k68_strncpy(img, tk + 6, sizeof(img) - 1); }
+        else if (!img[0]) k68_strncpy(img, tk, sizeof(img) - 1);
+        else if (!dev[0]) k68_strncpy(dev, tk, sizeof(dev) - 1);
+    }
+    if (list_only || !img[0]) {
+        char buf[1024];
+        int cnt = vfs_list_virtual_mounts(buf, sizeof(buf));
+        if (cnt == 0) kcon_puts("MountImage: no virtual containers mounted.\n");
+        else {
+            kcon_puts("DEV    PATH       FS         LABEL          MODE BACKING\n");
+            kcon_puts(buf);
+        }
+        return 0;
+    }
+    char rp[256]; dos_resolve_rel(img, rp, sizeof(rp));
+    char odev[16] = "", omp[32] = "";
+    int rc = vfs_mount_container(rp, dev[0] ? dev : NULL, part_idx, ro, odev, sizeof(odev), omp, sizeof(omp));
+    if (rc != 0) {
+        kcon_printf("MountImage: failed to mount '%s' (err=%d)\n", img, rc);
+        return 10;
+    }
+    const char *fsn = "?", *lbl = "";
+    for (int i = 0; i < vfs_mount_count(); i++) {
+        k68_mount_t *m = vfs_get_mount(i);
+        if (m && k68_stricmp(m->dev_name, odev) == 0 && m->mnt) {
+            fsn = m->mnt->drv ? m->mnt->drv->name : "?";
+            lbl = m->mnt->label;
+            break;
+        }
+    }
+    kcon_printf("Mounted %s as %s: (%s) [%s, %s]\n", img, odev, omp, fsn, lbl);
+    return 0;
+}
+
+int dcmd_unmount(const char *args) {
+    char dev[64]; const char *p = args; dev[0] = 0;
+    dos_tok(&p, dev, sizeof(dev));
+    if (!dev[0]) { kcon_puts("Unmount: usage: Unmount <DEV:>\n"); return 10; }
+    int rc = vfs_unmount(dev);
+    if (rc != 0) {
+        kcon_printf("Unmount: cannot unmount '%s' (err=%d)\n", dev, rc);
+        return 10;
+    }
+    kcon_printf("Unmounted %s\n", dev);
+    return 0;
+}
+
+int dcmd_unarc_cli(const char *args) {
+    char arc[160], dst[160]; const char *p = args; arc[0] = dst[0] = 0;
+    dos_tok(&p, arc, sizeof(arc)); dos_tok(&p, dst, sizeof(dst));
+    if (k68_stricmp(dst, "LIST") == 0) return arc_cli_list_or_extract("UnArc", arc, NULL, 1);
+    return arc_cli_list_or_extract("UnArc", arc, dst, 0);
+}
+
+int dcmd_dtinfo(const char *args) {
+    char path[160]; const char *p = args; path[0] = 0;
+    dos_tok(&p, path, sizeof(path));
+    if (!path[0]) { kcon_puts("DTInfo: usage: DTInfo <file>\n"); return 10; }
+    char rp[256]; dos_resolve_rel(path, rp, sizeof(rp));
+    dt_object_t *dto = NewDTObjectA(rp, NULL);
+    if (!dto) { kcon_printf("DTInfo: cannot decode '%s'\n", path); return 10; }
+    char grp[16]; print_dt_group(dto->dt_GroupID, grp);
+    kcon_printf("File:     %s\n", path);
+    kcon_printf("DataType: %s (Group=%s)\n", dto->dt_Type.dtn_Header.dth_BaseName, grp);
+    if (dto->pic_w > 0 && dto->pic_h > 0) {
+        kcon_printf("Video:    %ux%u (orig %ux%u)",
+                    (unsigned)dto->pic_w, (unsigned)dto->pic_h,
+                    (unsigned)(dto->orig_w ? dto->orig_w : dto->pic_w),
+                    (unsigned)(dto->orig_h ? dto->orig_h : dto->pic_h));
+        if (dto->anim_count > 1) kcon_printf(" frames=%d fps=%u", dto->anim_count, (unsigned)dto->anim_fps);
+        if (dto->video_codec[0]) kcon_printf(" codec=%s", dto->video_codec);
+        kcon_putc('\n');
+    }
+    if (dto->pcm_samples) {
+        kcon_printf("Audio:    %u Hz, %u-bit, %u ch, %u samples",
+                    (unsigned)dto->pcm_rate, (unsigned)dto->pcm_bits,
+                    (unsigned)dto->pcm_ch, (unsigned)dto->pcm_len);
+        if (dto->audio_codec[0]) kcon_printf(" codec=%s", dto->audio_codec);
+        if (dto->duration_ms) kcon_printf(" dur=%ums", (unsigned)dto->duration_ms);
+        kcon_putc('\n');
+    }
+    if (dto->meta_title[0] || dto->meta_artist[0] || dto->meta_album[0]) {
+        kcon_printf("Metadata: Title='%s' Artist='%s' Album='%s'\n",
+                    dto->meta_title, dto->meta_artist, dto->meta_album);
+    }
+    if (dto->dt_GroupID == GID_DISKIMAGE) {
+        kcon_printf("Disk:     %s  FS=%s  Label='%s'  Sectors=%u x %uB  Parts=%d  Entries=%d\n",
+                    dto->disk_format, dto->disk_fs, dto->disk_label,
+                    (unsigned)dto->disk_sectors, (unsigned)dto->disk_sector_size,
+                    dto->disk_partitions, dto->arc_count);
+        for (int i = 0; i < dto->arc_count && i < 12; i++) {
+            kcon_printf("  %s (%u B)%s\n", dto->arc_entries[i].name, (unsigned)dto->arc_entries[i].uncomp_size,
+                        dto->arc_entries[i].is_dir ? " [DIR]" : "");
+        }
+    } else if (dto->dt_GroupID == GID_ARCHIVE) {
+        kcon_printf("Archive:  %s, %d entries (%u B -> %u B)\n",
+                    dto->arc_format, dto->arc_count,
+                    (unsigned)dto->arc_total_comp, (unsigned)dto->arc_total_uncomp);
+        for (int i = 0; i < dto->arc_count && i < 12; i++) {
+            kcon_printf("  %s (%u B)\n", dto->arc_entries[i].name, (unsigned)dto->arc_entries[i].uncomp_size);
+        }
+    }
+    if (dto->text_buf && dto->dt_GroupID != GID_ARCHIVE && dto->dt_GroupID != GID_DISKIMAGE) {
+        kcon_printf("Text:     %u bytes%s\n", (unsigned)dto->text_len, dto->is_amigaguide ? " (AmigaGuide)" : "");
+    }
+    DisposeDTObject(dto);
     return 0;
 }

@@ -206,16 +206,20 @@ k68_disk_t *k68_blk_get(int idx);
 k68_disk_t *k68_blk_find(const char *name);
 
 /* Unified VFS + AmigaDOS Volumes & Assigns */
-#define K68_MAX_MOUNTS 16
+#define K68_MAX_MOUNTS 24
 typedef struct {
-    char       dev_name[16];  /* e.g. "DH0", "DH1", "VOL0" */
-    char       mount_path[32];/* e.g. "/sys", "/mnt/dh1" */
-    char       disk_name[24]; /* e.g. "usb0", "nvme0n1" */
+    char       dev_name[16];  /* e.g. "DH0", "DF0", "CD0", "ARC0" */
+    char       mount_path[32];/* e.g. "/sys", "/mnt/df0" */
+    char       disk_name[24]; /* e.g. "usb0", "nvme0n1", "image" */
     uint64_t   part_lba;
     uint64_t   part_secs;
     fs_bdev_t  bdev;
     fs_mount_t *mnt;
     bool       is_sys;
+    bool       is_virtual;
+    char       backing_path[192];
+    void      *virt_ctx;
+    void     (*virt_cleanup)(void *ctx);
     uint32_t   buffers;
     bool       write_locked;
     char       lock_passkey[32];
@@ -236,6 +240,16 @@ int64_t  k68_rtc_get_offset(void);
 void vfs_init(void);
 void vfs_rescan_and_mount(void);
 int  vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs);
+k68_mount_t *vfs_alloc_mount_slot(void);
+int  vfs_commit_mount_slot(k68_mount_t *m);
+int  vfs_remove_mount_slot(int idx);
+int  vfs_mount_container(const char *image_path, const char *dev_name_opt,
+                         int part_idx, bool read_only,
+                         char *out_dev, size_t out_dev_sz,
+                         char *out_mp, size_t out_mp_sz);
+int  vfs_unmount(const char *dev_or_path);
+int  vfs_list_virtual_mounts(char *buf, size_t bufsz);
+extern const fs_driver_t g_archive_fs_driver;
 int  vfs_translate_path(const char *in_path, const char *cwd, char *out_posix, size_t out_sz);
 int  vfs_mount_count(void);
 k68_mount_t *vfs_get_mount(int idx);

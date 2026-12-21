@@ -10,6 +10,9 @@
 #define GID_SOUND     MAKE_ID('s','o','u','n')
 #define GID_PICTURE   MAKE_ID('p','i','c','t')
 #define GID_ANIMATION MAKE_ID('a','n','i','m')
+#define GID_MOVIE     MAKE_ID('m','o','v','i')
+#define GID_ARCHIVE   MAKE_ID('a','r','c','h')
+#define GID_DISKIMAGE MAKE_ID('d','i','s','k')
 
 #define DT_Dummy       (TAG_USER + 0x1000U)
 #define DTA_SourceType (DT_Dummy + 1U)
@@ -25,11 +28,29 @@
 #define SDTA_Sample       (DT_Dummy + 401U)
 #define SDTA_SampleLength (DT_Dummy + 402U)
 #define SDTA_SamplesPerSec (DT_Dummy + 403U)
+#define ADTA_Frames          (DT_Dummy + 501U)
+#define ADTA_FramesPerSecond (DT_Dummy + 502U)
+#define MDTA_Width           (DT_Dummy + 601U)
+#define MDTA_Height          (DT_Dummy + 602U)
+#define MDTA_FPS             (DT_Dummy + 603U)
+#define ARDTA_EntryCount     (DT_Dummy + 701U)
+#define ARDTA_Entries        (DT_Dummy + 702U)
+#define DIDTA_DiskFormat     (DT_Dummy + 801U)
+#define DIDTA_Filesystem     (DT_Dummy + 802U)
+#define DIDTA_VolumeLabel    (DT_Dummy + 803U)
+#define DIDTA_Sectors        (DT_Dummy + 804U)
+#define DIDTA_SectorSize     (DT_Dummy + 805U)
+#define DIDTA_Partitions     (DT_Dummy + 806U)
+#define DIDTA_MountedDev     (DT_Dummy + 807U)
+
+#define DT_ANIM_MAX_FRAMES  48
+#define DT_VIDEO_MAX_BYTES  2400000U
+#define DT_AUDIO_MAX_FRAMES 576000U /* up to ~12s @ 48 kHz */
 
 struct DataTypeHeader {
     char  dth_Name[32];
     char  dth_BaseName[24];
-    char  dth_Pattern[32];
+    char  dth_Pattern[48];
     ULONG dth_GroupID;
     ULONG dth_ID;
 };
@@ -44,27 +65,71 @@ typedef struct dt_frame {
     ULONG *argb;
 } dt_frame_t;
 
+typedef struct dt_arc_entry {
+    char  name[128];
+    ULONG uncomp_size;
+    ULONG comp_size;
+    UWORD method;
+    UBYTE is_dir;
+    UBYTE reserved;
+    ULONG crc32;
+    ULONG data_offset;
+} dt_arc_entry_t;
+
+typedef struct dt_pack_item {
+    const char  *name;
+    const UBYTE *data;
+    ULONG        len;
+    BOOL         is_dir;
+} dt_pack_item_t;
+
 typedef struct dt_object {
     struct DataType dt_Type;
     char   dt_Name[160];
-    ULONG  dt_GroupID; /* GID_PICTURE / GID_TEXT / GID_SOUND / GID_ANIMATION */
-    /* Picture (ILBM / PNG / BMP / JPEG) */
+    ULONG  dt_GroupID; /* GID_PICTURE / GID_TEXT / GID_SOUND / GID_ANIMATION / GID_MOVIE / GID_ARCHIVE / GID_DISKIMAGE */
+    /* Picture (ILBM / PNG / BMP / JPEG / GIF / WEBP / TGA / PNM / QOI / ICO / PDF) */
     ULONG  pic_w, pic_h;
     ULONG *pic_argb;
-    /* Animation (ANIM) */
+    /* Animation / Movie (ANIM / GIF / AVI / MPG / MP4) */
     int    anim_count;
     int    anim_cur;
-    dt_frame_t anim_frames[16];
+    dt_frame_t anim_frames[DT_ANIM_MAX_FRAMES];
+    ULONG  anim_fps;
+    ULONG  orig_w;
+    ULONG  orig_h;
+    ULONG  duration_ms;
+    char   video_codec[24];
+    char   audio_codec[24];
     /* Text / AmigaGuide */
     char  *text_buf;
     ULONG  text_len;
     BOOL   is_amigaguide;
-    /* Sound (8SVX / WAV) */
-    UBYTE *pcm_samples; /* 8-bit unsigned mono normalized for waveform/audio */
-    ULONG  pcm_len;
-    ULONG  pcm_rate;
-    UBYTE  pcm_bits;
-    UBYTE  pcm_ch;
+    /* Sound (8SVX / WAV / MP3 / MP2 / FLAC / AIFF / AU / Movie audio) */
+    UBYTE   *pcm_samples; /* 8-bit unsigned mono normalized for waveform/SDTA_Sample */
+    ULONG    pcm_len;
+    ULONG    pcm_rate;
+    UBYTE    pcm_bits;
+    UBYTE    pcm_ch;
+    int16_t *pcm16;       /* Optional 16-bit signed interleaved PCM for high-quality playback */
+    ULONG    pcm16_frames;
+    UBYTE    pcm16_ch;
+    char     meta_title[64];
+    char     meta_artist[64];
+    char     meta_album[64];
+    /* Archive (ZIP / 7Z / RAR / GZIP / BZIP2 / XZ / TAR / LHA / LHZ) & DiskImage */
+    dt_arc_entry_t *arc_entries;
+    int             arc_count;
+    char            arc_format[24];
+    ULONG           arc_total_uncomp;
+    ULONG           arc_total_comp;
+    /* Disk Image metadata (ADF / ADZ / HDF / ISO / BIN+CUE / IMG) */
+    char            disk_format[24];
+    char            disk_fs[24];
+    char            disk_label[36];
+    ULONG           disk_sectors;
+    ULONG           disk_sector_size;
+    int             disk_partitions;
+    char            mounted_dev[16];
 } dt_object_t;
 
 void datatypes_init(void);
@@ -80,14 +145,75 @@ ULONG GetDTAttrsA(dt_object_t *dto, struct TagItem *attrs);
 void dt_play_sound(const dt_object_t *dto);
 void dt_stop_sound(void);
 
+/* Shared clean-room helpers */
+int   dt_inflate_raw(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len);
+int   dt_deflate_raw(const UBYTE *in, ULONG in_len, UBYTE **out, ULONG *out_len);
+int   dt_gzip_decompress(const UBYTE *d, ULONG len, UBYTE **out_buf, ULONG *out_len, char *fname, size_t fn_sz);
+int   dt_bzip2_decompress(const UBYTE *d, ULONG len, UBYTE **out_buf, ULONG *out_len);
+int   dt_xz_decompress(const UBYTE *d, ULONG len, UBYTE **out_buf, ULONG *out_len);
+ULONG dt_crc32(const UBYTE *data, ULONG len);
+void  dt_scale_argb_fit(const ULONG *src, ULONG sw, ULONG sh, ULONG max_w, ULONG max_h,
+                        ULONG **out_px, ULONG *out_w, ULONG *out_h);
+void  dt_ycbcr_to_argb_fit(const UBYTE *y_plane, ULONG y_stride,
+                           const UBYTE *u_plane, const UBYTE *v_plane, ULONG uv_stride,
+                           ULONG w, ULONG h, BOOL is_420,
+                           ULONG **out_px, ULONG *out_w, ULONG *out_h);
+int   dt_push_video_frame(dt_object_t *out, ULONG *argb, ULONG w, ULONG h, ULONG *used_bytes);
+void  dt_pcm16_set(dt_object_t *out, const int16_t *pcm, ULONG frames, ULONG rate, UBYTE ch, BOOL force_16bit);
+
 /* Individual clean-room decoders (also directly testable) */
 int dt_decode_ilbm(const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_bmp (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_png (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_jpeg(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_jpeg_opts(const UBYTE *data, ULONG len, dt_object_t *out, BOOL allow_default_dht);
+int dt_decode_gif (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_webp(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_tga (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pnm (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_qoi (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ico (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pdf (const UBYTE *data, ULONG len, dt_object_t *out);
+
 int dt_decode_8svx(const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_wav (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mp3 (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mp2 (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_flac(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_aiff(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_au  (const UBYTE *data, ULONG len, dt_object_t *out);
+
 int dt_decode_anim(const UBYTE *data, ULONG len, dt_object_t *out);
-int dt_decode_pdf (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_avi (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mpg (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mp4 (const UBYTE *data, ULONG len, dt_object_t *out);
+
+int dt_decode_zip  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_7z   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_gzip (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_tar  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_lha  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_lhz  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rar  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_bzip2(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_xz   (const UBYTE *data, ULONG len, dt_object_t *out);
+
+/* Clean-room disk image DataType APIs (implemented in filesystems/modules/dt_diskimage.c) */
+int dt_decode_diskimage(const UBYTE *d, ULONG len, const char *filename, dt_object_t *out);
+int dt_diskimage_extract_all(const UBYTE *d, ULONG len, const char *filename, const char *dest_dir, int *out_files);
+
+/* Clean-room archive extraction, single-member read & creation APIs */
+int dt_archive_extract_all(const char *arc_path, const char *dest_dir, int *out_files, char *err_buf, size_t err_sz);
+int dt_archive_extract_mem(const UBYTE *data, ULONG len, const char *name_hint, const char *dest_dir,
+                           int *out_files, char *err_buf, size_t err_sz);
+int dt_archive_read_entry_mem(const UBYTE *arc, ULONG arc_len, const char *fmt_hint,
+                              const char *entry_name, UBYTE **out_buf, ULONG *out_len);
+int dt_archive_create(const char *format, const dt_pack_item_t *items, int count,
+                      UBYTE **out_buf, ULONG *out_len);
+int dt_zip_create(const char *zip_path, const char *const *in_paths, int n_paths, char *err_buf, size_t err_sz);
+
+/* Codec internal helper exported between dt_audio_codecs.c & dt_video_codecs.c */
+int dt_decode_ima_adpcm_wav(const UBYTE *src, ULONG slen, UWORD ch, UWORD block_align,
+                            ULONG rate, dt_object_t *out);
 
 #endif

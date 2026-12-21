@@ -495,7 +495,7 @@ lvo_dt_obtain:
     move.l  %a1, -(%sp)
     move.l  %a0, -(%sp)
     move.l  %d0, -(%sp)
-    jsr     ObtainDataTypeA
+    jsr     ObtainDataTypeA_NDK
     lea     12(%sp), %sp
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts

@@ -797,6 +797,8 @@ static const char *const g_builtin_names[] = {
     "GROUP","OWNER","ICONX","LOADMONDRVS","REMRAD","REQUESTCHOICE","REQUESTFILE",
     "REQUESTSTRING","CPUCHECK","LOADMODULE","LOADRESOURCE","DACONTROL",
     "FIND","HELP","DISKCOPY","NOFASTMEM","SHOWCONFIG","MORE","SCREENMODE","REXXMAST",
+    "UNZIP","ZIP","7Z","UN7Z","LHA","DTINFO","UNARC",
+    "MOUNTIMAGE","UNMOUNT","DISMOUNT","RAR","UNRAR","GZIP","GUNZIP","BZIP2","BUNZIP2","XZ","UNXZ","TAR",
     "HDPART","FORMAT","HDINSTALL","KMODCTL","PLUGINCTL","POSIXSH",
     "IFCONFIG","PING","NETSTAT","WGET","NSLOOKUP","HTTPSERVE",
     "INITPRINTER","PRINTFILES","GRAPHICDUMP","PRINTPREVIEW","PRINTERPREFS","PRINTER","PRINTERGFX",
@@ -992,7 +994,16 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     }
     if (k68_stricmp(cmd, "ADDDATATYPES") == 0) {
         int n = datatypes_refresh("SYS:Devs/DataTypes");
-        if (!k68_strstr(args, "QUIET") && !k68_strstr(args, "quiet")) {
+        if (k68_strstr(args, "LIST") || k68_strstr(args, "list")) {
+            kcon_printf("AddDataTypes: %d datatype descriptor(s) loaded:\n", n);
+            for (int i = 0; i < n; i++) {
+                const struct DataType *dt = datatypes_get(i);
+                if (dt) kcon_printf("  %-12s %-20s %s\n",
+                                    dt->dtn_Header.dth_BaseName,
+                                    dt->dtn_Header.dth_Name,
+                                    dt->dtn_Header.dth_Pattern);
+            }
+        } else if (!k68_strstr(args, "QUIET") && !k68_strstr(args, "quiet")) {
             kcon_printf("AddDataTypes: %d datatype descriptor(s) loaded.\n", n);
         }
         return 0;
@@ -1087,6 +1098,19 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
             dos_resolve_rel(tok, rp, sizeof(rp));
             size_t rl = k68_strlen(rp);
             if (!(rl > 5 && k68_stricmp(rp + rl - 5, ".info") == 0)) {
+                if ((rl >= 4 && (k68_stricmp(rp + rl - 4, ".adf") == 0 || k68_stricmp(rp + rl - 4, ".adz") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".hdf") == 0 || k68_stricmp(rp + rl - 4, ".iso") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".bin") == 0 || k68_stricmp(rp + rl - 4, ".cue") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".img") == 0 || k68_stricmp(rp + rl - 4, ".ima") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".zip") == 0 || k68_stricmp(rp + rl - 4, ".rar") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".lha") == 0 || k68_stricmp(rp + rl - 4, ".lzh") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".lhz") == 0 || k68_stricmp(rp + rl - 4, ".tar") == 0 ||
+                                 k68_stricmp(rp + rl - 4, ".tgz") == 0 || k68_stricmp(rp + rl - 4, ".bz2") == 0 ||
+                                 k68_stricmp(rp + rl - 3, ".7z") == 0  || k68_stricmp(rp + rl - 3, ".gz") == 0  ||
+                                 k68_stricmp(rp + rl - 3, ".xz") == 0)) ||
+                    k68_stricmp(tok, "IMAGE") == 0 || k68_stricmp(tok, "LIST") == 0) {
+                    return dcmd_mountimage(args);
+                }
                 uint8_t *db = NULL; uint32_t dsz = 0;
                 if (dos_read_file_dyn(rp, &db, &dsz) == 0 && db) {
                     drv_cnt++;
@@ -1160,6 +1184,23 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "DISKCOPY") == 0)      return dcmd_diskcopy(args);
     if (k68_stricmp(cmd, "NOFASTMEM") == 0)     return dcmd_nofastmem(args);
     if (k68_stricmp(cmd, "REXXMAST") == 0)      return dcmd_rexxmast(args);
+    if (k68_stricmp(cmd, "UNZIP") == 0)         return dcmd_unzip(args);
+    if (k68_stricmp(cmd, "ZIP") == 0)           return dcmd_zip(args);
+    if (k68_stricmp(cmd, "7Z") == 0 || k68_stricmp(cmd, "UN7Z") == 0) return dcmd_7z(args);
+    if (k68_stricmp(cmd, "LHA") == 0)           return dcmd_lha(args);
+    if (k68_stricmp(cmd, "RAR") == 0)           return dcmd_rar(args);
+    if (k68_stricmp(cmd, "UNRAR") == 0)         return dcmd_unrar(args);
+    if (k68_stricmp(cmd, "GZIP") == 0)          return dcmd_gzip(args);
+    if (k68_stricmp(cmd, "GUNZIP") == 0)        return dcmd_gunzip(args);
+    if (k68_stricmp(cmd, "BZIP2") == 0)         return dcmd_bzip2(args);
+    if (k68_stricmp(cmd, "BUNZIP2") == 0)       return dcmd_bunzip2(args);
+    if (k68_stricmp(cmd, "XZ") == 0)            return dcmd_xz(args);
+    if (k68_stricmp(cmd, "UNXZ") == 0)          return dcmd_unxz(args);
+    if (k68_stricmp(cmd, "TAR") == 0)           return dcmd_tar(args);
+    if (k68_stricmp(cmd, "MOUNTIMAGE") == 0)    return dcmd_mountimage(args);
+    if (k68_stricmp(cmd, "UNMOUNT") == 0 || k68_stricmp(cmd, "DISMOUNT") == 0) return dcmd_unmount(args);
+    if (k68_stricmp(cmd, "DTINFO") == 0)        return dcmd_dtinfo(args);
+    if (k68_stricmp(cmd, "UNARC") == 0)         return dcmd_unarc_cli(args);
     /* System Extension & Storage Commands */
     if (k68_stricmp(cmd, "HDPART") == 0)       return cmd_hdpart(args);
     if (k68_stricmp(cmd, "FORMAT") == 0)       return cmd_format(args);

@@ -113,5 +113,22 @@ int dcmd_showconfig_cli(const char *args);
 int dcmd_more_cli(const char *args);
 int dcmd_screenmode_cli(const char *args);
 int dcmd_rexxmast(const char *args);
+int dcmd_unzip(const char *args);
+int dcmd_zip(const char *args);
+int dcmd_7z(const char *args);
+int dcmd_lha(const char *args);
+int dcmd_dtinfo(const char *args);
+int dcmd_mountimage(const char *args);
+int dcmd_unmount(const char *args);
+int dcmd_rar(const char *args);
+int dcmd_unrar(const char *args);
+int dcmd_gzip(const char *args);
+int dcmd_gunzip(const char *args);
+int dcmd_bzip2(const char *args);
+int dcmd_bunzip2(const char *args);
+int dcmd_xz(const char *args);
+int dcmd_unxz(const char *args);
+int dcmd_tar(const char *args);
+int dcmd_unarc_cli(const char *args);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */

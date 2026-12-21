@@ -1,0 +1,63 @@
+/* Clean-room POSIX <-> AmigaOS68k hybrid bridge library (libamiga_elf.a).
+ * Routes __amiga_lvo_call(), library open/close, container mount/unmount, and
+ * DataType probing through Linux/m68k syscall #499 (SYS_AMIGA_LVO). */
+#include <stdint.h>
+#include "amigaos68k/amiga_lvo.h"
+
+#define SYS_AMIGA_LVO 499L
+
+void *SysBase = 0;
+void *DOSBase = 0;
+
+static long amiga_sys5(long op, long a1, long a2, long a3, long a4) {
+    register long d0 __asm__("d0") = SYS_AMIGA_LVO;
+    register long d1 __asm__("d1") = op;
+    register long d2 __asm__("d2") = a1;
+    register long d3 __asm__("d3") = a2;
+    register long d4 __asm__("d4") = a3;
+    register long d5 __asm__("d5") = a4;
+    __asm__ volatile(
+        "trap #0"
+        : "+d"(d0)
+        : "d"(d1), "d"(d2), "d"(d3), "d"(d4), "d"(d5)
+        : "memory"
+    );
+    return d0;
+}
+
+void *amiga_sysbase(void) {
+    void *b = (void *)(uintptr_t)amiga_sys5(6, 0, 0, 0, 0);
+    if (b) SysBase = b;
+    return b;
+}
+
+void *amiga_open_library(const char *name, unsigned long version) {
+    if (!SysBase) (void)amiga_sysbase();
+    return (void *)(uintptr_t)amiga_sys5(0, (long)(uintptr_t)name, (long)version, 0, 0);
+}
+
+void amiga_close_library(void *lib_base) {
+    if (lib_base) (void)amiga_sys5(1, (long)(uintptr_t)lib_base, 0, 0, 0);
+}
+
+unsigned long __amiga_lvo_call(void *base, long neg_lvo, const unsigned long *regs14) {
+    unsigned long tmp[14];
+    for (int i = 0; i < 14; i++) tmp[i] = regs14[i];
+    return (unsigned long)amiga_sys5(2, (long)(uintptr_t)base, neg_lvo,
+                                     (long)(uintptr_t)tmp, (long)0xFFFFFFFFUL);
+}
+
+int amiga_mount_container(const char *image_path, const char *dev_hint, char out_dev[32]) {
+    return (int)amiga_sys5(3, (long)(uintptr_t)image_path,
+                           (long)(uintptr_t)dev_hint,
+                           (long)(uintptr_t)out_dev, 0);
+}
+
+int amiga_unmount_container(const char *dev_or_path) {
+    return (int)amiga_sys5(4, (long)(uintptr_t)dev_or_path, 0, 0, 0);
+}
+
+int amiga_dt_probe(const char *path, amiga_dt_info_t *out_info) {
+    return (int)amiga_sys5(5, (long)(uintptr_t)path,
+                           (long)(uintptr_t)out_info, 0, 0);
+}

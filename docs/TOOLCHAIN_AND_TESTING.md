@@ -1,0 +1,81 @@
+# Toolchain, FlexCat & Testing Guide
+
+## GNU GCC 13.3.0 (`m68k-linux-gnu-gcc`) + `ndk-gcc`
+
+Classic Amiga NDK 3.2R4 `inline/*.h` headers relied on Bebbo's GCC 6 `__asm("reg")` function-pointer casts, which upstream GCC 13.3.0 rejects (and `%a6` is reserved as frame pointer). AmigaOS68k regenerates all `Include_H/inline/*.h`, `proto/*.h`, and `Include_I/lvo/*_lib.i` directly from `SFD/*.sfd` to call our clean-room MC68060 assembly trampoline `__amiga_lvo_call()`.
+
+### Building AmigaDOS Hunk Executables
+
+```sh
+# Native inside AmigaOS68k shell:
+ndk-gcc -o RAM:app app.c
+
+# Cross-compiling on Linux host:
+./ndk/tools/ndk-gcc --ndk=build/linux-full/ndk_stage \
+                    --cc=m68k-linux-gnu-gcc \
+                    --elf2hunk=build/linux-full/elf2hunk \
+                    -o app app.c
+```
+Under the hood `ndk-gcc`:
+1. Compiles with `-m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector -nostdlib`.
+2. Links with `-Wl,-q -T amiga_hunk.ld crt0_amiga.o ... -lamiga -lgcc`.
+3. Runs `elf2hunk` to emit a clean AmigaDOS Hunk file (`HUNK_HEADER` `0x000003F3`, `HUNK_CODE`, optional `HUNK_DATA`/`HUNK_BSS`, `HUNK_RELOC32`, `HUNK_END`).
+
+### Building Hybrid POSIX + AmigaOS Executables
+
+```sh
+ndk-gcc --posix -o app_hybrid app_hybrid.c
+```
+Links against glibc 2.39 and `libamiga_elf.a` (routing `__amiga_lvo_call()`, `amiga_open_library()`, `amiga_dt_probe()`, `amiga_mount_container()`, `amiga_unmount_container()` through syscall `#499`).
+
+## `FlexCat` Localization Workflow
+
+Our clean-room `FlexCat` (`SYS:NDK/Tools/FlexCat` and `C:FlexCat`, MSVC C11 compatible on host) uses all 35 `.sd` templates installed in `NDK:FlexCat/`:
+
+```sh
+# Generate C header, C source, and binary IFF FORM CTLG catalog:
+FlexCat demo.cd demo_de.ct CATALOG=Catalogs/deutsch/demo.catalog \
+        demo_strings.h=NDK:FlexCat/C_h.sd \
+        demo_strings.c=NDK:FlexCat/C_c.sd
+
+# Generate a blank translator .ct template:
+FlexCat demo.cd NEWCTFILE=demo_template.ct
+```
+
+## Build & Verification Suite
+
+### Host Unit Tests & MSVC C11 Compatibility
+
+```sh
+cmake --build build/linux-full -j4
+ctest --preset linux-full --output-on-failure
+./scripts/test_msvc_compat.sh
+```
+Checks performed:
+- `mc68060_cpu_fpu_mmu` — MC68060 core, FPU80, MMU
+- `mc68060_jit_equiv_and_bench` — x86_64 JIT equivalence
+- `multifs_and_partitions` — GPT, MBR, RDB, PFS3, OFS/FFS (`T_LIST`), ISO9660+Joliet, FAT/exFAT/NTFS/ext/HFS+
+- `workbench_subsystems` — 4 font engines, icons, layers, PDF printer, modern image/audio/video/archive/disk-image DataTypes & round-trips
+- `tcpip_bsdsocket_stack` — TCP/IP stack
+- `test_msvc_compat.sh` — `clang -std=c11 -fms-compatibility -Werror=vla` across CPU, FS, WB, NET, and NDK (`elf2hunk.c`, `flexcat.c`)
+
+### ROM Section Budgets
+
+Always inspect after Kickstart/kernel changes:
+```sh
+m68k-linux-gnu-size -A build/linux-full/kickstart31.elf
+```
+- `.extrom < 460 KiB` (hard ROM cap 512 KiB)
+- `.text < 460 KiB` (hard ROM cap 512 KiB)
+- `.data + .bss < 1,400 KiB`
+
+### Live QEMU Verification
+
+```sh
+./scripts/test_audio_qemu.sh
+./scripts/test_amiga_libs_qemu.sh
+```
+And VM image outputs produced in `build/linux-full/`:
+- `AmigaOS68k-AmigaDOS-USB.img` (GPT UEFI bootable USB image)
+- `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)
+- `AmigaOS68k-Workbench32.{iso,-VMware.zip,qcow2}` (Live ISO, VMware, QEMU)

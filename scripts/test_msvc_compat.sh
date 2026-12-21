@@ -55,6 +55,10 @@ WB_SRCS=(
   kickstart/libs/graphics_layers.c
   kickstart/libs/printer_pdf.c
   kickstart/libs/datatypes_lib.c
+  kickstart/libs/dt_audio_codecs.c
+  kickstart/libs/dt_video_codecs.c
+  kickstart/libs/dt_archive_codecs.c
+  filesystems/modules/dt_diskimage.c
   kickstart/libs/commodities_lib.c
   kickstart/libs/amigaguide_lib.c
   kickstart/libs/math_libs.c
@@ -63,6 +67,10 @@ WB_SRCS=(
 NET_SRCS=(
   m68k_kernel/net/tcpip_stack.c
   tests/net/test_tcpip_stack.c
+)
+NDK_SRCS=(
+  ndk/tools/elf2hunk.c
+  ndk/tools/flexcat.c
 )
 
 FAIL=0
@@ -86,8 +94,9 @@ check_group() {
 
 check_group "CPU" -Icpu_m68060/include -D_FILE_OFFSET_BITS=64 -- "${CPU_SRCS[@]}"
 check_group "FS"  -Ifilesystems/include -D_FILE_OFFSET_BITS=64 -- "${FS_SRCS[@]}"
-check_group "WB"  -Ikickstart/include -Iworkbench/include -- "${WB_SRCS[@]}"
+check_group "WB"  -Ikickstart/include -Iworkbench/include -Ifilesystems/include -- "${WB_SRCS[@]}"
 check_group "NET" -Im68k_kernel/include -DK68_NET_HOST_TEST -- "${NET_SRCS[@]}"
+check_group "NDK" -D_CRT_SECURE_NO_WARNINGS -- "${NDK_SRCS[@]}"
 
 echo "  [HDR] host_ukernel/include/bootinfo.h"
 if ! clang "${COMMON_FLAGS[@]}" -x c - -Ihost_ukernel/include <<<'#include "bootinfo.h"'; then
@@ -137,12 +146,17 @@ host_files = [
     "kickstart/libs/graphics_layers.c",
     "kickstart/libs/printer_pdf.c",
     "kickstart/libs/datatypes_lib.c",
+    "kickstart/libs/dt_audio_codecs.c",
+    "kickstart/libs/dt_video_codecs.c",
+    "kickstart/libs/dt_archive_codecs.c",
     "kickstart/libs/commodities_lib.c",
     "kickstart/libs/amigaguide_lib.c",
     "kickstart/libs/math_libs.c",
     "tests/workbench/test_workbench_subsystems.c",
     "m68k_kernel/net/tcpip_stack.c",
     "tests/net/test_tcpip_stack.c",
+    "ndk/tools/elf2hunk.c",
+    "ndk/tools/flexcat.c",
 ]
 
 # 2. Zero __attribute__ in any host target source file

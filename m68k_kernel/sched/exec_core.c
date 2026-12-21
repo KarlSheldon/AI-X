@@ -1288,7 +1288,7 @@ void kickstart_register_all_modules(void) {
     exec_register_library("gadtools.library",          40, 4,  "gadtools 40.4",          NULL, 240);
     exec_register_library("asl.library",               45, 0,  "asl 45.0",               NULL, 120);
     exec_register_library("commodities.library",       40, 1,  "commodities 40.1",       NULL, 240);
-    exec_register_library("datatypes.library",         45, 4,  "datatypes 45.4 (ILBM/PNG/BMP/JPG/8SVX/WAV/ANIM/PDF)", NULL, 300);
+    exec_register_library("datatypes.library",         47, 2,  "datatypes 47.2 (PNG/JPG/GIF/WEBP/WAV/MP3/FLAC/AVI/MPG/MP4/ZIP/7Z/TAR/LHA/PDF)", NULL, 300);
     exec_register_library("amigaguide.library",        40, 1,  "amigaguide 40.1",        NULL, 240);
     exec_register_library("bullet.library",            40, 1,  "bullet 40.1 (Intellifont)", NULL, 120);
     exec_register_library("colorwheel.library",        40, 1,  "colorwheel 40.1",        NULL, 60);

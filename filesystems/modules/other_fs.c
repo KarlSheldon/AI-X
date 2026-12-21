@@ -981,31 +981,346 @@ const fs_driver_t g_apfs_driver = {
     .check = apfs_check_op, .statfs = apfs_statfs_op,
 };
 
-/* ISO 9660 (RO Optical/ISO) */
+/* ==================== Clean-Room ISO 9660 + Joliet + Rock Ridge (RO) ==================== */
+typedef struct {
+    uint32_t block_size;
+    uint32_t vol_blocks;
+    uint32_t root_lba;
+    uint32_t root_len;
+    int      joliet;
+    char     label[36];
+} iso_priv_t;
+
+typedef struct {
+    uint32_t lba;
+    uint32_t len;
+    uint32_t mode;
+    uint8_t  is_dir;
+    char     name[128];
+} iso_entry_t;
+
+static int iso_read_lba(fs_bdev_t *bd, uint32_t block_size, uint32_t lba, uint8_t *buf2k) {
+    uint32_t bs = (block_size >= 512 && (block_size % 512) == 0) ? block_size : 2048U;
+    uint32_t spb = bs / 512U;
+    return fs_bdev_read(bd, (uint64_t)lba * spb, spb, buf2k);
+}
+
+static void iso_trim_spaces(char *s) {
+    size_t n = 0;
+    while (s[n]) n++;
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) s[--n] = '\0';
+}
+
+static void iso_decode_ucs2(const uint8_t *src, size_t nbytes, char *dst, size_t dst_sz) {
+    size_t o = 0;
+    for (size_t i = 0; i + 1 < nbytes && o + 1 < dst_sz; i += 2) {
+        uint16_t ch = fs_rd16be(src + i);
+        if (ch == 0) break;
+        if (ch < 0x80) dst[o++] = (char)ch;
+        else if (ch < 0x800 && o + 2 < dst_sz) {
+            dst[o++] = (char)(0xC0 | (ch >> 6));
+            dst[o++] = (char)(0x80 | (ch & 0x3F));
+        } else {
+            dst[o++] = '?';
+        }
+    }
+    dst[o] = '\0';
+}
+
+static void iso_strip_ver(char *name) {
+    size_t n = 0;
+    while (name[n]) {
+        if (name[n] == ';') { name[n] = '\0'; break; }
+        n++;
+    }
+    while (n > 0 && name[n - 1] == '.') name[--n] = '\0';
+}
+
+static int iso_parse_record(const uint8_t *rec, int rec_len, int joliet, iso_entry_t *out, int *out_dot_kind) {
+    if (rec_len < 34) return -1;
+    uint8_t id_len = rec[32];
+    if (33 + id_len > rec_len) return -1;
+    o_z(out, sizeof(*out));
+    out->lba = fs_rd32le(rec + 2);
+    out->len = fs_rd32le(rec + 10);
+    out->is_dir = (rec[25] & 0x02U) ? 1 : 0;
+    out->mode = out->is_dir ? (FS_MODE_IFDIR | 0555U) : (FS_MODE_IFREG | 0444U);
+    if (out_dot_kind) *out_dot_kind = 0;
+    if (id_len == 1 && (rec[33] == 0x00 || rec[33] == 0x01)) {
+        if (out_dot_kind) *out_dot_kind = (rec[33] == 0x00) ? 1 : 2;
+        out->name[0] = '.';
+        if (rec[33] == 0x01) { out->name[1] = '.'; out->name[2] = '\0'; }
+        else out->name[1] = '\0';
+        return 0;
+    }
+    if (joliet) {
+        iso_decode_ucs2(rec + 33, id_len, out->name, sizeof(out->name));
+        iso_strip_ver(out->name);
+    } else {
+        char rr_name[128];
+        size_t rr_len = 0;
+        int su_off = 33 + id_len + (((id_len & 1U) == 0U) ? 1 : 0);
+        while (su_off + 4 <= rec_len) {
+            uint8_t s0 = rec[su_off], s1 = rec[su_off + 1];
+            uint8_t sl = rec[su_off + 2];
+            if (sl < 4 || su_off + sl > rec_len) break;
+            if (s0 == 'N' && s1 == 'M' && sl >= 5) {
+                uint8_t nflags = rec[su_off + 4];
+                if (!(nflags & 0x06U)) {
+                    for (int k = 5; k < sl && rr_len + 1 < sizeof(rr_name); k++)
+                        rr_name[rr_len++] = (char)rec[su_off + k];
+                }
+            } else if (s0 == 'P' && s1 == 'X' && sl >= 12) {
+                uint32_t pm = fs_rd32le(rec + su_off + 4);
+                if (pm) out->mode = pm;
+            }
+            su_off += sl;
+        }
+        if (rr_len > 0) {
+            rr_name[rr_len] = '\0';
+            o_sncpy(out->name, rr_name, sizeof(out->name));
+        } else {
+            size_t cn = (id_len < sizeof(out->name) - 1) ? id_len : (sizeof(out->name) - 1);
+            o_c(out->name, rec + 33, cn);
+            out->name[cn] = '\0';
+            iso_strip_ver(out->name);
+        }
+    }
+    return 0;
+}
+
 static int iso_probe(fs_bdev_t *bd) {
     uint8_t b[512];
-    if (fs_bdev_read(bd, 64, 1, b) != 0) return 0;
-    return (b[0]==1 && b[1]=='C' && b[2]=='D' && b[3]=='0' && b[4]=='0' && b[5]=='1');
+    for (uint32_t vb = 16; vb < 32; vb++) {
+        if (fs_bdev_read(bd, (uint64_t)vb * 4U, 1, b) != 0) return 0;
+        if (b[1] != 'C' || b[2] != 'D' || b[3] != '0' || b[4] != '0' || b[5] != '1') return 0;
+        if (b[0] == 1) return 1;
+        if (b[0] == 255) return 0;
+    }
+    return 0;
 }
+
 static int iso_mount(fs_bdev_t *bd, fs_mount_t **out) {
-    if (!iso_probe(bd)) return -1;
+    uint8_t *vd = (uint8_t *)FS_ALLOC(2048);
+    if (!vd) return -1;
+    int got_pvd = 0, got_svd = 0;
+    iso_priv_t *p = (iso_priv_t *)FS_ALLOC(sizeof(iso_priv_t));
+    if (!p) { FS_FREE(vd); return -1; }
+    p->block_size = 2048U;
+
+    for (uint32_t vb = 16; vb < 32; vb++) {
+        if (iso_read_lba(bd, 2048U, vb, vd) != 0) break;
+        if (vd[1] != 'C' || vd[2] != 'D' || vd[3] != '0' || vd[4] != '0' || vd[5] != '1') break;
+        if (vd[0] == 1 && !got_pvd) {
+            got_pvd = 1;
+            if (!got_svd) {
+                uint16_t bs = fs_rd16le(vd + 128);
+                if (bs == 512 || bs == 1024 || bs == 2048) p->block_size = bs;
+                p->vol_blocks = fs_rd32le(vd + 80);
+                p->root_lba = fs_rd32le(vd + 156 + 2);
+                p->root_len = fs_rd32le(vd + 156 + 10);
+                o_c(p->label, vd + 40, 32);
+                p->label[32] = '\0';
+                iso_trim_spaces(p->label);
+            }
+        } else if (vd[0] == 2 && !got_svd) {
+            if (vd[88] == '%' && vd[89] == '/' && (vd[90] == '@' || vd[90] == 'C' || vd[90] == 'E')) {
+                got_svd = 1;
+                p->joliet = 1;
+                uint16_t bs = fs_rd16le(vd + 128);
+                if (bs == 512 || bs == 1024 || bs == 2048) p->block_size = bs;
+                p->vol_blocks = fs_rd32le(vd + 80);
+                p->root_lba = fs_rd32le(vd + 156 + 2);
+                p->root_len = fs_rd32le(vd + 156 + 10);
+                iso_decode_ucs2(vd + 40, 32, p->label, sizeof(p->label));
+                iso_trim_spaces(p->label);
+            }
+        } else if (vd[0] == 255) {
+            break;
+        }
+    }
+    FS_FREE(vd);
+    if (!got_pvd && !got_svd) { FS_FREE(p); return -1; }
+    if (!p->label[0]) o_sncpy(p->label, "CDROM", sizeof(p->label));
     fs_mount_t *m = (fs_mount_t *)FS_ALLOC(sizeof(fs_mount_t));
-    m->drv = &g_iso9660_driver; m->bdev = bd; m->fs_type = FS_TYPE_ISO9660;
-    o_c(m->label, "CDROM", 6);
+    if (!m) { FS_FREE(p); return -1; }
+    m->drv = &g_iso9660_driver;
+    m->bdev = bd;
+    m->fs_type = FS_TYPE_ISO9660;
+    m->priv = p;
+    o_sncpy(m->label, p->label, sizeof(m->label));
     *out = m;
     return 0;
 }
-static void iso_unmount(fs_mount_t *m) { if (m) FS_FREE(m); }
-static int iso_stat_op(fs_mount_t *m, const char *p, fs_stat_t *st) {
-    (void)m; (void)p; o_z(st, sizeof(*st)); st->mode = FS_MODE_IFDIR | 0555; return 0;
+
+static void iso_unmount(fs_mount_t *m) {
+    if (!m) return;
+    if (m->priv) FS_FREE(m->priv);
+    FS_FREE(m);
 }
-static int iso_readdir_op(fs_mount_t *m, const char *p, fs_dirent_t *e, int mx) {
-    (void)m; (void)p; (void)e; (void)mx; return 0;
+
+static int iso_find_in_dir(fs_mount_t *m, uint32_t dir_lba, uint32_t dir_len,
+                           const char *want, iso_entry_t *out) {
+    iso_priv_t *p = (iso_priv_t *)m->priv;
+    uint32_t bs = p->block_size;
+    uint8_t *blk = (uint8_t *)FS_ALLOC(bs < 2048U ? 2048U : bs);
+    if (!blk) return -1;
+    uint32_t off = 0;
+    while (off < dir_len) {
+        uint32_t cur_blk = dir_lba + (off / bs);
+        if (iso_read_lba(m->bdev, bs, cur_blk, blk) != 0) break;
+        uint32_t pos = off % bs;
+        while (pos < bs && off < dir_len) {
+            uint8_t rlen = blk[pos];
+            if (rlen == 0) {
+                uint32_t adv = bs - pos;
+                off += adv;
+                break;
+            }
+            if (pos + rlen > bs) {
+                off += bs - pos;
+                break;
+            }
+            iso_entry_t ent;
+            int dk = 0;
+            if (iso_parse_record(blk + pos, rlen, p->joliet, &ent, &dk) == 0 && dk == 0) {
+                if (o_eq_ci(ent.name, want)) {
+                    *out = ent;
+                    FS_FREE(blk);
+                    return 0;
+                }
+            }
+            pos += rlen;
+            off += rlen;
+        }
+    }
+    FS_FREE(blk);
+    return -1;
 }
+
+static int iso_resolve(fs_mount_t *m, const char *path, iso_entry_t *out) {
+    iso_priv_t *p = (iso_priv_t *)m->priv;
+    o_z(out, sizeof(*out));
+    out->lba = p->root_lba;
+    out->len = p->root_len;
+    out->is_dir = 1;
+    out->mode = FS_MODE_IFDIR | 0555U;
+    o_sncpy(out->name, "/", sizeof(out->name));
+    if (!path || !path[0]) return 0;
+    const char *s = path;
+    while (*s == '/') s++;
+    if (!*s) return 0;
+    while (*s) {
+        char comp[128];
+        size_t cl = 0;
+        while (*s && *s != '/' && cl + 1 < sizeof(comp)) comp[cl++] = *s++;
+        comp[cl] = '\0';
+        while (*s == '/') s++;
+        if (o_eq(comp, ".")) continue;
+        if (!out->is_dir) return -1;
+        iso_entry_t next;
+        if (iso_find_in_dir(m, out->lba, out->len, comp, &next) != 0) return -1;
+        *out = next;
+    }
+    return 0;
+}
+
+static int iso_stat_op(fs_mount_t *m, const char *path, fs_stat_t *st) {
+    if (!m || !st) return -1;
+    iso_entry_t ent;
+    if (iso_resolve(m, path, &ent) != 0) return -1;
+    o_z(st, sizeof(*st));
+    st->ino = ent.lba ? ent.lba : 1U;
+    st->mode = ent.mode;
+    st->size = ent.len;
+    st->amiga_prot = 0x05U; /* RWED: read/execute (not writable/deletable on RO ISO) */
+    return 0;
+}
+
+static int iso_readdir_op(fs_mount_t *m, const char *path, fs_dirent_t *entries, int max_entries) {
+    if (!m || !entries || max_entries <= 0) return -1;
+    iso_entry_t dir;
+    if (iso_resolve(m, path, &dir) != 0 || !dir.is_dir) return -1;
+    iso_priv_t *p = (iso_priv_t *)m->priv;
+    uint32_t bs = p->block_size;
+    uint8_t *blk = (uint8_t *)FS_ALLOC(bs < 2048U ? 2048U : bs);
+    if (!blk) return -1;
+    int cnt = 0;
+    uint32_t off = 0;
+    while (off < dir.len && cnt < max_entries) {
+        uint32_t cur_blk = dir.lba + (off / bs);
+        if (iso_read_lba(m->bdev, bs, cur_blk, blk) != 0) break;
+        uint32_t pos = off % bs;
+        while (pos < bs && off < dir.len && cnt < max_entries) {
+            uint8_t rlen = blk[pos];
+            if (rlen == 0) {
+                off += bs - pos;
+                break;
+            }
+            if (pos + rlen > bs) {
+                off += bs - pos;
+                break;
+            }
+            iso_entry_t ent;
+            int dk = 0;
+            if (iso_parse_record(blk + pos, rlen, p->joliet, &ent, &dk) == 0 && dk == 0) {
+                o_z(&entries[cnt], sizeof(entries[cnt]));
+                o_sncpy(entries[cnt].name, ent.name, sizeof(entries[cnt].name));
+                entries[cnt].ino = ent.lba ? ent.lba : 1U;
+                entries[cnt].is_dir = ent.is_dir;
+                entries[cnt].size = ent.len;
+                cnt++;
+            }
+            pos += rlen;
+            off += rlen;
+        }
+    }
+    FS_FREE(blk);
+    return cnt;
+}
+
+static int iso_read_file_op(fs_mount_t *m, const char *path, uint64_t off,
+                            void *buf, uint32_t len, uint32_t *out_rd) {
+    if (!m || !buf) return -1;
+    iso_entry_t ent;
+    if (iso_resolve(m, path, &ent) != 0 || ent.is_dir) return -1;
+    if (off >= ent.len) { if (out_rd) *out_rd = 0; return 0; }
+    if (off + len > ent.len) len = (uint32_t)(ent.len - off);
+    iso_priv_t *p = (iso_priv_t *)m->priv;
+    uint32_t bs = p->block_size;
+    uint8_t *blk = (uint8_t *)FS_ALLOC(bs < 2048U ? 2048U : bs);
+    if (!blk) return -1;
+    uint8_t *dst = (uint8_t *)buf;
+    uint32_t done = 0;
+    while (done < len) {
+        uint64_t cur = off + done;
+        uint32_t lba = ent.lba + (uint32_t)(cur / bs);
+        uint32_t boff = (uint32_t)(cur % bs);
+        if (iso_read_lba(m->bdev, bs, lba, blk) != 0) break;
+        uint32_t chunk = bs - boff;
+        if (chunk > len - done) chunk = len - done;
+        o_c(dst + done, blk + boff, chunk);
+        done += chunk;
+    }
+    FS_FREE(blk);
+    if (out_rd) *out_rd = done;
+    return 0;
+}
+
+static int iso_statfs_op(fs_mount_t *m, uint64_t *tot, uint64_t *fr, char *lbl) {
+    if (!m || !m->priv) return -1;
+    iso_priv_t *p = (iso_priv_t *)m->priv;
+    if (tot) *tot = (uint64_t)p->vol_blocks * (uint64_t)p->block_size;
+    if (fr) *fr = 0;
+    if (lbl) o_sncpy(lbl, p->label, 32);
+    return 0;
+}
+
 const fs_driver_t g_iso9660_driver = {
     .name = "ISO9660", .fs_type = FS_TYPE_ISO9660, .read_only = true,
     .probe = iso_probe, .mount = iso_mount, .unmount = iso_unmount,
     .stat = iso_stat_op, .readdir = iso_readdir_op,
+    .read_file = iso_read_file_op, .statfs = iso_statfs_op,
 };
 
 static const fs_driver_t *g_all_drivers[] = {
@@ -1038,21 +1353,8 @@ int fs_type_from_name(const char *n) {
     if (o_eq_ci(n, "HFSPLUS") || o_eq_ci(n, "HFS+")) return FS_TYPE_HFSPLUS;
     if (o_eq_ci(n, "APFS")) return FS_TYPE_APFS;
     if (o_eq_ci(n, "ISO9660")) return FS_TYPE_ISO9660;
+    if (o_eq_ci(n, "ARCHIVE")) return FS_TYPE_ARCHIVE;
     return FS_TYPE_UNKNOWN;
-}
-
-const fs_driver_t *fs_find_driver_by_name(const char *n) {
-    int t = fs_type_from_name(n);
-    if (t == FS_TYPE_PFS3) return &g_pfs3_driver;
-    if (t == FS_TYPE_OFS || t == FS_TYPE_FFS) return &g_amigafs_driver;
-    if (t == FS_TYPE_FAT12 || t == FS_TYPE_FAT16 || t == FS_TYPE_FAT32) return &g_fat_driver;
-    if (t == FS_TYPE_EXFAT) return &g_exfat_driver;
-    if (t == FS_TYPE_EXT2 || t == FS_TYPE_EXT3 || t == FS_TYPE_EXT4) return &g_ext_driver;
-    if (t == FS_TYPE_NTFS) return &g_ntfs_driver;
-    if (t == FS_TYPE_HFS || t == FS_TYPE_HFSPLUS) return &g_hfsplus_driver;
-    if (t == FS_TYPE_APFS) return &g_apfs_driver;
-    if (t == FS_TYPE_ISO9660) return &g_iso9660_driver;
-    return NULL;
 }
 
 const char *fs_name_from_type(int t) {
@@ -1072,6 +1374,21 @@ const char *fs_name_from_type(int t) {
         case FS_TYPE_HFSPLUS: return "HFS+";
         case FS_TYPE_APFS:    return "APFS";
         case FS_TYPE_ISO9660: return "ISO9660";
+        case FS_TYPE_ARCHIVE: return "ARCHIVE";
         default:              return "Unknown";
     }
+}
+
+const fs_driver_t *fs_find_driver_by_name(const char *n) {
+    int t = fs_type_from_name(n);
+    if (t == FS_TYPE_PFS3) return &g_pfs3_driver;
+    if (t == FS_TYPE_OFS || t == FS_TYPE_FFS) return &g_amigafs_driver;
+    if (t == FS_TYPE_FAT12 || t == FS_TYPE_FAT16 || t == FS_TYPE_FAT32) return &g_fat_driver;
+    if (t == FS_TYPE_EXFAT) return &g_exfat_driver;
+    if (t == FS_TYPE_EXT2 || t == FS_TYPE_EXT3 || t == FS_TYPE_EXT4) return &g_ext_driver;
+    if (t == FS_TYPE_NTFS) return &g_ntfs_driver;
+    if (t == FS_TYPE_HFS || t == FS_TYPE_HFSPLUS) return &g_hfsplus_driver;
+    if (t == FS_TYPE_APFS) return &g_apfs_driver;
+    if (t == FS_TYPE_ISO9660) return &g_iso9660_driver;
+    return NULL;
 }

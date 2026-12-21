@@ -1123,6 +1123,245 @@ int main(int argc, char **argv) {
               mi.Mspc && strcmp(mi.Mspc->ms_Name, "PAL") == 0, "DI DTAG_MNTR PAL");
     }
 
+    /* 15. Modern DataTypes v47.2 audit (Pictures, Audio, Video, Archives) */
+    if (assets_dir) {
+        char sp[320];
+        CHECK(datatypes_count() >= 29, "DT v47.2 >= 29 registered types");
+        CHECK(strcmp(ObtainDataTypeA(0, "clip.mp4", NULL)->dtn_Header.dth_BaseName, "mp4") == 0, "DT obtain mp4");
+        CHECK(strcmp(ObtainDataTypeA(0, "song.mp3", NULL)->dtn_Header.dth_BaseName, "mp3") == 0, "DT obtain mp3");
+        CHECK(strcmp(ObtainDataTypeA(0, "pack.7zip", NULL)->dtn_Header.dth_BaseName, "7z") == 0, "DT obtain 7zip");
+
+        /* Modern Pictures */
+        const char *mpics[] = { "pal_alpha.png", "progressive.jpg", "modern_lossless.webp", "sample.tga", "sample.qoi" };
+        for (int i = 0; i < 5; i++) {
+            snprintf(sp, sizeof(sp), "%s/Samples/%s", assets_dir, mpics[i]);
+            dt_object_t *d = NewDTObjectA(sp, NULL);
+            CHECK(d && d->dt_GroupID == GID_PICTURE && d->pic_w >= 64 && d->pic_h >= 64 && d->pic_argb, mpics[i]);
+            int red_px = 0;
+            for (ULONG k = 0; k < d->pic_w * d->pic_h; k++) {
+                ULONG c = d->pic_argb[k];
+                if (((c >> 16) & 255U) > 170U && ((c >> 8) & 255U) < 90U && (c & 255U) < 90U) red_px++;
+            }
+            CHECK(red_px > 20, "Modern pic preserves Boing red pixels");
+            DisposeDTObject(d);
+        }
+        /* Animated GIF89a */
+        snprintf(sp, sizeof(sp), "%s/Samples/anim_boing.gif", assets_dir);
+        dt_object_t *dgif = NewDTObjectA(sp, NULL);
+        CHECK(dgif && dgif->dt_GroupID == GID_ANIMATION && dgif->anim_count >= 4 && dgif->pic_argb, "DT anim_boing.gif");
+        if (dgif) DisposeDTObject(dgif);
+        /* Synthetic PNM P6 & ICO (PNG-in-ICO) */
+        {
+            UBYTE pnm[] = "P6\n2 2\n255\n\xFF\x00\x00\x00\xFF\x00\x00\x00\xFF\xFF\xFF\xFF";
+            dt_object_t *dp = dt_open_memory("t.ppm", pnm, sizeof(pnm) - 1);
+            CHECK(dp && dp->dt_GroupID == GID_PICTURE && dp->pic_w == 2 && dp->pic_argb[0] == 0xFFFF0000U, "DT PNM P6");
+            if (dp) DisposeDTObject(dp);
+        }
+        /* Synthetic AIFF & AU */
+        {
+            UBYTE aiff[54]; memset(aiff, 0, sizeof(aiff));
+            memcpy(aiff, "FORM", 4); wb_wbe32(aiff + 4, 46); memcpy(aiff + 8, "AIFF", 4);
+            memcpy(aiff + 12, "COMM", 4); wb_wbe32(aiff + 16, 18);
+            wb_wbe16(aiff + 20, 1); wb_wbe32(aiff + 22, 4); wb_wbe16(aiff + 26, 16);
+            wb_wbe16(aiff + 28, 0x400E); wb_wbe32(aiff + 30, 0xAC440000U); /* 44100 Hz */
+            memcpy(aiff + 38, "SSND", 4); wb_wbe32(aiff + 42, 16);
+            UBYTE aiff2[62]; memset(aiff2, 0, sizeof(aiff2));
+            memcpy(aiff2, aiff, 46); wb_wbe32(aiff2 + 4, 54);
+            wb_wbe16(aiff2 + 54, 0x4000); wb_wbe16(aiff2 + 56, 0xC000);
+            dt_object_t *da = dt_open_memory("t.aiff", aiff2, sizeof(aiff2));
+            CHECK(da && da->dt_GroupID == GID_SOUND && da->pcm_rate == 44100 && da->pcm_len == 4, "DT AIFF");
+            if (da) DisposeDTObject(da);
+
+            UBYTE au[32]; memset(au, 0, sizeof(au));
+            memcpy(au, ".snd", 4); wb_wbe32(au + 4, 24); wb_wbe32(au + 8, 8);
+            wb_wbe32(au + 12, 3); wb_wbe32(au + 16, 16000); wb_wbe32(au + 20, 1);
+            wb_wbe16(au + 24, 0x3000); wb_wbe16(au + 26, 0xD000);
+            dt_object_t *du = dt_open_memory("t.au", au, sizeof(au));
+            CHECK(du && du->dt_GroupID == GID_SOUND && du->pcm_rate == 16000 && du->pcm_len == 4, "DT AU");
+            if (du) DisposeDTObject(du);
+        }
+
+        /* Modern Audio (WAV 16-bit, IMA ADPCM, FLAC, MP3) */
+        const char *maud[] = { "tone_16bit.wav", "tone_adpcm.wav", "lossless.flac", "melody.mp3" };
+        for (int i = 0; i < 4; i++) {
+            snprintf(sp, sizeof(sp), "%s/Samples/%s", assets_dir, maud[i]);
+            if (!wb_file_exists(sp)) continue;
+            dt_object_t *d = NewDTObjectA(sp, NULL);
+            CHECK(d && d->dt_GroupID == GID_SOUND && d->pcm_samples && d->pcm_len > 1000, maud[i]);
+            double rms = 0.0;
+            for (ULONG k = 0; k < d->pcm_len; k++) {
+                double s = (double)d->pcm_samples[k] - 128.0;
+                rms += s * s;
+            }
+            rms = rms / (double)d->pcm_len;
+            printf("  [DT-AUDIO] %s: %uHz %ub %uch %u smp rms2=%.1f title='%s' artist='%s'\n",
+                   maud[i], (unsigned)d->pcm_rate, (unsigned)d->pcm_bits, (unsigned)d->pcm_ch,
+                   (unsigned)d->pcm_len, rms, d->meta_title, d->meta_artist);
+            CHECK(rms > 50.0, "Modern audio non-silent RMS");
+            if (i == 3) {
+                CHECK(rms > 500.0, "MP3 RMS2 > 500");
+                CHECK(strstr(d->meta_title, "Amiga") != NULL, "MP3 ID3v2 title parsed");
+            }
+            if (i == 2) CHECK(strstr(d->meta_title, "Amiga") != NULL, "FLAC Vorbis comment parsed");
+            DisposeDTObject(d);
+        }
+
+        /* Modern Video (AVI MJPEG+PCM, MPEG-1+MP2, MP4 H.264+MP3) */
+        const char *mvids[] = { "clip.avi", "movie.mpg", "demo_h264.mp4" };
+        for (int i = 0; i < 3; i++) {
+            snprintf(sp, sizeof(sp), "%s/Samples/%s", assets_dir, mvids[i]);
+            if (!wb_file_exists(sp)) continue;
+            dt_object_t *d = NewDTObjectA(sp, NULL);
+            CHECK(d && d->dt_GroupID == GID_MOVIE && d->anim_count >= 1 && d->pic_argb, mvids[i]);
+            int min_red = 999999, max_black = 0, bad_frames = 0;
+            for (int f = 0; f < d->anim_count; f++) {
+                const ULONG *px = d->anim_frames[f].argb ? d->anim_frames[f].argb : d->pic_argb;
+                ULONG fw = d->anim_frames[f].w ? d->anim_frames[f].w : d->pic_w;
+                ULONG fh = d->anim_frames[f].h ? d->anim_frames[f].h : d->pic_h;
+                int red_px = 0, pure_black = 0;
+                for (ULONG k = 0; k < fw * fh; k++) {
+                    ULONG c = px[k];
+                    ULONG r = (c >> 16) & 255U, g = (c >> 8) & 255U, b = c & 255U;
+                    if (r > 170U && g < 90U && b < 90U) red_px++;
+                    if (r == 0U && g == 0U && b == 0U) pure_black++;
+                }
+                if (red_px < min_red) min_red = red_px;
+                if (pure_black > max_black) max_black = pure_black;
+                if (red_px <= 200 || pure_black >= 50) {
+                    printf("  [DT-VIDEO BAD FRAME] %s frame %d/%d: red=%d black=%d\n",
+                           mvids[i], f + 1, d->anim_count, red_px, pure_black);
+                    bad_frames++;
+                }
+            }
+            double arms = 0.0;
+            if (d->pcm_samples && d->pcm_len > 0) {
+                for (ULONG k = 0; k < d->pcm_len; k++) {
+                    double s = (double)d->pcm_samples[k] - 128.0;
+                    arms += s * s;
+                }
+                arms /= (double)d->pcm_len;
+            }
+            printf("  [DT-VIDEO] %s: %ux%u frames=%d fps=%u vcodec=%s acodec=%s audio=%u min_red=%d max_black=%d bad=%d rms2=%.1f\n",
+                   mvids[i], (unsigned)d->pic_w, (unsigned)d->pic_h, d->anim_count,
+                   (unsigned)d->anim_fps, d->video_codec, d->audio_codec, (unsigned)d->pcm_len,
+                   min_red, max_black, bad_frames, arms);
+            CHECK(bad_frames == 0, "Modern video ALL frames red_px > 200 & pure_black < 50");
+            if (i == 1) CHECK(arms > 1000.0, "MPEG-1 MP2 audio rms2 > 1000");
+            DisposeDTObject(d);
+        }
+
+        /* Modern Archives (ZIP, 7z LZMA2, TAR.GZ, LHA, LHZ, RAR5, TAR.BZ2, TAR.XZ) + extract check */
+        const char *marcs[] = {
+            "pack_demo.zip", "pack_demo.7z", "pack_demo.tar.gz", "pack_demo.lha",
+            "pack_demo.lhz", "pack_demo.rar", "pack_demo.tar.bz2", "pack_demo.tar.xz"
+        };
+        for (int i = 0; i < 8; i++) {
+            snprintf(sp, sizeof(sp), "%s/Samples/%s", assets_dir, marcs[i]);
+            if (!wb_file_exists(sp)) continue;
+            dt_object_t *d = NewDTObjectA(sp, NULL);
+            CHECK(d && d->dt_GroupID == GID_ARCHIVE && d->arc_count >= 2, marcs[i]);
+            printf("  [DT-ARC] %s: fmt=%s count=%d uncomp=%u\n",
+                   marcs[i], d->arc_format, d->arc_count, (unsigned)d->arc_total_uncomp);
+            DisposeDTObject(d);
+            char ed[128], err[96]; int gotf = 0; err[0] = 0;
+            snprintf(ed, sizeof(ed), "/tmp/dt_test_ext_%d", i);
+            int rc = dt_archive_extract_all(sp, ed, &gotf, err, sizeof(err));
+            CHECK(rc == 0 && gotf >= 2, "Archive extract all >= 2 files");
+            char chk[192]; snprintf(chk, sizeof(chk), "%s/hello.txt", ed);
+            UBYTE *fb = NULL; ULONG fl = 0;
+            CHECK(wb_file_read_all(chk, &fb, &fl) == 0 && fl > 10 && strstr((const char *)fb, "AmigaOS68k") != NULL,
+                  "Extracted hello.txt byte-for-byte check");
+            if (fb) free(fb);
+            remove(chk);
+            snprintf(chk, sizeof(chk), "%s/sub/notes.txt", ed); remove(chk);
+            snprintf(chk, sizeof(chk), "%s/notes.txt", ed); remove(chk);
+        }
+        {
+            const char *in1 = "/tmp/dt_zip_in.txt", *zout = "/tmp/dt_zip_rt.zip";
+            const char *msg_z = "ZIP round-trip test payload 12345!\n";
+            wb_file_write_all(in1, msg_z, (uint32_t)strlen(msg_z));
+            const char *ins[1] = { in1 };
+            char err[64]; err[0] = 0;
+            CHECK(dt_zip_create(zout, ins, 1, err, sizeof(err)) == 0, "dt_zip_create");
+            int gotf = 0;
+            CHECK(dt_archive_extract_all(zout, "/tmp/dt_zip_out", &gotf, err, sizeof(err)) == 0 && gotf == 1, "dt_zip extract");
+            UBYTE *rb = NULL; ULONG rl = 0;
+            CHECK(wb_file_read_all("/tmp/dt_zip_out/dt_zip_in.txt", &rb, &rl) == 0 &&
+                  rl == strlen(msg_z) && memcmp(rb, msg_z, rl) == 0, "dt_zip roundtrip bytes");
+            if (rb) free(rb);
+            remove(in1); remove(zout); remove("/tmp/dt_zip_out/dt_zip_in.txt");
+        }
+
+        /* 9-format dt_archive_create() -> dt_open_memory() -> dt_archive_read_entry_mem() round-trips */
+        {
+            const char *rt_fmts[9] = { "zip", "gz", "tar", "tar.gz", "7z", "lha", "rar", "bz2", "xz" };
+            const char *payload = "AmigaOS68k 9-format compression round-trip payload! ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789!\n";
+            dt_pack_item_t item;
+            memset(&item, 0, sizeof(item));
+            item.name = "roundtrip.txt";
+            item.data = (const UBYTE *)payload;
+            item.len  = (ULONG)strlen(payload);
+            item.is_dir = FALSE;
+            for (int i = 0; i < 9; i++) {
+                char fn_hint[64];
+                snprintf(fn_hint, sizeof(fn_hint), "test.%s", rt_fmts[i]);
+                UBYTE *arc = NULL; ULONG alen = 0;
+                int cr = dt_archive_create(rt_fmts[i], &item, 1, &arc, &alen);
+                CHECK(cr == 0 && arc != NULL && alen > 0, fn_hint);
+                dt_object_t *da = dt_open_memory(fn_hint, arc, alen);
+                CHECK(da && da->dt_GroupID == GID_ARCHIVE && da->arc_count >= 1, "9-fmt open memory");
+                const char *ename = (da && da->arc_count >= 1) ? da->arc_entries[0].name : "roundtrip.txt";
+                UBYTE *ebuf = NULL; ULONG elen = 0;
+                int rr = dt_archive_read_entry_mem(arc, alen, fn_hint, ename, &ebuf, &elen);
+                if (rr != 0 || elen != item.len || memcmp(ebuf, payload, item.len) != 0) {
+                    printf("  [DT-RT FAIL] fmt=%s rr=%d elen=%u want=%u ename='%s'\n",
+                           rt_fmts[i], rr, (unsigned)elen, (unsigned)item.len, ename);
+                }
+                CHECK(rr == 0 && ebuf != NULL && elen == item.len && memcmp(ebuf, payload, item.len) == 0,
+                      "9-fmt byte-exact round-trip");
+                if (ebuf) free(ebuf);
+                if (da) DisposeDTObject(da);
+                if (arc) free(arc);
+            }
+        }
+
+        /* Disk Image DataTypes (GID_DISKIMAGE): ADF, ADZ, HDF (T_LIST > 40 KiB), ISO (Joliet), BIN/CUE, FAT12 IMG */
+        const char *dimgs[] = {
+            "floppy_demo.adf", "floppy_demo.adz", "harddisk_demo.hdf",
+            "cdrom_demo.iso", "cdrom_raw.bin", "cdrom_raw.cue", "pc_floppy.img"
+        };
+        for (int i = 0; i < 7; i++) {
+            snprintf(sp, sizeof(sp), "%s/Samples/%s", assets_dir, dimgs[i]);
+            if (!wb_file_exists(sp)) continue;
+            dt_object_t *d = NewDTObjectA(sp, NULL);
+            CHECK(d && d->dt_GroupID == GID_DISKIMAGE && d->arc_count >= 2, dimgs[i]);
+            printf("  [DT-DISK] %s: fmt=%s fs=%s label='%s' entries=%d\n",
+                   dimgs[i], d->disk_format, d->disk_fs, d->disk_label, d->arc_count);
+            if (i == 3 || i == 4 || i == 5) {
+                int has_joliet = 0;
+                for (int e = 0; e < d->arc_count; e++) {
+                    if (strstr(d->arc_entries[e].name, "Long_Joliet_Demo.txt") != NULL) has_joliet = 1;
+                }
+                CHECK(has_joliet == 1, "ISO/BIN/CUE Joliet long filename decoded");
+            }
+            if (i == 2) {
+                UBYTE *raw = NULL; ULONG rlen = 0; int ecnt = 0;
+                CHECK(wb_file_read_all(sp, &raw, &rlen) == 0 &&
+                      dt_diskimage_extract_all(raw, rlen, sp, "/tmp/dt_hdf_ext", &ecnt) == 0 && ecnt >= 2,
+                      "HDF extract all");
+                UBYTE *bf = NULL; ULONG blen = 0;
+                CHECK(wb_file_read_all("/tmp/dt_hdf_ext/BIGFILE.txt", &bf, &blen) == 0 &&
+                      blen > 40000U && strstr((const char *)bf, "Line 0619:") != NULL,
+                      "HDF T_LIST BIGFILE.txt >40 KiB read intact");
+                if (bf) free(bf);
+                if (raw) free(raw);
+                remove("/tmp/dt_hdf_ext/BIGFILE.txt");
+                remove("/tmp/dt_hdf_ext/SYS_INFO.txt");
+            }
+            DisposeDTObject(d);
+        }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

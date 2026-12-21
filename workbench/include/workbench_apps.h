@@ -9,6 +9,7 @@ BOOL wb_desktop_is_running(void);
 void wb_desktop_open_drawer(const char *path);
 void wb_desktop_open_file(const char *path);
 void wb_desktop_redraw_all(void);
+void wb_desktop_refresh_volumes(void);
 void wb_desktop_apply_prefs(void);
 void wb_desktop_set_status(const char *msg);
 void wb_shell_open(void);

@@ -80,13 +80,26 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/graphics_layers.c
         kickstart/libs/printer_pdf.c
         kickstart/libs/datatypes_lib.c
+        kickstart/libs/dt_audio_codecs.c
+        kickstart/libs/dt_video_codecs.c
+        kickstart/libs/dt_archive_codecs.c
+        filesystems/partition/part_engine.c
+        filesystems/pfs3/pfs3_fs.c
+        filesystems/amigafs/amigafs.c
+        filesystems/modules/fat_fs.c
+        filesystems/modules/ext_fs.c
+        filesystems/modules/exfat_fs.c
+        filesystems/modules/ntfs_fs.c
+        filesystems/modules/hfsplus_fs.c
+        filesystems/modules/other_fs.c
+        filesystems/modules/dt_diskimage.c
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c
         kickstart/libs/math_libs.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
-        kickstart/include workbench/include)
+        kickstart/include workbench/include filesystems/include)
     find_program(HOST_PY3 NAMES python3 python REQUIRED)
     add_custom_target(wb_assets_gen ALL
         COMMAND ${HOST_PY3} ${CMAKE_SOURCE_DIR}/image/build_wb_assets.py ${CMAKE_BINARY_DIR}/wb_assets
@@ -102,8 +115,11 @@ if(BUILD_HOST_TESTS)
     target_compile_definitions(test_tcpip_stack PRIVATE K68_NET_HOST_TEST)
     add_test(NAME tcpip_bsdsocket_stack COMMAND test_tcpip_stack)
 
+    add_executable(elf2hunk ndk/tools/elf2hunk.c)
+    add_executable(flexcat ndk/tools/flexcat.c)
+
     if(MSVC)
-        foreach(_t test_m68060 test_m68060_jit run_68060_host fs_host_tool test_workbench_subsystems test_tcpip_stack)
+        foreach(_t test_m68060 test_m68060_jit run_68060_host fs_host_tool test_workbench_subsystems test_tcpip_stack elf2hunk flexcat)
             target_compile_definitions(${_t} PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
             target_compile_options(${_t} PRIVATE /W3 /wd4244 /wd4267)
         endforeach()
@@ -225,6 +241,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/mm/libk68_mm.c
         m68k_kernel/sched/exec_core.c
         m68k_kernel/vfs/console_blk_vfs.c
+        m68k_kernel/vfs/container_vfs.c
         m68k_kernel/net/tcpip_stack.c
         m68k_kernel/posix/posix_loaders.c
         kickstart/libs/utility_lib.c
@@ -238,6 +255,9 @@ if(BUILD_M68K_OS)
         kickstart/libs/gadtools_asl.c
         kickstart/libs/printer_pdf.c
         kickstart/libs/datatypes_lib.c
+        kickstart/libs/dt_audio_codecs.c
+        kickstart/libs/dt_video_codecs.c
+        kickstart/libs/dt_archive_codecs.c
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c
         kickstart/libs/workbench_lib.c
@@ -259,6 +279,7 @@ if(BUILD_M68K_OS)
         filesystems/modules/ntfs_fs.c
         filesystems/modules/hfsplus_fs.c
         filesystems/modules/other_fs.c
+        filesystems/modules/dt_diskimage.c
         arexx/engine/arexx.c
         arexx/engine/arexx_bifs.c
         arexx/engine/rexxsyslib.c
@@ -384,6 +405,78 @@ if(BUILD_M68K_OS)
         list(APPEND GUEST_TEST_DEPS ${GLIBC_TEST_DEPS})
     endif()
     add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
+
+    # Clean-room NDK runtime libraries (Hunk & POSIX-hybrid) + m68k FlexCat/elf2hunk + SYS:NDK stage
+    find_program(M68K_AR m68k-linux-gnu-ar REQUIRED)
+    set(NDK_CRT0 ${CMAKE_BINARY_DIR}/crt0_amiga.o)
+    set(NDK_AMIGA_OBJ ${CMAKE_BINARY_DIR}/amiga_lib.o)
+    set(NDK_LIBAMIGA ${CMAKE_BINARY_DIR}/libamiga.a)
+    set(NDK_BRIDGE_OBJ ${CMAKE_BINARY_DIR}/amiga_elf_bridge.o)
+    set(NDK_LIBAMIGA_ELF ${CMAKE_BINARY_DIR}/libamiga_elf.a)
+    add_custom_command(
+        OUTPUT ${NDK_CRT0}
+        COMMAND ${M68K_GCC} -m68060 -c ${CMAKE_SOURCE_DIR}/ndk/libamiga/crt0_amiga.S -o ${NDK_CRT0}
+        DEPENDS ndk/libamiga/crt0_amiga.S
+    )
+    add_custom_command(
+        OUTPUT ${NDK_LIBAMIGA}
+        COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector
+                -c ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_lib.c -o ${NDK_AMIGA_OBJ}
+        COMMAND ${M68K_AR} rcs ${NDK_LIBAMIGA} ${NDK_AMIGA_OBJ}
+        DEPENDS ndk/libamiga/amiga_lib.c
+    )
+    add_custom_command(
+        OUTPUT ${NDK_LIBAMIGA_ELF}
+        COMMAND ${M68K_GCC} -m68060 -O2 -D__AMIGAOS68K_POSIX__
+                -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                -c ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_elf_bridge.c -o ${NDK_BRIDGE_OBJ}
+        COMMAND ${M68K_AR} rcs ${NDK_LIBAMIGA_ELF} ${NDK_BRIDGE_OBJ}
+        DEPENDS ndk/libamiga/amiga_elf_bridge.c ndk/include_ext/amigaos68k/amiga_lvo.h
+    )
+    set(NDK_BIN_DEPS ${NDK_CRT0} ${NDK_LIBAMIGA} ${NDK_LIBAMIGA_ELF})
+    if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/usr/lib/libc.a")
+        set(NDK_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+        set(ELF2HUNK_M68K ${CMAKE_BINARY_DIR}/elf2hunk_m68k)
+        set(FLEXCAT_M68K ${CMAKE_BINARY_DIR}/flexcat_m68k)
+        add_custom_command(
+            OUTPUT ${ELF2HUNK_M68K}
+            COMMAND ${M68K_GCC} -m68060 --sysroot=${NDK_SYSROOT}
+                    -B${NDK_SYSROOT}/usr/lib -L${NDK_SYSROOT}/usr/lib -L${NDK_SYSROOT}/lib
+                    -isystem ${NDK_SYSROOT}/usr/include
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS
+                    -Os -static ${CMAKE_SOURCE_DIR}/ndk/tools/elf2hunk.c -o ${ELF2HUNK_M68K}
+            DEPENDS ndk/tools/elf2hunk.c
+        )
+        add_custom_command(
+            OUTPUT ${FLEXCAT_M68K}
+            COMMAND ${M68K_GCC} -m68060 --sysroot=${NDK_SYSROOT}
+                    -B${NDK_SYSROOT}/usr/lib -L${NDK_SYSROOT}/usr/lib -L${NDK_SYSROOT}/lib
+                    -isystem ${NDK_SYSROOT}/usr/include
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS
+                    -Os -static ${CMAKE_SOURCE_DIR}/ndk/tools/flexcat.c -o ${FLEXCAT_M68K}
+            DEPENDS ndk/tools/flexcat.c
+        )
+        list(APPEND NDK_BIN_DEPS ${ELF2HUNK_M68K} ${FLEXCAT_M68K})
+    endif()
+    file(GLOB_RECURSE NDK_EXT_FILES ${CMAKE_SOURCE_DIR}/ndk/include_ext/*.h)
+    file(GLOB_RECURSE NDK_EXAMPLE_FILES ${CMAKE_SOURCE_DIR}/ndk/examples/*)
+    set(NDK_HOST_TOOL_DEPS "")
+    if(BUILD_HOST_TESTS)
+        set(NDK_HOST_TOOL_DEPS elf2hunk flexcat)
+    endif()
+    set(NDK_STAMP ${CMAKE_BINARY_DIR}/.stamp_ndk_stage)
+    add_custom_command(
+        OUTPUT ${NDK_STAMP}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/ndk/build_ndk.py
+                --repo-root ${CMAKE_SOURCE_DIR}
+                --stage-dir ${CMAKE_BINARY_DIR}/ndk_stage
+                --build-dir ${CMAKE_BINARY_DIR}
+                --m68k-gcc ${M68K_GCC}
+        COMMAND ${CMAKE_COMMAND} -E touch ${NDK_STAMP}
+        DEPENDS ndk/build_ndk.py ndk/tools/ndk-gcc ndk/libamiga/amiga_hunk.ld
+                ${NDK_BIN_DEPS} ${NDK_HOST_TOOL_DEPS} ${NDK_EXT_FILES} ${NDK_EXAMPLE_FILES}
+    )
+    add_custom_target(ndk_stage ALL DEPENDS ${NDK_STAMP})
 endif()
 
 # 4. Bootable GPT UEFI USB Image
@@ -396,7 +489,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

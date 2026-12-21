@@ -70,7 +70,7 @@ static void make_procedural_icon(int wb_type, const char *hint, ULONG *nrm, ULON
         fill_box(nrm, w, h, 3, 8, 34, 22, blu);
         frame_box(nrm, w, h, 3, 8, 34, 22, lbu, blk);
         fill_box(nrm, w, h, 5, 10, 30, 2, dbl);
-        fill_box(nrm, w, h, 5, 13, 30, 14, gry);
+        fill_box(nrm, w, h, 5, 13, 30, 14, (hint && wb_strstr(hint, "NDK")) ? gld : gry);
         frame_box(nrm, w, h, 5, 13, 30, 14, wht, dgy);
         fill_box(nrm, w, h, 15, 18, 10, 3, blk);
         fill_box(nrm, w, h, 16, 18, 8, 2, gld);
@@ -127,10 +127,24 @@ static void make_procedural_icon(int wb_type, const char *hint, ULONG *nrm, ULON
         fill_box(nrm, w, h, 27, 4, 6, 6, gry);
         frame_box(nrm, w, h, 27, 4, 6, 6, blk, blk);
         ULONG stripe = blu;
-        if (hint && (wb_strstr(hint, ".png") || wb_strstr(hint, ".ilbm") || wb_strstr(hint, ".bmp") || wb_strstr(hint, ".jpg"))) stripe = red;
-        else if (hint && (wb_strstr(hint, ".8svx") || wb_strstr(hint, ".wav"))) stripe = grn;
+        if (hint && (wb_strstr(hint, ".png") || wb_strstr(hint, ".ilbm") || wb_strstr(hint, ".bmp") ||
+                     wb_strstr(hint, ".jpg") || wb_strstr(hint, ".jpeg") || wb_strstr(hint, ".gif") ||
+                     wb_strstr(hint, ".webp") || wb_strstr(hint, ".tga") || wb_strstr(hint, ".qoi") ||
+                     wb_strstr(hint, ".ppm") || wb_strstr(hint, ".ico"))) stripe = red;
+        else if (hint && (wb_strstr(hint, ".8svx") || wb_strstr(hint, ".wav") || wb_strstr(hint, ".mp3") ||
+                          wb_strstr(hint, ".mp2") || wb_strstr(hint, ".flac") || wb_strstr(hint, ".aiff") ||
+                          wb_strstr(hint, ".au") || wb_strstr(hint, ".m4a"))) stripe = grn;
         else if (hint && wb_strstr(hint, ".guide")) stripe = gld;
-        else if (hint && wb_strstr(hint, ".anim")) stripe = org;
+        else if (hint && (wb_strstr(hint, ".anim") || wb_strstr(hint, ".mp4") || wb_strstr(hint, ".m4v") ||
+                          wb_strstr(hint, ".mov") || wb_strstr(hint, ".avi") || wb_strstr(hint, ".mpg") ||
+                          wb_strstr(hint, ".mpeg"))) stripe = org;
+        else if (hint && (wb_strstr(hint, ".zip") || wb_strstr(hint, ".7z") || wb_strstr(hint, ".gz") ||
+                          wb_strstr(hint, ".tgz") || wb_strstr(hint, ".tar") || wb_strstr(hint, ".lha") ||
+                          wb_strstr(hint, ".lzh") || wb_strstr(hint, ".lhz") || wb_strstr(hint, ".rar") ||
+                          wb_strstr(hint, ".bz2") || wb_strstr(hint, ".xz"))) stripe = dbl;
+        else if (hint && (wb_strstr(hint, ".adf") || wb_strstr(hint, ".adz") || wb_strstr(hint, ".hdf") ||
+                          wb_strstr(hint, ".iso") || wb_strstr(hint, ".bin") || wb_strstr(hint, ".cue") ||
+                          wb_strstr(hint, ".img") || wb_strstr(hint, ".ima"))) stripe = lbu;
         fill_box(nrm, w, h, 10, 8, 14, 5, stripe);
         for (int row = 16; row <= 26; row += 3) fill_box(nrm, w, h, 10, row, 19, 1, dgy);
         wb_memcpy(sel, nrm, (size_t)w * (size_t)h * 4);

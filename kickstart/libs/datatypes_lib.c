@@ -3,15 +3,18 @@
 #include "libraries/iffparse.h"
 #include "libraries/printer_pdf.h"
 
-/* Clean-room AmigaOS datatypes.library v45.4 with full built-in decoders:
- *   - Picture: IFF ILBM (ByteRun1, planar 1-8bpp, EHB, HAM6/HAM8, 24-bit), BMP (8/24/32),
- *              PNG (full RFC1951 DEFLATE stored+fixed+dynamic Huffman + all 5 filters!),
- *              Baseline DCT JPEG (SOF0, DQT, DHT, SOS, integer 8x8 IDCT, YCbCr->ARGB32!)
- *   - Text:    ASCII, AmigaGuide
- *   - Sound:   IFF 8SVX (PCM + Fibonacci-delta), RIFF WAVE (8/16-bit PCM)
- *   - Anim:    IFF ANIM (multi-frame ILBM) */
+/* Clean-room AmigaOS datatypes.library v47.2:
+ *   Pictures:  IFF ILBM, PNG (1-16bpp, tRNS, Adam7), BMP (1/4/8/24/32),
+ *              JPEG (SOF0/SOF1/SOF2 Progressive, DRI/RST, Annex K default DHT, CMYK),
+ *              GIF87a/89a (LZW, GCE, anim), WebP (VP8L lossless), TGA, PNM (P1-P6),
+ *              QOI, ICO, PDF
+ *   Audio:     IFF 8SVX, RIFF WAV (PCM 8/16/24/32, float32, A-Law, mu-Law, IMA ADPCM),
+ *              AIFF/AIFC, AU/SND, MP3, MP2, FLAC
+ *   Video:     IFF ANIM, RIFF AVI (MJPG/RGB/YUV/H264/MPG1), MPEG-1 PS/ES, MP4/MOV/M4A (H.264/MJPEG/PNG/MP3)
+ *   Archives:  ZIP (Store/DEFLATE), 7z/7zip (LZMA/LZMA2/BCJ/Deflate/Copy), GZIP/TAR.GZ, TAR, LHA/LZH
+ *   Text/Doc:  ASCII, AmigaGuide, PDF */
 
-#define MAX_DT_TYPES 16
+#define MAX_DT_TYPES 48
 static struct DataType g_dts[MAX_DT_TYPES];
 static int g_dt_cnt = 0;
 
@@ -21,7 +24,7 @@ static void reg_dt(const char *name, const char *base, const char *pat, ULONG gi
     wb_memset(dt, 0, sizeof(*dt));
     wb_strncpy(dt->dtn_Header.dth_Name, name, 31);
     wb_strncpy(dt->dtn_Header.dth_BaseName, base, 23);
-    wb_strncpy(dt->dtn_Header.dth_Pattern, pat, 31);
+    wb_strncpy(dt->dtn_Header.dth_Pattern, pat, 47);
     dt->dtn_Header.dth_GroupID = gid;
     dt->dtn_Header.dth_ID = id;
     dt->dtn_Node.ln_Name = dt->dtn_Header.dth_Name;
@@ -29,16 +32,45 @@ static void reg_dt(const char *name, const char *base, const char *pat, ULONG gi
 
 void datatypes_init(void) {
     if (g_dt_cnt > 0) return;
-    reg_dt("IFF ILBM Picture",  "ilbm",       "*.ilbm|*.iff", GID_PICTURE,   MAKE_ID('I','L','B','M'));
-    reg_dt("PNG Picture",       "png",        "*.png",        GID_PICTURE,   MAKE_ID('P','N','G',' '));
-    reg_dt("Windows BMP",       "bmp",        "*.bmp",        GID_PICTURE,   MAKE_ID('B','M','P',' '));
-    reg_dt("JPEG Picture",      "jpeg",       "*.jpg|*.jpeg", GID_PICTURE,   MAKE_ID('J','P','E','G'));
-    reg_dt("ASCII Text",        "ascii",      "*.txt|*.c|*.h",GID_TEXT,      MAKE_ID('F','T','X','T'));
-    reg_dt("AmigaGuide",        "amigaguide", "*.guide",      GID_DOCUMENT,  MAKE_ID('G','U','I','D'));
-    reg_dt("IFF 8SVX Sound",    "8svx",       "*.8svx",       GID_SOUND,     MAKE_ID('8','S','V','X'));
-    reg_dt("WAVE Sound",        "wav",        "*.wav",        GID_SOUND,     MAKE_ID('W','A','V','E'));
-    reg_dt("IFF ANIM",          "anim",       "*.anim",       GID_ANIMATION, MAKE_ID('A','N','I','M'));
-    reg_dt("PDF Document",      "pdf",        "*.pdf",        GID_DOCUMENT,  MAKE_ID('P','D','F',' '));
+    reg_dt("IFF ILBM Picture",  "ilbm",       "*.ilbm|*.iff",           GID_PICTURE,   MAKE_ID('I','L','B','M')); /* 0 */
+    reg_dt("PNG Picture",       "png",        "*.png",                  GID_PICTURE,   MAKE_ID('P','N','G',' ')); /* 1 */
+    reg_dt("Windows BMP",       "bmp",        "*.bmp",                  GID_PICTURE,   MAKE_ID('B','M','P',' ')); /* 2 */
+    reg_dt("JPEG Picture",      "jpeg",       "*.jpg|*.jpeg",           GID_PICTURE,   MAKE_ID('J','P','E','G')); /* 3 */
+    reg_dt("ASCII Text",        "ascii",      "*.txt|*.c|*.h",          GID_TEXT,      MAKE_ID('F','T','X','T')); /* 4 */
+    reg_dt("AmigaGuide",        "amigaguide", "*.guide",                GID_DOCUMENT,  MAKE_ID('G','U','I','D')); /* 5 */
+    reg_dt("IFF 8SVX Sound",    "8svx",       "*.8svx",                 GID_SOUND,     MAKE_ID('8','S','V','X')); /* 6 */
+    reg_dt("WAVE Sound",        "wav",        "*.wav",                  GID_SOUND,     MAKE_ID('W','A','V','E')); /* 7 */
+    reg_dt("IFF ANIM",          "anim",       "*.anim",                 GID_ANIMATION, MAKE_ID('A','N','I','M')); /* 8 */
+    reg_dt("PDF Document",      "pdf",        "*.pdf",                  GID_DOCUMENT,  MAKE_ID('P','D','F',' ')); /* 9 */
+    reg_dt("GIF Picture/Anim",  "gif",        "*.gif",                  GID_PICTURE,   MAKE_ID('G','I','F',' ')); /* 10 */
+    reg_dt("WebP Picture",      "webp",       "*.webp",                 GID_PICTURE,   MAKE_ID('W','E','B','P')); /* 11 */
+    reg_dt("Truevision TGA",    "tga",        "*.tga",                  GID_PICTURE,   MAKE_ID('T','G','A',' ')); /* 12 */
+    reg_dt("Netpbm PNM",        "pnm",        "*.pbm|*.pgm|*.ppm|*.pnm",GID_PICTURE,   MAKE_ID('P','N','M',' ')); /* 13 */
+    reg_dt("QOI Picture",       "qoi",        "*.qoi",                  GID_PICTURE,   MAKE_ID('Q','O','I',' ')); /* 14 */
+    reg_dt("Windows Icon",      "ico",        "*.ico",                  GID_PICTURE,   MAKE_ID('I','C','O',' ')); /* 15 */
+    reg_dt("MP3 Audio",         "mp3",        "*.mp3",                  GID_SOUND,     MAKE_ID('M','P','3',' ')); /* 16 */
+    reg_dt("MP2 Audio",         "mp2",        "*.mp2",                  GID_SOUND,     MAKE_ID('M','P','2',' ')); /* 17 */
+    reg_dt("FLAC Audio",        "flac",       "*.flac",                 GID_SOUND,     MAKE_ID('F','L','A','C')); /* 18 */
+    reg_dt("AIFF Audio",        "aiff",       "*.aiff|*.aif|*.aifc",    GID_SOUND,     MAKE_ID('A','I','F','F')); /* 19 */
+    reg_dt("Sun AU Audio",      "au",         "*.au|*.snd",             GID_SOUND,     MAKE_ID('A','U',' ',' ')); /* 20 */
+    reg_dt("AVI Movie",         "avi",        "*.avi",                  GID_MOVIE,     MAKE_ID('A','V','I',' ')); /* 21 */
+    reg_dt("MPEG-1 Video",      "mpg",        "*.mpg|*.mpeg|*.m1v",     GID_MOVIE,     MAKE_ID('M','P','E','G')); /* 22 */
+    reg_dt("MP4 Movie",         "mp4",        "*.mp4|*.m4v|*.mov|*.m4a",GID_MOVIE,     MAKE_ID('M','P','4',' ')); /* 23 */
+    reg_dt("ZIP Archive",       "zip",        "*.zip",                  GID_ARCHIVE,   MAKE_ID('Z','I','P',' ')); /* 24 */
+    reg_dt("7-Zip Archive",     "7z",         "*.7z|*.7zip",            GID_ARCHIVE,   MAKE_ID('7','Z',' ',' ')); /* 25 */
+    reg_dt("GZIP Archive",      "gzip",       "*.gz|*.tgz",             GID_ARCHIVE,   MAKE_ID('G','Z','I','P')); /* 26 */
+    reg_dt("TAR Archive",       "tar",        "*.tar",                  GID_ARCHIVE,   MAKE_ID('T','A','R',' ')); /* 27 */
+    reg_dt("LHA/LZH Archive",   "lha",        "*.lha|*.lzh",            GID_ARCHIVE,   MAKE_ID('L','H','A',' ')); /* 28 */
+    reg_dt("RAR Archive",       "rar",        "*.rar",                  GID_ARCHIVE,   MAKE_ID('R','A','R',' ')); /* 29 */
+    reg_dt("BZip2 Archive",     "bzip2",      "*.bz2|*.tbz2",           GID_ARCHIVE,   MAKE_ID('B','Z','P','2')); /* 30 */
+    reg_dt("XZ/LZMA2 Archive",  "xz",         "*.xz|*.txz",             GID_ARCHIVE,   MAKE_ID('X','Z',' ',' ')); /* 31 */
+    reg_dt("LHZ Archive",       "lhz",        "*.lhz",                  GID_ARCHIVE,   MAKE_ID('L','H','Z',' ')); /* 32 */
+    reg_dt("Amiga ADF Floppy",  "adf",        "*.adf",                  GID_DISKIMAGE, MAKE_ID('A','D','F',' ')); /* 33 */
+    reg_dt("Amiga ADZ Floppy",  "adz",        "*.adz",                  GID_DISKIMAGE, MAKE_ID('A','D','Z',' ')); /* 34 */
+    reg_dt("Amiga HDF Disk",    "hdf",        "*.hdf",                  GID_DISKIMAGE, MAKE_ID('H','D','F',' ')); /* 35 */
+    reg_dt("ISO 9660 CD Image", "iso",        "*.iso",                  GID_DISKIMAGE, MAKE_ID('I','S','O',' ')); /* 36 */
+    reg_dt("BIN/CUE CD Image",  "bincue",     "*.bin|*.cue",            GID_DISKIMAGE, MAKE_ID('C','U','E',' ')); /* 37 */
+    reg_dt("PC Disk Image",     "diskimg",    "*.img|*.ima|*.raw",      GID_DISKIMAGE, MAKE_ID('I','M','G',' ')); /* 38 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -57,6 +89,140 @@ static int ext_is(const char *nm, const char *ext) {
     if (!nm) return 0;
     size_t nl = wb_strlen(nm), el = wb_strlen(ext);
     return nl >= el && wb_stricmp(nm + nl - el, ext) == 0;
+}
+
+static inline UBYTE clamp_u8(int v) { return (UBYTE)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
+static inline int16_t clamp_s16(int32_t v) { return (int16_t)(v < -32768 ? -32768 : (v > 32767 ? 32767 : v)); }
+
+/* ==================== Shared Helpers: CRC-32, Scale, YCbCr, Video/Audio ==================== */
+ULONG dt_crc32(const UBYTE *data, ULONG len) {
+    static const ULONG lut[16] = {
+        0x00000000U, 0x1DB71064U, 0x3B6E20C8U, 0x26D930ACU,
+        0x76DC4190U, 0x6B6B51F4U, 0x4DB26158U, 0x5005713CU,
+        0xEDB88320U, 0xF00F9344U, 0xD6D6A3E8U, 0xCB61B38CU,
+        0x9B64C2B0U, 0x86D3D2D4U, 0xA00AE278U, 0xBDBDF21CU
+    };
+    ULONG c = 0xFFFFFFFFU;
+    for (ULONG i = 0; i < len; i++) {
+        c = lut[(c ^ data[i]) & 0x0FU] ^ (c >> 4);
+        c = lut[(c ^ (data[i] >> 4)) & 0x0FU] ^ (c >> 4);
+    }
+    return c ^ 0xFFFFFFFFU;
+}
+
+void dt_scale_argb_fit(const ULONG *src, ULONG sw, ULONG sh, ULONG max_w, ULONG max_h,
+                       ULONG **out_px, ULONG *out_w, ULONG *out_h) {
+    if (!src || !sw || !sh) { *out_px = NULL; *out_w = 0; *out_h = 0; return; }
+    ULONG dw = sw, dh = sh;
+    if (max_w > 0 && dw > max_w) { dh = (dh * max_w) / dw; dw = max_w; }
+    if (max_h > 0 && dh > max_h) { dw = (dw * max_h) / dh; dh = max_h; }
+    if (dw == 0) dw = 1;
+    if (dh == 0) dh = 1;
+    ULONG *dst = (ULONG *)wb_malloc((size_t)dw * (size_t)dh * 4U);
+    if (!dst) { *out_px = NULL; *out_w = 0; *out_h = 0; return; }
+    for (ULONG y = 0; y < dh; y++) {
+        ULONG sy = (y * sh) / dh;
+        const ULONG *sr = src + sy * sw;
+        ULONG *dr = dst + y * dw;
+        for (ULONG x = 0; x < dw; x++) {
+            dr[x] = sr[(x * sw) / dw];
+        }
+    }
+    *out_px = dst;
+    *out_w = dw;
+    *out_h = dh;
+}
+
+void dt_ycbcr_to_argb_fit(const UBYTE *y_plane, ULONG y_stride,
+                          const UBYTE *u_plane, const UBYTE *v_plane, ULONG uv_stride,
+                          ULONG w, ULONG h, BOOL is_420,
+                          ULONG **out_px, ULONG *out_w, ULONG *out_h) {
+    ULONG dw = w, dh = h;
+    if (dw > 320U) { dh = (dh * 320U) / dw; dw = 320U; }
+    if (dh > 240U) { dw = (dw * 240U) / dh; dh = 240U; }
+    if (!dw) dw = 1;
+    if (!dh) dh = 1;
+    ULONG *dst = (ULONG *)wb_malloc((size_t)dw * (size_t)dh * 4U);
+    if (!dst) { *out_px = NULL; *out_w = 0; *out_h = 0; return; }
+    for (ULONG dy = 0; dy < dh; dy++) {
+        ULONG sy = (dy * h) / dh;
+        ULONG cy = is_420 ? (sy >> 1) : sy;
+        const UBYTE *yr = y_plane + sy * y_stride;
+        const UBYTE *ur = u_plane + cy * uv_stride;
+        const UBYTE *vr = v_plane + cy * uv_stride;
+        ULONG *dr = dst + dy * dw;
+        for (ULONG dx = 0; dx < dw; dx++) {
+            ULONG sx = (dx * w) / dw;
+            ULONG cx = sx >> 1;
+            int yy = (int)yr[sx] - 16;
+            int cb = (int)ur[cx] - 128;
+            int cr = (int)vr[cx] - 128;
+            int c = 298 * yy;
+            int r = (c + 409 * cr + 128) >> 8;
+            int g = (c - 100 * cb - 208 * cr + 128) >> 8;
+            int b = (c + 516 * cb + 128) >> 8;
+            dr[dx] = 0xFF000000U | ((ULONG)clamp_u8(r) << 16) | ((ULONG)clamp_u8(g) << 8) | clamp_u8(b);
+        }
+    }
+    *out_px = dst;
+    *out_w = dw;
+    *out_h = dh;
+}
+
+int dt_push_video_frame(dt_object_t *out, ULONG *argb, ULONG w, ULONG h, ULONG *used_bytes) {
+    if (!out || !argb || !w || !h) return -1;
+    ULONG fb = w * h * 4U;
+    if (out->anim_count >= DT_ANIM_MAX_FRAMES) { wb_free(argb); return -1; }
+    if (used_bytes && (*used_bytes + fb > DT_VIDEO_MAX_BYTES) && out->anim_count > 0) {
+        wb_free(argb);
+        return -1;
+    }
+    out->anim_frames[out->anim_count].w = w;
+    out->anim_frames[out->anim_count].h = h;
+    out->anim_frames[out->anim_count].argb = argb;
+    if (out->anim_count == 0) {
+        out->pic_w = w;
+        out->pic_h = h;
+        out->pic_argb = argb;
+    }
+    out->anim_count++;
+    if (used_bytes) *used_bytes += fb;
+    return 0;
+}
+
+void dt_pcm16_set(dt_object_t *out, const int16_t *pcm, ULONG frames, ULONG rate, UBYTE ch, BOOL force_16bit) {
+    if (!out || !pcm || !frames) return;
+    if (ch != 2) ch = 1;
+    if (frames > DT_AUDIO_MAX_FRAMES) frames = DT_AUDIO_MAX_FRAMES;
+    if (out->pcm16) { wb_free(out->pcm16); out->pcm16 = NULL; }
+    if (out->pcm_samples) { wb_free(out->pcm_samples); out->pcm_samples = NULL; }
+    out->pcm_rate = rate ? rate : 22050U;
+    out->pcm_ch = ch;
+    out->pcm_bits = force_16bit ? 16 : 8;
+    out->pcm_len = frames;
+    out->pcm_samples = (UBYTE *)wb_malloc(frames);
+    if (out->pcm_samples) {
+        for (ULONG i = 0; i < frames; i++) {
+            int32_t s = (ch == 2) ? (((int32_t)pcm[i * 2] + (int32_t)pcm[i * 2 + 1]) >> 1) : (int32_t)pcm[i];
+            int v = (s >> 8) + 128;
+            out->pcm_samples[i] = clamp_u8(v);
+        }
+    }
+    if (force_16bit) {
+        ULONG bytes = frames * (ULONG)ch * 2U;
+        out->pcm16 = (int16_t *)wb_malloc(bytes);
+        if (out->pcm16) {
+            wb_memcpy(out->pcm16, pcm, bytes);
+            out->pcm16_frames = frames;
+            out->pcm16_ch = ch;
+        }
+    } else {
+        out->pcm16_frames = 0;
+        out->pcm16_ch = 0;
+    }
+    if (out->pcm_rate > 0 && out->duration_ms == 0) {
+        out->duration_ms = (ULONG)(((uint64_t)frames * 1000ULL) / (uint64_t)out->pcm_rate);
+    }
 }
 
 /* ==================== 1. IFF ILBM Decoder ==================== */
@@ -119,7 +285,6 @@ static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w
         for (int i = 0; i < nc; i++) {
             pal[i] = 0xFF000000U | ((ULONG)cmap[i*3] << 16) | ((ULONG)cmap[i*3+1] << 8) | cmap[i*3+2];
         }
-        /* Extra Half-Brite (EHB) */
         if ((camg & 0x80U) && nplanes == 6 && nc >= 32) {
             for (int i = 0; i < 32; i++) {
                 ULONG c = pal[i];
@@ -179,40 +344,90 @@ int dt_decode_ilbm(const UBYTE *data, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* ==================== 2. Windows BMP Decoder ==================== */
-int dt_decode_bmp(const UBYTE *d, ULONG len, dt_object_t *out) {
-    if (!d || len < 54 || d[0] != 'B' || d[1] != 'M') return -1;
-    ULONG px_off = wb_le32(d + 10);
-    int32_t w = (int32_t)wb_le32(d + 18);
-    int32_t h = (int32_t)wb_le32(d + 22);
-    UWORD bpp = wb_le16(d + 28);
+/* ==================== 2. Windows BMP & DIB Decoder ==================== */
+static int decode_bmp_dib(const UBYTE *dib, ULONG dib_len, const UBYTE *px, ULONG px_len,
+                          BOOL is_ico_half_h, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
+    if (!dib || dib_len < 40) return -1;
+    ULONG hdr_sz = wb_le32(dib);
+    if (hdr_sz < 40 || hdr_sz > dib_len) return -1;
+    int32_t w = (int32_t)wb_le32(dib + 4);
+    int32_t h = (int32_t)wb_le32(dib + 8);
+    if (is_ico_half_h && h > 0) h /= 2;
+    UWORD bpp = wb_le16(dib + 14);
+    ULONG comp = wb_le32(dib + 16);
     BOOL top_down = (h < 0);
     if (top_down) h = -h;
-    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || (bpp != 8 && bpp != 24 && bpp != 32)) return -1;
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return -1;
+    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32) return -1;
+    if (comp != 0 && comp != 3) return -1;
+
     ULONG row_sz = (((ULONG)w * bpp + 31U) / 32U) * 4U;
-    if (px_off + row_sz * (ULONG)h > len) return -1;
+    if (row_sz * (ULONG)h > px_len) return -1;
     ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
     if (!argb) return -1;
-    const UBYTE *pal = d + 54;
+    const UBYTE *pal = dib + hdr_sz;
+    ULONG pal_entries = (bpp <= 8) ? (1U << bpp) : 0;
+    ULONG and_off = row_sz * (ULONG)h;
+    ULONG and_row = (((ULONG)w + 31U) / 32U) * 4U;
+    BOOL has_and = is_ico_half_h && (and_off + and_row * (ULONG)h <= px_len);
+    BOOL any_alpha = FALSE;
+
     for (int32_t y = 0; y < h; y++) {
         int32_t sy = top_down ? y : (h - 1 - y);
-        const UBYTE *src = d + px_off + (ULONG)sy * row_sz;
+        const UBYTE *src = px + (ULONG)sy * row_sz;
         ULONG *dst = argb + (ULONG)y * (ULONG)w;
         for (int32_t x = 0; x < w; x++) {
-            if (bpp == 24) dst[x] = 0xFF000000U | ((ULONG)src[x*3+2] << 16) | ((ULONG)src[x*3+1] << 8) | src[x*3];
-            else if (bpp == 32) dst[x] = 0xFF000000U | ((ULONG)src[x*4+2] << 16) | ((ULONG)src[x*4+1] << 8) | src[x*4];
-            else {
+            ULONG c = 0xFF000000U;
+            if (bpp == 24) {
+                c = 0xFF000000U | ((ULONG)src[x*3+2] << 16) | ((ULONG)src[x*3+1] << 8) | src[x*3];
+            } else if (bpp == 32) {
+                UBYTE a = src[x*4+3];
+                if (a != 0) any_alpha = TRUE;
+                c = ((ULONG)a << 24) | ((ULONG)src[x*4+2] << 16) | ((ULONG)src[x*4+1] << 8) | src[x*4];
+            } else if (bpp == 8 && (hdr_sz + (ULONG)src[x] * 4U + 4U) <= dib_len) {
                 ULONG idx = src[x];
-                dst[x] = 0xFF000000U | ((ULONG)pal[idx*4+2] << 16) | ((ULONG)pal[idx*4+1] << 8) | pal[idx*4];
+                c = 0xFF000000U | ((ULONG)pal[idx*4+2] << 16) | ((ULONG)pal[idx*4+1] << 8) | pal[idx*4];
+            } else if (bpp == 4) {
+                ULONG idx = (x & 1) ? (src[x >> 1] & 0x0FU) : (src[x >> 1] >> 4);
+                if (idx < pal_entries && (hdr_sz + idx * 4U + 4U) <= dib_len)
+                    c = 0xFF000000U | ((ULONG)pal[idx*4+2] << 16) | ((ULONG)pal[idx*4+1] << 8) | pal[idx*4];
+            } else if (bpp == 1) {
+                ULONG idx = (src[x >> 3] >> (7 - (x & 7))) & 1U;
+                if (idx < pal_entries && (hdr_sz + idx * 4U + 4U) <= dib_len)
+                    c = 0xFF000000U | ((ULONG)pal[idx*4+2] << 16) | ((ULONG)pal[idx*4+1] << 8) | pal[idx*4];
+                else
+                    c = idx ? 0xFFFFFFFFU : 0xFF000000U;
+            }
+            dst[x] = c;
+        }
+    }
+    if (bpp == 32 && !any_alpha) {
+        for (ULONG i = 0; i < (ULONG)w * (ULONG)h; i++) argb[i] |= 0xFF000000U;
+    }
+    if (has_and && !(bpp == 32 && any_alpha)) {
+        for (int32_t y = 0; y < h; y++) {
+            int32_t sy = top_down ? y : (h - 1 - y);
+            const UBYTE *ar = px + and_off + (ULONG)sy * and_row;
+            for (int32_t x = 0; x < w; x++) {
+                if ((ar[x >> 3] >> (7 - (x & 7))) & 1U) argb[(ULONG)y * (ULONG)w + (ULONG)x] &= 0x00FFFFFFU;
             }
         }
     }
-    out->pic_w = (ULONG)w; out->pic_h = (ULONG)h; out->pic_argb = argb;
+    *out_w = (ULONG)w; *out_h = (ULONG)h; *out_argb = argb;
+    return 0;
+}
+
+int dt_decode_bmp(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 54 || d[0] != 'B' || d[1] != 'M') return -1;
+    ULONG px_off = wb_le32(d + 10);
+    if (px_off >= len || px_off < 54) return -1;
+    if (decode_bmp_dib(d + 14, px_off - 14, d + px_off, len - px_off, FALSE,
+                       &out->pic_w, &out->pic_h, &out->pic_argb) != 0) return -1;
     out->dt_GroupID = GID_PICTURE;
     return 0;
 }
 
-/* ==================== 3. Clean-Room RFC 1951 DEFLATE + PNG Decoder ==================== */
+/* ==================== 3. Clean-Room RFC 1951 DEFLATE + Upgraded PNG Decoder ==================== */
 typedef struct bit_rdr { const UBYTE *b; ULONG len, pos, bitbuf; int bitcnt; } bit_rdr_t;
 static ULONG br_bits(bit_rdr_t *r, int n) {
     while (r->bitcnt < n) {
@@ -220,18 +435,17 @@ static ULONG br_bits(bit_rdr_t *r, int n) {
         r->bitbuf |= byte << r->bitcnt;
         r->bitcnt += 8;
     }
-    ULONG v = r->bitbuf & ((1U << n) - 1U);
+    ULONG v = (n >= 32) ? r->bitbuf : (r->bitbuf & ((1U << n) - 1U));
     r->bitbuf >>= n; r->bitcnt -= n;
     return v;
 }
 typedef struct huff_tbl { int cnt[16]; int sym[320]; } huff_tbl_t;
-static int huff_build(huff_tbl_t *ht, const int *lens, int n) {
+static void huff_build(huff_tbl_t *ht, const int *lens, int n) {
     int offs[16]; wb_memset(ht->cnt, 0, sizeof(ht->cnt));
     for (int i = 0; i < n; i++) if (lens[i] > 0 && lens[i] < 16) ht->cnt[lens[i]]++;
     offs[1] = 0;
     for (int i = 1; i < 15; i++) offs[i + 1] = offs[i] + ht->cnt[i];
     for (int i = 0; i < n; i++) if (lens[i] > 0 && lens[i] < 16) ht->sym[offs[lens[i]]++] = i;
-    return 0;
 }
 static int huff_decode(bit_rdr_t *r, const huff_tbl_t *ht) {
     int code = 0, first = 0, index = 0;
@@ -243,9 +457,10 @@ static int huff_decode(bit_rdr_t *r, const huff_tbl_t *ht) {
     }
     return -1;
 }
-static int inflate_zlib(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len) {
-    if (slen < 6) return -1;
-    bit_rdr_t br = { src + 2, slen - 2, 0, 0, 0 }; /* skip 2-byte zlib header */
+
+int dt_inflate_raw(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len) {
+    if (!src || !dst) return -1;
+    bit_rdr_t br = { src, slen, 0, 0, 0 };
     static const int len_base[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
     static const int len_ext[29]  = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
     static const int dst_base[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
@@ -323,6 +538,11 @@ static int inflate_zlib(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, UL
     return 0;
 }
 
+int wb_inflate_zlib(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len) {
+    if (!src || slen < 6) return -1;
+    return dt_inflate_raw(src + 2, slen - 2, dst, dcap, out_len);
+}
+
 static UBYTE paeth(int a, int b, int c) {
     int p = a + b - c;
     int pa = p - a; if (pa < 0) pa = -pa;
@@ -333,11 +553,75 @@ static UBYTE paeth(int a, int b, int c) {
     return (UBYTE)c;
 }
 
+static void png_unfilter_pass(UBYTE *buf, ULONG rows, ULONG stride, ULONG fbytes) {
+    for (ULONG y = 0; y < rows; y++) {
+        UBYTE *row = buf + y * (stride + 1U) + 1U;
+        UBYTE ft = buf[y * (stride + 1U)];
+        UBYTE *prev = (y > 0) ? (buf + (y - 1U) * (stride + 1U) + 1U) : NULL;
+        for (ULONG x = 0; x < stride; x++) {
+            int a = (x >= fbytes) ? row[x - fbytes] : 0;
+            int b = prev ? prev[x] : 0;
+            int c = (prev && x >= fbytes) ? prev[x - fbytes] : 0;
+            if (ft == 1) row[x] = (UBYTE)(row[x] + a);
+            else if (ft == 2) row[x] = (UBYTE)(row[x] + b);
+            else if (ft == 3) row[x] = (UBYTE)(row[x] + ((a + b) >> 1));
+            else if (ft == 4) row[x] = (UBYTE)(row[x] + paeth(a, b, c));
+        }
+    }
+}
+
+static ULONG png_sample_pixel(const UBYTE *row, ULONG x, UBYTE bd, UBYTE ct,
+                              const UBYTE *plte, ULONG plte_sz, const UBYTE *trns, ULONG trns_sz) {
+    if (ct == 3) {
+        ULONG idx = 0;
+        if (bd == 8) idx = row[x];
+        else if (bd == 4) idx = (x & 1) ? (row[x >> 1] & 0x0FU) : (row[x >> 1] >> 4);
+        else if (bd == 2) idx = (row[x >> 2] >> (6 - (x & 3) * 2)) & 0x03U;
+        else if (bd == 1) idx = (row[x >> 3] >> (7 - (x & 7))) & 0x01U;
+        ULONG r = 0, g = 0, b = 0, a = 255;
+        if (plte && idx * 3U + 2U < plte_sz) {
+            r = plte[idx * 3U]; g = plte[idx * 3U + 1U]; b = plte[idx * 3U + 2U];
+        }
+        if (trns && idx < trns_sz) a = trns[idx];
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    } else if (ct == 0) {
+        ULONG raw_v = 0, v = 0, a = 255;
+        if (bd == 16) { raw_v = wb_be16(row + x * 2U); v = raw_v >> 8; }
+        else if (bd == 8) { raw_v = row[x]; v = raw_v; }
+        else if (bd == 4) { raw_v = (x & 1) ? (row[x >> 1] & 0x0FU) : (row[x >> 1] >> 4); v = raw_v * 17U; }
+        else if (bd == 2) { raw_v = (row[x >> 2] >> (6 - (x & 3) * 2)) & 0x03U; v = raw_v * 85U; }
+        else if (bd == 1) { raw_v = (row[x >> 3] >> (7 - (x & 7))) & 0x01U; v = raw_v ? 255U : 0U; }
+        if (trns && trns_sz >= 2 && raw_v == wb_be16(trns)) a = 0;
+        return (a << 24) | (v << 16) | (v << 8) | v;
+    } else if (ct == 4) {
+        ULONG v = (bd == 16) ? row[x * 4U] : row[x * 2U];
+        ULONG a = (bd == 16) ? row[x * 4U + 2U] : row[x * 2U + 1U];
+        return (a << 24) | (v << 16) | (v << 8) | v;
+    } else if (ct == 2) {
+        ULONG r, g, b, a = 255;
+        ULONG rr, gg, bb;
+        if (bd == 16) {
+            rr = wb_be16(row + x * 6U); gg = wb_be16(row + x * 6U + 2U); bb = wb_be16(row + x * 6U + 4U);
+            r = rr >> 8; g = gg >> 8; b = bb >> 8;
+        } else {
+            rr = row[x * 3U]; gg = row[x * 3U + 1U]; bb = row[x * 3U + 2U];
+            r = rr; g = gg; b = bb;
+        }
+        if (trns && trns_sz >= 6 && rr == wb_be16(trns) && gg == wb_be16(trns + 2) && bb == wb_be16(trns + 4)) a = 0;
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    } else { /* ct == 6 */
+        if (bd == 16) {
+            return ((ULONG)row[x*8U+6U] << 24) | ((ULONG)row[x*8U] << 16) | ((ULONG)row[x*8U+2U] << 8) | row[x*8U+4U];
+        }
+        return ((ULONG)row[x*4U+3U] << 24) | ((ULONG)row[x*4U] << 16) | ((ULONG)row[x*4U+1U] << 8) | row[x*4U+2U];
+    }
+}
+
 int dt_decode_png(const UBYTE *d, ULONG len, dt_object_t *out) {
     static const UBYTE sig[8] = {137,80,78,71,13,10,26,10};
     if (!d || len < 33 || wb_memcmp(d, sig, 8) != 0) return -1;
-    ULONG w = 0, h = 0; UBYTE bd = 0, ct = 0;
-    const UBYTE *plte = NULL; ULONG plte_sz = 0;
+    ULONG w = 0, h = 0; UBYTE bd = 0, ct = 0, interlace = 0;
+    const UBYTE *plte = NULL, *trns = NULL; ULONG plte_sz = 0, trns_sz = 0;
     UBYTE *idat = NULL; ULONG idat_sz = 0, idat_cap = 0;
     ULONG p = 8;
     while (p + 12 <= len) {
@@ -346,15 +630,18 @@ int dt_decode_png(const UBYTE *d, ULONG len, dt_object_t *out) {
         p += 8;
         if (p + csz + 4 > len) break;
         if (cid == MAKE_ID('I','H','D','R') && csz >= 13) {
-            w = wb_be32(d + p); h = wb_be32(d + p + 4); bd = d[p + 8]; ct = d[p + 9];
+            w = wb_be32(d + p); h = wb_be32(d + p + 4);
+            bd = d[p + 8]; ct = d[p + 9]; interlace = d[p + 12];
         } else if (cid == MAKE_ID('P','L','T','E')) {
             plte = d + p; plte_sz = csz;
+        } else if (cid == MAKE_ID('t','R','N','S')) {
+            trns = d + p; trns_sz = csz;
         } else if (cid == MAKE_ID('I','D','A','T')) {
             if (idat_sz + csz > idat_cap) {
                 ULONG nc = (idat_cap ? idat_cap * 2U : 4096U);
                 while (nc < idat_sz + csz) nc *= 2U;
                 UBYTE *nb = (UBYTE *)wb_malloc(nc);
-                if (!nb) { wb_free(idat); return -1; }
+                if (!nb) { if (idat) wb_free(idat); return -1; }
                 if (idat) { wb_memcpy(nb, idat, idat_sz); wb_free(idat); }
                 idat = nb; idat_cap = nc;
             }
@@ -363,63 +650,89 @@ int dt_decode_png(const UBYTE *d, ULONG len, dt_object_t *out) {
         } else if (cid == MAKE_ID('I','E','N','D')) break;
         p += csz + 4;
     }
-    if (!w || !h || w > 1024 || h > 1024 || bd != 8 || !idat) { if (idat) wb_free(idat); return -1; }
-    int bpp = (ct == 6) ? 4 : ((ct == 2) ? 3 : ((ct == 4) ? 2 : 1));
-    ULONG stride = w * (ULONG)bpp;
-    ULONG raw_cap = (stride + 1U) * h;
+    if (!w || !h || w > 2048 || h > 2048 || !idat) { if (idat) wb_free(idat); return -1; }
+    if (bd != 1 && bd != 2 && bd != 4 && bd != 8 && bd != 16) { wb_free(idat); return -1; }
+    ULONG ch_cnt = (ct == 6) ? 4U : ((ct == 2) ? 3U : ((ct == 4) ? 2U : 1U));
+    ULONG bits_per_px = ch_cnt * (ULONG)bd;
+    ULONG fbytes = (bits_per_px + 7U) / 8U;
+
+    static const UBYTE a7_x0[7] = {0,4,0,2,0,1,0};
+    static const UBYTE a7_y0[7] = {0,0,4,0,2,0,1};
+    static const UBYTE a7_dx[7] = {8,8,4,4,2,2,1};
+    static const UBYTE a7_dy[7] = {8,8,8,4,4,2,2};
+
+    ULONG raw_cap = 0;
+    if (interlace == 1) {
+        for (int pass = 0; pass < 7; pass++) {
+            if (w <= a7_x0[pass] || h <= a7_y0[pass]) continue;
+            ULONG pw = (w - a7_x0[pass] + a7_dx[pass] - 1U) / a7_dx[pass];
+            ULONG ph = (h - a7_y0[pass] + a7_dy[pass] - 1U) / a7_dy[pass];
+            raw_cap += (((pw * bits_per_px) + 7U) / 8U + 1U) * ph;
+        }
+    } else {
+        raw_cap = (((w * bits_per_px) + 7U) / 8U + 1U) * h;
+    }
     UBYTE *raw = (UBYTE *)wb_zalloc(raw_cap);
     if (!raw) { wb_free(idat); return -1; }
     ULONG got = 0;
-    int rc = inflate_zlib(idat, idat_sz, raw, raw_cap, &got);
+    int rc = wb_inflate_zlib(idat, idat_sz, raw, raw_cap, &got);
     wb_free(idat);
     if (rc != 0) { wb_free(raw); return -1; }
 
-    /* Unfilter scanlines */
-    for (ULONG y = 0; y < h; y++) {
-        UBYTE *row = raw + y * (stride + 1U) + 1U;
-        UBYTE ft = raw[y * (stride + 1U)];
-        UBYTE *prev = (y > 0) ? (raw + (y - 1U) * (stride + 1U) + 1U) : NULL;
-        for (ULONG x = 0; x < stride; x++) {
-            int a = (x >= (ULONG)bpp) ? row[x - bpp] : 0;
-            int b = prev ? prev[x] : 0;
-            int c = (prev && x >= (ULONG)bpp) ? prev[x - bpp] : 0;
-            if (ft == 1) row[x] = (UBYTE)(row[x] + a);
-            else if (ft == 2) row[x] = (UBYTE)(row[x] + b);
-            else if (ft == 3) row[x] = (UBYTE)(row[x] + ((a + b) >> 1));
-            else if (ft == 4) row[x] = (UBYTE)(row[x] + paeth(a, b, c));
-        }
-    }
-    ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
+    ULONG ds = 1U;
+    if (w * h > 1024U * 768U || w > 1024U || h > 1024U) ds = 2U;
+    if ((w / ds) * (h / ds) > 1024U * 768U || (w / ds) > 1024U || (h / ds) > 1024U) ds = 4U;
+    ULONG ow = (w + ds - 1U) / ds;
+    ULONG oh = (h + ds - 1U) / ds;
+    ULONG *argb = (ULONG *)wb_zalloc((size_t)ow * (size_t)oh * 4U);
     if (!argb) { wb_free(raw); return -1; }
-    for (ULONG y = 0; y < h; y++) {
-        const UBYTE *row = raw + y * (stride + 1U) + 1U;
-        for (ULONG x = 0; x < w; x++) {
-            if (ct == 6) argb[y*w+x] = ((ULONG)row[x*4+3]<<24)|((ULONG)row[x*4]<<16)|((ULONG)row[x*4+1]<<8)|row[x*4+2];
-            else if (ct == 2) argb[y*w+x] = 0xFF000000U|((ULONG)row[x*3]<<16)|((ULONG)row[x*3+1]<<8)|row[x*3+2];
-            else if (ct == 3 && plte && (ULONG)row[x]*3+2 < plte_sz) {
-                ULONG idx = row[x];
-                argb[y*w+x] = 0xFF000000U|((ULONG)plte[idx*3]<<16)|((ULONG)plte[idx*3+1]<<8)|plte[idx*3+2];
-            } else if (ct == 4) {
-                ULONG v = row[x*2], a = row[x*2+1];
-                argb[y*w+x] = (a<<24)|(v<<16)|(v<<8)|v;
-            } else {
-                ULONG v = row[x];
-                argb[y*w+x] = 0xFF000000U|(v<<16)|(v<<8)|v;
+
+    if (interlace == 1) {
+        ULONG off = 0;
+        for (int pass = 0; pass < 7; pass++) {
+            if (w <= a7_x0[pass] || h <= a7_y0[pass]) continue;
+            ULONG pw = (w - a7_x0[pass] + a7_dx[pass] - 1U) / a7_dx[pass];
+            ULONG ph = (h - a7_y0[pass] + a7_dy[pass] - 1U) / a7_dy[pass];
+            ULONG pstride = (pw * bits_per_px + 7U) / 8U;
+            png_unfilter_pass(raw + off, ph, pstride, fbytes);
+            for (ULONG py = 0; py < ph; py++) {
+                ULONG dy = a7_y0[pass] + py * a7_dy[pass];
+                if (dy % ds != 0) continue;
+                const UBYTE *row = raw + off + py * (pstride + 1U) + 1U;
+                for (ULONG px = 0; px < pw; px++) {
+                    ULONG dx = a7_x0[pass] + px * a7_dx[pass];
+                    if (dx % ds != 0) continue;
+                    argb[(dy / ds) * ow + (dx / ds)] = png_sample_pixel(row, px, bd, ct, plte, plte_sz, trns, trns_sz);
+                }
+            }
+            off += (pstride + 1U) * ph;
+        }
+    } else {
+        ULONG stride = (w * bits_per_px + 7U) / 8U;
+        png_unfilter_pass(raw, h, stride, fbytes);
+        for (ULONG oy = 0; oy < oh; oy++) {
+            ULONG sy = oy * ds;
+            if (sy >= h) sy = h - 1U;
+            const UBYTE *row = raw + sy * (stride + 1U) + 1U;
+            for (ULONG ox = 0; ox < ow; ox++) {
+                ULONG sx = ox * ds;
+                if (sx >= w) sx = w - 1U;
+                argb[oy * ow + ox] = png_sample_pixel(row, sx, bd, ct, plte, plte_sz, trns, trns_sz);
             }
         }
     }
     wb_free(raw);
-    out->pic_w = w; out->pic_h = h; out->pic_argb = argb;
+    out->orig_w = w; out->orig_h = h;
+    out->pic_w = ow; out->pic_h = oh; out->pic_argb = argb;
     out->dt_GroupID = GID_PICTURE;
     return 0;
 }
 
-/* ==================== 4. Clean-Room Baseline DCT JPEG Decoder ==================== */
+/* ==================== 4. Clean-Room JPEG Decoder (SOF0/SOF1/SOF2 Progressive, DRI/RST, Annex K) ==================== */
 static const UBYTE g_jzig[64] = {
     0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,
     35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63
 };
-/* Cosine table scaled by 1024 for integer 8x8 IDCT */
 static const int16_t g_idct_cos[8][8] = {
     { 362, 362, 362, 362, 362, 362, 362, 362 },
     { 502, 426, 284, 100,-100,-284,-426,-502 },
@@ -430,13 +743,71 @@ static const int16_t g_idct_cos[8][8] = {
     { 196,-473, 473,-196,-196, 473,-473, 196 },
     { 100,-284, 426,-502, 502,-426, 284,-100 },
 };
+
+/* ISO/IEC 10918-1 Annex K Standard Huffman Tables for MJPEG */
+static const UBYTE g_mjpeg_dc_l_bits[16] = {0,1,5,1,1,1,1,1,1,0,0,0,0,0,0,0};
+static const UBYTE g_mjpeg_dc_l_vals[12] = {0,1,2,3,4,5,6,7,8,9,10,11};
+static const UBYTE g_mjpeg_dc_c_bits[16] = {0,3,1,1,1,1,1,1,1,1,1,0,0,0,0,0};
+static const UBYTE g_mjpeg_dc_c_vals[12] = {0,1,2,3,4,5,6,7,8,9,10,11};
+static const UBYTE g_mjpeg_ac_l_bits[16] = {0,2,1,3,3,2,4,3,5,5,4,4,0,0,1,0x7d};
+static const UBYTE g_mjpeg_ac_l_vals[162] = {
+    0x01,0x02,0x03,0x00,0x04,0x11,0x05,0x12,0x21,0x31,0x41,0x06,0x13,0x51,0x61,0x07,
+    0x22,0x71,0x14,0x32,0x81,0x91,0xa1,0x08,0x23,0x42,0xb1,0xc1,0x15,0x52,0xd1,0xf0,
+    0x24,0x33,0x62,0x72,0x82,0x09,0x0a,0x16,0x17,0x18,0x19,0x1a,0x25,0x26,0x27,0x28,
+    0x29,0x2a,0x34,0x35,0x36,0x37,0x38,0x39,0x3a,0x43,0x44,0x45,0x46,0x47,0x48,0x49,
+    0x4a,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5a,0x63,0x64,0x65,0x66,0x67,0x68,0x69,
+    0x6a,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x7a,0x83,0x84,0x85,0x86,0x87,0x88,0x89,
+    0x8a,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9a,0xa2,0xa3,0xa4,0xa5,0xa6,0xa7,
+    0xa8,0xa9,0xaa,0xb2,0xb3,0xb4,0xb5,0xb6,0xb7,0xb8,0xb9,0xba,0xc2,0xc3,0xc4,0xc5,
+    0xc6,0xc7,0xc8,0xc9,0xca,0xd2,0xd3,0xd4,0xd5,0xd6,0xd7,0xd8,0xd9,0xda,0xe1,0xe2,
+    0xe3,0xe4,0xe5,0xe6,0xe7,0xe8,0xe9,0xea,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf7,0xf8,0xf9,0xfa
+};
+static const UBYTE g_mjpeg_ac_c_bits[16] = {0,2,1,2,4,4,3,4,7,5,4,4,0,1,2,0x77};
+static const UBYTE g_mjpeg_ac_c_vals[162] = {
+    0x00,0x01,0x02,0x03,0x11,0x04,0x05,0x21,0x31,0x06,0x12,0x41,0x51,0x07,0x61,0x71,
+    0x13,0x22,0x32,0x81,0x08,0x14,0x42,0x91,0xa1,0xb1,0xc1,0x09,0x23,0x33,0x52,0xf0,
+    0x15,0x62,0x72,0xd1,0x0a,0x16,0x24,0x34,0xe1,0x25,0xf1,0x17,0x18,0x19,0x1a,0x26,
+    0x27,0x28,0x29,0x2a,0x35,0x36,0x37,0x38,0x39,0x3a,0x43,0x44,0x45,0x46,0x47,0x48,
+    0x49,0x4a,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5a,0x63,0x64,0x65,0x66,0x67,0x68,
+    0x69,0x6a,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x7a,0x82,0x83,0x84,0x85,0x86,0x87,
+    0x88,0x89,0x8a,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9a,0xa2,0xa3,0xa4,0xa5,
+    0xa6,0xa7,0xa8,0xa9,0xaa,0xb2,0xb3,0xb4,0xb5,0xb6,0xb7,0xb8,0xb9,0xba,0xc2,0xc3,
+    0xc4,0xc5,0xc6,0xc7,0xc8,0xc9,0xca,0xd2,0xd3,0xd4,0xd5,0xd6,0xd7,0xd8,0xd9,0xda,
+    0xe2,0xe3,0xe4,0xe5,0xe6,0xe7,0xe8,0xe9,0xea,0xf2,0xf3,0xf4,0xf5,0xf6,0xf7,0xf8,0xf9,0xfa
+};
+
 typedef struct jhuff { int minc[17], maxc[17], valptr[17]; UBYTE vals[256]; BOOL valid; } jhuff_t;
-typedef struct jbit { const UBYTE *d; ULONG len, pos, buf; int cnt; } jbit_t;
+static void jhuff_build(jhuff_t *ht, const UBYTE bits[16], const UBYTE *vals, int max_vals) {
+    int code = 0, idx = 0;
+    for (int l = 1; l <= 16; l++) {
+        int cnt = bits[l - 1];
+        if (cnt > 0) {
+            ht->minc[l] = code;
+            ht->valptr[l] = idx;
+            code += cnt;
+            ht->maxc[l] = code - 1;
+            idx += cnt;
+        } else { ht->minc[l] = 0; ht->maxc[l] = -1; ht->valptr[l] = 0; }
+        code <<= 1;
+    }
+    if (idx > max_vals) idx = max_vals;
+    if (idx > 256) idx = 256;
+    wb_memcpy(ht->vals, vals, (size_t)idx);
+    ht->valid = TRUE;
+}
+
+typedef struct jbit { const UBYTE *d; ULONG len, pos, buf; int cnt; BOOL hit_marker; } jbit_t;
 static int jbit_next(jbit_t *jb) {
     if (jb->cnt == 0) {
-        if (jb->pos >= jb->len) return 0;
+        if (jb->pos >= jb->len || jb->hit_marker) return 0;
         UBYTE b = jb->d[jb->pos++];
-        if (b == 0xFF) { if (jb->pos < jb->len && jb->d[jb->pos] == 0x00) jb->pos++; }
+        if (b == 0xFF) {
+            if (jb->pos < jb->len) {
+                UBYTE nx = jb->d[jb->pos];
+                if (nx == 0x00) jb->pos++;
+                else { jb->hit_marker = TRUE; jb->pos--; return 0; }
+            }
+        }
         jb->buf = b; jb->cnt = 8;
     }
     jb->cnt--;
@@ -448,6 +819,12 @@ static int jbit_recv(jbit_t *jb, int n) {
 }
 static int jbit_extend(int v, int t) {
     return (t > 0 && v < (1 << (t - 1))) ? (v - ((1 << t) - 1)) : v;
+}
+static void jbit_consume_rst(jbit_t *jb) {
+    jb->cnt = 0; jb->buf = 0; jb->hit_marker = FALSE;
+    while (jb->pos < jb->len && jb->d[jb->pos] != 0xFF) jb->pos++;
+    while (jb->pos < jb->len && jb->d[jb->pos] == 0xFF) jb->pos++;
+    if (jb->pos < jb->len && jb->d[jb->pos] >= 0xD0 && jb->d[jb->pos] <= 0xD7) jb->pos++;
 }
 static int jhuff_dec(jbit_t *jb, const jhuff_t *ht) {
     int code = 0;
@@ -480,16 +857,114 @@ static void jidct_8x8(const int32_t coeff[64], int16_t out[64]) {
         }
     }
 }
-static inline UBYTE clamp_u8(int v) { return (UBYTE)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
 
-int dt_decode_jpeg(const UBYTE *d, ULONG len, dt_object_t *out) {
+typedef struct jcomp {
+    int id, hs, vs, qid, dc_id, ac_id, prev_dc;
+    int bx, by;
+    int16_t *blocks; /* used in SOF2 progressive mode */
+} jcomp_t;
+
+static void jdecode_prog_block(jbit_t *jb, int16_t *blk, const jhuff_t *dc_ht, const jhuff_t *ac_ht,
+                               jcomp_t *cp, int ss, int se, int ah, int al, int *eobrun) {
+    if (ss == 0 && se == 0) {
+        if (ah == 0) {
+            int t = jhuff_dec(jb, dc_ht);
+            int diff = jbit_extend(jbit_recv(jb, t & 15), t & 15);
+            cp->prev_dc += diff;
+            blk[0] = (int16_t)(cp->prev_dc * (1 << al));
+        } else {
+            if (jbit_next(jb)) blk[0] = (int16_t)(blk[0] | (1 << al));
+        }
+        return;
+    }
+    if (ah == 0) {
+        if (*eobrun > 0) { (*eobrun)--; return; }
+        for (int k = ss; k <= se; ) {
+            int rs = jhuff_dec(jb, ac_ht);
+            int r = rs >> 4, s = rs & 15;
+            if (s == 0) {
+                if (r == 15) { k += 16; continue; }
+                *eobrun = (1 << r) + (r ? jbit_recv(jb, r) : 0) - 1;
+                break;
+            }
+            k += r;
+            if (k <= se && k < 64) blk[k] = (int16_t)(jbit_extend(jbit_recv(jb, s), s) * (1 << al));
+            k++;
+        }
+    } else {
+        int bit = 1 << al;
+        int k = ss;
+        if (*eobrun == 0) {
+            for (; k <= se; k++) {
+                int rs = jhuff_dec(jb, ac_ht);
+                int r = rs >> 4, s = rs & 15;
+                int v = 0;
+                if (s == 1) v = jbit_next(jb) ? bit : -bit;
+                else if (s == 0 && r < 15) {
+                    *eobrun = (1 << r) + (r ? jbit_recv(jb, r) : 0);
+                    break;
+                } else if (s != 0) break;
+                while (k <= se) {
+                    if (blk[k] != 0) {
+                        if (jbit_next(jb) && (blk[k] & bit) == 0)
+                            blk[k] = (int16_t)(blk[k] > 0 ? blk[k] + bit : blk[k] - bit);
+                    } else {
+                        if (r == 0) break;
+                        r--;
+                    }
+                    k++;
+                }
+                if (v != 0 && k <= se) blk[k] = (int16_t)v;
+            }
+        }
+        if (*eobrun > 0) {
+            for (; k <= se; k++) {
+                if (blk[k] != 0 && jbit_next(jb) && (blk[k] & bit) == 0)
+                    blk[k] = (int16_t)(blk[k] > 0 ? blk[k] + bit : blk[k] - bit);
+            }
+            (*eobrun)--;
+        }
+    }
+}
+
+static ULONG j_ycc_to_argb(int ncomp, int yy, int cb, int cr, int kk, int adobe_tf) {
+    if (ncomp == 1) {
+        UBYTE g = clamp_u8(yy);
+        return 0xFF000000U | ((ULONG)g << 16) | ((ULONG)g << 8) | g;
+    }
+    if (ncomp == 4) {
+        int r, g, b;
+        if (adobe_tf == 2) { /* YCCK */
+            int c = yy + ((1436 * (cr - 128)) >> 10);
+            int m = yy - ((352 * (cb - 128) + 731 * (cr - 128)) >> 10);
+            int yv = yy + ((1815 * (cb - 128)) >> 10);
+            r = (255 - clamp_u8(c)) * kk / 255;
+            g = (255 - clamp_u8(m)) * kk / 255;
+            b = (255 - clamp_u8(yv)) * kk / 255;
+        } else {
+            r = (yy * kk) / 255;
+            g = (cb * kk) / 255;
+            b = (cr * kk) / 255;
+        }
+        return 0xFF000000U | ((ULONG)clamp_u8(r) << 16) | ((ULONG)clamp_u8(g) << 8) | clamp_u8(b);
+    }
+    cb -= 128; cr -= 128;
+    int rr = yy + ((1436 * cr) >> 10);
+    int gg = yy - ((352 * cb + 731 * cr) >> 10);
+    int bb = yy + ((1815 * cb) >> 10);
+    return 0xFF000000U | ((ULONG)clamp_u8(rr) << 16) | ((ULONG)clamp_u8(gg) << 8) | clamp_u8(bb);
+}
+
+int dt_decode_jpeg_opts(const UBYTE *d, ULONG len, dt_object_t *out, BOOL allow_default_dht) {
     if (!d || len < 4 || d[0] != 0xFF || d[1] != 0xD8) return -1;
     int32_t qt[4][64]; wb_memset(qt, 0, sizeof(qt));
     jhuff_t dht_dc[4], dht_ac[4]; wb_memset(dht_dc, 0, sizeof(dht_dc)); wb_memset(dht_ac, 0, sizeof(dht_ac));
-    ULONG w = 0, h = 0; int ncomp = 0;
-    struct { int id, hs, vs, qid, dc_id, ac_id, prev_dc; } comp[4];
-    wb_memset(comp, 0, sizeof(comp));
-    ULONG p = 2, sos_off = 0;
+    ULONG w = 0, h = 0; int ncomp = 0; BOOL progressive = FALSE;
+    int dri = 0, adobe_tf = -1;
+    jcomp_t comp[4]; wb_memset(comp, 0, sizeof(comp));
+    ULONG p = 2; int max_h = 1, max_v = 1, mcu_w = 8, mcu_h = 8, mcus_x = 0, mcus_y = 0;
+    BOOL alloc_prog = FALSE;
+
     while (p + 2 <= len) {
         if (d[p++] != 0xFF) continue;
         while (p < len && d[p] == 0xFF) p++;
@@ -501,120 +976,885 @@ int dt_decode_jpeg(const UBYTE *d, ULONG len, dt_object_t *out) {
         ULONG mlen = wb_be16(d + p); p += 2;
         if (mlen < 2 || p + mlen - 2 > len) break;
         const UBYTE *seg = d + p; ULONG sl = mlen - 2;
-        if (mk == 0xDB) { /* DQT */
+        if (mk == 0xEE && sl >= 12 && wb_memcmp(seg, "Adobe", 5) == 0) {
+            adobe_tf = seg[11];
+        } else if (mk == 0xDD && sl >= 2) {
+            dri = wb_be16(seg);
+        } else if (mk == 0xDB) {
             ULONG q = 0;
             while (q + 65 <= sl) {
                 int pq = seg[q] >> 4, tid = seg[q] & 3; q++;
-                for (int i = 0; i < 64; i++) {
+                for (int i = 0; i < 64 && q + (pq ? 1U : 0U) < sl; i++) {
                     qt[tid][i] = pq ? (int32_t)wb_be16(seg + q) : (int32_t)seg[q];
                     q += pq ? 2 : 1;
                 }
             }
-        } else if (mk == 0xC0 || mk == 0xC1) { /* SOF0/SOF1 */
+        } else if (mk == 0xC0 || mk == 0xC1 || mk == 0xC2) {
             if (sl < 6) return -1;
+            progressive = (mk == 0xC2);
             h = wb_be16(seg + 1); w = wb_be16(seg + 3); ncomp = seg[5];
-            if (ncomp > 3) ncomp = 3;
+            if (ncomp > 4) ncomp = 4;
+            if (!w || !h || w > 2048 || h > 2048 || ncomp <= 0) return -1;
+            max_h = 1; max_v = 1;
             for (int c = 0; c < ncomp && 6 + c * 3 + 3 <= (int)sl; c++) {
                 comp[c].id = seg[6 + c * 3];
                 comp[c].hs = seg[6 + c * 3 + 1] >> 4;
                 comp[c].vs = seg[6 + c * 3 + 1] & 15;
+                if (!comp[c].hs) comp[c].hs = 1;
+                if (!comp[c].vs) comp[c].vs = 1;
                 comp[c].qid = seg[6 + c * 3 + 2] & 3;
+                if (comp[c].hs > max_h) max_h = comp[c].hs;
+                if (comp[c].vs > max_v) max_v = comp[c].vs;
             }
-        } else if (mk == 0xC4) { /* DHT */
+            mcu_w = max_h * 8; mcu_h = max_v * 8;
+            mcus_x = ((int)w + mcu_w - 1) / mcu_w;
+            mcus_y = ((int)h + mcu_h - 1) / mcu_h;
+        } else if (mk == 0xC4) {
             ULONG q = 0;
             while (q + 17 <= sl) {
                 int tc = seg[q] >> 4, th = seg[q] & 3; q++;
                 jhuff_t *ht = tc ? &dht_ac[th] : &dht_dc[th];
-                int counts[17], tot = 0, code = 0, idx = 0;
-                for (int l = 1; l <= 16; l++) { counts[l] = seg[q++]; tot += counts[l]; }
-                for (int i = 0; i < tot && q < sl; i++) ht->vals[i] = seg[q++];
-                for (int l = 1; l <= 16; l++) {
-                    if (counts[l] > 0) {
-                        ht->minc[l] = code;
-                        ht->valptr[l] = idx;
-                        code += counts[l];
-                        ht->maxc[l] = code - 1;
-                        idx += counts[l];
-                    } else { ht->minc[l] = 0; ht->maxc[l] = -1; ht->valptr[l] = 0; }
-                    code <<= 1;
-                }
-                ht->valid = TRUE;
+                UBYTE bits[16]; int tot = 0;
+                for (int l = 0; l < 16; l++) { bits[l] = seg[q++]; tot += bits[l]; }
+                if (q + (ULONG)tot > sl) break;
+                jhuff_build(ht, bits, seg + q, tot);
+                q += (ULONG)tot;
             }
-        } else if (mk == 0xDA) { /* SOS */
+        } else if (mk == 0xDA) {
+            if (!w || !h || !ncomp || sl < 4) break;
+            if (allow_default_dht && !dht_dc[0].valid) {
+                jhuff_build(&dht_dc[0], g_mjpeg_dc_l_bits, g_mjpeg_dc_l_vals, 12);
+                jhuff_build(&dht_dc[1], g_mjpeg_dc_c_bits, g_mjpeg_dc_c_vals, 12);
+                jhuff_build(&dht_ac[0], g_mjpeg_ac_l_bits, g_mjpeg_ac_l_vals, 162);
+                jhuff_build(&dht_ac[1], g_mjpeg_ac_c_bits, g_mjpeg_ac_c_vals, 162);
+            }
             int ns = seg[0];
+            int scan_comp[4];
             for (int s = 0; s < ns && 1 + s * 2 + 2 <= (int)sl; s++) {
                 int cid = seg[1 + s * 2];
+                scan_comp[s] = 0;
                 for (int c = 0; c < ncomp; c++) {
                     if (comp[c].id == cid) {
                         comp[c].dc_id = seg[2 + s * 2] >> 4;
                         comp[c].ac_id = seg[2 + s * 2] & 3;
+                        comp[c].prev_dc = 0;
+                        scan_comp[s] = c;
+                        break;
                     }
                 }
             }
-            sos_off = p + sl;
-            break;
+            int ss = seg[1 + ns * 2];
+            int se = seg[2 + ns * 2];
+            int ah = seg[3 + ns * 2] >> 4;
+            int al = seg[3 + ns * 2] & 15;
+            ULONG sos_off = p + sl;
+            jbit_t jb = { d, len, sos_off, 0, 0, FALSE };
+
+            if (!progressive) {
+                ULONG ds = (w * h > 1024U * 768U || w > 1024U || h > 1024U) ? 2U : 1U;
+                ULONG ow = (w + ds - 1U) / ds, oh = (h + ds - 1U) / ds;
+                ULONG *argb = (ULONG *)wb_zalloc((size_t)ow * (size_t)oh * 4U);
+                if (!argb) return -1;
+                int16_t yblk[4][64], cbblk[4][64], crblk[4][64], kblk[4][64];
+                for (int b = 0; b < 4; b++) {
+                    for (int i = 0; i < 64; i++) {
+                        cbblk[b][i] = 128; crblk[b][i] = 128; kblk[b][i] = 255;
+                    }
+                }
+                int mcu_idx = 0;
+                for (int my = 0; my < mcus_y; my++) {
+                    for (int mx = 0; mx < mcus_x; mx++) {
+                        if (dri > 0 && mcu_idx > 0 && (mcu_idx % dri) == 0) {
+                            jbit_consume_rst(&jb);
+                            for (int c = 0; c < ncomp; c++) comp[c].prev_dc = 0;
+                        }
+                        mcu_idx++;
+                        for (int c = 0; c < ncomp; c++) {
+                            int nb = comp[c].hs * comp[c].vs;
+                            for (int bi = 0; bi < nb; bi++) {
+                                int32_t coeff[64]; wb_memset(coeff, 0, sizeof(coeff));
+                                int t = jhuff_dec(&jb, &dht_dc[comp[c].dc_id & 3]);
+                                int diff = jbit_extend(jbit_recv(&jb, t & 15), t & 15);
+                                comp[c].prev_dc += diff;
+                                coeff[0] = comp[c].prev_dc * qt[comp[c].qid][0];
+                                for (int k = 1; k < 64; ) {
+                                    int rs = jhuff_dec(&jb, &dht_ac[comp[c].ac_id & 3]);
+                                    if (rs == 0x00) break;
+                                    if (rs == 0xF0) { k += 16; continue; }
+                                    int r = rs >> 4, s = rs & 15;
+                                    k += r;
+                                    if (k < 64) coeff[g_jzig[k]] = jbit_extend(jbit_recv(&jb, s), s) * qt[comp[c].qid][k];
+                                    k++;
+                                }
+                                int16_t pix[64]; jidct_8x8(coeff, pix);
+                                if (c == 0 && bi < 4) wb_memcpy(yblk[bi], pix, sizeof(pix));
+                                else if (c == 1 && bi < 4) wb_memcpy(cbblk[bi], pix, sizeof(pix));
+                                else if (c == 2 && bi < 4) wb_memcpy(crblk[bi], pix, sizeof(pix));
+                                else if (c == 3 && bi < 4) wb_memcpy(kblk[bi], pix, sizeof(pix));
+                            }
+                        }
+                        for (int py = 0; py < mcu_h; py++) {
+                            ULONG dy = (ULONG)(my * mcu_h + py); if (dy >= h || (dy % ds) != 0) continue;
+                            for (int px = 0; px < mcu_w; px++) {
+                                ULONG dx = (ULONG)(mx * mcu_w + px); if (dx >= w || (dx % ds) != 0) continue;
+                                int s0x = (px * comp[0].hs) / max_h;
+                                int s0y = (py * comp[0].vs) / max_v;
+                                int b0 = (s0y >> 3) * comp[0].hs + (s0x >> 3);
+                                int yy = yblk[b0 & 3][(s0y & 7) * 8 + (s0x & 7)];
+                                int cb = 128, cr = 128, kk = 255;
+                                if (ncomp > 1) {
+                                    int sx = (px * comp[1].hs) / max_h;
+                                    int sy = (py * comp[1].vs) / max_v;
+                                    int b1 = (sy >> 3) * comp[1].hs + (sx >> 3);
+                                    cb = cbblk[b1 & 3][(sy & 7) * 8 + (sx & 7)];
+                                }
+                                if (ncomp > 2) {
+                                    int sx = (px * comp[2].hs) / max_h;
+                                    int sy = (py * comp[2].vs) / max_v;
+                                    int b2 = (sy >> 3) * comp[2].hs + (sx >> 3);
+                                    cr = crblk[b2 & 3][(sy & 7) * 8 + (sx & 7)];
+                                }
+                                if (ncomp > 3) {
+                                    int sx = (px * comp[3].hs) / max_h;
+                                    int sy = (py * comp[3].vs) / max_v;
+                                    int b3 = (sy >> 3) * comp[3].hs + (sx >> 3);
+                                    kk = kblk[b3 & 3][(sy & 7) * 8 + (sx & 7)];
+                                }
+                                argb[(dy / ds) * ow + (dx / ds)] = j_ycc_to_argb(
+                                    ncomp, yy, cb, cr, kk, adobe_tf);
+                            }
+                        }
+                    }
+                }
+                out->orig_w = w; out->orig_h = h;
+                out->pic_w = ow; out->pic_h = oh; out->pic_argb = argb;
+                out->dt_GroupID = GID_PICTURE;
+                return 0;
+            } else {
+                if (!alloc_prog) {
+                    for (int c = 0; c < ncomp; c++) {
+                        comp[c].bx = mcus_x * comp[c].hs;
+                        comp[c].by = mcus_y * comp[c].vs;
+                        size_t sz = (size_t)comp[c].bx * (size_t)comp[c].by * 64U * sizeof(int16_t);
+                        comp[c].blocks = (int16_t *)wb_zalloc(sz);
+                        if (!comp[c].blocks) {
+                            for (int k = 0; k < c; k++) wb_free(comp[k].blocks);
+                            return -1;
+                        }
+                    }
+                    alloc_prog = TRUE;
+                }
+                int eobrun = 0, rst_cnt = 0;
+                if (ns == 1) {
+                    jcomp_t *cp = &comp[scan_comp[0]];
+                    int bw = ((int)w * cp->hs + max_h - 1) / max_h;
+                    int bh = ((int)h * cp->vs + max_v - 1) / max_v;
+                    int bx = (bw + 7) / 8, by = (bh + 7) / 8;
+                    for (int y = 0; y < by; y++) {
+                        for (int x = 0; x < bx; x++) {
+                            if (dri > 0 && rst_cnt > 0 && (rst_cnt % dri) == 0) {
+                                jbit_consume_rst(&jb); cp->prev_dc = 0; eobrun = 0;
+                            }
+                            rst_cnt++;
+                            int16_t *blk = cp->blocks + (size_t)(y * cp->bx + x) * 64U;
+                            jdecode_prog_block(&jb, blk, &dht_dc[cp->dc_id & 3], &dht_ac[cp->ac_id & 3],
+                                               cp, ss, se, ah, al, &eobrun);
+                        }
+                    }
+                } else {
+                    for (int my = 0; my < mcus_y; my++) {
+                        for (int mx = 0; mx < mcus_x; mx++) {
+                            if (dri > 0 && rst_cnt > 0 && (rst_cnt % dri) == 0) {
+                                jbit_consume_rst(&jb);
+                                for (int s = 0; s < ns; s++) comp[scan_comp[s]].prev_dc = 0;
+                                eobrun = 0;
+                            }
+                            rst_cnt++;
+                            for (int s = 0; s < ns; s++) {
+                                jcomp_t *cp = &comp[scan_comp[s]];
+                                for (int v = 0; v < cp->vs; v++) {
+                                    for (int u = 0; u < cp->hs; u++) {
+                                        int bx = mx * cp->hs + u, by = my * cp->vs + v;
+                                        int16_t *blk = cp->blocks + (size_t)(by * cp->bx + bx) * 64U;
+                                        jdecode_prog_block(&jb, blk, &dht_dc[cp->dc_id & 3], &dht_ac[cp->ac_id & 3],
+                                                           cp, ss, se, ah, al, &eobrun);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                /* Advance p past scan entropy data to next marker */
+                p = jb.pos;
+                while (p + 1 < len) {
+                    if (d[p] == 0xFF && d[p + 1] != 0x00 && !(d[p + 1] >= 0xD0 && d[p + 1] <= 0xD7) && d[p + 1] != 0xFF)
+                        break;
+                    p++;
+                }
+                continue;
+            }
         }
         p += sl;
     }
-    if (!w || !h || w > 1024 || h > 1024 || !ncomp || !sos_off) return -1;
-    int max_h = 1, max_v = 1;
-    for (int c = 0; c < ncomp; c++) {
-        if (comp[c].hs > max_h) max_h = comp[c].hs;
-        if (comp[c].vs > max_v) max_v = comp[c].vs;
-    }
-    int mcu_w = max_h * 8, mcu_h = max_v * 8;
-    int mcus_x = ((int)w + mcu_w - 1) / mcu_w;
-    int mcus_y = ((int)h + mcu_h - 1) / mcu_h;
-    ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
-    if (!argb) return -1;
 
-    jbit_t jb = { d, len, sos_off, 0, 0 };
-    int16_t yblk[4][64], cbblk[64], crblk[64];
-    wb_memset(cbblk, 128, sizeof(cbblk)); wb_memset(crblk, 128, sizeof(crblk));
-
-    for (int my = 0; my < mcus_y; my++) {
-        for (int mx = 0; mx < mcus_x; mx++) {
-            for (int c = 0; c < ncomp; c++) {
-                int nb = comp[c].hs * comp[c].vs;
-                for (int bi = 0; bi < nb; bi++) {
-                    int32_t coeff[64]; wb_memset(coeff, 0, sizeof(coeff));
-                    int t = jhuff_dec(&jb, &dht_dc[comp[c].dc_id]);
-                    int diff = jbit_extend(jbit_recv(&jb, t & 15), t & 15);
-                    comp[c].prev_dc += diff;
-                    coeff[0] = comp[c].prev_dc * qt[comp[c].qid][0];
-                    for (int k = 1; k < 64; ) {
-                        int rs = jhuff_dec(&jb, &dht_ac[comp[c].ac_id]);
-                        if (rs == 0x00) break;
-                        if (rs == 0xF0) { k += 16; continue; }
-                        int r = rs >> 4, s = rs & 15;
-                        k += r;
-                        if (k < 64) coeff[g_jzig[k]] = jbit_extend(jbit_recv(&jb, s), s) * qt[comp[c].qid][k];
-                        k++;
+    if (progressive && alloc_prog && w > 0 && h > 0) {
+        ULONG ds = (w * h > 1024U * 768U || w > 1024U || h > 1024U) ? 2U : 1U;
+        ULONG ow = (w + ds - 1U) / ds, oh = (h + ds - 1U) / ds;
+        ULONG *argb = (ULONG *)wb_zalloc((size_t)ow * (size_t)oh * 4U);
+        if (!argb) { for (int c = 0; c < ncomp; c++) wb_free(comp[c].blocks); return -1; }
+        /* IDCT each component into plane buffer */
+        UBYTE *planes[4] = { NULL, NULL, NULL, NULL };
+        int pw_c[4], ph_c[4];
+        for (int c = 0; c < ncomp; c++) {
+            pw_c[c] = comp[c].bx * 8;
+            ph_c[c] = comp[c].by * 8;
+            planes[c] = (UBYTE *)wb_malloc((size_t)pw_c[c] * (size_t)ph_c[c]);
+            if (!planes[c]) {
+                for (int k = 0; k < c; k++) wb_free(planes[k]);
+                for (int k = 0; k < ncomp; k++) wb_free(comp[k].blocks);
+                wb_free(argb);
+                return -1;
+            }
+            for (int by = 0; by < comp[c].by; by++) {
+                for (int bx = 0; bx < comp[c].bx; bx++) {
+                    int16_t *zz = comp[c].blocks + (size_t)(by * comp[c].bx + bx) * 64U;
+                    int32_t coeff[64];
+                    for (int k = 0; k < 64; k++) coeff[g_jzig[k]] = (int32_t)zz[k] * qt[comp[c].qid][k];
+                    int16_t pix[64]; jidct_8x8(coeff, pix);
+                    for (int py = 0; py < 8; py++) {
+                        UBYTE *dr = planes[c] + (size_t)(by * 8 + py) * (size_t)pw_c[c] + (size_t)(bx * 8);
+                        for (int px = 0; px < 8; px++) dr[px] = (UBYTE)pix[py * 8 + px];
                     }
-                    int16_t pix[64];
-                    jidct_8x8(coeff, pix);
-                    if (c == 0 && bi < 4) wb_memcpy(yblk[bi], pix, sizeof(pix));
-                    else if (c == 1) wb_memcpy(cbblk, pix, sizeof(pix));
-                    else if (c == 2) wb_memcpy(crblk, pix, sizeof(pix));
                 }
             }
-            for (int py = 0; py < mcu_h; py++) {
-                ULONG dy = (ULONG)(my * mcu_h + py); if (dy >= h) continue;
-                for (int px = 0; px < mcu_w; px++) {
-                    ULONG dx = (ULONG)(mx * mcu_w + px); if (dx >= w) continue;
-                    int bidx = (py / 8) * comp[0].hs + (px / 8);
-                    int yy = (bidx < 4) ? yblk[bidx][(py % 8) * 8 + (px % 8)] : 128;
-                    if (ncomp == 1) {
-                        argb[dy * w + dx] = 0xFF000000U | ((ULONG)yy << 16) | ((ULONG)yy << 8) | (ULONG)yy;
-                    } else {
-                        int cx = px / max_h, cy = py / max_v;
-                        int cb = cbblk[cy * 8 + cx] - 128;
-                        int cr = crblk[cy * 8 + cx] - 128;
-                        int rr = yy + ((1436 * cr) >> 10);
-                        int gg = yy - ((352 * cb + 731 * cr) >> 10);
-                        int bb = yy + ((1815 * cb) >> 10);
-                        argb[dy * w + dx] = 0xFF000000U | ((ULONG)clamp_u8(rr) << 16) | ((ULONG)clamp_u8(gg) << 8) | clamp_u8(bb);
+            wb_free(comp[c].blocks); comp[c].blocks = NULL;
+        }
+        for (ULONG oy = 0; oy < oh; oy++) {
+            ULONG sy = oy * ds; if (sy >= h) sy = h - 1U;
+            for (ULONG ox = 0; ox < ow; ox++) {
+                ULONG sx = ox * ds; if (sx >= w) sx = w - 1U;
+                int yy = planes[0][sy * (ULONG)pw_c[0] + sx];
+                int cb = (ncomp > 1) ? planes[1][((sy * (ULONG)comp[1].vs) / (ULONG)max_v) * (ULONG)pw_c[1] + ((sx * (ULONG)comp[1].hs) / (ULONG)max_h)] : 128;
+                int cr = (ncomp > 2) ? planes[2][((sy * (ULONG)comp[2].vs) / (ULONG)max_v) * (ULONG)pw_c[2] + ((sx * (ULONG)comp[2].hs) / (ULONG)max_h)] : 128;
+                int kk = (ncomp > 3) ? planes[3][((sy * (ULONG)comp[3].vs) / (ULONG)max_v) * (ULONG)pw_c[3] + ((sx * (ULONG)comp[3].hs) / (ULONG)max_h)] : 255;
+                argb[oy * ow + ox] = j_ycc_to_argb(ncomp, yy, cb, cr, kk, adobe_tf);
+            }
+        }
+        for (int c = 0; c < ncomp; c++) wb_free(planes[c]);
+        out->orig_w = w; out->orig_h = h;
+        out->pic_w = ow; out->pic_h = oh; out->pic_argb = argb;
+        out->dt_GroupID = GID_PICTURE;
+        return 0;
+    }
+    return -1;
+}
+
+int dt_decode_jpeg(const UBYTE *d, ULONG len, dt_object_t *out) {
+    return dt_decode_jpeg_opts(d, len, out, TRUE);
+}
+
+/* ==================== 5. Clean-Room GIF87a/89a Decoder (LZW, GCE, Animated) ==================== */
+static int gif_lzw_decode(const UBYTE *src, ULONG slen, UBYTE min_cs, UBYTE *dst, ULONG dcap) {
+    int clear_code = 1 << min_cs, eoi_code = clear_code + 1;
+    int code_sz = min_cs + 1, next_code = eoi_code + 1;
+    int16_t *prefix = (int16_t *)wb_malloc(4096 * sizeof(int16_t));
+    UBYTE *suffix = (UBYTE *)wb_malloc(4096);
+    UBYTE *stk = (UBYTE *)wb_malloc(4096);
+    if (!prefix || !suffix || !stk) {
+        if (prefix) wb_free(prefix);
+        if (suffix) wb_free(suffix);
+        if (stk) wb_free(stk);
+        return -1;
+    }
+    for (int i = 0; i < clear_code; i++) { prefix[i] = -1; suffix[i] = (UBYTE)i; }
+    ULONG bitbuf = 0, sp = 0, op = 0; int bitcnt = 0;
+    int old_code = -1; UBYTE first = 0;
+    while (op < dcap) {
+        while (bitcnt < code_sz && sp < slen) {
+            bitbuf |= ((ULONG)src[sp++]) << bitcnt;
+            bitcnt += 8;
+        }
+        if (bitcnt < code_sz) break;
+        int code = (int)(bitbuf & ((1U << code_sz) - 1U));
+        bitbuf >>= code_sz; bitcnt -= code_sz;
+        if (code == clear_code) {
+            code_sz = min_cs + 1;
+            next_code = eoi_code + 1;
+            old_code = -1;
+            continue;
+        }
+        if (code == eoi_code) break;
+        int c = code, top = 0;
+        if (code >= next_code) {
+            if (old_code < 0) break;
+            stk[top++] = first;
+            c = old_code;
+        }
+        while (c >= clear_code && top < 4096) {
+            stk[top++] = suffix[c];
+            c = prefix[c];
+        }
+        if (c < 0 || c >= clear_code || top >= 4096) break;
+        first = suffix[c];
+        stk[top++] = first;
+        while (top > 0 && op < dcap) dst[op++] = stk[--top];
+        if (old_code >= 0 && next_code < 4096) {
+            prefix[next_code] = (int16_t)old_code;
+            suffix[next_code] = first;
+            next_code++;
+            if (next_code == (1 << code_sz) && code_sz < 12) code_sz++;
+        }
+        old_code = code;
+    }
+    wb_free(prefix); wb_free(suffix); wb_free(stk);
+    return (int)op;
+}
+
+int dt_decode_gif(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 14 || (wb_memcmp(d, "GIF87a", 6) != 0 && wb_memcmp(d, "GIF89a", 6) != 0)) return -1;
+    ULONG sw = wb_le16(d + 6), sh = wb_le16(d + 8);
+    UBYTE packed = d[10];
+    if (!sw || !sh || sw > 1024 || sh > 1024) return -1;
+    ULONG p = 13;
+    ULONG gpal[256]; wb_memset(gpal, 0, sizeof(gpal));
+    if (packed & 0x80U) {
+        int gcnt = 1 << ((packed & 7U) + 1U);
+        for (int i = 0; i < gcnt && p + 3 <= len; i++, p += 3)
+            gpal[i] = 0xFF000000U | ((ULONG)d[p] << 16) | ((ULONG)d[p+1] << 8) | d[p+2];
+    }
+    ULONG *canvas = (ULONG *)wb_zalloc((size_t)sw * (size_t)sh * 4U);
+    if (!canvas) return -1;
+    int trans_idx = -1, disposal = 0, delay_cs = 10, first_delay = 0;
+    ULONG used_bytes = 0;
+
+    while (p < len) {
+        UBYTE blk = d[p++];
+        if (blk == 0x3B) break;
+        if (blk == 0x21) {
+            if (p >= len) break;
+            UBYTE lbl = d[p++];
+            if (lbl == 0xF9 && p < len && d[p] >= 4 && p + 5 <= len) {
+                UBYTE gp = d[p + 1];
+                disposal = (gp >> 2) & 7;
+                delay_cs = wb_le16(d + p + 2);
+                trans_idx = (gp & 1) ? (int)d[p + 4] : -1;
+                if (first_delay == 0 && delay_cs > 0) first_delay = delay_cs;
+            }
+            while (p < len) {
+                UBYTE sb = d[p++];
+                if (sb == 0) break;
+                p += sb;
+            }
+        } else if (blk == 0x2C) {
+            if (p + 9 > len) break;
+            ULONG ix = wb_le16(d + p), iy = wb_le16(d + p + 2);
+            ULONG iw = wb_le16(d + p + 4), ih = wb_le16(d + p + 6);
+            UBYTE ip = d[p + 8]; p += 9;
+            ULONG lpal[256]; wb_memcpy(lpal, gpal, sizeof(gpal));
+            if (ip & 0x80U) {
+                int lcnt = 1 << ((ip & 7U) + 1U);
+                for (int i = 0; i < lcnt && p + 3 <= len; i++, p += 3)
+                    lpal[i] = 0xFF000000U | ((ULONG)d[p] << 16) | ((ULONG)d[p+1] << 8) | d[p+2];
+            }
+            if (p >= len) break;
+            UBYTE min_cs = d[p++];
+            if (min_cs < 2 || min_cs > 8) break;
+            /* Concatenate sub-blocks */
+            UBYTE *lzw = NULL; ULONG lsz = 0, lcap = 0;
+            while (p < len) {
+                UBYTE sb = d[p++];
+                if (sb == 0) break;
+                if (p + sb > len) break;
+                if (lsz + sb > lcap) {
+                    ULONG nc = lcap ? lcap * 2U : 1024U;
+                    while (nc < lsz + sb) nc *= 2U;
+                    UBYTE *nb = (UBYTE *)wb_malloc(nc);
+                    if (!nb) break;
+                    if (lzw) { wb_memcpy(nb, lzw, lsz); wb_free(lzw); }
+                    lzw = nb; lcap = nc;
+                }
+                wb_memcpy(lzw + lsz, d + p, sb);
+                lsz += sb; p += sb;
+            }
+            ULONG *saved = NULL;
+            if (disposal == 3) {
+                saved = (ULONG *)wb_malloc((size_t)sw * (size_t)sh * 4U);
+                if (saved) wb_memcpy(saved, canvas, (size_t)sw * (size_t)sh * 4U);
+            }
+            UBYTE *idxbuf = (UBYTE *)wb_zalloc((size_t)iw * (size_t)ih);
+            if (lzw && idxbuf) {
+                gif_lzw_decode(lzw, lsz, min_cs, idxbuf, iw * ih);
+                BOOL interlaced = (ip & 0x40U) != 0;
+                static const UBYTE g_s[4] = {0,4,2,1}, g_d[4] = {8,8,4,2};
+                ULONG sy = 0;
+                if (!interlaced) {
+                    for (ULONG y = 0; y < ih; y++) {
+                        if (iy + y >= sh) continue;
+                        for (ULONG x = 0; x < iw; x++) {
+                            if (ix + x >= sw) continue;
+                            UBYTE ci = idxbuf[y * iw + x];
+                            if ((int)ci != trans_idx) canvas[(iy + y) * sw + (ix + x)] = lpal[ci];
+                        }
                     }
+                } else {
+                    for (int pass = 0; pass < 4; pass++) {
+                        for (ULONG dy = g_s[pass]; dy < ih && sy < ih; dy += g_d[pass], sy++) {
+                            if (iy + dy >= sh) continue;
+                            for (ULONG x = 0; x < iw; x++) {
+                                if (ix + x >= sw) continue;
+                                UBYTE ci = idxbuf[sy * iw + x];
+                                if ((int)ci != trans_idx) canvas[(iy + dy) * sw + (ix + x)] = lpal[ci];
+                            }
+                        }
+                    }
+                }
+                ULONG *frame = (ULONG *)wb_malloc((size_t)sw * (size_t)sh * 4U);
+                if (frame) {
+                    wb_memcpy(frame, canvas, (size_t)sw * (size_t)sh * 4U);
+                    dt_push_video_frame(out, frame, sw, sh, &used_bytes);
+                }
+            }
+            if (lzw) wb_free(lzw);
+            if (idxbuf) wb_free(idxbuf);
+            if (disposal == 2) {
+                for (ULONG y = 0; y < ih && iy + y < sh; y++)
+                    for (ULONG x = 0; x < iw && ix + x < sw; x++)
+                        canvas[(iy + y) * sw + (ix + x)] = 0;
+            } else if (disposal == 3 && saved) {
+                wb_memcpy(canvas, saved, (size_t)sw * (size_t)sh * 4U);
+            }
+            if (saved) wb_free(saved);
+            trans_idx = -1; disposal = 0; delay_cs = 10;
+        }
+    }
+    wb_free(canvas);
+    if (out->anim_count == 0) return -1;
+    out->orig_w = sw; out->orig_h = sh;
+    if (out->anim_count == 1) {
+        out->pic_argb = out->anim_frames[0].argb;
+        out->pic_w = sw; out->pic_h = sh;
+        out->anim_frames[0].argb = NULL;
+        out->anim_count = 0;
+        out->dt_GroupID = GID_PICTURE;
+    } else {
+        out->anim_fps = (first_delay > 0) ? (100U / (ULONG)first_delay) : 10U;
+        if (!out->anim_fps) out->anim_fps = 1U;
+        out->dt_GroupID = GID_ANIMATION;
+    }
+    return 0;
+}
+
+/* ==================== 6. Clean-Room WebP (VP8L Lossless) Decoder ==================== */
+typedef struct wbr { const UBYTE *d; ULONG len, pos; uint64_t buf; int cnt; } wbr_t;
+static ULONG wbr_bits(wbr_t *r, int n) {
+    while (r->cnt < n) {
+        uint64_t b = (r->pos < r->len) ? r->d[r->pos++] : 0;
+        r->buf |= b << r->cnt;
+        r->cnt += 8;
+    }
+    ULONG v = (n >= 32) ? (ULONG)r->buf : (ULONG)(r->buf & ((1ULL << n) - 1ULL));
+    r->buf >>= n; r->cnt -= n;
+    return v;
+}
+typedef struct whuff {
+    int max_len;
+    int simple_n, simple_sym[2];
+    int *cnt, *sym, nsym;
+} whuff_t;
+static void whuff_free(whuff_t *h) {
+    if (h->cnt) wb_free(h->cnt);
+    if (h->sym) wb_free(h->sym);
+    h->cnt = NULL; h->sym = NULL;
+}
+static int whuff_build_from_lens(whuff_t *h, const int *lens, int n) {
+    wb_memset(h, 0, sizeof(*h));
+    int ml = 0, nz = 0, last = 0;
+    for (int i = 0; i < n; i++) {
+        if (lens[i] > 0) { if (lens[i] > ml) ml = lens[i]; nz++; last = i; }
+    }
+    if (nz == 0) { h->simple_n = 1; h->simple_sym[0] = 0; return 0; }
+    if (nz == 1) { h->simple_n = 1; h->simple_sym[0] = last; return 0; }
+    if (ml > 15) ml = 15;
+    h->max_len = ml; h->nsym = n;
+    h->cnt = (int *)wb_zalloc((size_t)(ml + 2) * sizeof(int));
+    h->sym = (int *)wb_zalloc((size_t)(nz + 1) * sizeof(int));
+    int *offs = (int *)wb_zalloc((size_t)(ml + 2) * sizeof(int));
+    if (!h->cnt || !h->sym || !offs) { if (offs) wb_free(offs); whuff_free(h); return -1; }
+    for (int i = 0; i < n; i++) if (lens[i] > 0 && lens[i] <= ml) h->cnt[lens[i]]++;
+    int sum = 0;
+    for (int l = 1; l <= ml; l++) { offs[l] = sum; sum += h->cnt[l]; }
+    for (int i = 0; i < n; i++) if (lens[i] > 0 && lens[i] <= ml) h->sym[offs[lens[i]]++] = i;
+    wb_free(offs);
+    return 0;
+}
+static int whuff_dec(wbr_t *r, const whuff_t *h) {
+    if (h->simple_n == 1) return h->simple_sym[0];
+    if (h->simple_n == 2) return h->simple_sym[wbr_bits(r, 1) & 1];
+    int code = 0, first = 0, idx = 0;
+    for (int l = 1; l <= h->max_len; l++) {
+        code = (code << 1) | (int)wbr_bits(r, 1);
+        int c = h->cnt[l];
+        if (code - c < first) return h->sym[idx + (code - first)];
+        idx += c; first = (first + c) << 1;
+    }
+    return 0;
+}
+static int whuff_read(wbr_t *r, whuff_t *h, int alphabet_sz) {
+    wb_memset(h, 0, sizeof(*h));
+    if (wbr_bits(r, 1)) { /* simple code */
+        int n = (int)wbr_bits(r, 1) + 1;
+        int is_first_8 = (int)wbr_bits(r, 1);
+        h->simple_n = n;
+        h->simple_sym[0] = (int)wbr_bits(r, is_first_8 ? 8 : 1);
+        if (n == 2) h->simple_sym[1] = (int)wbr_bits(r, 8);
+        return 0;
+    }
+    static const int cl_ord[19] = {17,18,0,1,2,3,4,5,16,6,7,8,9,10,11,12,13,14,15};
+    int ncl = (int)wbr_bits(r, 4) + 4;
+    int cl_lens[19]; wb_memset(cl_lens, 0, sizeof(cl_lens));
+    for (int i = 0; i < ncl; i++) cl_lens[cl_ord[i]] = (int)wbr_bits(r, 3);
+    whuff_t clh; whuff_build_from_lens(&clh, cl_lens, 19);
+    int max_sym = alphabet_sz;
+    if (wbr_bits(r, 1)) {
+        int nb = 2 + 2 * (int)wbr_bits(r, 3);
+        max_sym = 2 + (int)wbr_bits(r, nb);
+        if (max_sym > alphabet_sz) max_sym = alphabet_sz;
+    }
+    int *lens = (int *)wb_zalloc((size_t)alphabet_sz * sizeof(int));
+    if (!lens) { whuff_free(&clh); return -1; }
+    int prev = 8, sym = 0;
+    while (sym < alphabet_sz && max_sym > 0) {
+        int code = whuff_dec(r, &clh);
+        max_sym--;
+        if (code < 16) { lens[sym++] = code; if (code != 0) prev = code; }
+        else if (code == 16) {
+            int rep = (int)wbr_bits(r, 2) + 3;
+            while (rep-- && sym < alphabet_sz) lens[sym++] = prev;
+        } else if (code == 17) {
+            int rep = (int)wbr_bits(r, 3) + 3;
+            while (rep-- && sym < alphabet_sz) lens[sym++] = 0;
+        } else {
+            int rep = (int)wbr_bits(r, 7) + 11;
+            while (rep-- && sym < alphabet_sz) lens[sym++] = 0;
+        }
+    }
+    whuff_free(&clh);
+    int rc = whuff_build_from_lens(h, lens, alphabet_sz);
+    wb_free(lens);
+    return rc;
+}
+
+static int vp8l_prefix_val(wbr_t *r, int code) {
+    if (code < 4) return code + 1;
+    int extra = (code - 2) >> 1;
+    int off = (2 + (code & 1)) << extra;
+    return off + (int)wbr_bits(r, extra) + 1;
+}
+
+static int vp8l_decode_image(wbr_t *r, ULONG w, ULONG h, BOOL top_level, ULONG *out_px);
+
+typedef struct vp8l_tf {
+    int type, bits;
+    ULONG w, h;
+    ULONG *data;
+} vp8l_tf_t;
+
+static int vp8l_decode_image(wbr_t *r, ULONG w, ULONG h, BOOL top_level, ULONG *out_px) {
+    vp8l_tf_t tfs[4]; int ntf = 0; wb_memset(tfs, 0, sizeof(tfs));
+    ULONG cur_w = w;
+    while (top_level && wbr_bits(r, 1)) {
+        if (ntf >= 4) break;
+        vp8l_tf_t *t = &tfs[ntf++];
+        t->type = (int)wbr_bits(r, 2);
+        if (t->type == 0 || t->type == 1) {
+            t->bits = (int)wbr_bits(r, 3) + 2;
+            t->w = (cur_w + (1U << t->bits) - 1U) >> t->bits;
+            t->h = (h + (1U << t->bits) - 1U) >> t->bits;
+            t->data = (ULONG *)wb_zalloc((size_t)t->w * (size_t)t->h * 4U);
+            if (!t->data || vp8l_decode_image(r, t->w, t->h, FALSE, t->data) != 0) goto fail;
+        } else if (t->type == 3) {
+            ULONG ncol = wbr_bits(r, 8) + 1U;
+            t->w = ncol; t->h = 1;
+            t->data = (ULONG *)wb_zalloc((size_t)ncol * 4U);
+            if (!t->data || vp8l_decode_image(r, ncol, 1, FALSE, t->data) != 0) goto fail;
+            for (ULONG i = 1; i < ncol; i++) {
+                ULONG p = t->data[i - 1], c = t->data[i];
+                ULONG a = ((p >> 24) + (c >> 24)) & 255U;
+                ULONG rr = (((p >> 16) & 255U) + ((c >> 16) & 255U)) & 255U;
+                ULONG gg = (((p >> 8) & 255U) + ((c >> 8) & 255U)) & 255U;
+                ULONG bb = ((p & 255U) + (c & 255U)) & 255U;
+                t->data[i] = (a << 24) | (rr << 16) | (gg << 8) | bb;
+            }
+            t->bits = (ncol <= 2) ? 3 : (ncol <= 4) ? 2 : (ncol <= 16) ? 1 : 0;
+            cur_w = (cur_w + (1U << t->bits) - 1U) >> t->bits;
+        }
+    }
+    int cc_bits = 0; ULONG *cc = NULL;
+    if (wbr_bits(r, 1)) {
+        cc_bits = (int)wbr_bits(r, 4);
+        if (cc_bits >= 1 && cc_bits <= 11) cc = (ULONG *)wb_zalloc((size_t)(1U << cc_bits) * 4U);
+    }
+    int hbits = 0, nhuff = 1; ULONG hbw = 1; ULONG *hmap = NULL;
+    if (top_level && wbr_bits(r, 1)) {
+        hbits = (int)wbr_bits(r, 3) + 2;
+        hbw = (cur_w + (1U << hbits) - 1U) >> hbits;
+        ULONG hbh = (h + (1U << hbits) - 1U) >> hbits;
+        hmap = (ULONG *)wb_zalloc((size_t)hbw * (size_t)hbh * 4U);
+        if (!hmap || vp8l_decode_image(r, hbw, hbh, FALSE, hmap) != 0) { if (cc) wb_free(cc); if (hmap) wb_free(hmap); goto fail; }
+        for (ULONG i = 0; i < hbw * hbh; i++) {
+            int g = (int)((hmap[i] >> 8) & 0xFFFFU);
+            hmap[i] = (ULONG)g;
+            if (g + 1 > nhuff) nhuff = g + 1;
+        }
+    }
+    whuff_t *ht = (whuff_t *)wb_zalloc((size_t)nhuff * 5U * sizeof(whuff_t));
+    if (!ht) { if (cc) wb_free(cc); if (hmap) wb_free(hmap); goto fail; }
+    int g_sz = 256 + 24 + (cc_bits ? (1 << cc_bits) : 0);
+    for (int i = 0; i < nhuff; i++) {
+        whuff_read(r, &ht[i * 5 + 0], g_sz);
+        whuff_read(r, &ht[i * 5 + 1], 256);
+        whuff_read(r, &ht[i * 5 + 2], 256);
+        whuff_read(r, &ht[i * 5 + 3], 256);
+        whuff_read(r, &ht[i * 5 + 4], 40);
+    }
+    static const int8_t dmap[120][2] = {
+        {0,1},{1,0},{1,1},{-1,1},{0,2},{2,0},{1,2},{-1,2},{2,1},{-2,1},{2,2},{-2,2},{0,3},{3,0},{1,3},{-1,3},
+        {3,1},{-3,1},{2,3},{-2,3},{3,2},{-3,2},{0,4},{4,0},{1,4},{-1,4},{4,1},{-4,1},{3,3},{-3,3},{2,4},{-2,4},
+        {4,2},{-4,2},{0,5},{3,4},{-3,4},{4,3},{-4,3},{5,0},{1,5},{-1,5},{5,1},{-5,1},{2,5},{-2,5},{5,2},{-5,2},
+        {4,4},{-4,4},{3,5},{-3,5},{5,3},{-5,3},{0,6},{6,0},{1,6},{-1,6},{6,1},{-6,1},{2,6},{-2,6},{6,2},{-6,2},
+        {4,5},{-4,5},{5,4},{-5,4},{3,6},{-3,6},{6,3},{-6,3},{0,7},{7,0},{1,7},{-1,7},{5,5},{-5,5},{7,1},{-7,1},
+        {4,6},{-4,6},{6,4},{-6,4},{2,7},{-2,7},{7,2},{-7,2},{3,7},{-3,7},{7,3},{-7,3},{5,6},{-5,6},{6,5},{-6,5},
+        {8,0},{4,7},{-4,7},{7,4},{-7,4},{8,1},{8,2},{6,6},{-6,6},{8,3},{5,7},{-5,7},{7,5},{-7,5},{8,4},{6,7},
+        {-6,7},{7,6},{-7,6},{8,5},{7,7},{-7,7},{8,6},{8,7}
+    };
+    ULONG total = cur_w * h;
+    ULONG *pxbuf = (cur_w == w) ? out_px : (ULONG *)wb_zalloc((size_t)total * 4U);
+    if (!pxbuf) goto fail_h;
+    for (ULONG pos = 0; pos < total; ) {
+        int gi = 0;
+        if (hmap) {
+            ULONG x = pos % cur_w, y = pos / cur_w;
+            gi = (int)hmap[(y >> hbits) * hbw + (x >> hbits)];
+        }
+        const whuff_t *hg = &ht[gi * 5];
+        int gsym = whuff_dec(r, &hg[0]);
+        if (gsym < 256) {
+            int rsym = whuff_dec(r, &hg[1]);
+            int bsym = whuff_dec(r, &hg[2]);
+            int asym = whuff_dec(r, &hg[3]);
+            ULONG argb = ((ULONG)asym << 24) | ((ULONG)rsym << 16) | ((ULONG)gsym << 8) | (ULONG)bsym;
+            pxbuf[pos++] = argb;
+            if (cc) cc[(0x1FE35A7BU * argb) >> (32 - cc_bits)] = argb;
+        } else if (gsym < 256 + 24) {
+            int mlen = vp8l_prefix_val(r, gsym - 256);
+            int dcode = whuff_dec(r, &hg[4]);
+            int dc = vp8l_prefix_val(r, dcode);
+            ULONG dist = 1;
+            if (dc <= 120) {
+                int dd = dmap[dc - 1][1] * (int)cur_w + dmap[dc - 1][0];
+                dist = (dd < 1) ? 1U : (ULONG)dd;
+            } else dist = (ULONG)(dc - 120);
+            for (int k = 0; k < mlen && pos < total; k++) {
+                ULONG argb = (dist <= pos) ? pxbuf[pos - dist] : 0;
+                pxbuf[pos++] = argb;
+                if (cc) cc[(0x1FE35A7BU * argb) >> (32 - cc_bits)] = argb;
+            }
+        } else if (cc) {
+            ULONG argb = cc[(gsym - 280) & ((1U << cc_bits) - 1U)];
+            pxbuf[pos++] = argb;
+        } else { pos++; }
+    }
+    for (int i = 0; i < nhuff * 5; i++) whuff_free(&ht[i]);
+    wb_free(ht);
+    if (cc) wb_free(cc);
+    if (hmap) wb_free(hmap);
+
+    /* Apply inverse transforms in reverse order */
+    for (int i = ntf - 1; i >= 0; i--) {
+        vp8l_tf_t *t = &tfs[i];
+        if (t->type == 2) { /* SubtractGreen */
+            for (ULONG k = 0; k < cur_w * h; k++) {
+                ULONG c = pxbuf[k], g = (c >> 8) & 255U;
+                ULONG rr = (((c >> 16) & 255U) + g) & 255U;
+                ULONG bb = ((c & 255U) + g) & 255U;
+                pxbuf[k] = (c & 0xFF00FF00U) | (rr << 16) | bb;
+            }
+        } else if (t->type == 1) { /* CrossColor */
+            for (ULONG y = 0; y < h; y++) {
+                for (ULONG x = 0; x < cur_w; x++) {
+                    ULONG m = t->data[(y >> t->bits) * t->w + (x >> t->bits)];
+                    int g2r = (int)(int8_t)(m & 255U), g2b = (int)(int8_t)((m >> 8) & 255U), r2b = (int)(int8_t)((m >> 16) & 255U);
+                    ULONG c = pxbuf[y * cur_w + x];
+                    int rr = (int)((c >> 16) & 255U), gg = (int)((c >> 8) & 255U), bb = (int)(c & 255U);
+                    rr = (rr + ((g2r * (int)(int8_t)gg) >> 5)) & 255;
+                    bb = (bb + ((g2b * (int)(int8_t)gg) >> 5) + ((r2b * (int)(int8_t)rr) >> 5)) & 255;
+                    pxbuf[y * cur_w + x] = (c & 0xFF00FF00U) | ((ULONG)rr << 16) | (ULONG)bb;
+                }
+            }
+        } else if (t->type == 0) { /* Predictor */
+            for (ULONG y = 0; y < h; y++) {
+                for (ULONG x = 0; x < cur_w; x++) {
+                    ULONG pred = 0xFF000000U;
+                    if (x == 0 && y == 0) pred = 0xFF000000U;
+                    else if (y == 0) pred = pxbuf[x - 1];
+                    else if (x == 0) pred = pxbuf[(y - 1) * cur_w];
+                    else {
+                        int pm = (int)((t->data[(y >> t->bits) * t->w + (x >> t->bits)] >> 8) & 15U);
+                        ULONG L = pxbuf[y * cur_w + x - 1], T = pxbuf[(y - 1) * cur_w + x];
+                        ULONG TL = pxbuf[(y - 1) * cur_w + x - 1];
+                        ULONG TR = (x + 1 < cur_w) ? pxbuf[(y - 1) * cur_w + x + 1] : pxbuf[y * cur_w];
+                        if (pm == 1) pred = L;
+                        else if (pm == 2) pred = T;
+                        else if (pm == 3) pred = TR;
+                        else if (pm == 4) pred = TL;
+                        else if (pm == 5 || pm == 6 || pm == 7 || pm == 8 || pm == 9 || pm == 10 || pm == 11 || pm == 12 || pm == 13) {
+                            ULONG res = 0;
+                            for (int sh = 0; sh <= 24; sh += 8) {
+                                int a = (int)((L >> sh) & 255U), b = (int)((T >> sh) & 255U);
+                                int c = (int)((TL >> sh) & 255U), dd = (int)((TR >> sh) & 255U), v = a;
+                                if (pm == 5) v = (((a + dd) >> 1) + b) >> 1;
+                                else if (pm == 6) v = (a + c) >> 1;
+                                else if (pm == 7) v = (a + b) >> 1;
+                                else if (pm == 8) v = (c + b) >> 1;
+                                else if (pm == 9) v = (b + dd) >> 1;
+                                else if (pm == 10) v = (((a + c) >> 1) + ((b + dd) >> 1)) >> 1;
+                                else if (pm == 11) {
+                                    int pa = b - c; if (pa < 0) pa = -pa;
+                                    int pb = a - c; if (pb < 0) pb = -pb;
+                                    v = (pa <= pb) ? a : b;
+                                } else if (pm == 12) v = clamp_u8(a + b - c);
+                                else { int av = (a + b) >> 1; v = clamp_u8(av + ((av - c) >> 1)); }
+                                res |= ((ULONG)(v & 255U)) << sh;
+                            }
+                            pred = res;
+                        }
+                    }
+                    ULONG c = pxbuf[y * cur_w + x];
+                    ULONG out_c = 0;
+                    for (int sh = 0; sh <= 24; sh += 8)
+                        out_c |= ((((c >> sh) & 255U) + ((pred >> sh) & 255U)) & 255U) << sh;
+                    pxbuf[y * cur_w + x] = out_c;
+                }
+            }
+        } else if (t->type == 3) { /* ColorIndexing unpack */
+            int bits = t->bits, mask = (1 << (8 >> bits)) - 1;
+            int per_px = 1 << bits;
+            for (ULONG y = 0; y < h; y++) {
+                for (ULONG x = 0; x < w; x++) {
+                    ULONG packed_px = pxbuf[y * cur_w + (x >> bits)];
+                    ULONG g = (packed_px >> 8) & 255U;
+                    ULONG idx = (g >> ((x & (ULONG)(per_px - 1)) * (8U >> bits))) & (ULONG)mask;
+                    out_px[y * w + x] = (idx < t->w) ? t->data[idx] : 0;
+                }
+            }
+            if (pxbuf != out_px) wb_free(pxbuf);
+            pxbuf = out_px;
+            cur_w = w;
+        }
+        if (t->data) wb_free(t->data);
+    }
+    if (pxbuf != out_px) { wb_memcpy(out_px, pxbuf, (size_t)w * (size_t)h * 4U); wb_free(pxbuf); }
+    return 0;
+
+fail_h:
+    for (int i = 0; i < nhuff * 5; i++) whuff_free(&ht[i]);
+    wb_free(ht);
+    if (cc) wb_free(cc);
+    if (hmap) wb_free(hmap);
+fail:
+    for (int i = 0; i < ntf; i++) if (tfs[i].data) wb_free(tfs[i].data);
+    return -1;
+}
+
+int dt_decode_webp(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 16 || wb_memcmp(d, "RIFF", 4) != 0 || wb_memcmp(d + 8, "WEBP", 4) != 0) return -1;
+    ULONG p = 12;
+    while (p + 8 <= len) {
+        ULONG csz = wb_le32(d + p + 4);
+        if (p + 8 + csz > len) break;
+        if (wb_memcmp(d + p, "VP8L", 4) == 0 && csz >= 5 && d[p + 8] == 0x2F) {
+            wbr_t br = { d + p + 9, csz - 1, 0, 0, 0 };
+            ULONG bits = wbr_bits(&br, 32);
+            ULONG w = (bits & 0x3FFFU) + 1U;
+            ULONG h = ((bits >> 14) & 0x3FFFU) + 1U;
+            /* alpha_is_used = (bits >> 28) & 1; version = (bits >> 29) & 7 */
+            if (!w || !h || w > 1024 || h > 1024) return -1;
+            ULONG *px = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
+            if (!px) return -1;
+            if (vp8l_decode_image(&br, w, h, TRUE, px) != 0) { wb_free(px); return -1; }
+            out->orig_w = w; out->orig_h = h;
+            out->pic_w = w; out->pic_h = h; out->pic_argb = px;
+            out->dt_GroupID = GID_PICTURE;
+            return 0;
+        }
+        p += 8 + csz + (csz & 1);
+    }
+    return -1;
+}
+
+/* ==================== 7. TGA / PNM / QOI / ICO Picture Decoders ==================== */
+static ULONG tga_read_px(const UBYTE *s, int bpp, const UBYTE *cmap, int cmap_len, int cmap_bpp) {
+    if (bpp == 32) return ((ULONG)s[3] << 24) | ((ULONG)s[2] << 16) | ((ULONG)s[1] << 8) | s[0];
+    if (bpp == 24) return 0xFF000000U | ((ULONG)s[2] << 16) | ((ULONG)s[1] << 8) | s[0];
+    if (bpp == 16 || bpp == 15) {
+        UWORD v = wb_le16(s);
+        ULONG r = ((v >> 10) & 31U) * 255U / 31U, g = ((v >> 5) & 31U) * 255U / 31U, b = (v & 31U) * 255U / 31U;
+        return 0xFF000000U | (r << 16) | (g << 8) | b;
+    }
+    if (cmap && s[0] < cmap_len) {
+        int cb = cmap_bpp / 8;
+        const UBYTE *cp = cmap + s[0] * cb;
+        if (cb == 4) return ((ULONG)cp[3] << 24) | ((ULONG)cp[2] << 16) | ((ULONG)cp[1] << 8) | cp[0];
+        if (cb == 3) return 0xFF000000U | ((ULONG)cp[2] << 16) | ((ULONG)cp[1] << 8) | cp[0];
+    }
+    ULONG v = s[0];
+    return 0xFF000000U | (v << 16) | (v << 8) | v;
+}
+
+int dt_decode_tga(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 18) return -1;
+    UBYTE id_len = d[0], cmap_type = d[1], img_type = d[2];
+    UWORD cmap_len = wb_le16(d + 5); UBYTE cmap_bpp = d[7];
+    UWORD w = wb_le16(d + 12), h = wb_le16(d + 14);
+    UBYTE bpp = d[16], desc = d[17];
+    if (img_type != 1 && img_type != 2 && img_type != 3 && img_type != 9 && img_type != 10 && img_type != 11) return -1;
+    if (!w || !h || w > 1024 || h > 1024 || (bpp != 8 && bpp != 15 && bpp != 16 && bpp != 24 && bpp != 32)) return -1;
+    ULONG p = 18U + id_len;
+    const UBYTE *cmap = NULL;
+    if (cmap_type == 1) {
+        ULONG csz = (ULONG)cmap_len * (ULONG)(cmap_bpp / 8);
+        if (p + csz > len) return -1;
+        cmap = d + p; p += csz;
+    }
+    ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
+    if (!argb) return -1;
+    int bypp = (bpp + 7) / 8;
+    BOOL rle = (img_type >= 9);
+    BOOL top_down = (desc & 0x20U) != 0;
+    ULONG total = (ULONG)w * (ULONG)h, i = 0;
+    while (i < total && p < len) {
+        if (!rle) {
+            if (p + (ULONG)bypp > len) break;
+            ULONG y = i / w, x = i % w;
+            ULONG dy = top_down ? y : (h - 1U - y);
+            argb[dy * w + x] = tga_read_px(d + p, bpp, cmap, cmap_len, cmap_bpp);
+            p += (ULONG)bypp; i++;
+        } else {
+            UBYTE pkt = d[p++];
+            ULONG cnt = (ULONG)(pkt & 0x7FU) + 1U;
+            if (pkt & 0x80U) {
+                if (p + (ULONG)bypp > len) break;
+                ULONG c = tga_read_px(d + p, bpp, cmap, cmap_len, cmap_bpp);
+                p += (ULONG)bypp;
+                while (cnt-- && i < total) {
+                    ULONG y = i / w, x = i % w, dy = top_down ? y : (h - 1U - y);
+                    argb[dy * w + x] = c; i++;
+                }
+            } else {
+                while (cnt-- && i < total && p + (ULONG)bypp <= len) {
+                    ULONG y = i / w, x = i % w, dy = top_down ? y : (h - 1U - y);
+                    argb[dy * w + x] = tga_read_px(d + p, bpp, cmap, cmap_len, cmap_bpp);
+                    p += (ULONG)bypp; i++;
                 }
             }
         }
@@ -624,7 +1864,139 @@ int dt_decode_jpeg(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* ==================== 5. Sound Decoders (8SVX & WAV) ==================== */
+static int pnm_next_int(const UBYTE *d, ULONG len, ULONG *pos) {
+    while (*pos < len) {
+        UBYTE c = d[*pos];
+        if (c == '#') { while (*pos < len && d[*pos] != '\n') (*pos)++; continue; }
+        if (c > ' ') break;
+        (*pos)++;
+    }
+    if (*pos >= len) return -1;
+    int v = 0;
+    while (*pos < len && d[*pos] >= '0' && d[*pos] <= '9') {
+        v = v * 10 + (int)(d[*pos] - '0');
+        (*pos)++;
+    }
+    return v;
+}
+
+int dt_decode_pnm(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 7 || d[0] != 'P' || d[1] < '1' || d[1] > '6' || (d[2] != ' ' && d[2] != '\t' && d[2] != '\r' && d[2] != '\n')) return -1;
+    int fmt = d[1] - '0';
+    ULONG p = 2;
+    int w = pnm_next_int(d, len, &p), h = pnm_next_int(d, len, &p);
+    int maxv = (fmt == 1 || fmt == 4) ? 1 : pnm_next_int(d, len, &p);
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || maxv <= 0) return -1;
+    if (fmt >= 4 && p < len) p++;
+    ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
+    if (!argb) return -1;
+    if (fmt == 6) {
+        for (int i = 0; i < w * h && p + 3 <= len; i++, p += 3)
+            argb[i] = 0xFF000000U | (((ULONG)d[p] * 255U / (ULONG)maxv) << 16) | (((ULONG)d[p+1] * 255U / (ULONG)maxv) << 8) | ((ULONG)d[p+2] * 255U / (ULONG)maxv);
+    } else if (fmt == 5) {
+        for (int i = 0; i < w * h && p < len; i++, p++) {
+            ULONG v = (ULONG)d[p] * 255U / (ULONG)maxv;
+            argb[i] = 0xFF000000U | (v << 16) | (v << 8) | v;
+        }
+    } else if (fmt == 4) {
+        ULONG rb = ((ULONG)w + 7U) / 8U;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                ULONG idx = p + (ULONG)y * rb + (ULONG)(x >> 3);
+                int bit = (idx < len) ? ((d[idx] >> (7 - (x & 7))) & 1) : 0;
+                argb[y * w + x] = bit ? 0xFF000000U : 0xFFFFFFFFU;
+            }
+    } else if (fmt == 3) {
+        for (int i = 0; i < w * h; i++) {
+            int r = pnm_next_int(d, len, &p), g = pnm_next_int(d, len, &p), b = pnm_next_int(d, len, &p);
+            if (r < 0 || g < 0 || b < 0) break;
+            argb[i] = 0xFF000000U | (((ULONG)r * 255U / (ULONG)maxv) << 16) | (((ULONG)g * 255U / (ULONG)maxv) << 8) | ((ULONG)b * 255U / (ULONG)maxv);
+        }
+    } else if (fmt == 2) {
+        for (int i = 0; i < w * h; i++) {
+            int v = pnm_next_int(d, len, &p); if (v < 0) break;
+            ULONG g = (ULONG)v * 255U / (ULONG)maxv;
+            argb[i] = 0xFF000000U | (g << 16) | (g << 8) | g;
+        }
+    } else {
+        for (int i = 0; i < w * h; i++) {
+            int v = pnm_next_int(d, len, &p); if (v < 0) break;
+            argb[i] = v ? 0xFF000000U : 0xFFFFFFFFU;
+        }
+    }
+    out->pic_w = (ULONG)w; out->pic_h = (ULONG)h; out->pic_argb = argb;
+    out->dt_GroupID = GID_PICTURE;
+    return 0;
+}
+
+int dt_decode_qoi(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 22 || wb_memcmp(d, "qoif", 4) != 0) return -1;
+    ULONG w = wb_be32(d + 4), h = wb_be32(d + 8);
+    if (!w || !h || w > 1024 || h > 1024) return -1;
+    ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
+    if (!argb) return -1;
+    UBYTE idx[64][4]; wb_memset(idx, 0, sizeof(idx));
+    UBYTE r = 0, g = 0, b = 0, a = 255;
+    ULONG p = 14, total = w * h; int run = 0;
+    for (ULONG i = 0; i < total; i++) {
+        if (run > 0) run--;
+        else if (p < len - 8) {
+            UBYTE b1 = d[p++];
+            if (b1 == 0xFE && p + 3 <= len) { r = d[p++]; g = d[p++]; b = d[p++]; }
+            else if (b1 == 0xFF && p + 4 <= len) { r = d[p++]; g = d[p++]; b = d[p++]; a = d[p++]; }
+            else if ((b1 & 0xC0U) == 0x00) { r = idx[b1][0]; g = idx[b1][1]; b = idx[b1][2]; a = idx[b1][3]; }
+            else if ((b1 & 0xC0U) == 0x40) {
+                r = (UBYTE)(r + ((b1 >> 4) & 3) - 2);
+                g = (UBYTE)(g + ((b1 >> 2) & 3) - 2);
+                b = (UBYTE)(b + (b1 & 3) - 2);
+            } else if ((b1 & 0xC0U) == 0x80 && p < len) {
+                UBYTE b2 = d[p++];
+                int dg = (int)(b1 & 0x3FU) - 32;
+                r = (UBYTE)(r + dg - 8 + ((b2 >> 4) & 15));
+                g = (UBYTE)(g + dg);
+                b = (UBYTE)(b + dg - 8 + (b2 & 15));
+            } else if ((b1 & 0xC0U) == 0xC0) run = (int)(b1 & 0x3FU);
+            int hi = (r * 3 + g * 5 + b * 7 + a * 11) & 63;
+            idx[hi][0] = r; idx[hi][1] = g; idx[hi][2] = b; idx[hi][3] = a;
+        }
+        argb[i] = ((ULONG)a << 24) | ((ULONG)r << 16) | ((ULONG)g << 8) | b;
+    }
+    out->pic_w = w; out->pic_h = h; out->pic_argb = argb;
+    out->dt_GroupID = GID_PICTURE;
+    return 0;
+}
+
+int dt_decode_ico(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 22 || wb_le16(d) != 0 || wb_le16(d + 2) != 1) return -1;
+    UWORD cnt = wb_le16(d + 4);
+    if (!cnt || 6U + (ULONG)cnt * 16U > len) return -1;
+    int best = -1; ULONG best_sz = 0;
+    for (UWORD i = 0; i < cnt; i++) {
+        const UBYTE *e = d + 6 + i * 16;
+        ULONG ew = e[0] ? e[0] : 256U, eh = e[1] ? e[1] : 256U;
+        ULONG off = wb_le32(e + 12), sz = wb_le32(e + 8);
+        if (off + sz <= len && ew * eh > best_sz) { best_sz = ew * eh; best = (int)i; }
+    }
+    if (best < 0) return -1;
+    const UBYTE *e = d + 6 + best * 16;
+    ULONG sz = wb_le32(e + 8), off = wb_le32(e + 12);
+    if (sz >= 8 && d[off] == 137 && d[off + 1] == 'P') return dt_decode_png(d + off, sz, out);
+    if (sz >= 40) {
+        ULONG hdr_sz = wb_le32(d + off);
+        UWORD bpp = wb_le16(d + off + 14);
+        ULONG pal_sz = (bpp <= 8) ? ((1U << bpp) * 4U) : 0U;
+        if (hdr_sz + pal_sz <= sz) {
+            if (decode_bmp_dib(d + off, hdr_sz + pal_sz, d + off + hdr_sz + pal_sz,
+                               sz - hdr_sz - pal_sz, TRUE, &out->pic_w, &out->pic_h, &out->pic_argb) == 0) {
+                out->dt_GroupID = GID_PICTURE;
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+/* ==================== 8. Sound Decoders (8SVX, WAV+, AIFF, AU) ==================== */
 int dt_decode_8svx(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != MAKE_ID('8','S','V','X')) return -1;
     ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
@@ -655,64 +2027,211 @@ int dt_decode_8svx(const UBYTE *d, ULONG len, dt_object_t *out) {
         for (ULONG i = 0; i < bsz; i++) out->pcm_samples[i] = (UBYTE)((int8_t)body[i] + 128);
     }
     out->dt_GroupID = GID_SOUND;
+    wb_strcpy(out->audio_codec, "8SVX");
     return 0;
+}
+
+static int16_t ulaw_decode_s16(UBYTE u) {
+    u = (UBYTE)~u;
+    int t = ((u & 0x0F) << 3) + 0x84;
+    t <<= (u & 0x70) >> 4;
+    return (int16_t)((u & 0x80) ? (0x84 - t) : (t - 0x84));
+}
+static int16_t alaw_decode_s16(UBYTE a) {
+    a ^= 0x55;
+    int t = (a & 0x0F) << 4;
+    int seg = (a & 0x70) >> 4;
+    if (seg == 0) t += 8;
+    else if (seg == 1) t += 0x108;
+    else { t += 0x108; t <<= (seg - 1); }
+    return (int16_t)((a & 0x80) ? t : -t);
+}
+static int16_t f32le_to_s16(const UBYTE *p) {
+    ULONG u = wb_le32(p);
+    int sign = (u >> 31) & 1;
+    int exp = (int)((u >> 23) & 0xFFU) - 127;
+    int32_t mant = (int32_t)((u & 0x7FFFFFU) | 0x800000U);
+    if (exp < -15) return 0;
+    if (exp >= 0) return sign ? -32767 : 32767;
+    int sh = 8 - exp; /* 23 - 15 - exp */
+    int32_t v = mant >> sh;
+    return clamp_s16(sign ? -v : v);
 }
 
 int dt_decode_wav(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || len < 44 || wb_memcmp(d, "RIFF", 4) != 0 || wb_memcmp(d + 8, "WAVE", 4) != 0) return -1;
-    ULONG p = 12, rate = 22050; UWORD ch = 1, bits = 8;
+    ULONG p = 12, rate = 22050; UWORD fmt = 1, ch = 1, block_align = 1, bits = 8;
     const UBYTE *pcm = NULL; ULONG plen = 0;
     while (p + 8 <= len) {
         ULONG csz = wb_le32(d + p + 4);
         if (wb_memcmp(d + p, "fmt ", 4) == 0 && csz >= 16 && p + 8 + csz <= len) {
-            ch = wb_le16(d + p + 10); rate = wb_le32(d + p + 12); bits = wb_le16(d + p + 22);
+            fmt = wb_le16(d + p + 8);
+            ch = wb_le16(d + p + 10);
+            rate = wb_le32(d + p + 12);
+            block_align = wb_le16(d + p + 20);
+            bits = wb_le16(d + p + 22);
+            if (fmt == 0xFFFE && csz >= 40) fmt = wb_le16(d + p + 32);
         } else if (wb_memcmp(d + p, "data", 4) == 0) {
             pcm = d + p + 8; plen = (p + 8 + csz <= len) ? csz : (len - p - 8);
         }
         p += 8 + csz + (csz & 1);
     }
-    if (!pcm || !plen) return -1;
-    ULONG frame_sz = (ULONG)ch * (bits == 16 ? 2U : 1U);
-    if (!frame_sz) frame_sz = 1;
-    ULONG nframes = plen / frame_sz;
-    out->pcm_samples = (UBYTE *)wb_malloc(nframes ? nframes : 1);
-    out->pcm_len = nframes; out->pcm_rate = rate; out->pcm_bits = (UBYTE)bits; out->pcm_ch = (UBYTE)ch;
-    for (ULONG i = 0; i < nframes; i++) {
-        if (bits == 16) {
-            int16_t s = (int16_t)wb_le16(pcm + i * frame_sz);
-            out->pcm_samples[i] = (UBYTE)((s >> 8) + 128);
-        } else out->pcm_samples[i] = pcm[i * frame_sz];
+    if (!pcm || !plen || !ch) return -1;
+    if (fmt == 0x0011) {
+        if (dt_decode_ima_adpcm_wav(pcm, plen, ch, block_align, rate, out) != 0) return -1;
+        out->dt_GroupID = GID_SOUND;
+        wb_strcpy(out->audio_codec, "IMA-ADPCM");
+        return 0;
     }
+    /* Preserve exact 8-bit 1ch path for test_audio_qemu.sh */
+    if (fmt == 1 && bits == 8 && ch == 1) {
+        out->pcm_samples = (UBYTE *)wb_malloc(plen);
+        if (!out->pcm_samples) return -1;
+        wb_memcpy(out->pcm_samples, pcm, plen);
+        out->pcm_len = plen; out->pcm_rate = rate; out->pcm_bits = 8; out->pcm_ch = 1;
+        out->pcm16 = NULL; out->pcm16_frames = 0; out->pcm16_ch = 0;
+        out->dt_GroupID = GID_SOUND;
+        wb_strcpy(out->audio_codec, "PCM8");
+        return 0;
+    }
+    ULONG bps = (fmt == 6 || fmt == 7) ? 1U : (ULONG)((bits + 7U) / 8U);
+    if (!bps) bps = 1;
+    ULONG fsz = (ULONG)ch * bps;
+    ULONG nframes = plen / fsz;
+    if (nframes > DT_AUDIO_MAX_FRAMES) nframes = DT_AUDIO_MAX_FRAMES;
+    if (!nframes) return -1;
+    UBYTE och = (ch >= 2) ? 2 : 1;
+    int16_t *s16 = (int16_t *)wb_malloc((size_t)nframes * (size_t)och * 2U);
+    if (!s16) return -1;
+    for (ULONG i = 0; i < nframes; i++) {
+        for (UBYTE c = 0; c < och; c++) {
+            const UBYTE *sp = pcm + i * fsz + (ULONG)c * bps;
+            int16_t v = 0;
+            if (fmt == 1 && bits == 8) v = (int16_t)(((int)sp[0] - 128) << 8);
+            else if (fmt == 1 && bits == 16) v = (int16_t)wb_le16(sp);
+            else if (fmt == 1 && bits == 24) v = (int16_t)((int32_t)(((ULONG)sp[2] << 24) | ((ULONG)sp[1] << 16) | ((ULONG)sp[0] << 8)) >> 16);
+            else if (fmt == 1 && bits == 32) v = (int16_t)((int32_t)wb_le32(sp) >> 16);
+            else if (fmt == 3 && bits == 32) v = f32le_to_s16(sp);
+            else if (fmt == 6) v = alaw_decode_s16(sp[0]);
+            else if (fmt == 7) v = ulaw_decode_s16(sp[0]);
+            s16[i * och + c] = v;
+        }
+    }
+    dt_pcm16_set(out, s16, nframes, rate, och, TRUE);
+    wb_free(s16);
+    wb_strcpy(out->audio_codec, fmt == 3 ? "FLOAT32" : (fmt == 6 ? "ALAW" : (fmt == 7 ? "ULAW" : "PCM")));
     out->dt_GroupID = GID_SOUND;
     return 0;
 }
 
-/* ==================== 6. IFF ANIM Decoder ==================== */
+static ULONG aiff_ext80_to_u32(const UBYTE *p) {
+    int exp = (int)(wb_be16(p) & 0x7FFFU) - 16383;
+    ULONG hi = wb_be32(p + 2);
+    if (exp < 0) return 0;
+    if (exp >= 31) return 48000U;
+    return hi >> (31 - exp);
+}
+
+int dt_decode_aiff(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 12 || wb_be32(d) != ID_FORM) return -1;
+    ULONG fid = wb_be32(d + 8);
+    if (fid != MAKE_ID('A','I','F','F') && fid != MAKE_ID('A','I','F','C')) return -1;
+    ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
+    UWORD ch = 0, bits = 0; ULONG rate = 44100, ssnd_sz = 0; const UBYTE *ssnd = NULL;
+    while (p + 8 <= end) {
+        ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4); p += 8;
+        if (p + csz > end) break;
+        if (cid == MAKE_ID('C','O','M','M') && csz >= 18) {
+            ch = wb_be16(d + p); bits = wb_be16(d + p + 6); rate = aiff_ext80_to_u32(d + p + 8);
+        } else if (cid == MAKE_ID('S','S','N','D') && csz >= 8) {
+            ULONG off = wb_be32(d + p);
+            if (8U + off < csz) { ssnd = d + p + 8U + off; ssnd_sz = csz - 8U - off; }
+        }
+        p += csz; if (csz & 1) p++;
+    }
+    if (!ssnd || !ch || !bits) return -1;
+    ULONG bps = (ULONG)((bits + 7U) / 8U), fsz = (ULONG)ch * bps;
+    ULONG nframes = ssnd_sz / fsz;
+    if (nframes > DT_AUDIO_MAX_FRAMES) nframes = DT_AUDIO_MAX_FRAMES;
+    if (!nframes) return -1;
+    UBYTE och = (ch >= 2) ? 2 : 1;
+    int16_t *s16 = (int16_t *)wb_malloc((size_t)nframes * (size_t)och * 2U);
+    if (!s16) return -1;
+    for (ULONG i = 0; i < nframes; i++) {
+        for (UBYTE c = 0; c < och; c++) {
+            const UBYTE *sp = ssnd + i * fsz + (ULONG)c * bps;
+            int16_t v = 0;
+            if (bits == 8) v = (int16_t)((int8_t)sp[0] << 8);
+            else if (bits == 16) v = (int16_t)wb_be16(sp);
+            else if (bits == 24) v = (int16_t)((int32_t)(((ULONG)sp[0] << 24) | ((ULONG)sp[1] << 16) | ((ULONG)sp[2] << 8)) >> 16);
+            s16[i * och + c] = v;
+        }
+    }
+    dt_pcm16_set(out, s16, nframes, rate ? rate : 44100U, och, TRUE);
+    wb_free(s16);
+    wb_strcpy(out->audio_codec, "AIFF");
+    out->dt_GroupID = GID_SOUND;
+    return 0;
+}
+
+int dt_decode_au(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || len < 24 || wb_memcmp(d, ".snd", 4) != 0) return -1;
+    ULONG off = wb_be32(d + 4), dsz = wb_be32(d + 8);
+    ULONG enc = wb_be32(d + 12), rate = wb_be32(d + 16), ch = wb_be32(d + 20);
+    if (off >= len || !ch) return -1;
+    ULONG avail = len - off;
+    if (dsz != 0xFFFFFFFFU && dsz < avail) avail = dsz;
+    ULONG bps = (enc == 1 || enc == 2 || enc == 27) ? 1U : (enc == 3 ? 2U : (enc == 4 ? 3U : 4U));
+    ULONG fsz = ch * bps;
+    ULONG nframes = avail / fsz;
+    if (nframes > DT_AUDIO_MAX_FRAMES) nframes = DT_AUDIO_MAX_FRAMES;
+    if (!nframes) return -1;
+    UBYTE och = (ch >= 2) ? 2 : 1;
+    int16_t *s16 = (int16_t *)wb_malloc((size_t)nframes * (size_t)och * 2U);
+    if (!s16) return -1;
+    for (ULONG i = 0; i < nframes; i++) {
+        for (UBYTE c = 0; c < och; c++) {
+            const UBYTE *sp = d + off + i * fsz + (ULONG)c * bps;
+            int16_t v = 0;
+            if (enc == 1) v = ulaw_decode_s16(sp[0]);
+            else if (enc == 27) v = alaw_decode_s16(sp[0]);
+            else if (enc == 2) v = (int16_t)((int8_t)sp[0] << 8);
+            else if (enc == 3) v = (int16_t)wb_be16(sp);
+            else if (enc == 4) v = (int16_t)((int32_t)(((ULONG)sp[0] << 24) | ((ULONG)sp[1] << 16) | ((ULONG)sp[2] << 8)) >> 16);
+            else if (enc == 5) v = (int16_t)((int32_t)wb_be32(sp) >> 16);
+            s16[i * och + c] = v;
+        }
+    }
+    dt_pcm16_set(out, s16, nframes, rate ? rate : 8000U, och, TRUE);
+    wb_free(s16);
+    wb_strcpy(out->audio_codec, "AU");
+    out->dt_GroupID = GID_SOUND;
+    return 0;
+}
+
+/* ==================== 9. IFF ANIM Decoder ==================== */
 int dt_decode_anim(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != MAKE_ID('A','N','I','M')) return -1;
     ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
-    while (p + 12 <= end && out->anim_count < 16) {
+    ULONG used = 0;
+    while (p + 12 <= end && out->anim_count < DT_ANIM_MAX_FRAMES) {
         ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4);
         if (cid == ID_FORM && wb_be32(d + p + 8) == MAKE_ID('I','L','B','M') && p + 8 + csz <= end) {
             ULONG w = 0, h = 0, *px = NULL;
             if (decode_ilbm_form(d + p + 12, csz - 4, &w, &h, &px) == 0) {
-                out->anim_frames[out->anim_count].w = w;
-                out->anim_frames[out->anim_count].h = h;
-                out->anim_frames[out->anim_count].argb = px;
-                out->anim_count++;
+                dt_push_video_frame(out, px, w, h, &used);
             }
         }
         p += 8 + csz + (csz & 1);
     }
     if (out->anim_count == 0) return -1;
-    out->pic_w = out->anim_frames[0].w;
-    out->pic_h = out->anim_frames[0].h;
-    out->pic_argb = out->anim_frames[0].argb;
+    out->orig_w = out->pic_w; out->orig_h = out->pic_h;
+    out->anim_fps = 8;
     out->dt_GroupID = GID_ANIMATION;
     return 0;
 }
 
-/* ==================== 7. PDF 1.4 Document / Graphics Decoder ==================== */
+/* ==================== 10. PDF 1.4 Document / Graphics Decoder ==================== */
 int dt_decode_pdf(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || len < 16 || wb_memcmp(d, "%PDF-", 5) != 0) return -1;
     prn_pdf_result_t info;
@@ -722,16 +2241,13 @@ int dt_decode_pdf(const UBYTE *d, ULONG len, dt_object_t *out) {
     uint32_t tlen = 0;
     if (prn_pdf_decode_preview(d, len, &info, &px, &pw, &ph, &txt, &tlen) != 0) return -1;
     if (px && pw > 0 && ph > 0) {
-        out->pic_w = pw;
-        out->pic_h = ph;
-        out->pic_argb = px;
+        out->pic_w = pw; out->pic_h = ph; out->pic_argb = px;
         out->dt_GroupID = GID_PICTURE;
         if (txt) wb_free(txt);
         return 0;
     }
     if (txt) {
-        out->text_buf = txt;
-        out->text_len = tlen;
+        out->text_buf = txt; out->text_len = tlen;
         out->dt_GroupID = GID_TEXT;
         return 0;
     }
@@ -752,23 +2268,260 @@ struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *
     if (ext_is(nm, ".wav")) return &g_dts[7];
     if (ext_is(nm, ".anim")) return &g_dts[8];
     if (ext_is(nm, ".pdf")) return &g_dts[9];
+    if (ext_is(nm, ".gif")) return &g_dts[10];
+    if (ext_is(nm, ".webp")) return &g_dts[11];
+    if (ext_is(nm, ".tga")) return &g_dts[12];
+    if (ext_is(nm, ".pbm") || ext_is(nm, ".pgm") || ext_is(nm, ".ppm") || ext_is(nm, ".pnm")) return &g_dts[13];
+    if (ext_is(nm, ".qoi")) return &g_dts[14];
+    if (ext_is(nm, ".ico")) return &g_dts[15];
+    if (ext_is(nm, ".mp3")) return &g_dts[16];
+    if (ext_is(nm, ".mp2")) return &g_dts[17];
+    if (ext_is(nm, ".flac")) return &g_dts[18];
+    if (ext_is(nm, ".aiff") || ext_is(nm, ".aif") || ext_is(nm, ".aifc")) return &g_dts[19];
+    if (ext_is(nm, ".au") || ext_is(nm, ".snd")) return &g_dts[20];
+    if (ext_is(nm, ".avi")) return &g_dts[21];
+    if (ext_is(nm, ".mpg") || ext_is(nm, ".mpeg") || ext_is(nm, ".m1v")) return &g_dts[22];
+    if (ext_is(nm, ".mp4") || ext_is(nm, ".m4v") || ext_is(nm, ".mov") || ext_is(nm, ".m4a")) return &g_dts[23];
+    if (ext_is(nm, ".zip")) return &g_dts[24];
+    if (ext_is(nm, ".7z") || ext_is(nm, ".7zip")) return &g_dts[25];
+    if (ext_is(nm, ".gz") || ext_is(nm, ".tgz")) return &g_dts[26];
+    if (ext_is(nm, ".tar")) return &g_dts[27];
+    if (ext_is(nm, ".lha") || ext_is(nm, ".lzh")) return &g_dts[28];
+    if (ext_is(nm, ".rar")) return &g_dts[29];
+    if (ext_is(nm, ".bz2") || ext_is(nm, ".tbz2")) return &g_dts[30];
+    if (ext_is(nm, ".xz") || ext_is(nm, ".txz")) return &g_dts[31];
+    if (ext_is(nm, ".lhz")) return &g_dts[32];
+    if (ext_is(nm, ".adf")) return &g_dts[33];
+    if (ext_is(nm, ".adz")) return &g_dts[34];
+    if (ext_is(nm, ".hdf")) return &g_dts[35];
+    if (ext_is(nm, ".iso")) return &g_dts[36];
+    if (ext_is(nm, ".bin") || ext_is(nm, ".cue")) return &g_dts[37];
+    if (ext_is(nm, ".img") || ext_is(nm, ".ima") || ext_is(nm, ".raw")) return &g_dts[38];
     return &g_dts[4];
 }
 void ReleaseDataType(struct DataType *dt) { (void)dt; }
+
+/* NDK 3.2R4 binary-compatible struct DataType/DataTypeHeader wrapper for Hunk LVO -36 */
+typedef struct {
+    STRPTR dth_Name;
+    STRPTR dth_BaseName;
+    STRPTR dth_Pattern;
+    WORD  *dth_Mask;
+    ULONG  dth_GroupID;
+    ULONG  dth_ID;
+    WORD   dth_MaskLen;
+    WORD   dth_Pad;
+    UWORD  dth_Flags;
+    UWORD  dth_Priority;
+} ndk_dth_t;
+
+typedef struct {
+    struct Node      dtn_Node1;
+    struct Node      dtn_Node2;
+    ndk_dth_t       *dtn_Header;
+    struct List      dtn_ToolList;
+    STRPTR           dtn_FunctionName;
+    struct TagItem  *dtn_AttrList;
+    ULONG            dtn_Length;
+} ndk_dt_t;
+
+static ndk_dth_t g_ndk_dth[MAX_DT_TYPES];
+static ndk_dt_t  g_ndk_dt[MAX_DT_TYPES];
+
+void *ObtainDataTypeA_NDK(ULONG type, APTR handle, const struct TagItem *attrs) {
+    struct DataType *dt = ObtainDataTypeA(type, handle, attrs);
+    if (!dt) return NULL;
+    int idx = (int)(dt - g_dts);
+    if (idx < 0 || idx >= MAX_DT_TYPES) return NULL;
+    ndk_dth_t *h = &g_ndk_dth[idx];
+    ndk_dt_t  *n = &g_ndk_dt[idx];
+    h->dth_Name     = dt->dtn_Header.dth_Name;
+    h->dth_BaseName = dt->dtn_Header.dth_BaseName;
+    h->dth_Pattern  = dt->dtn_Header.dth_Pattern;
+    h->dth_Mask     = NULL;
+    h->dth_GroupID  = dt->dtn_Header.dth_GroupID;
+    h->dth_ID       = dt->dtn_Header.dth_ID;
+    h->dth_MaskLen  = 0;
+    h->dth_Pad      = 0;
+    h->dth_Flags    = 0;
+    h->dth_Priority = 0;
+    wb_memset(n, 0, sizeof(*n));
+    n->dtn_Node1.ln_Name = dt->dtn_Header.dth_Name;
+    n->dtn_Header = h;
+    n->dtn_ToolList.lh_Head     = (struct Node *)&n->dtn_ToolList.lh_Tail;
+    n->dtn_ToolList.lh_Tail     = NULL;
+    n->dtn_ToolList.lh_TailPred = (struct Node *)&n->dtn_ToolList.lh_Head;
+    n->dtn_Length = (ULONG)sizeof(*n);
+    return n;
+}
+
+static void dt_finish(dt_object_t *o, const char *base, ULONG id) {
+    wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, base);
+    o->dt_Type.dtn_Header.dth_GroupID = o->dt_GroupID;
+    o->dt_Type.dtn_Header.dth_ID = id;
+}
+
+static int dt_is_raw_cd_bin(const UBYTE *b, ULONG len) {
+    static const UBYTE sync[12] = { 0,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0 };
+    return (len >= 2352U * 17U && wb_memcmp(b, sync, 12) == 0 &&
+            (wb_memcmp(b + 16U * 2352U + 17U, "CD001", 5) == 0 ||
+             wb_memcmp(b + 16U * 2352U + 25U, "CD001", 5) == 0));
+}
+
+static int dt_parse_cue_bin_name(const char *cue_text, ULONG len, char *out_bin, size_t out_sz) {
+    if (!cue_text || len < 6 || !out_bin || out_sz < 4) return -1;
+    const char *p = cue_text;
+    const char *end = cue_text + len;
+    while (p + 5 < end) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+        if (p + 5 < end && wb_strnicmp(p, "FILE ", 5) == 0) {
+            p += 5;
+            while (p < end && (*p == ' ' || *p == '\t')) p++;
+            size_t op = 0;
+            if (p < end && *p == '"') {
+                p++;
+                while (p < end && *p != '"' && op + 1 < out_sz) out_bin[op++] = *p++;
+            } else {
+                while (p < end && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && op + 1 < out_sz)
+                    out_bin[op++] = *p++;
+            }
+            out_bin[op] = 0;
+            return op > 0 ? 0 : -1;
+        }
+        while (p < end && *p != '\n') p++;
+    }
+    return -1;
+}
 
 dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (!buf || len == 0) return NULL;
     dt_object_t *o = (dt_object_t *)wb_zalloc(sizeof(dt_object_t));
     if (!o) return NULL;
     wb_strncpy(o->dt_Name, name ? name : "memory", sizeof(o->dt_Name) - 1);
-    if (dt_decode_ilbm(buf, len, o) == 0) { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "ilbm"); return o; }
-    if (dt_decode_anim(buf, len, o) == 0) { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "anim"); return o; }
-    if (dt_decode_png(buf, len, o) == 0)  { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "png"); return o; }
-    if (dt_decode_bmp(buf, len, o) == 0)  { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "bmp"); return o; }
-    if (dt_decode_jpeg(buf, len, o) == 0) { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "jpeg"); return o; }
-    if (dt_decode_8svx(buf, len, o) == 0) { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "8svx"); return o; }
-    if (dt_decode_wav(buf, len, o) == 0)  { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "wav"); return o; }
-    if (dt_decode_pdf(buf, len, o) == 0)  { wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "pdf"); return o; }
+
+    /* Strict magic-signature detection order */
+    if (len >= 12 && wb_be32(buf) == ID_FORM) {
+        ULONG fid = wb_be32(buf + 8);
+        if (fid == MAKE_ID('I','L','B','M') && dt_decode_ilbm(buf, len, o) == 0) { dt_finish(o, "ilbm", fid); return o; }
+        if (fid == MAKE_ID('A','N','I','M') && dt_decode_anim(buf, len, o) == 0) { dt_finish(o, "anim", fid); return o; }
+        if (fid == MAKE_ID('8','S','V','X') && dt_decode_8svx(buf, len, o) == 0) { dt_finish(o, "8svx", fid); return o; }
+        if ((fid == MAKE_ID('A','I','F','F') || fid == MAKE_ID('A','I','F','C')) && dt_decode_aiff(buf, len, o) == 0) {
+            dt_finish(o, "aiff", MAKE_ID('A','I','F','F')); return o;
+        }
+    }
+    if (len >= 8 && buf[0] == 137 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G') {
+        if (dt_decode_png(buf, len, o) == 0) { dt_finish(o, "png", MAKE_ID('P','N','G',' ')); return o; }
+    }
+    if (len >= 6 && (wb_memcmp(buf, "GIF87a", 6) == 0 || wb_memcmp(buf, "GIF89a", 6) == 0)) {
+        if (dt_decode_gif(buf, len, o) == 0) { dt_finish(o, "gif", MAKE_ID('G','I','F',' ')); return o; }
+    }
+    if (len >= 12 && wb_memcmp(buf, "RIFF", 4) == 0) {
+        if (wb_memcmp(buf + 8, "WAVE", 4) == 0 && dt_decode_wav(buf, len, o) == 0) { dt_finish(o, "wav", MAKE_ID('W','A','V','E')); return o; }
+        if (wb_memcmp(buf + 8, "AVI ", 4) == 0 && dt_decode_avi(buf, len, o) == 0) { dt_finish(o, "avi", MAKE_ID('A','V','I',' ')); return o; }
+        if (wb_memcmp(buf + 8, "WEBP", 4) == 0 && dt_decode_webp(buf, len, o) == 0) { dt_finish(o, "webp", MAKE_ID('W','E','B','P')); return o; }
+    }
+    if (len >= 54 && buf[0] == 'B' && buf[1] == 'M') {
+        if (dt_decode_bmp(buf, len, o) == 0) { dt_finish(o, "bmp", MAKE_ID('B','M','P',' ')); return o; }
+    }
+    if (len >= 4 && buf[0] == 0xFF && buf[1] == 0xD8) {
+        if (dt_decode_jpeg(buf, len, o) == 0) { dt_finish(o, "jpeg", MAKE_ID('J','P','E','G')); return o; }
+    }
+    if (len >= 22 && wb_memcmp(buf, "qoif", 4) == 0) {
+        if (dt_decode_qoi(buf, len, o) == 0) { dt_finish(o, "qoi", MAKE_ID('Q','O','I',' ')); return o; }
+    }
+    if (len >= 16 && wb_memcmp(buf, "%PDF-", 5) == 0) {
+        if (dt_decode_pdf(buf, len, o) == 0) { dt_finish(o, "pdf", MAKE_ID('P','D','F',' ')); return o; }
+    }
+    if (len >= 42 && wb_memcmp(buf, "fLaC", 4) == 0) {
+        if (dt_decode_flac(buf, len, o) == 0) { dt_finish(o, "flac", MAKE_ID('F','L','A','C')); return o; }
+    }
+    if (len >= 24 && wb_memcmp(buf, ".snd", 4) == 0) {
+        if (dt_decode_au(buf, len, o) == 0) { dt_finish(o, "au", MAKE_ID('A','U',' ',' ')); return o; }
+    }
+    if (len >= 12 && (wb_memcmp(buf + 4, "ftyp", 4) == 0 || wb_memcmp(buf + 4, "moov", 4) == 0)) {
+        if (dt_decode_mp4(buf, len, o) == 0) { dt_finish(o, "mp4", MAKE_ID('M','P','4',' ')); return o; }
+    }
+    if (len >= 4 && buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x01 && (buf[3] == 0xBA || buf[3] == 0xB3)) {
+        if (dt_decode_mpg(buf, len, o) == 0) { dt_finish(o, "mpg", MAKE_ID('M','P','E','G')); return o; }
+    }
+    if (len >= 22 && buf[0] == 'P' && buf[1] == 'K' && (buf[2] == 3 || buf[2] == 5)) {
+        if (dt_decode_zip(buf, len, o) == 0) { dt_finish(o, "zip", MAKE_ID('Z','I','P',' ')); return o; }
+    }
+    if (len >= 32 && buf[0] == '7' && buf[1] == 'z' && buf[2] == 0xBC && buf[3] == 0xAF && buf[4] == 0x27 && buf[5] == 0x1C) {
+        if (dt_decode_7z(buf, len, o) == 0) { dt_finish(o, "7z", MAKE_ID('7','Z',' ',' ')); return o; }
+    }
+    if (len >= 14 && wb_memcmp(buf, "Rar!\x1A\x07", 6) == 0) {
+        if (dt_decode_rar(buf, len, o) == 0) { dt_finish(o, "rar", MAKE_ID('R','A','R',' ')); return o; }
+    }
+    if (len >= 14 && buf[0] == 'B' && buf[1] == 'Z' && buf[2] == 'h' && buf[3] >= '1' && buf[3] <= '9') {
+        if (dt_decode_bzip2(buf, len, o) == 0) {
+            dt_finish(o, wb_strstr(o->arc_format, "tar") ? "tar.bz2" : "bzip2", MAKE_ID('B','Z','P','2'));
+            return o;
+        }
+    }
+    if (len >= 32 && buf[0] == 0xFD && buf[1] == '7' && buf[2] == 'z' && buf[3] == 'X' && buf[4] == 'Z' && buf[5] == 0x00) {
+        if (dt_decode_xz(buf, len, o) == 0) {
+            dt_finish(o, wb_strstr(o->arc_format, "tar") ? "tar.xz" : "xz", MAKE_ID('X','Z',' ',' '));
+            return o;
+        }
+    }
+    if (len >= 18 && buf[0] == 0x1F && buf[1] == 0x8B) {
+        if (ext_is(name, ".adz") && dt_decode_diskimage(buf, len, name, o) == 0) {
+            dt_finish(o, "adz", MAKE_ID('A','D','Z',' '));
+            return o;
+        }
+        if (dt_decode_gzip(buf, len, o) == 0) {
+            dt_finish(o, wb_strstr(o->arc_format, "tar") ? "tar.gz" : "gzip", MAKE_ID('G','Z','I','P'));
+            return o;
+        }
+    }
+    if (len >= 512 && wb_memcmp(buf + 257, "ustar", 5) == 0) {
+        if (dt_decode_tar(buf, len, o) == 0) { dt_finish(o, "tar", MAKE_ID('T','A','R',' ')); return o; }
+    }
+    if (len >= 22 && buf[2] == '-' && buf[3] == 'l' && buf[4] == 'h' && buf[6] == '-') {
+        if (ext_is(name, ".lhz")) {
+            if (dt_decode_lhz(buf, len, o) == 0) { dt_finish(o, "lhz", MAKE_ID('L','H','Z',' ')); return o; }
+        } else {
+            if (dt_decode_lha(buf, len, o) == 0) { dt_finish(o, "lha", MAKE_ID('L','H','A',' ')); return o; }
+        }
+    }
+    /* Disk Image detection (ISO / raw BIN+CUE / ADF / HDF / IMG) */
+    if ((len >= 17U * 2048U && wb_memcmp(buf + 16U * 2048U + 1U, "CD001", 5) == 0) || ext_is(name, ".iso")) {
+        if (dt_decode_diskimage(buf, len, name, o) == 0) { dt_finish(o, "iso", MAKE_ID('I','S','O',' ')); return o; }
+    }
+    if (dt_is_raw_cd_bin(buf, len) || ext_is(name, ".bin")) {
+        if (dt_decode_diskimage(buf, len, name, o) == 0) { dt_finish(o, "bincue", MAKE_ID('C','U','E',' ')); return o; }
+    }
+    if (len >= 512 && ((wb_memcmp(buf, "DOS", 3) == 0 && buf[3] <= 7) ||
+                       (wb_memcmp(buf, "PFS", 3) == 0 && buf[3] <= 3) ||
+                       wb_memcmp(buf, "RDSK", 4) == 0 ||
+                       ext_is(name, ".adf") || ext_is(name, ".hdf"))) {
+        if (dt_decode_diskimage(buf, len, name, o) == 0) {
+            BOOL is_adf = (wb_strcmp(o->disk_format, "ADF") == 0);
+            dt_finish(o, is_adf ? "adf" : "hdf", is_adf ? MAKE_ID('A','D','F',' ') : MAKE_ID('H','D','F',' '));
+            return o;
+        }
+    }
+    if (len >= 512 && (ext_is(name, ".img") || ext_is(name, ".ima") || ext_is(name, ".raw"))) {
+        if (dt_decode_diskimage(buf, len, name, o) == 0) { dt_finish(o, "diskimg", MAKE_ID('I','M','G',' ')); return o; }
+    }
+    if (ext_is(name, ".mp3") || (len >= 10 && wb_memcmp(buf, "ID3", 3) == 0) ||
+        (len >= 4 && buf[0] == 0xFF && (buf[1] & 0xE0U) == 0xE0U && ((buf[1] >> 1) & 3U) == 1U)) {
+        if (dt_decode_mp3(buf, len, o) == 0) { dt_finish(o, "mp3", MAKE_ID('M','P','3',' ')); return o; }
+    }
+    if (ext_is(name, ".mp2") || (len >= 4 && buf[0] == 0xFF && (buf[1] & 0xE0U) == 0xE0U && ((buf[1] >> 1) & 3U) == 2U)) {
+        if (dt_decode_mp2(buf, len, o) == 0) { dt_finish(o, "mp2", MAKE_ID('M','P','2',' ')); return o; }
+    }
+    if (len >= 7 && buf[0] == 'P' && buf[1] >= '1' && buf[1] <= '6') {
+        if (dt_decode_pnm(buf, len, o) == 0) { dt_finish(o, "pnm", MAKE_ID('P','N','M',' ')); return o; }
+    }
+    if (len >= 22 && buf[0] == 0 && buf[1] == 0 && buf[2] == 1 && buf[3] == 0 && ext_is(name, ".ico")) {
+        if (dt_decode_ico(buf, len, o) == 0) { dt_finish(o, "ico", MAKE_ID('I','C','O',' ')); return o; }
+    }
+    if (ext_is(name, ".tga")) {
+        if (dt_decode_tga(buf, len, o) == 0) { dt_finish(o, "tga", MAKE_ID('T','G','A',' ')); return o; }
+    }
+
     /* Fallback: Text / AmigaGuide */
     o->text_buf = (char *)wb_malloc(len + 1);
     wb_memcpy(o->text_buf, buf, len);
@@ -776,10 +2529,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (ext_is(name, ".guide") || wb_strstr(o->text_buf, "@database")) {
         o->is_amigaguide = TRUE;
         o->dt_GroupID = GID_DOCUMENT;
-        wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "amigaguide");
+        dt_finish(o, "amigaguide", MAKE_ID('G','U','I','D'));
     } else {
         o->dt_GroupID = GID_TEXT;
-        wb_strcpy(o->dt_Type.dtn_Header.dth_BaseName, "ascii");
+        dt_finish(o, "ascii", MAKE_ID('F','T','X','T'));
     }
     return o;
 }
@@ -789,6 +2542,32 @@ dt_object_t *NewDTObjectA(const char *name, const struct TagItem *attrs) {
     if (!name) return NULL;
     UBYTE *buf = NULL; ULONG len = 0;
     if (wb_file_read_all(name, &buf, &len) != 0) return NULL;
+    if (ext_is(name, ".cue")) {
+        char bin_rel[128];
+        if (dt_parse_cue_bin_name((const char *)buf, len, bin_rel, sizeof(bin_rel)) == 0) {
+            char bin_path[256];
+            const char *last_sep = NULL;
+            for (const char *s = name; *s; s++) if (*s == '/' || *s == ':' || *s == '\\') last_sep = s;
+            if (last_sep) {
+                size_t dlen = (size_t)(last_sep - name + 1);
+                if (dlen < sizeof(bin_path) - 1) {
+                    wb_memcpy(bin_path, name, dlen);
+                    wb_strncpy(bin_path + dlen, bin_rel, sizeof(bin_path) - dlen - 1);
+                    bin_path[sizeof(bin_path) - 1] = 0;
+                }
+            } else {
+                wb_strncpy(bin_path, bin_rel, sizeof(bin_path) - 1);
+                bin_path[sizeof(bin_path) - 1] = 0;
+            }
+            UBYTE *bbuf = NULL; ULONG blen = 0;
+            if (wb_file_read_all(bin_path, &bbuf, &blen) == 0) {
+                dt_object_t *o = dt_open_memory(name, bbuf, blen);
+                wb_free(bbuf);
+                wb_free(buf);
+                return o;
+            }
+        }
+    }
     dt_object_t *o = dt_open_memory(name, buf, len);
     wb_free(buf);
     return o;
@@ -801,6 +2580,8 @@ void DisposeDTObject(dt_object_t *o) {
     } else if (o->pic_argb) wb_free(o->pic_argb);
     if (o->text_buf) wb_free(o->text_buf);
     if (o->pcm_samples) wb_free(o->pcm_samples);
+    if (o->pcm16) wb_free(o->pcm16);
+    if (o->arc_entries) wb_free(o->arc_entries);
     wb_free(o);
 }
 
@@ -815,14 +2596,41 @@ ULONG GetDTAttrsA(dt_object_t *o, struct TagItem *attrs) {
         else if (ti->ti_Tag == SDTA_Sample && ti->ti_Data) { *(UBYTE **)(uintptr_t)ti->ti_Data = o->pcm_samples; n++; }
         else if (ti->ti_Tag == SDTA_SampleLength && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm_len; n++; }
         else if (ti->ti_Tag == SDTA_SamplesPerSec && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm_rate; n++; }
+        else if (ti->ti_Tag == ADTA_Frames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->anim_count; n++; }
+        else if (ti->ti_Tag == ADTA_FramesPerSecond && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == MDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_w ? o->orig_w : o->pic_w; n++; }
+        else if (ti->ti_Tag == MDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_h ? o->orig_h : o->pic_h; n++; }
+        else if (ti->ti_Tag == MDTA_FPS && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == ARDTA_EntryCount && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->arc_count; n++; }
+        else if (ti->ti_Tag == ARDTA_Entries && ti->ti_Data) { *(dt_arc_entry_t **)(uintptr_t)ti->ti_Data = o->arc_entries; n++; }
+        else if (ti->ti_Tag == DIDTA_DiskFormat && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->disk_format; n++; }
+        else if (ti->ti_Tag == DIDTA_Filesystem && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->disk_fs; n++; }
+        else if (ti->ti_Tag == DIDTA_VolumeLabel && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->disk_label; n++; }
+        else if (ti->ti_Tag == DIDTA_Sectors && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->disk_sectors; n++; }
+        else if (ti->ti_Tag == DIDTA_SectorSize && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->disk_sector_size; n++; }
+        else if (ti->ti_Tag == DIDTA_Partitions && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->disk_partitions; n++; }
+        else if (ti->ti_Tag == DIDTA_MountedDev && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->mounted_dev; n++; }
     }
     return n;
 }
 
 void dt_play_sound(const dt_object_t *dto) {
 #ifdef PFS3_FREESTANDING
-    if (!dto || !dto->pcm_samples || !dto->pcm_len) return;
-    pv_w32(KPV_AUD_BASE + 0x04, dto->pcm_rate ? dto->pcm_rate : 11025);
+    if (!dto) return;
+    if (dto->pcm16 && dto->pcm16_frames && dto->pcm_bits >= 16) {
+        ULONG ch = (dto->pcm16_ch == 2) ? 2U : 1U;
+        ULONG bytes = dto->pcm16_frames * ch * 2U;
+        pv_w32(KPV_AUD_BASE + 0x04, dto->pcm_rate ? dto->pcm_rate : 44100U);
+        pv_w32(KPV_AUD_BASE + 0x08, (ch << 8) | 16U);
+        pv_w32(KPV_AUD_BASE + 0x00, 1); /* open */
+        pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(dto->pcm16));
+        pv_w32(KPV_AUD_BASE + 0x10, bytes);
+        pv_w32(KPV_AUD_BASE + 0x00, 2); /* write_pcm */
+        pv_w32(KPV_AUD_BASE + 0x00, 3); /* close */
+        return;
+    }
+    if (!dto->pcm_samples || !dto->pcm_len) return;
+    pv_w32(KPV_AUD_BASE + 0x04, dto->pcm_rate ? dto->pcm_rate : 11025U);
     pv_w32(KPV_AUD_BASE + 0x08, (1U << 8) | 8U); /* 1 ch, 8-bit */
     pv_w32(KPV_AUD_BASE + 0x00, 1); /* open */
     pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(dto->pcm_samples));
@@ -838,8 +2646,4 @@ void dt_stop_sound(void) {
 #ifdef PFS3_FREESTANDING
     pv_w32(KPV_AUD_BASE + 0x00, 4); /* stop / abort active DMA immediately */
 #endif
-}
-
-int wb_inflate_zlib(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dcap, ULONG *out_len) {
-    return inflate_zlib(src, slen, dst, dcap, out_len);
 }
