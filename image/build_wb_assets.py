@@ -1820,8 +1820,8 @@ def main():
     with open(os.path.join(wdir, "sample.woff"), "wb") as f:
         f.write(woff_hdr + woff_tbl)
     # Minimal valid WOFF2 header (48 bytes + 1 Base128 table entry for 'head' flag=1, orig=54)
-    woff2_hdr = struct.pack(">4sIIHHIHHIIIII",
-                            b"wOF2", 0x00010000, 50, 1, 0, 128, 2, 1, 0, 0, 0, 0, 0)
+    woff2_hdr = struct.pack(">4sIIHHIIHHIIIII",
+                            b"wOF2", 0x00010000, 50, 1, 0, 128, 2, 1, 0, 0, 0, 0, 0, 0)
     with open(os.path.join(wdir, "sample.woff2"), "wb") as f:
         f.write(woff2_hdr + bytes([1, 54]))
     # Minimal valid Ogg Opus stream (OpusHead + OpusTags)
@@ -1849,15 +1849,16 @@ def main():
     # Pre-encoded RFC 7932 stream using host brotli if present, else valid uncompressed stub
     br_data = None
     try:
-        import subprocess
         r = subprocess.run(["brotli", "-c"], input=br_payload, capture_output=True, timeout=5)
         if r.returncode == 0 and r.stdout:
             br_data = r.stdout
     except Exception:
         pass
     if not br_data:
-        # RFC 7932 meta-block: WBITS=16 (0x06), ISLAST=0, MNIBBLES=4, MLEN-1=22, ISUNCOMPRESSED=1
-        br_data = bytes([0x1B, len(br_payload) - 1, 0x00]) + br_payload + bytes([0x03])
+        # RFC 7932: WBITS=16 (bit0=0), ISLAST=0 (bit1=0), MNIBBLES=4 (bits2..3=0), MLEN-1 (bits4..19), ISUNCOMPRESSED=1 (bit20)
+        m = len(br_payload) - 1
+        hbits = (m << 4) | (1 << 20)
+        br_data = bytes([hbits & 0xFF, (hbits >> 8) & 0xFF, (hbits >> 16) & 0xFF]) + br_payload + bytes([0x03])
     with open(os.path.join(wdir, "sample.br"), "wb") as f:
         f.write(br_data)
     # Valid WebAssembly binary exporting add(i32, i32) -> i32

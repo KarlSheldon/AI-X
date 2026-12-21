@@ -881,7 +881,7 @@ def main():
                         f"--sysroot={sr} -B{sr}/usr/lib -L{sr}/usr/lib -L{sr}/lib "
                         f"-isystem {sr}/usr/include -U_TIME_BITS -U_FILE_OFFSET_BITS"
                     )
-                print("[build_ndk] Prebuilding 9 NDK examples into SYS:NDK/Examples/AmigaOS68k/...")
+                print("[build_ndk] Prebuilding 10 NDK examples into SYS:NDK/Examples/AmigaOS68k/...")
                 subprocess.check_call([
                     "make", "-C", ex_dst,
                     f"NDK={stage}",

@@ -1009,6 +1009,9 @@ void wb_desktop_open_drawer(const char *path) {
     drawer_win_t *dw = (drawer_win_t *)wb_zalloc(sizeof(drawer_win_t));
     wb_strncpy(dw->path, path, 127);
     dw->show_all = FALSE;
+    if (wb_stricmp(path, wb_downloads_get_dir()) == 0 || wb_stricmp(path, "SYS:Downloads") == 0) {
+        dw->show_all = TRUE;
+    }
     dw->view_mode = 0;
     WORD wx = (WORD)(110 + slot * 28), wy = (WORD)(80 + slot * 26), ww = 460, wh = 290;
     struct DiskObject *dd = GetDiskObject(path);

@@ -104,4 +104,13 @@ RAM:scan_demo
 # Compile a localization catalog with FlexCat
 FlexCat demo.cd demo_de.ct CATALOG=Catalogs/deutsch/demo.catalog \
         demo_strings.h=NDK:FlexCat/C_h.sd demo_strings.c=NDK:FlexCat/C_c.sd
+
+# Build & run POSIX-hybrid Workbench ARGB surface & DownloadsPrefs demo
+ndk-gcc --posix -o RAM:wb_surface NDK:Examples/AmigaOS68k/10_wb_surface_demo.c
+RAM:wb_surface
+
+# Launch AmigaWeb browser & web scripting runtimes (see docs/WEB_BROWSER_AND_SCRIPTING.md)
+AmigaWeb --url https://example.com/
+qjs -e "console.log(6*7)"
+lua -e "print(2^10)"
 ```

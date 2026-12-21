@@ -204,6 +204,13 @@ def main():
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
+        aw_bin = os.path.join(build_dir, "amigaweb")
+        if os.path.isfile(aw_bin):
+            aw_dst = os.path.join(sys_dir, "usr", "bin", "amigaweb")
+            os.makedirs(os.path.dirname(aw_dst), exist_ok=True)
+            shutil.copy2(aw_bin, aw_dst)
+            os.chmod(aw_dst, 0o755)
+            print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
 
         # Size PFS3 partition AFTER populating sys_dir (sysroot + wb_assets + SYS:NDK)
         sr_mb = dir_size_mb(sys_dir)

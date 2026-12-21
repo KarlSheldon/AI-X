@@ -505,10 +505,45 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
         set(SYSROOT_ARG "--sysroot" "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
     endif()
+    # Native MC68060 AmigaWeb browser (linked dynamically to glibc, statically to Wave C ports)
+    set(AMIGAWEB_BIN "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/usr/lib/libcurl.a")
+        set(AW_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+        set(AMIGAWEB_BIN ${CMAKE_BINARY_DIR}/amigaweb)
+        file(GLOB AW_SRCS ${CMAKE_SOURCE_DIR}/browser/amigaweb/*.c)
+        find_program(M68K_STRIP m68k-linux-gnu-strip REQUIRED)
+        add_custom_command(
+            OUTPUT ${AMIGAWEB_BIN}
+            COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    -D__AMIGAOS68K_POSIX__ -Dd_m3HasWASI=0 -Dd_m3HasUVWASI=0 -Dd_m3HasMetaWASI=0
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${AW_SYSROOT}/usr/include/freetype2
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    -I${CMAKE_SOURCE_DIR}/browser/amigaweb
+                    ${AW_SRCS} ${NDK_LIBAMIGA_ELF}
+                    -Wl,--start-group
+                    -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
+                    -lbrotlidec -lbrotlienc -lbrotlicommon
+                    -llexbor_static -lqjs -lm3 -llua
+                    -lfreetype -lpng16 -ljpeg -lwebp -lsharpyuv -lz
+                    -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${AMIGAWEB_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAWEB_BIN} ${AMIGAWEB_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAWEB_BIN}.unstripped
+            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigaweb_m68k ALL DEPENDS ${AMIGAWEB_BIN})
+    endif()
+
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

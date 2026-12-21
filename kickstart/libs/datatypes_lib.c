@@ -2559,10 +2559,6 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (len >= 48 && wb_memcmp(buf, "wOF2", 4) == 0) {
         if (dt_decode_woff2(buf, len, o) == 0) { dt_finish(o, "woff2", MAKE_ID('W','O','F','2')); return o; }
     }
-    if (ext_is(name, ".svgz") || ext_is(name, ".svg") ||
-        (len >= 8 && (wb_strstr((const char *)buf, "<svg") != NULL || wb_strstr((const char *)buf, "<SVG") != NULL))) {
-        if (dt_decode_svg(buf, len, o) == 0) { dt_finish(o, "svg", MAKE_ID('S','V','G',' ')); return o; }
-    }
     if (ext_is(name, ".mht") || ext_is(name, ".mhtml") ||
         (len >= 20 && (wb_strstr((const char *)buf, "MIME-Version:") != NULL && wb_strstr((const char *)buf, "multipart/related") != NULL))) {
         if (dt_decode_mhtml(buf, len, o) == 0) { dt_finish(o, "mhtml", MAKE_ID('M','H','T','M')); return o; }
@@ -2570,6 +2566,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (ext_is(name, ".html") || ext_is(name, ".htm") ||
         (len >= 10 && (wb_strnicmp((const char *)buf, "<!doctype html", 14) == 0 || wb_strnicmp((const char *)buf, "<html", 5) == 0))) {
         if (dt_decode_html(buf, len, o) == 0) { dt_finish(o, "html", MAKE_ID('H','T','M','L')); return o; }
+    }
+    if (ext_is(name, ".svgz") || ext_is(name, ".svg") ||
+        (len >= 8 && (wb_strstr((const char *)buf, "<svg") != NULL || wb_strstr((const char *)buf, "<SVG") != NULL))) {
+        if (dt_decode_svg(buf, len, o) == 0) { dt_finish(o, "svg", MAKE_ID('S','V','G',' ')); return o; }
     }
     if (ext_is(name, ".xml") || ext_is(name, ".xhtml") || ext_is(name, ".rss") || ext_is(name, ".atom") ||
         (len >= 6 && wb_strnicmp((const char *)buf, "<?xml", 5) == 0)) {
