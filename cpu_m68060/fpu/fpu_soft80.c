@@ -254,8 +254,10 @@ static const fp80_t FP80_E      = { .mant = 0xADF85458A2BB4A9AULL, .exp_sign = 0
 static const fp80_t FP80_LOG2_E = { .mant = 0xB8AA3B295C17F0BCULL, .exp_sign = 0x3FFF, .pad = { 0, 0, 0 } };
 static const fp80_t FP80_LN2    = { .mant = 0xB17217F7D1CF79ACULL, .exp_sign = 0x3FFE, .pad = { 0, 0, 0 } };
 static const fp80_t FP80_LN10   = { .mant = 0x935D8DDDAAA8AC17ULL, .exp_sign = 0x4000, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_LOG10_E = { .mant = 0xDE5BD8A937287195ULL, .exp_sign = 0x3FFD, .pad = { 0, 0, 0 } };
 static const fp80_t FP80_ONE    = { .mant = 0x8000000000000000ULL, .exp_sign = 0x3FFF, .pad = { 0, 0, 0 } };
 static const fp80_t FP80_HALF   = { .mant = 0x8000000000000000ULL, .exp_sign = 0x3FFE, .pad = { 0, 0, 0 } };
+static const fp80_t FP80_TEN    = { .mant = 0xA000000000000000ULL, .exp_sign = 0x4002, .pad = { 0, 0, 0 } };
 
 fp80_t fp80_const(int rom_offset) {
     switch (rom_offset) {
@@ -263,10 +265,20 @@ fp80_t fp80_const(int rom_offset) {
         case 0x0B: return FP80_LOG10_2;
         case 0x0C: return FP80_E;
         case 0x0D: return FP80_LOG2_E;
+        case 0x0E: return FP80_LOG10_E;
+        case 0x0F: return fp80_zero(0);
         case 0x30: return FP80_LN2;
         case 0x31: return FP80_LN10;
-        case 0x0F: return fp80_zero(0);
         case 0x32: return FP80_ONE;
+        case 0x33: return FP80_TEN; /* 10^1 */
+        case 0x34: case 0x35: case 0x36: case 0x37: case 0x38:
+        case 0x39: case 0x3A: case 0x3B: case 0x3C: case 0x3D:
+        case 0x3E: case 0x3F: {
+            fp80_t p = FP80_TEN;
+            int sq = rom_offset - 0x33; /* 10^(2^sq) for 0x34..0x3F: 10^2..10^4096 */
+            for (int i = 0; i < sq; i++) p = fp80_mul(p, p);
+            return p;
+        }
         default:   return FP80_ONE;
     }
 }

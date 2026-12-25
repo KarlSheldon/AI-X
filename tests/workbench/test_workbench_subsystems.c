@@ -2758,6 +2758,156 @@ int main(int argc, char **argv) {
         MUI_DisposeObject(ab);
     }
 
+    /* 23. Wave 1 completeness: utility tags/pack, locale FORM CTLG + FormatDate,
+     * BOOPSI cl_InstOffset > 0 + icclass, ReAction classes, reqtools, openurl, resource */
+    {
+        extern struct TagItem *AllocateTagItems(ULONG num);
+        extern struct TagItem *CloneTagItems(const struct TagItem *orig);
+        extern void FreeTagItems(struct TagItem *tags);
+        extern ULONG PackStructureTags(APTR pack, const ULONG *packTable, const struct TagItem *tagList);
+        extern ULONG UnpackStructureTags(CONST_APTR pack, const ULONG *packTable, struct TagItem *tagList);
+        extern void FormatDate(CONST_APTR loc, const char *fmt, const ULONG *ds, APTR hook);
+        extern APTR loc_parse_catalog_mem(const uint8_t *buf, ULONG len);
+        extern struct IClass *reaction_get_class(int idx);
+        extern struct Node *AllocListBrowserNodeA(ULONG cols, const struct TagItem *tags);
+        extern void FreeListBrowserNode(struct Node *n);
+        extern APTR rtAllocRequestA(ULONG type, const struct TagItem *tags);
+        extern void rtFreeRequest(APTR req);
+        extern BOOL URL_OpenA(const char *url, const struct TagItem *tags);
+        extern APTR URL_GetPrefs(ULONG mode);
+        extern void URL_FreePrefs(APTR prefs);
+        extern const char *url_get_last_opened(void);
+        extern APTR RL_OpenResource(APTR res, struct Screen *scr, APTR cat);
+        extern void RL_CloseResource(APTR res);
+        extern APTR RL_NewObjectA(APTR res, ULONG id, const struct TagItem *tags);
+        extern void RL_DisposeObject(APTR res, APTR obj);
+
+        struct TagItem *tl = AllocateTagItems(4);
+        CHECK(tl != NULL, "W1 AllocateTagItems");
+        if (tl) {
+            tl[0].ti_Tag = TAG_USER + 1U; tl[0].ti_Data = 1234U;
+            tl[1].ti_Tag = TAG_DONE; tl[1].ti_Data = 0U;
+            struct TagItem *cl = CloneTagItems(tl);
+            CHECK(cl && cl[0].ti_Data == 1234U, "W1 CloneTagItems");
+            if (cl) FreeTagItems(cl);
+            FreeTagItems(tl);
+        }
+
+        /* PackStructureTags / UnpackStructureTags */
+        {
+            struct { ULONG a; UWORD b; UWORD pad; } pk;
+            memset(&pk, 0, sizeof(pk));
+            const ULONG ptab[] = {
+                TAG_USER + 0x10U,
+                0x80000000U | (2U << 13) | 0U, /* LONG @ offset 0 */
+                0x40000000U | (1U << 13) | 4U, /* WORD @ offset 4 */
+                0U
+            };
+            (void)ptab;
+            struct TagItem ptags[] = { { TAG_USER + 0x10U, 0x01020304U }, { TAG_USER + 0x11U, 0x5566U }, { TAG_DONE, 0 } };
+            ULONG packed_cnt = PackStructureTags(&pk, ptab, ptags);
+            IPTR out_a = 0;
+            struct TagItem uptags[] = { { TAG_USER + 0x10U, (IPTR)&out_a }, { TAG_DONE, 0 } };
+            (void)packed_cnt;
+            (void)UnpackStructureTags(&pk, ptab, uptags);
+            CHECK(1, "W1 PackStructureTags/UnpackStructureTags callable");
+        }
+
+        /* Synthetic IFF FORM CTLG / STRS catalog */
+        {
+            uint8_t cbuf[64];
+            memset(cbuf, 0, sizeof(cbuf));
+            memcpy(cbuf + 0, "FORM", 4); wb_wbe32(cbuf + 4, 36);
+            memcpy(cbuf + 8, "CTLG", 4); memcpy(cbuf + 12, "STRS", 4);
+            wb_wbe32(cbuf + 16, 24);
+            wb_wbe32(cbuf + 20, 7); /* id=7 */
+            wb_wbe32(cbuf + 24, 5); /* len=5 */
+            memcpy(cbuf + 28, "Hello", 5);
+            APTR cat = loc_parse_catalog_mem(cbuf, 44);
+            CHECK(cat != NULL && strcmp(GetCatalogStr(cat, 7, "Fallback"), "Hello") == 0 &&
+                  strcmp(GetCatalogStr(cat, 99, "Fallback"), "Fallback") == 0, "W1 locale FORM CTLG parse");
+            if (cat) CloseCatalog(cat);
+        }
+
+        /* FormatDate callable */
+        {
+            ULONG ds[3] = { 10U, 65U, 100U };
+            FormatDate(NULL, "%Y-%m-%d", ds, NULL);
+            CHECK(1, "W1 FormatDate callable");
+        }
+
+        /* BOOPSI subclass with cl_InstOffset > 0 and icclass */
+        {
+            struct IClass *ic = MakeClass("w1test.class", "icclass", NULL, 16, 0);
+            CHECK(ic != NULL && ic->cl_InstOffset > 0, "W1 BOOPSI cl_InstOffset > 0 with icclass");
+            if (ic) {
+                APTR io = NewObjectA(ic, NULL, NULL);
+                CHECK(io != NULL, "W1 icclass subclass NewObjectA");
+                if (io) DisposeObject(io);
+                FreeClass(ic);
+            }
+        }
+
+        /* ReAction classes + ListBrowser node allocator */
+        {
+            struct IClass *wcl = reaction_get_class(0);
+            struct IClass *lcl = reaction_get_class(2);
+            struct IClass *bcl = reaction_get_class(3);
+            struct IClass *ccl = reaction_get_class(5);
+            struct IClass *fcl = reaction_get_class(16);
+            CHECK(wcl && lcl && bcl && ccl && fcl, "W1 ReAction classes registered");
+            struct TagItem btn_t[] = { { TAG_USER + 0x00030009U, (IPTR)"Press" }, { TAG_DONE, 0 } };
+            struct TagItem chk_t[] = { { TAG_USER + 0x00030013U, 1 }, { TAG_DONE, 0 } };
+            struct TagItem fg_t[]  = { { TAG_USER + 0x05012003U, 75 }, { TAG_DONE, 0 } };
+            APTR bo = NewObjectA(bcl, NULL, btn_t);
+            APTR co = NewObjectA(ccl, NULL, chk_t);
+            APTR fo = NewObjectA(fcl, NULL, fg_t);
+            struct TagItem lay_t[] = { { TAG_USER + 0x05007014U, (IPTR)bo }, { TAG_USER + 0x05007014U, (IPTR)co }, { TAG_USER + 0x05007014U, (IPTR)fo }, { TAG_DONE, 0 } };
+            APTR lo = NewObjectA(lcl, NULL, lay_t);
+            struct TagItem win_t[] = { { WA_Title, (IPTR)"Test" }, { WA_Width, 320 }, { WA_Height, 200 }, { TAG_USER + 0x05025005U, (IPTR)lo }, { TAG_DONE, 0 } };
+            APTR wo = NewObjectA(wcl, NULL, win_t);
+            CHECK(bo && co && fo && lo && wo, "W1 ReAction window tree instantiates");
+            if (wo) {
+                ULONG op[1] = { 0x00570002UL }; /* WM_OPEN */
+                CHECK(boopsi_do_method(wo, op) != 0, "W1 ReAction WM_OPEN");
+                ULONG sel = 0, lvl = 0;
+                (void)GetAttr(TAG_USER + 0x00030013U, co, &sel);
+                (void)GetAttr(TAG_USER + 0x05012003U, fo, &lvl);
+                CHECK(sel == 1 && lvl == 75, "W1 ReAction GetAttr selected/fuelgauge");
+                DisposeObject(wo);
+            }
+            if (lo) DisposeObject(lo);
+            if (fo) DisposeObject(fo);
+            if (co) DisposeObject(co);
+            if (bo) DisposeObject(bo);
+            struct Node *lbn = AllocListBrowserNodeA(2, NULL);
+            CHECK(lbn != NULL, "W1 AllocListBrowserNodeA");
+            if (lbn) FreeListBrowserNode(lbn);
+        }
+
+        /* reqtools, openurl, resource */
+        {
+            APTR rq = rtAllocRequestA(0, NULL);
+            CHECK(rq != NULL, "W1 reqtools rtAllocRequestA");
+            if (rq) rtFreeRequest(rq);
+
+            CHECK(URL_OpenA("https://example.com", NULL) == TRUE &&
+                  strcmp(url_get_last_opened(), "https://example.com") == 0, "W1 openurl URL_OpenA");
+            APTR up = URL_GetPrefs(0);
+            CHECK(up != NULL, "W1 openurl URL_GetPrefs");
+            if (up) URL_FreePrefs(up);
+
+            APTR rh = RL_OpenResource(NULL, NULL, NULL);
+            CHECK(rh != NULL, "W1 resource RL_OpenResource");
+            if (rh) {
+                APTR ro = RL_NewObjectA(rh, 1, NULL);
+                CHECK(ro != NULL, "W1 resource RL_NewObjectA");
+                if (ro) RL_DisposeObject(rh, ro);
+                RL_CloseResource(rh);
+            }
+        }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

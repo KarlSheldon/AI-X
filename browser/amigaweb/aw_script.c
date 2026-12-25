@@ -240,6 +240,8 @@ static void aw_run_js(aw_app_t *app, aw_tab_t *tab, const char *code, size_t len
     JS_SetPropertyStr(ctx, g, "WebAssembly", wa);
 
     static const char k_boot[] =
+        "var window=globalThis,self=globalThis;"
+        "var navigator={userAgent:'AmigaWeb/1.0 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
         "function WebSocket(u){this.url=u;this.onmessage=null;this.onopen=null;}"
         "WebSocket.prototype.send=function(m){var r=amigaWsEcho(this.url,String(m));"
         "if(this.onmessage)this.onmessage({data:r});return r;};"

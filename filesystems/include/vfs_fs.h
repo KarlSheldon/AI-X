@@ -38,6 +38,7 @@ typedef struct fs_bdev {
 #define FS_TYPE_APFS      14
 #define FS_TYPE_ISO9660   15
 #define FS_TYPE_ARCHIVE   16
+#define FS_TYPE_GDRIVE    17
 
 /* Unified file stat */
 #define FS_MODE_IFMT      0170000U

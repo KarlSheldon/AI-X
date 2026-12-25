@@ -1921,7 +1921,7 @@ def main():
             ("Calculator",(68,170,85)), ("IconEdit",(200,100,60)), ("TextEdit",(70,120,190)),
             ("MEmacs",(70,120,190)), ("EditPad",(80,130,185)), ("Colors",(210,95,85)),
             ("ShowConfig",(120,120,140)), ("KeyShow",(140,100,180)), ("FontViewer",(220,170,40)),
-            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("CMD",(150,150,155)),
+            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("BP7IDE",(20,50,175)), ("CMD",(150,150,155)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
         ],
         "Tools/Commodities": [
@@ -1933,7 +1933,7 @@ def main():
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
-            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("MUI",(105,75,180)), ("Memory",(60,150,155)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
+            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("GDrive",(55,145,225)), ("MUI",(105,75,180)), ("Memory",(60,150,155)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)),
         ],
         "MUI": [
@@ -1946,6 +1946,7 @@ def main():
             p = os.path.join(sys_dir, sub, nm)
             if sub == "Prefs" and nm == "Scanner": wbapp = "ScannerPrefs"
             elif sub == "Prefs" and nm == "Downloads": wbapp = "DownloadsPrefs"
+            elif sub == "Prefs" and nm == "GDrive": wbapp = "GDrivePrefs"
             elif nm == "MUI": wbapp = "MUIPrefs"
             elif sub == "Prefs" and nm == "Memory": wbapp = "MemPrefs"
             else: wbapp = nm
@@ -1954,6 +1955,46 @@ def main():
     os.makedirs(os.path.join(sys_dir, "MUI", "Demos"), exist_ok=True)
     with open(os.path.join(sys_dir, "MUI", "Demos", "MUIShowcase.info"), "wb") as f:
         f.write(build_info_bytes(3, (75, 145, 195)))
+    os.makedirs(os.path.join(sys_dir, "Tools"), exist_ok=True)
+    with open(os.path.join(sys_dir, "Tools", "ReActionDemo.info"), "wb") as f:
+        f.write(build_info_bytes(3, (110, 130, 200)))
+
+    # Google Drive System Disk Connector (DEVS:DOSDrivers/GDRIVE, C:MountGDrive, ENVARC:GDrive/config.ini)
+    dd_gd = os.path.join(sys_dir, "Devs", "DOSDrivers", "GDRIVE")
+    with open(dd_gd, "w") as f:
+        f.write(
+            "/* Google Drive System Disk MountList (GDRIVE: / GD0: / /mnt/gdrive) */\n"
+            "Handler    = L:GDrive-Handler\n"
+            "Device     = gdrive.device\n"
+            "Unit       = 0\n"
+            "FileSystem = GDRIVE\n"
+            "Config     = ENVARC:GDrive/config.ini\n"
+            "Buffers    = 64\n"
+            "Mount      = 1\n"
+        )
+    with open(dd_gd + ".info", "wb") as f:
+        f.write(build_info_bytes(1, (66, 133, 244), tooltypes=["ACTIVATE=1"]))
+    mgd = os.path.join(sys_dir, "C", "MountGDrive")
+    with open(mgd, "w") as f:
+        f.write("#!AMIGACMD\nMountGDrive\n")
+    os.chmod(mgd, 0o755)
+    gd_env = os.path.join(sys_dir, "Prefs", "Env-Archive", "GDrive")
+    os.makedirs(gd_env, exist_ok=True)
+    with open(os.path.join(gd_env, "config.ini"), "w") as f:
+        f.write(
+            "[gdrive]\n"
+            "api_base=https://www.googleapis.com/drive/v3\n"
+            "upload_base=https://www.googleapis.com/upload/drive/v3\n"
+            "token_url=https://oauth2.googleapis.com/token\n"
+            "device_url=https://oauth2.googleapis.com/device/code\n"
+            "client_id=\n"
+            "client_secret=\n"
+            "refresh_token=\n"
+            "label=GoogleDrive\n"
+            "cacert=/etc/ssl/certs/ca-certificates.crt\n"
+            "auto_sync=1\n"
+            "insecure=0\n"
+        )
 
     # Populate WBStartup commodities with authentic DONOTWAIT / STARTPRI / CX_POPUP ToolTypes
     wbstartup_items = [

@@ -82,6 +82,35 @@ static void exec_free_mem(void *p, unsigned long sz) {
 }
 
 int __amiga_crt_start(const char *arg_ptr, unsigned long arg_len) {
+    /* Detect Workbench startup: Process->pr_CLI (offset 172) == 0 */
+    unsigned long r[14];
+    for (int i = 0; i < 14; i++) r[i] = 0;
+    unsigned char *proc = (unsigned char *)(uintptr_t)__amiga_lvo_call(SysBase, -294, r); /* FindTask(NULL) */
+    unsigned long pr_cli = proc ? *(unsigned long *)(proc + 172) : 1UL;
+    if (proc && pr_cli == 0UL) {
+        void *mp = (void *)(proc + 92); /* pr_MsgPort */
+        for (int i = 0; i < 14; i++) r[i] = 0;
+        r[8] = (unsigned long)(uintptr_t)mp;
+        (void)__amiga_lvo_call(SysBase, -384, r); /* WaitPort */
+        for (int i = 0; i < 14; i++) r[i] = 0;
+        r[8] = (unsigned long)(uintptr_t)mp;
+        void *wbmsg = (void *)(uintptr_t)__amiga_lvo_call(SysBase, -372, r); /* GetMsg */
+        DOSBase = exec_open_lib("dos.library", 36);
+        int rc = main(0, (char **)wbmsg);
+        if (DOSBase) {
+            exec_close_lib(DOSBase);
+            DOSBase = NULL;
+        }
+        if (wbmsg) {
+            for (int i = 0; i < 14; i++) r[i] = 0;
+            (void)__amiga_lvo_call(SysBase, -132, r); /* Forbid */
+            for (int i = 0; i < 14; i++) r[i] = 0;
+            r[9] = (unsigned long)(uintptr_t)wbmsg;
+            (void)__amiga_lvo_call(SysBase, -378, r); /* ReplyMsg */
+        }
+        return rc;
+    }
+
     char cmd_copy[512];
     char *argv[33];
     int argc = 0;

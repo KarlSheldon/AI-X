@@ -113,6 +113,45 @@ struct Device {
     struct Library dd_Library;
 };
 
+#define LIBF_DISK_HUNK 0x80U
+
+struct MemEntry {
+    union {
+        ULONG meu_Reqs;
+        APTR  meu_Addr;
+    } me_Un;
+    ULONG me_Length;
+};
+
+struct MemList {
+    struct Node     ml_Node;
+    UWORD           ml_NumEntries;
+    struct MemEntry ml_ME[1];
+};
+
+struct StackSwapStruct {
+    APTR stk_Lower;
+    ULONG stk_Upper;
+    APTR stk_Pointer;
+};
+
+struct MinList {
+    struct MinNode *mlh_Head;
+    struct MinNode *mlh_Tail;
+    struct MinNode *mlh_TailPred;
+};
+
+struct IntVector {
+    APTR         iv_Data;
+    APTR         iv_Code;
+    struct Node *iv_Node;
+};
+
+struct SoftIntList {
+    struct List sh_List;
+    UWORD       sh_Pad;
+};
+
 struct Task {
     struct Node tc_Node;
     UBYTE       tc_Flags;
@@ -123,37 +162,143 @@ struct Task {
     ULONG       tc_SigWait;
     ULONG       tc_SigRecvd;
     ULONG       tc_SigExcept;
+    UWORD       tc_TrapAlloc;
+    UWORD       tc_TrapAble;
+    APTR        tc_ExceptData;
+    APTR        tc_ExceptCode;
+    APTR        tc_TrapData;
+    APTR        tc_TrapCode;
     APTR        tc_SPReg;
     APTR        tc_SPLower;
     APTR        tc_SPUpper;
+    void      (*tc_Switch)(void);
+    void      (*tc_Launch)(void);
+    struct List tc_MemEntry;
     APTR        tc_UserData;
 };
 
+struct Process {
+    struct Task    pr_Task;
+    struct MsgPort pr_MsgPort;
+    WORD           pr_Pad;
+    BPTR           pr_SegList;
+    LONG           pr_StackSize;
+    APTR           pr_GlobVec;
+    LONG           pr_TaskNum;
+    BPTR           pr_StackBase;
+    LONG           pr_Result2;
+    BPTR           pr_CurrentDir;
+    BPTR           pr_CIS;
+    BPTR           pr_COS;
+    APTR           pr_ConsoleTask;
+    APTR           pr_FileSystemTask;
+    BPTR           pr_CLI;
+    APTR           pr_ReturnAddr;
+    APTR           pr_PktWait;
+    APTR           pr_WindowPtr;
+    BPTR           pr_HomeDir;
+    LONG           pr_Flags;
+    void         (*pr_ExitCode)(void);
+    LONG           pr_ExitData;
+    STRPTR         pr_Arguments;
+    struct MinList pr_LocalVars;
+    ULONG          pr_ShellPrivate;
+    BPTR           pr_CES;
+};
+
+struct CommandLineInterface {
+    LONG cli_Result2;
+    BSTR cli_SetName;
+    BPTR cli_CommandDir;
+    LONG cli_ReturnCode;
+    BSTR cli_CommandName;
+    LONG cli_FailLevel;
+    BSTR cli_Prompt;
+    BPTR cli_StandardInput;
+    BPTR cli_CurrentInput;
+    BSTR cli_CommandFile;
+    LONG cli_Interactive;
+    LONG cli_Background;
+    BPTR cli_CurrentOutput;
+    LONG cli_DefaultStack;
+    BPTR cli_StandardOutput;
+    BPTR cli_Module;
+};
+
+struct WBArg {
+    BPTR   wa_Lock;
+    STRPTR wa_Name;
+};
+
+struct WBStartup {
+    struct Message  sm_Message;
+    struct MsgPort *sm_Process;
+    BPTR            sm_Segment;
+    LONG            sm_NumArgs;
+    STRPTR          sm_ToolWindow;
+    struct WBArg   *sm_ArgList;
+};
+
 struct ExecBase {
-    struct Library LibNode;
-    UWORD          SoftVer;
-    WORD           LowMemChkSum;
-    ULONG          ChkBase;
-    APTR           ColdCapture;
-    APTR           CoolCapture;
-    APTR           WarmCapture;
-    APTR           SysStkUpper;
-    APTR           SysStkLower;
-    ULONG          MaxLocMem;
-    UWORD          AttnFlags;   /* AFF_68010..AFF_68060 | AFF_68881/68882/FPU40 */
-    struct List    MemList;
-    struct List    ResourceList;
-    struct List    DeviceList;
-    struct List    IntrList;
-    struct List    LibList;
-    struct List    PortList;
-    struct List    TaskReady;
-    struct List    TaskWait;
-    struct Task   *ThisTask;
-    UBYTE          TDNestCnt;
-    UBYTE          IDNestCnt;
-    UWORD          Quantum;
-    ULONG          Elapsed;
+    struct Library     LibNode;
+    UWORD              SoftVer;
+    WORD               LowMemChkSum;
+    ULONG              ChkBase;
+    APTR               ColdCapture;
+    APTR               CoolCapture;
+    APTR               WarmCapture;
+    APTR               SysStkUpper;
+    APTR               SysStkLower;
+    ULONG              MaxLocMem;
+    APTR               DebugEntry;
+    APTR               DebugData;
+    APTR               AlertData;
+    APTR               MaxExtMem;
+    UWORD              ChkSum;
+    struct IntVector   IntVects[16];
+    struct Task       *ThisTask;
+    ULONG              IdleCount;
+    ULONG              DispCount;
+    UWORD              Quantum;
+    UWORD              Elapsed;
+    UWORD              SysFlags;
+    BYTE               IDNestCnt;
+    BYTE               TDNestCnt;
+    UWORD              AttnFlags;
+    UWORD              AttnResched;
+    APTR               ResModules;
+    APTR               TaskTrapCode;
+    APTR               TaskExceptCode;
+    APTR               TaskExitCode;
+    ULONG              TaskSigAlloc;
+    UWORD              TaskTrapAlloc;
+    struct List        MemList;
+    struct List        ResourceList;
+    struct List        DeviceList;
+    struct List        IntrList;
+    struct List        LibList;
+    struct List        PortList;
+    struct List        TaskReady;
+    struct List        TaskWait;
+    struct SoftIntList SoftInts[5];
+    LONG               LastAlert[4];
+    UBYTE              VBlankFrequency;
+    UBYTE              PowerSupplyFrequency;
+    struct List        SemaphoreList;
+    APTR               KickMemPtr;
+    APTR               KickTagPtr;
+    APTR               KickCheckSum;
+    UWORD              ex_Pad0;
+    ULONG              ex_LaunchPoint;
+    APTR               ex_RamLibPrivate;
+    ULONG              ex_EClockFrequency;
+    ULONG              ex_CacheControl;
+    ULONG              ex_TaskID;
+    ULONG              ex_Reserved1[5];
+    APTR               ex_MMULock;
+    ULONG              ex_Reserved2[3];
+    struct MinList     ex_MemHandlers;
+    APTR               ex_MemHandler;
 };
 
 #define AFF_68010  (1U << 0)
@@ -186,12 +331,6 @@ struct TagItem {
 #define TAG_END  0U
 #define TAG_IGNORE 1U
 #define TAG_MORE 2U
-
-struct MinList {
-    struct MinNode *mlh_Head;
-    struct MinNode *mlh_Tail;
-    struct MinNode *mlh_TailPred;
-};
 
 struct SemaphoreRequest {
     struct MinNode sr_Link;

@@ -17,6 +17,8 @@ extern int      g_dos_lvar_cnt;
 extern dos_kv_t g_dos_aliases[DOS_MAX_VARS];
 extern int      g_dos_alias_cnt;
 extern char     g_dos_residents[DOS_MAX_RESIDENTS][32];
+extern BPTR     g_dos_res_segs[DOS_MAX_RESIDENTS];
+extern char     g_dos_res_paths[DOS_MAX_RESIDENTS][128];
 extern int      g_dos_res_cnt;
 extern char     g_dos_paths[DOS_MAX_PATHS][96];
 extern int      g_dos_path_cnt;
@@ -134,5 +136,8 @@ int dcmd_ahi_cli(const char *args);
 int dcmd_picasso96mode_cli(const char *args);
 int dcmd_tar(const char *args);
 int dcmd_unarc_cli(const char *args);
+int dcmd_open(const char *args);
+int dcmd_wbrun(const char *args);
+int dcmd_flush(const char *args);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */

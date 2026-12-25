@@ -157,6 +157,41 @@ static void test_mmu_and_cow_fault(void) {
     g_cpu.faulted = false;
     uint16_t fvo = m68k_read16(&g_cpu, g_cpu.a[7] + 6);
     CHECK(fvo == 0x4008U, "MC68060 exception stack frame is Format $4 (0x4008)");
+
+    /* Regression: Format $4 Access Fault immediately followed by Level-6 IRQ
+     * must NOT leave stale faulted=true that drops IRQ frame pushes and jumps to 0x0. */
+    w32(0x0008, 0x1800U); /* Vector 2 (Access Fault) -> NOP */
+    w16(0x1800, 0x4E71U);
+    w32(0x0078, 0x1900U); /* Vector 30 (Level-6 Autovector IRQ) -> NOP; RTE */
+    w16(0x1900, 0x4E71U);
+    w16(0x1902, 0x4E73U);
+    w16(0x1000, 0x2080U); /* MOVE.L D0, (A0) */
+    g_cpu.isp = 0x00010000U;
+    g_cpu.a[7] = 0x00010000U;
+    g_cpu.usp = 0x0000F000U;
+    m68060_set_sr(&g_cpu, 0x0000U); /* user mode, IPL=0 */
+    g_cpu.pc = 0x1000U;
+    g_cpu.a[0] = 0x5000U; /* write-protected COW page */
+    g_cpu.d[0] = 0x11223344U;
+    g_cpu.faulted = false;
+    g_cpu.pending_irq = 0;
+
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.pc == 0x1800U && g_cpu.sr == M68K_SR_S && g_cpu.a[7] == 0xFFF0U && !g_cpu.faulted,
+          "COW access fault vectors cleanly to 0x1800 with faulted cleared");
+
+    m68060_set_irq(&g_cpu, 6);
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.pc == 0x1902U && g_cpu.a[7] == 0xFFE8U,
+          "Level-6 IRQ right after access fault dispatches to 0x1900 (not 0x00000000)");
+    CHECK(m68k_read16(&g_cpu, 0xFFE8U) == M68K_SR_S &&
+          m68k_read32(&g_cpu, 0xFFEAU) == 0x1800U &&
+          m68k_read16(&g_cpu, 0xFFEEU) == 0x0078U,
+          "Level-6 IRQ frame pushed intact onto ISP after access fault");
+
+    m68060_step(&g_cpu); /* RTE */
+    CHECK(g_cpu.pc == 0x1800U && g_cpu.a[7] == 0xFFF0U && g_cpu.sr == M68K_SR_S,
+          "RTE from Level-6 IRQ resumes fault handler at 0x1800");
 }
 
 static void test_trap_posix_abi(void) {
@@ -466,6 +501,76 @@ static void test_pv_hmem_and_mm(void) {
     CHECK(mm_high_chunk_range(0x1000ULL, 0x1000ULL, &first) == 0ULL, "MM high chunk range empty below 4 GiB");
 }
 
+static void test_cpu_fpu_wave1_fixes(void) {
+    setup(0x1000);
+    g_cpu.sr = M68K_SR_S;
+    g_cpu.a[7] = 0x00010000U;
+    /* Vector 7 (TRAPV/FTRAPcc) -> handler at 0x00002000 (just RTE 0x4E73) */
+    w32(7 * 4, 0x00002000U);
+    w16(0x2000, 0x4E73U); /* RTE */
+
+    /* 1. PACK D0, D1, #0 (0x8340): 0x0305 -> 0x35 */
+    g_cpu.pc = 0x00001000U;
+    g_cpu.d[0] = 0x00000305U;
+    g_cpu.d[1] = 0x00000000U;
+    w16(0x1000, 0x8340U); /* PACK D0, D1, #imm */
+    w16(0x1002, 0x0000U);
+    m68060_step(&g_cpu);
+    CHECK((g_cpu.d[1] & 0xFFU) == 0x35U, "PACK D0,D1,#0 packs 0x0305 -> 0x35");
+
+    /* 2. UNPK D1, D2, #0 (0x8581): 0x35 -> 0x0305 */
+    g_cpu.pc = 0x00001010U;
+    g_cpu.d[2] = 0x00000000U;
+    w16(0x1010, 0x8581U); /* UNPK D1, D2, #imm */
+    w16(0x1012, 0x0000U);
+    m68060_step(&g_cpu);
+    CHECK((g_cpu.d[2] & 0xFFFFU) == 0x0305U, "UNPK D1,D2,#0 unpacks 0x35 -> 0x0305");
+
+    /* 3. DIVS.W #-1, D0 with D0 = INT32_MIN (0x80000000): V=1, no SIGFPE */
+    g_cpu.pc = 0x00001020U;
+    g_cpu.d[0] = 0x80000000U;
+    g_cpu.d[1] = 0xFFFFFFFFU;
+    w16(0x1020, 0x81C1U); /* DIVS.W D1, D0 */
+    m68060_step(&g_cpu);
+    CHECK((g_cpu.sr & M68K_SR_V) != 0 && g_cpu.d[0] == 0x80000000U, "DIVS.W INT32_MIN/-1 sets V without host SIGFPE");
+
+    /* 4. FTRAPcc (FTRAPT, mode=7 reg=4): must trap to vec 7 and NOT write addr 0 */
+    w32(0, 0xDEADBEEFU);
+    g_cpu.pc = 0x00001030U;
+    w16(0x1030, 0xF27CU); /* sub=1, mode=7, reg=4 */
+    w16(0x1032, 0x000FU); /* cond = T */
+    m68060_step(&g_cpu);
+    uint32_t m0 = ((uint32_t)g_ram[0] << 24) | ((uint32_t)g_ram[1] << 16) | ((uint32_t)g_ram[2] << 8) | g_ram[3];
+    CHECK(g_cpu.pc == 0x00002000U && m0 == 0xDEADBEEFU, "FTRAPT traps to vec 7 without writing address 0");
+
+    /* 5. FMOVECR #0x0E (log10(e)), #0x33 (10), #0x36 (1e8) */
+    fp80_t c0e = fp80_const(0x0E);
+    fp80_t c33 = fp80_const(0x33);
+    fp80_t c36 = fp80_const(0x36);
+    CHECK(c0e.exp_sign == 0x3FFD && fp80_to_int32(c33, 1) == 10 && fp80_to_int32(c36, 1) == 100000000,
+          "FMOVECR 0x0E, 0x33 (10), 0x36 (1e8)");
+
+    /* 6. FINT / FINTRZ on large integer 1e12 does not overflow int32 */
+    g_cpu.pc = 0x00001040U;
+    g_cpu.fp[0] = fp80_mul(fp80_const(0x36), fp80_const(0x35)); /* 1e8 * 1e4 = 1e12 */
+    w16(0x1040, 0xF200U); /* ctype=0, FP0 -> FP1 */
+    w16(0x1042, 0x0083U); /* FINTRZ FP0, FP1 */
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.fp[1].exp_sign == g_cpu.fp[0].exp_sign && g_cpu.fp[1].mant == g_cpu.fp[0].mant,
+          "FINTRZ preserves 1e12 without int32 overflow");
+
+    /* 7. CMP2 unsigned wrap-around: lo=0xFE, hi=0x02, val=0xFF is IN bounds */
+    g_cpu.pc = 0x00001050U;
+    g_ram[0x3000] = 0xFEU;
+    g_ram[0x3001] = 0x02U;
+    g_cpu.a[0] = 0x00003000U;
+    g_cpu.d[0] = 0x000000FFU;
+    w16(0x1050, 0x00D0U); /* CMP2.B (A0), D0 */
+    w16(0x1052, 0x0000U); /* D0, no trap */
+    m68060_step(&g_cpu);
+    CHECK((g_cpu.sr & M68K_SR_C) == 0, "CMP2.B handles wrap-around bounds lo=0xFE hi=0x02 val=0xFF");
+}
+
 int main(void) {
     test_integer_isa();
     test_fpu_soft80();
@@ -473,6 +578,7 @@ int main(void) {
     test_trap_posix_abi();
     test_fmovem_and_split_atc();
     test_pv_hmem_and_mm();
+    test_cpu_fpu_wave1_fixes();
     printf("MC68060 test suite: %d/%d passed (%d failed)\n", g_tests - g_fails, g_tests, g_fails);
     return g_fails ? 1 : 0;
 }

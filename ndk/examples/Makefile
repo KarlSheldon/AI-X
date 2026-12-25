@@ -8,7 +8,7 @@ POSIX_FLAGS ?=
 
 .PHONY: all clean
 
-all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo DemoGauge.mcc 11_mui_showcase
+all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo DemoGauge.mcc 11_mui_showcase 13_amiga_wb_reaction_app
 
 01_hello_hunk: 01_hello_hunk.c
 	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
@@ -48,6 +48,9 @@ DemoGauge.mcc: 12_mui_external_mcc.c
 11_mui_showcase: 11_mui_showcase.c
 	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
 
+13_amiga_wb_reaction_app: 13_amiga_wb_reaction_app.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
 clean:
-	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo DemoGauge.mcc 11_mui_showcase
+	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo DemoGauge.mcc 11_mui_showcase 13_amiga_wb_reaction_app
 	$(MAKE) -C 03_flexcat_locale clean

@@ -38,8 +38,34 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/statfs.h>
+#include <sys/uio.h>
+#include <sys/sendfile.h>
+#include <sys/ioctl.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <sys/sem.h>
+#include <sys/msg.h>
+#include <sys/signalfd.h>
+#include <sys/ucontext.h>
+#include <termios.h>
+#include <ifaddrs.h>
 
 extern char **environ;
+
+static volatile sig_atomic_t g_usr1_got = 0;
+static volatile sig_atomic_t g_uc_ok = 0;
+
+static void usr1_sa_handler(int sig, siginfo_t *si, void *uap) {
+    (void)sig; (void)si;
+    g_usr1_got++;
+    if (uap) {
+        ucontext_t *uc = (ucontext_t *)uap;
+        if (uc->uc_mcontext.version == 2 && uc->uc_mcontext.gregs[R_PC] != 0) {
+            g_uc_ok = 1;
+        }
+    }
+}
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(cond, name) do { \
@@ -1177,6 +1203,383 @@ int main(int argc, char **argv) {
         CHECK(ok_so, "dlopen/dlsym libglt_plugin.so");
     }
 #endif
+
+    /* 46. ChaCha20 getrandom() */
+    {
+        unsigned char b1[32] = {0}, b2[32] = {0};
+        ssize_t r1 = getrandom(b1, sizeof(b1), 0);
+        ssize_t r2 = getrandom(b2, sizeof(b2), 0);
+        unsigned char nz = 0;
+        for (size_t i = 0; i < sizeof(b1); i++) nz |= b1[i];
+        CHECK(r1 == 32 && r2 == 32 && nz != 0 && memcmp(b1, b2, 32) != 0,
+              "getrandom() ChaCha20 distinct non-zero 32B");
+    }
+
+    /* 47. statfs() + statfs64() */
+    {
+        struct statfs sf;
+        struct statfs64 sf64;
+        memset(&sf, 0, sizeof(sf));
+        memset(&sf64, 0, sizeof(sf64));
+        CHECK(statfs("/", &sf) == 0 && sf.f_bsize == 4096 && sf.f_blocks > 0, "statfs('/')");
+        CHECK(statfs64("/", &sf64) == 0 && sf64.f_bsize == 4096 && sf64.f_blocks > 0, "statfs64('/')");
+    }
+
+    /* 48. pwritev2() / preadv2() (explicit offset + offset -1) */
+    {
+        const char *pvpath = "/tmp/glt_pwritev2";
+        unlink(pvpath);
+        int fd = open(pvpath, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int ok_exp = 0, ok_cur = 0;
+        if (fd >= 0) {
+            struct iovec wv[2] = { { "AMIGA", 5 }, { "68060", 5 } };
+            ssize_t wn = pwritev2(fd, wv, 2, 16, 0);
+            char ra[6] = {0}, rb[6] = {0};
+            struct iovec rv[2] = { { ra, 5 }, { rb, 5 } };
+            ssize_t rn = preadv2(fd, rv, 2, 16, 0);
+            ok_exp = (wn == 10 && rn == 10 && memcmp(ra, "AMIGA", 5) == 0 && memcmp(rb, "68060", 5) == 0);
+
+            lseek(fd, 32, SEEK_SET);
+            struct iovec wv2[1] = { { "POSCUR", 6 } };
+            ssize_t wn2 = pwritev2(fd, wv2, 1, -1, 0);
+            char rc[8] = {0};
+            struct iovec rv2[1] = { { rc, 6 } };
+            lseek(fd, 32, SEEK_SET);
+            ssize_t rn2 = preadv2(fd, rv2, 1, -1, 0);
+            ok_cur = (wn2 == 6 && rn2 == 6 && memcmp(rc, "POSCUR", 6) == 0);
+            close(fd);
+            unlink(pvpath);
+        }
+        CHECK(ok_exp, "pwritev2/preadv2 explicit offset");
+        CHECK(ok_cur, "pwritev2/preadv2 offset -1 (current pos)");
+    }
+
+    /* 49. sendfile() from file to AF_UNIX socketpair */
+    {
+        const char *sfpath = "/tmp/glt_sendfile";
+        unlink(sfpath);
+        int ok_sf = 0;
+        int fd = open(sfpath, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int sv[2] = { -1, -1 };
+        if (fd >= 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) {
+            const char *msg = "SENDFILE_68060";
+            if (write(fd, msg, 14) == 14) {
+                off_t off = 0;
+                ssize_t sn = sendfile(sv[0], fd, &off, 14);
+                char buf[20] = {0};
+                ssize_t rn = read(sv[1], buf, 14);
+                ok_sf = (sn == 14 && off == 14 && rn == 14 && memcmp(buf, msg, 14) == 0);
+            }
+        }
+        if (sv[0] >= 0) close(sv[0]);
+        if (sv[1] >= 0) close(sv[1]);
+        if (fd >= 0) close(fd);
+        unlink(sfpath);
+        CHECK(ok_sf, "sendfile() to AF_UNIX socketpair");
+    }
+
+    /* 50. Infinite-timeout poll(-1) and epoll_wait(-1) > 250ms */
+    {
+        int pfd[2];
+        int ok_poll = 0, ok_ep = 0;
+        if (pipe(pfd) == 0) {
+            pid_t cp = fork();
+            if (cp == 0) {
+                close(pfd[0]);
+                struct timespec ts = { 0, 260000000L };
+                nanosleep(&ts, NULL);
+                (void)write(pfd[1], "W", 1);
+                close(pfd[1]);
+                _exit(0);
+            }
+            close(pfd[1]);
+            uint64_t t0 = now_ns_mono();
+            struct pollfd pf = { pfd[0], POLLIN, 0 };
+            int pr = poll(&pf, 1, -1);
+            uint64_t dt_ms = (now_ns_mono() - t0) / 1000000ULL;
+            char ch = 0;
+            ssize_t rn = read(pfd[0], &ch, 1);
+            close(pfd[0]);
+            int cst = 0; if (cp > 0) waitpid(cp, &cst, 0);
+            ok_poll = (pr == 1 && (pf.revents & POLLIN) && rn == 1 && ch == 'W' && dt_ms >= 200ULL);
+        }
+        CHECK(ok_poll, "poll(-1) waits >200ms without early timeout");
+
+        if (pipe(pfd) == 0) {
+            int ep = epoll_create1(EPOLL_CLOEXEC);
+            struct epoll_event ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.events = EPOLLIN;
+            ev.data.fd = pfd[0];
+            if (ep >= 0 && epoll_ctl(ep, EPOLL_CTL_ADD, pfd[0], &ev) == 0) {
+                pid_t cp = fork();
+                if (cp == 0) {
+                    close(ep);
+                    close(pfd[0]);
+                    struct timespec ts = { 0, 260000000L };
+                    nanosleep(&ts, NULL);
+                    (void)write(pfd[1], "E", 1);
+                    close(pfd[1]);
+                    _exit(0);
+                }
+                close(pfd[1]);
+                uint64_t t0 = now_ns_mono();
+                struct epoll_event out;
+                int er = epoll_wait(ep, &out, 1, -1);
+                uint64_t dt_ms = (now_ns_mono() - t0) / 1000000ULL;
+                char ch = 0;
+                ssize_t rn = read(pfd[0], &ch, 1);
+                int cst = 0; if (cp > 0) waitpid(cp, &cst, 0);
+                ok_ep = (er == 1 && out.data.fd == pfd[0] && rn == 1 && ch == 'E' && dt_ms >= 200ULL);
+            }
+            if (ep >= 0) close(ep);
+            close(pfd[0]);
+        }
+        CHECK(ok_ep, "epoll_wait(-1) waits >200ms without early timeout");
+    }
+
+    /* 51. SA_RESTART + sigsuspend + ucontext_t */
+    {
+        struct sigaction sa, oldsa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = usr1_sa_handler;
+        sa.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        g_usr1_got = 0;
+        g_uc_ok = 0;
+        sigaction(SIGUSR1, &sa, &oldsa);
+
+        int pfd[2];
+        int ok_rst = 0;
+        if (pipe(pfd) == 0) {
+            pid_t ppid = getpid();
+            pid_t cp = fork();
+            if (cp == 0) {
+                close(pfd[0]);
+                struct timespec ts = { 0, 40000000L };
+                nanosleep(&ts, NULL);
+                kill(ppid, SIGUSR1);
+                nanosleep(&ts, NULL);
+                (void)write(pfd[1], "RST", 3);
+                close(pfd[1]);
+                _exit(0);
+            }
+            close(pfd[1]);
+            char buf[8] = {0};
+            ssize_t rn = read(pfd[0], buf, 3);
+            close(pfd[0]);
+            int cst = 0; if (cp > 0) waitpid(cp, &cst, 0);
+            ok_rst = (rn == 3 && memcmp(buf, "RST", 3) == 0 && g_usr1_got >= 1);
+        }
+        CHECK(ok_rst, "SA_RESTART restarts interrupted pipe read()");
+        CHECK(g_uc_ok == 1, "ucontext_t version==2 and R_PC!=0 in SA_SIGINFO");
+
+        /* sigsuspend preserves & restores original signal mask */
+        int ok_ss = 0;
+        sigset_t blk, empty, cur;
+        sigemptyset(&blk); sigaddset(&blk, SIGUSR1);
+        sigemptyset(&empty);
+        if (sigprocmask(SIG_BLOCK, &blk, NULL) == 0) {
+            g_usr1_got = 0;
+            pid_t ppid = getpid();
+            pid_t cp = fork();
+            if (cp == 0) {
+                struct timespec ts = { 0, 30000000L };
+                nanosleep(&ts, NULL);
+                kill(ppid, SIGUSR1);
+                _exit(0);
+            }
+            errno = 0;
+            int sr = sigsuspend(&empty);
+            int se = errno;
+            memset(&cur, 0, sizeof(cur));
+            sigprocmask(SIG_SETMASK, NULL, &cur);
+            int cst = 0; if (cp > 0) waitpid(cp, &cst, 0);
+            ok_ss = (sr == -1 && se == EINTR && g_usr1_got >= 1 && sigismember(&cur, SIGUSR1) == 1);
+            sigprocmask(SIG_UNBLOCK, &blk, NULL);
+        }
+        CHECK(ok_ss, "sigsuspend() delivers SIGUSR1 and restores mask");
+        sigaction(SIGUSR1, &oldsa, NULL);
+    }
+
+    /* 52. PTY (/dev/ptmx + /dev/pts/N) */
+    {
+        int ok_pty = 0, ok_ws = 0;
+        int mfd = posix_openpt(O_RDWR | O_NOCTTY);
+        if (mfd >= 0 && grantpt(mfd) == 0 && unlockpt(mfd) == 0) {
+            const char *sname = ptsname(mfd);
+            if (sname && strncmp(sname, "/dev/pts/", 9) == 0) {
+                int sfd = open(sname, O_RDWR | O_NOCTTY);
+                if (sfd >= 0) {
+                    struct termios tio;
+                    if (tcgetattr(sfd, &tio) == 0) {
+                        tio.c_lflag &= (tcflag_t)~ECHO;
+                        tio.c_oflag &= (tcflag_t)~OPOST;
+                        tio.c_iflag &= (tcflag_t)~ICRNL;
+                        tcsetattr(sfd, TCSANOW, &tio);
+                    }
+                    char rb[16] = {0};
+                    ssize_t w1 = write(mfd, "PING", 4);
+                    ssize_t r1 = read(sfd, rb, 4);
+                    char rb2[16] = {0};
+                    ssize_t w2 = write(sfd, "PONG", 4);
+                    ssize_t r2 = read(mfd, rb2, 4);
+                    ok_pty = (w1 == 4 && r1 == 4 && memcmp(rb, "PING", 4) == 0 &&
+                              w2 == 4 && r2 == 4 && memcmp(rb2, "PONG", 4) == 0);
+                    struct winsize ws = { 40, 120, 800, 600 }, ws2 = {0};
+                    ok_ws = (ioctl(mfd, TIOCSWINSZ, &ws) == 0 &&
+                             ioctl(sfd, TIOCGWINSZ, &ws2) == 0 &&
+                             ws2.ws_row == 40 && ws2.ws_col == 120);
+                    close(sfd);
+                }
+            }
+        }
+        if (mfd >= 0) close(mfd);
+        CHECK(ok_pty, "PTY /dev/ptmx <-> /dev/pts/N bidirectional I/O");
+        CHECK(ok_ws, "PTY TIOCSWINSZ / TIOCGWINSZ");
+    }
+
+    /* 53. getifaddrs() via AF_NETLINK */
+    {
+        struct ifaddrs *ifap = NULL;
+        int got_lo = 0, got_eth0 = 0;
+        if (getifaddrs(&ifap) == 0 && ifap) {
+            for (struct ifaddrs *it = ifap; it; it = it->ifa_next) {
+                if (!it->ifa_name) continue;
+                if (strcmp(it->ifa_name, "lo") == 0 && it->ifa_addr && it->ifa_addr->sa_family == AF_INET) {
+                    struct sockaddr_in *sin = (struct sockaddr_in *)it->ifa_addr;
+                    if (ntohl(sin->sin_addr.s_addr) == 0x7F000001U) got_lo = 1;
+                }
+                if (strcmp(it->ifa_name, "eth0") == 0) got_eth0 = 1;
+            }
+            freeifaddrs(ifap);
+        }
+        CHECK(got_lo && got_eth0, "getifaddrs() via AF_NETLINK (lo=127.0.0.1 + eth0)");
+    }
+
+    /* 54. SysV IPC (shm, sem, msg) */
+    {
+        /* SHM across fork */
+        int ok_shm = 0;
+        int shmid = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+        if (shmid >= 0) {
+            uint32_t *ptr = (uint32_t *)shmat(shmid, NULL, 0);
+            if (ptr != (void *)-1) {
+                *ptr = 0;
+                pid_t cp = fork();
+                if (cp == 0) {
+                    uint32_t *cp_ptr = (uint32_t *)shmat(shmid, NULL, 0);
+                    if (cp_ptr == (void *)-1) _exit(1);
+                    *cp_ptr = 0x68060512U;
+                    shmdt(cp_ptr);
+                    _exit(0);
+                }
+                int cst = 0;
+                if (cp > 0) waitpid(cp, &cst, 0);
+                ok_shm = (WIFEXITED(cst) && WEXITSTATUS(cst) == 0 && *ptr == 0x68060512U);
+                shmdt(ptr);
+            }
+            shmctl(shmid, IPC_RMID, NULL);
+        }
+        CHECK(ok_shm, "SysV shmget/shmat/shmdt/shmctl across fork");
+
+        /* SEM */
+        int ok_sem = 0;
+        union semun_local { int val; struct semid_ds *buf; unsigned short *array; } su;
+        int semid = semget(IPC_PRIVATE, 1, IPC_CREAT | 0600);
+        if (semid >= 0) {
+            su.val = 5;
+            if (semctl(semid, 0, SETVAL, su) == 0) {
+                struct sembuf sb = { 0, -2, 0 };
+                if (semop(semid, &sb, 1) == 0 && semctl(semid, 0, GETVAL) == 3) {
+                    ok_sem = 1;
+                }
+            }
+            semctl(semid, 0, IPC_RMID);
+        }
+        CHECK(ok_sem, "SysV semget/SETVAL/semop/GETVAL/IPC_RMID");
+
+        /* MSG */
+        int ok_msg = 0;
+        int msqid = msgget(IPC_PRIVATE, IPC_CREAT | 0600);
+        if (msqid >= 0) {
+            struct { long mtype; char mtext[16]; } sbuf, rbuf;
+            sbuf.mtype = 7;
+            strcpy(sbuf.mtext, "MSG68060");
+            memset(&rbuf, 0, sizeof(rbuf));
+            if (msgsnd(msqid, &sbuf, 9, 0) == 0) {
+                ssize_t rn = msgrcv(msqid, &rbuf, sizeof(rbuf.mtext), 7, 0);
+                ok_msg = (rn == 9 && rbuf.mtype == 7 && strcmp(rbuf.mtext, "MSG68060") == 0);
+            }
+            msgctl(msqid, IPC_RMID, NULL);
+        }
+        CHECK(ok_msg, "SysV msgget/msgsnd/msgrcv/msgctl");
+    }
+
+    /* 55. signalfd + fallocate + sched_getaffinity + getgroups + getresuid + 320 concurrent VMAs */
+    {
+        /* signalfd */
+        int ok_sfd = 0;
+        sigset_t s2;
+        sigemptyset(&s2); sigaddset(&s2, SIGUSR2);
+        if (sigprocmask(SIG_BLOCK, &s2, NULL) == 0) {
+            int sfd = signalfd(-1, &s2, SFD_NONBLOCK | SFD_CLOEXEC);
+            if (sfd >= 0) {
+                raise(SIGUSR2);
+                struct pollfd pf = { sfd, POLLIN, 0 };
+                struct signalfd_siginfo ssi;
+                memset(&ssi, 0, sizeof(ssi));
+                if (poll(&pf, 1, 100) == 1 && (pf.revents & POLLIN) &&
+                    read(sfd, &ssi, sizeof(ssi)) == (ssize_t)sizeof(ssi) &&
+                    ssi.ssi_signo == SIGUSR2) {
+                    ok_sfd = 1;
+                }
+                close(sfd);
+            }
+            sigprocmask(SIG_UNBLOCK, &s2, NULL);
+        }
+        CHECK(ok_sfd, "signalfd4(SIGUSR2) + poll + read");
+
+        /* fallocate */
+        const char *fapath = "/tmp/glt_falloc";
+        unlink(fapath);
+        int ok_fa = 0;
+        int fafd = open(fapath, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        if (fafd >= 0) {
+            struct stat st;
+            if (fallocate(fafd, 0, 0, 8192) == 0 && fstat(fafd, &st) == 0 && st.st_size >= 8192) {
+                ok_fa = 1;
+            }
+            close(fafd);
+            unlink(fapath);
+        }
+        CHECK(ok_fa, "fallocate(8192)");
+
+        /* sched_getaffinity + getgroups + getresuid */
+        cpu_set_t cs;
+        CPU_ZERO(&cs);
+        uid_t ru = 1, eu = 1, su = 1;
+        CHECK(sched_getaffinity(0, sizeof(cs), &cs) == 0 && CPU_ISSET(0, &cs), "sched_getaffinity(CPU0)");
+        CHECK(getgroups(0, NULL) >= 0 && getresuid(&ru, &eu, &su) == 0, "getgroups() + getresuid()");
+
+        /* 320 concurrent anonymous mmap VMAs */
+        void *ptrs[320];
+        int ok_vma = 1;
+        for (int i = 0; i < 320; i++) {
+            ptrs[i] = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (ptrs[i] == MAP_FAILED) { ok_vma = 0; break; }
+            *(volatile uint32_t *)ptrs[i] = (uint32_t)(0x564D0000U + i);
+        }
+        if (ok_vma) {
+            for (int i = 0; i < 320; i++) {
+                if (*(volatile uint32_t *)ptrs[i] != (uint32_t)(0x564D0000U + i)) { ok_vma = 0; break; }
+            }
+        }
+        for (int i = 0; i < 320; i++) {
+            if (ptrs[i] && ptrs[i] != MAP_FAILED) munmap(ptrs[i], 4096);
+        }
+        CHECK(ok_vma, "320 concurrent mmap() VMAs + munmap()");
+    }
 
     printf("[GLIBC-TEST] SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
     fflush(stdout);

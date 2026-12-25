@@ -132,7 +132,7 @@ static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const c
                              int px_size, uint32_t color, int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
     int lh = px_size + 5;
-    int cw = (px_size * 55) / 100;
+    int cw = (px_size * 64) / 100;
     if (cw < 6) cw = 6;
     int max_chars = max_w / cw;
     if (max_chars < 16) max_chars = 16;

@@ -2718,3 +2718,30 @@ void dt_stop_sound(void) {
     pv_w32(KPV_AUD_BASE + 0x00, 4); /* stop / abort active DMA immediately */
 #endif
 }
+
+extern ULONG SetAttrsA(APTR obj, const struct TagItem *tags);
+extern ULONG DoMethodA(APTR obj, ULONG *message);
+
+ULONG SetDTAttrsA(APTR obj, APTR win, APTR req, const struct TagItem *attrs) {
+    (void)win; (void)req;
+    return obj && attrs ? SetAttrsA(obj, attrs) : 0U;
+}
+
+LONG AddDTObject(APTR win, APTR req, APTR obj, LONG pos) {
+    (void)win; (void)req; (void)obj;
+    return (pos < 0) ? 0L : pos;
+}
+
+void RefreshDTObjectA(APTR obj, APTR win, APTR req, const struct TagItem *attrs) {
+    (void)obj; (void)win; (void)req; (void)attrs;
+}
+
+ULONG DoDTMethodA(APTR obj, APTR win, APTR req, APTR msg) {
+    (void)win; (void)req;
+    return (obj && msg) ? DoMethodA(obj, (ULONG *)msg) : 0U;
+}
+
+LONG RemoveDTObject(APTR win, APTR obj) {
+    (void)win; (void)obj;
+    return 0;
+}

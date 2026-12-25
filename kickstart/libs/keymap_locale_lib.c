@@ -1,4 +1,5 @@
 #include "wb_port.h"
+#include "utility/date.h"
 #include "libraries/keymap.h"
 #include "libraries/locale.h"
 #include "intuition/intuition.h"
@@ -253,17 +254,181 @@ STRPTR GetLocaleStr(const struct Locale *loc, ULONG strNum) {
     return (STRPTR)"";
 }
 
+#ifdef __m68k__
+static void fmt_put(APTR proc, char ch, APTR *user) {
+    if (!proc) return;
+    register ULONG d0 __asm__("d0") = (UBYTE)ch;
+    register APTR  a2 __asm__("a2") = proc;
+    register APTR  a3 __asm__("a3") = *user;
+    __asm__ volatile(
+        "movem.l %%d2-%%d7/%%a4-%%a6,-(%%sp)\n\t"
+        "jsr (%%a2)\n\t"
+        "movem.l (%%sp)+,%%d2-%%d7/%%a4-%%a6"
+        : "+d"(d0), "+a"(a3) : "a"(a2) : "d1","a0","a1","cc","memory"
+    );
+    *user = a3;
+}
+#endif
+
+WORD MapRawKey_lvo(APTR ie_p, char *buffer, LONG length, const struct KeyMap *km) {
+    if (!ie_p || !buffer || length <= 0) return 0;
+    const UBYTE *ie = (const UBYTE *)ie_p;
+    UWORD code = (UWORD)(((UWORD)ie[6] << 8) | ie[7]);
+    UWORD qual = (UWORD)(((UWORD)ie[8] << 8) | ie[9]);
+    return MapRawKey(code, qual, buffer, length, km);
+}
+
 void FormatDate(const struct Locale *loc, const char *fmt, const ULONG *ds, APTR putCharFunc) {
-    (void)loc; (void)fmt; (void)ds; (void)putCharFunc;
+    (void)loc;
+    if (!fmt || !ds) return;
+    ULONG days = ds[0], mins = ds[1], ticks = ds[2];
+    ULONG secs = days * 86400U + mins * 60U + ticks / 50U;
+    struct ClockData cd;
+    extern void Amiga2Date(ULONG seconds, struct ClockData *r);
+    Amiga2Date(secs, &cd);
+    static const char *const dnames[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
+    static const char *const dshort[7] = { "Sun","Mon","Tue","Wed","Thu","Fri","Sat" };
+    static const char *const mnames[12] = { "January","February","March","April","May","June","July","August","September","October","November","December" };
+    static const char *const mshort[12] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
+    char out[128];
+    int o = 0;
+    for (const char *p = fmt; *p && o < 120; p++) {
+        if (*p != '%' || !p[1]) { out[o++] = *p; continue; }
+        p++;
+        char tmp[32]; tmp[0] = '\0';
+        switch (*p) {
+            case 'Y': wb_snprintf(tmp, sizeof(tmp), "%04u", (unsigned)cd.year); break;
+            case 'y': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)(cd.year % 100U)); break;
+            case 'm': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.month); break;
+            case 'd': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.mday); break;
+            case 'H': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.hour); break;
+            case 'M': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.min); break;
+            case 'S': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.sec); break;
+            case 'A': wb_strcpy(tmp, dnames[cd.wday % 7U]); break;
+            case 'a': wb_strcpy(tmp, dshort[cd.wday % 7U]); break;
+            case 'B': wb_strcpy(tmp, mnames[(cd.month >= 1 && cd.month <= 12) ? (cd.month - 1) : 0]); break;
+            case 'b': wb_strcpy(tmp, mshort[(cd.month >= 1 && cd.month <= 12) ? (cd.month - 1) : 0]); break;
+            case 'p': wb_strcpy(tmp, cd.hour < 12 ? "AM" : "PM"); break;
+            default: tmp[0] = *p; tmp[1] = '\0'; break;
+        }
+        for (int k = 0; tmp[k] && o < 126; k++) out[o++] = tmp[k];
+    }
+    out[o] = '\0';
+#ifdef __m68k__
+    if (putCharFunc) {
+        APTR usr = NULL;
+        for (int i = 0; i <= o; i++) fmt_put(putCharFunc, out[i], &usr);
+    }
+#else
+    if (putCharFunc) {
+        char *dst = (char *)putCharFunc;
+        wb_strcpy(dst, out);
+    }
+#endif
+}
+
+typedef struct cat_entry {
+    LONG  id;
+    char *str;
+} cat_entry_t;
+
+typedef struct cat_handle {
+    ULONG        magic;
+    cat_entry_t *entries;
+    int          count;
+    UBYTE       *raw;
+    ULONG        raw_len;
+} cat_handle_t;
+
+static ULONG be32_cat(const UBYTE *p) {
+    return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
+}
+
+APTR loc_parse_catalog_mem(const UBYTE *buf, ULONG len) {
+    if (!buf || len < 12) return NULL;
+    if (wb_memcmp(buf, "FORM", 4) != 0 || wb_memcmp(buf + 8, "CTLG", 4) != 0) return NULL;
+    cat_handle_t *ch = (cat_handle_t *)wb_zalloc(sizeof(*ch));
+    if (!ch) return NULL;
+    ch->magic = 0x43544C47U;
+    ch->raw = (UBYTE *)wb_malloc(len);
+    if (!ch->raw) { wb_free(ch); return NULL; }
+    wb_memcpy(ch->raw, buf, len);
+    ch->raw_len = len;
+    ULONG pos = 12;
+    while (pos + 8 <= len) {
+        ULONG cid = be32_cat(ch->raw + pos);
+        ULONG csz = be32_cat(ch->raw + pos + 4);
+        pos += 8;
+        if (pos + csz > len) break;
+        if (cid == 0x53545253U) { /* 'STRS' */
+            ULONG sp = pos, end = pos + csz;
+            int cnt = 0;
+            while (sp + 8 <= end) {
+                ULONG sl = be32_cat(ch->raw + sp + 4);
+                ULONG pad = (sl + 3U) & ~3U;
+                sp += 8 + pad;
+                cnt++;
+            }
+            if (cnt > 0) {
+                ch->entries = (cat_entry_t *)wb_zalloc((size_t)cnt * sizeof(cat_entry_t));
+                if (ch->entries) {
+                    sp = pos;
+                    while (sp + 8 <= end && ch->count < cnt) {
+                        LONG sid = (LONG)be32_cat(ch->raw + sp);
+                        ULONG sl = be32_cat(ch->raw + sp + 4);
+                        ULONG pad = (sl + 3U) & ~3U;
+                        if (sp + 8 + sl <= end) {
+                            ch->entries[ch->count].id = sid;
+                            ch->entries[ch->count].str = (char *)(ch->raw + sp + 8);
+                            ch->count++;
+                        }
+                        sp += 8 + pad;
+                    }
+                }
+            }
+        }
+        pos += csz + (csz & 1U);
+    }
+    return ch;
 }
 
 APTR OpenCatalogA(const struct Locale *loc, const char *name, const struct TagItem *tags) {
-    (void)loc; (void)name; (void)tags;
+    (void)tags;
+    if (!name || !name[0]) return NULL;
+    const char *lang = (loc && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
+    char probes[3][160];
+    wb_snprintf(probes[0], sizeof(probes[0]), "LOCALE:Catalogs/%s/%s", lang, name);
+    wb_snprintf(probes[1], sizeof(probes[1]), "PROGDIR:Catalogs/%s/%s", lang, name);
+    wb_snprintf(probes[2], sizeof(probes[2]), "SYS:Locale/Catalogs/%s/%s", lang, name);
+    for (int i = 0; i < 3; i++) {
+        UBYTE *buf = NULL; ULONG len = 0;
+        if (wb_file_read_all(probes[i], &buf, &len) == 0 && buf) {
+            APTR h = loc_parse_catalog_mem(buf, len);
+            wb_free(buf);
+            if (h) return h;
+        }
+    }
     return NULL;
 }
-void CloseCatalog(APTR catalog) { (void)catalog; }
+
+void CloseCatalog(APTR catalog) {
+    cat_handle_t *ch = (cat_handle_t *)catalog;
+    if (!ch || ch->magic != 0x43544C47U) return;
+    ch->magic = 0;
+    if (ch->entries) wb_free(ch->entries);
+    if (ch->raw) wb_free(ch->raw);
+    wb_free(ch);
+}
+
 STRPTR GetCatalogStr(APTR catalog, LONG strNum, const char *defaultStr) {
-    (void)catalog; (void)strNum;
+    cat_handle_t *ch = (cat_handle_t *)catalog;
+    if (ch && ch->magic == 0x43544C47U && ch->entries) {
+        for (int i = 0; i < ch->count; i++) {
+            if (ch->entries[i].id == strNum && ch->entries[i].str) {
+                return (STRPTR)ch->entries[i].str;
+            }
+        }
+    }
     return (STRPTR)(defaultStr ? defaultStr : "");
 }
 

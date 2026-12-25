@@ -1020,6 +1020,156 @@ static void test_chained_fpu_benchmark(void) {
 #endif
 }
 
+/* 17. Wave 3 JIT opcodes: MULU.L/MULS.L, MOVEM.W/L, Scc, BTST/BCHG/BCLR/BSET, ROL.L/ROR.L, static JSR */
+static void test_wave3_jit_opcodes(void) {
+    /* A. MULU.L / MULS.L (32-bit, 64-bit, overflow, 0x100000000, dh==dq, negative, X preserved) */
+    uint32_t mul_cases[][2] = {
+        { 0x00000000U, 0x12345678U },
+        { 0x00010000U, 0x00010000U }, /* 0x1_0000_0000: low=0, high=1 -> Z=0, V=1 (32-bit) */
+        { 0xFFFFFFFFU, 0x00000002U },
+        { 0x80000000U, 0x00000002U },
+        { 0x80000000U, 0x80000000U },
+        { 0xFFFFFFFEU, 0x00000003U }, /* -2 * 3 = -6 */
+        { 0xFFFFFFFFU, 0xFFFFFFFFU },
+        { 0x7FFFFFFFU, 0x00000001U },
+        { 0x00000005U, 0xFFFFFFFBU }  /* 5 * -5 = -25 */
+    };
+    const size_t nmul = sizeof(mul_cases) / sizeof(mul_cases[0]);
+    for (size_t i = 0; i < nmul; i++) {
+        for (int variant = 0; variant < 6; variant++) {
+            setup_pair(0x1000, 0x00010000);
+            g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X | (i & 1 ? M68K_SR_C : 0));
+            g_ci.d[0] = g_cj.d[0] = mul_cases[i][0];
+            g_ci.d[1] = g_cj.d[1] = mul_cases[i][1];
+            g_ci.d[2] = g_cj.d[2] = 0xDEADBEEFU;
+            asm_t a = { g_ram_i, 0x1000 };
+            /* variant: 0=mulu.l 32, 1=mulu.l 64 d2:d0, 2=mulu.l 64 d0:d0,
+             *          3=muls.l 32, 4=muls.l 64 d2:d0, 5=muls.l 64 d0:d0 */
+            uint16_t ext = 0;
+            if (variant == 0) ext = 0x0000U;
+            else if (variant == 1) ext = 0x0402U;
+            else if (variant == 2) ext = 0x0400U;
+            else if (variant == 3) ext = 0x0800U;
+            else if (variant == 4) ext = 0x0C02U;
+            else ext = 0x0C00U;
+            ew16(&a, 0x4C01U); ew16(&a, ext); /* MUL{U,S}.L D1, [Dh:]D0 */
+            ew16(&a, 0x4E72U); ew16(&a, 0x2700U);
+            sync_ram();
+            run_pair(20);
+            assert_equiv("test_wave3_mul_l");
+        }
+    }
+
+    /* B. MOVEM.L and MOVEM.W: -(SP), (SP)+, (d16,A6), sign-extend .W, SP in mask, page-crossing */
+    setup_pair(0x1000, 0x00010000);
+    for (int r = 0; r < 8; r++) {
+        g_ci.d[r] = g_cj.d[r] = 0x11000000U + (uint32_t)r * 0x00110001U;
+        if (r < 7) g_ci.a[r] = g_cj.a[r] = 0x22000000U + (uint32_t)r * 0x00001001U;
+    }
+    g_ci.a[6] = g_cj.a[6] = 0x00012000U;
+    asm_t am = { g_ram_i, 0x1000 };
+    ew16(&am, 0x48E7U); ew16(&am, 0x3F3EU); /* MOVEM.L D2-D7/A2-A6, -(SP) */
+    ew16(&am, 0x48E7U); ew16(&am, 0x0001U); /* MOVEM.L A7, -(SP) (initial SP in mask!) */
+    ew16(&am, 0x4CDFU); ew16(&am, 0x0004U); /* MOVEM.L (SP)+, A2 (just pop one word) */
+    ew16(&am, 0x4CDFU); ew16(&am, 0x7CFCU); /* MOVEM.L (SP)+, D2-D7/A2-A6 */
+    ew16(&am, 0x263CU); ew32(&am, 0x0000F001U); /* MOVE.L #$0000F001, D3 */
+    ew16(&am, 0x4DF9U); ew32(&am, 0x00012000U); /* LEA 0x12000, A6 (was restored by MOVEM pop) */
+    ew16(&am, 0x48AEU); ew16(&am, 0x000CU); ew16(&am, 0x0010U); /* MOVEM.W D2-D3, 16(A6) */
+    ew16(&am, 0x4CAEU); ew16(&am, 0x0030U); ew16(&am, 0x0010U); /* MOVEM.W 16(A6), D4-D5 (sign-ext!) */
+    ew16(&am, 0x48E7U); ew16(&am, 0x0000U); /* MOVEM.L #0, -(SP) (no-op) */
+    /* Page-crossing MOVEM.L at 0x2FF8 -> must bail out cleanly with identical regs/mem */
+    ew16(&am, 0x41F9U); ew32(&am, 0x00002FF8U); /* LEA 0x2FF8, A0 */
+    ew16(&am, 0x48D0U); ew16(&am, 0x000FU); /* MOVEM.L D0-D3, (A0) crosses 0x3000 */
+    ew16(&am, 0x4CD0U); ew16(&am, 0x00C0U); /* MOVEM.L (A0), D6-D7 crosses 0x3000 */
+    ew16(&am, 0x4E72U); ew16(&am, 0x2700U);
+    sync_ram();
+    run_pair(80);
+    assert_equiv("test_wave3_movem");
+    CHECK(g_cj.d[5] == 0xFFFFF001U, "MOVEM.W sign-extends 0xF001 to 0xFFFFF001");
+
+    /* B2. MOVEM.L (An)+ with An inside mask -> An gets old_An + tot */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.a[2] = g_cj.a[2] = 0x00013000U;
+    asm_t am2 = { g_ram_i, 0x1000 };
+    ew16(&am2, 0x48D2U); ew16(&am2, 0x0403U); /* MOVEM.L D0-D1/A2, (A2) */
+    ew16(&am2, 0x4CDAU); ew16(&am2, 0x0403U); /* MOVEM.L (A2)+, D0-D1/A2 */
+    ew16(&am2, 0x4E72U); ew16(&am2, 0x2700U);
+    sync_ram();
+    run_pair(20);
+    assert_equiv("test_wave3_movem_postinc_self");
+    CHECK(g_cj.a[2] == 0x0001300CU, "MOVEM.L (A2)+ overwrites A2 with old A2 + 12");
+
+    /* C. Scc across all 16 condition codes & all 16 CCR combinations on Dn and (A0) */
+    for (int cc = 0; cc < 16; cc++) {
+        for (int flags = 0; flags < 16; flags++) {
+            setup_pair(0x1000, 0x00010000);
+            g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X | flags);
+            g_ci.d[0] = g_cj.d[0] = 0xAABBCC55U;
+            g_ci.a[0] = g_cj.a[0] = 0x00014000U;
+            g_ram_i[0x14000] = 0x33U;
+            asm_t as = { g_ram_i, 0x1000 };
+            ew16(&as, (uint16_t)(0x50C0U | ((uint16_t)cc << 8))); /* Scc D0 */
+            ew16(&as, (uint16_t)(0x50D0U | ((uint16_t)cc << 8))); /* Scc (A0) */
+            ew16(&as, 0x4E72U); ew16(&as, 0x2700U);
+            sync_ram();
+            run_pair(20);
+            assert_equiv("test_wave3_scc");
+        }
+    }
+
+    /* D. BTST/BCHG/BCLR/BSET (dynamic & static, Dn & (A0), verifying only Z changes) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X | M68K_SR_N | M68K_SR_V | M68K_SR_C);
+    g_ci.d[0] = g_cj.d[0] = 0x000000A5U;
+    g_ci.d[1] = g_cj.d[1] = 39U; /* wraps to 7 for mem, 7 for reg */
+    g_ci.d[2] = g_cj.d[2] = 0x00000000U;
+    g_ci.a[0] = g_cj.a[0] = 0x00014010U;
+    g_ram_i[0x14010] = 0x42U;
+    asm_t ab = { g_ram_i, 0x1000 };
+    ew16(&ab, 0x0300U); /* BTST D1, D0 */
+    ew16(&ab, 0x0340U); /* BCHG D1, D0 */
+    ew16(&ab, 0x0380U); /* BCLR D1, D0 */
+    ew16(&ab, 0x03C0U); /* BSET D1, D0 */
+    ew16(&ab, 0x0800U); ew16(&ab, 0x0005U); /* BTST #5, D0 */
+    ew16(&ab, 0x08C0U); ew16(&ab, 0x001FU); /* BSET #31, D0 */
+    ew16(&ab, 0x0880U); ew16(&ab, 0x0002U); /* BCLR #2, D0 */
+    ew16(&ab, 0x0310U); /* BTST D1, (A0) (wraps mod 8 -> bit 7 = 0) */
+    ew16(&ab, 0x03D0U); /* BSET D1, (A0) */
+    ew16(&ab, 0x0850U); ew16(&ab, 0x0009U); /* BCHG #9, (A0) (mod 8 -> bit 1) */
+    ew16(&ab, 0x0890U); ew16(&ab, 0x0006U); /* BCLR #6, (A0) */
+    ew16(&ab, 0x083CU); ew16(&ab, 0x0002U); ew16(&ab, 0x0004U); /* BTST #2, #4 */
+    ew16(&ab, 0x40C6U); /* MOVE.W SR, D6 (capture SR before STOP overwrites it) */
+    ew16(&ab, 0x4E72U); ew16(&ab, 0x2700U);
+    sync_ram();
+    run_pair(40);
+    assert_equiv("test_wave3_bitops");
+    CHECK((g_cj.d[6] & (M68K_SR_X | M68K_SR_N | M68K_SR_V | M68K_SR_C)) ==
+          (M68K_SR_X | M68K_SR_N | M68K_SR_V | M68K_SR_C), "bitops preserve X/N/V/C");
+
+    /* E. Immediate ROL.L / ROR.L + static JSR abs.L chaining */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X | M68K_SR_V);
+    g_ci.d[0] = g_cj.d[0] = 0x80000001U;
+    g_ci.d[1] = g_cj.d[1] = 0x00000010U;
+    asm_t ar = { g_ram_i, 0x1000 };
+    ew16(&ar, 0xE398U); /* ROL.L #1, D0 */
+    ew16(&ar, 0xE198U); /* ROL.L #8, D0 */
+    ew16(&ar, 0xE298U); /* ROR.L #1, D0 */
+    ew16(&ar, 0xE998U); /* ROL.L #4, D0 */
+    ew16(&ar, 0x40C6U); /* MOVE.W SR, D6 (capture SR right after ROL/ROR before JSR's ADDQ clears X) */
+    ew16(&ar, 0x4EB9U); ew32(&ar, 0x00001100U); /* JSR 0x1100 (abs.L chained) */
+    ew16(&ar, 0x4EB9U); ew32(&ar, 0x00001100U); /* JSR 0x1100 (2nd call exercises patched chain) */
+    ew16(&ar, 0x4E72U); ew16(&ar, 0x2700U);
+    ar.p = 0x1100;
+    ew16(&ar, 0x5281U); /* ADDQ.L #1, D1 */
+    ew16(&ar, 0xE199U); /* ROL.L #8, D1 */
+    ew16(&ar, 0x4E75U); /* RTS */
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_wave3_rol_ror_jsr");
+    CHECK((g_cj.d[6] & M68K_SR_X) != 0 && (g_cj.d[6] & M68K_SR_V) == 0, "ROL.L/ROR.L preserve X and clear V");
+}
+
 int main(void) {
     test_alu_ccr();
     test_moves_eas();
@@ -1036,6 +1186,7 @@ int main(void) {
     test_direct_chaining_and_smc();
     test_pflusha_same_urp_xpage_remap();
     test_x87_fpu_equiv();
+    test_wave3_jit_opcodes();
     test_benchmark();
     test_chained_fpu_benchmark();
     m68060_jit_destroy(&g_cj);

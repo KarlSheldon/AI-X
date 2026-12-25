@@ -94,11 +94,12 @@ _vec_access_fault:
     bra     _restore_tf_and_rte
 .sup_fault:
     movem.l %d0-%d7/%a0-%a6, -(%sp)
-    move.l  62(%sp), -(%sp)            /* PC */
-    move.l  76(%sp), -(%sp)            /* FSLW */
-    move.l  76(%sp), -(%sp)            /* FA */
+    move.l  %sp, -(%sp)                /* regs (d0..d7, a0..a6, exc frame, caller stack) */
+    move.l  66(%sp), -(%sp)            /* PC */
+    move.l  80(%sp), -(%sp)            /* FSLW */
+    move.l  80(%sp), -(%sp)            /* FA */
     jsr     mmu68_handle_access_fault
-    lea     12(%sp), %sp
+    lea     16(%sp), %sp
     tst.l   %d0
     beq.s   .sup_ok
     movem.l (%sp)+, %d0-%d7/%a0-%a6

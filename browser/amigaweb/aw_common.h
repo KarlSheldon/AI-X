@@ -140,6 +140,7 @@ typedef struct aw_tab {
     int  scroll_y;
     int  content_h;
     bool is_tls;
+    long last_status;
     char http_ver[16];
     char status_msg[128];
 

@@ -763,11 +763,19 @@ int copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max) {
     return (int)(max - 1);
 }
 
-int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc) {
+int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc, const uint32_t *regs) {
     if ((fslw & (1U << 11)) && mmu68_resolve_cow(g_urp, fa) == 0) {
         return 0;
     }
     kcon_printf("\n[68060 MMU FAULT] fa=0x%08x fslw=0x%08x pc=0x%08x\n", fa, fslw, pc);
+    if (regs) {
+        kcon_printf("[FAULT-REGS] d0=%08x d1=%08x d2=%08x d3=%08x a0=%08x a1=%08x a5=%08x a6=%08x sp=%08x\n",
+                    regs[0], regs[1], regs[2], regs[3], regs[8], regs[9], regs[13], regs[14],
+                    (uint32_t)(uintptr_t)&regs[19]);
+        kcon_printf("[FAULT-STK] ");
+        for (int i = 19; i < 39; i++) kcon_printf("%08x ", regs[i]);
+        kcon_printf("\n");
+    }
     return -1;
 }
 

@@ -19,6 +19,8 @@ SECTIONS
     .extrom 0x00E00000 : {
         *ks_kickstart_*(.text* .rodata*)
         *ks_workbench_*(.text* .rodata*)
+        *ks_amigados_*(.text* .rodata*)
+        *ks_arexx_*(.text* .rodata*)
     } > EXT_ROM
 
     .text 0x00F80040 : {

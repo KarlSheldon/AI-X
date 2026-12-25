@@ -950,25 +950,36 @@ static void set_active_win_internal(struct Window *w, BOOL to_front) {
     }
 }
 
+#define NDK_WA_DUMMY (TAG_USER + 99U)
+static struct TagItem *wa_find_tag2(Tag internal_tag, Tag ndk_tag, const struct TagItem *tags) {
+    struct TagItem *ti = FindTagItem(internal_tag, (struct TagItem *)tags);
+    if (!ti && ndk_tag) ti = FindTagItem(ndk_tag, (struct TagItem *)tags);
+    return ti;
+}
+static IPTR wa_get_tag2(Tag internal_tag, Tag ndk_tag, IPTR def_val, const struct TagItem *tags) {
+    struct TagItem *ti = wa_find_tag2(internal_tag, ndk_tag, tags);
+    return ti ? ti->ti_Data : def_val;
+}
+
 struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagItem *tags) {
     if (!g_wb_screen) OpenScreenTagList(NULL, NULL);
-    struct Screen *scr = (struct Screen *)GetTagData(WA_CustomScreen, (ULONG)(uintptr_t)g_wb_screen, tags);
+    struct Screen *scr = (struct Screen *)(uintptr_t)wa_get_tag2(WA_CustomScreen, NDK_WA_DUMMY + 0x0DU, (IPTR)(uintptr_t)g_wb_screen, tags);
     struct Window *w = (struct Window *)wb_zalloc(sizeof(struct Window));
     if (!w) return NULL;
     w->WScreen = scr;
-    w->Flags = GetTagData(WA_Flags, nw ? nw->Flags : (WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE), tags);
-    if (GetTagData(WA_SizeGadget, 0, tags))   w->Flags |= WFLG_SIZEGADGET;
-    if (GetTagData(WA_DragBar, 0, tags))      w->Flags |= WFLG_DRAGBAR;
-    if (GetTagData(WA_DepthGadget, 0, tags))  w->Flags |= WFLG_DEPTHGADGET;
-    if (GetTagData(WA_CloseGadget, 0, tags))  w->Flags |= WFLG_CLOSEGADGET;
-    if (GetTagData(WA_IconifyGadget, 0, tags))w->Flags |= WFLG_ICONIFY;
-    if (GetTagData(WA_VScroll, 0, tags))      w->Flags |= WFLG_VSCROLL;
-    if (GetTagData(WA_HScroll, 0, tags))      w->Flags |= WFLG_HSCROLL;
-    if (GetTagData(WA_Borderless, 0, tags))   w->Flags |= WFLG_BORDERLESS;
-    if (GetTagData(WA_Backdrop, 0, tags))     w->Flags |= WFLG_BACKDROP;
-    if (GetTagData(WA_GimmeZeroZero, 0, tags))w->Flags |= WFLG_GIMMEZEROZERO;
-    if (GetTagData(WA_SimpleRefresh, 0, tags))w->Flags |= WFLG_SIMPLE_REFRESH;
-    struct TagItem *act_ti = FindTagItem(WA_Activate, (struct TagItem *)tags);
+    w->Flags = (ULONG)wa_get_tag2(WA_Flags, NDK_WA_DUMMY + 0x08U, nw ? (IPTR)nw->Flags : (IPTR)(WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE), tags);
+    if (wa_get_tag2(WA_SizeGadget, NDK_WA_DUMMY + 0x1EU, 0, tags))    w->Flags |= WFLG_SIZEGADGET;
+    if (wa_get_tag2(WA_DragBar, NDK_WA_DUMMY + 0x1FU, 0, tags))       w->Flags |= WFLG_DRAGBAR;
+    if (wa_get_tag2(WA_DepthGadget, NDK_WA_DUMMY + 0x20U, 0, tags))   w->Flags |= WFLG_DEPTHGADGET;
+    if (wa_get_tag2(WA_CloseGadget, NDK_WA_DUMMY + 0x21U, 0, tags))   w->Flags |= WFLG_CLOSEGADGET;
+    if (wa_get_tag2(WA_IconifyGadget, 0, 0, tags))                    w->Flags |= WFLG_ICONIFY;
+    if (wa_get_tag2(WA_VScroll, 0, 0, tags))                          w->Flags |= WFLG_VSCROLL;
+    if (wa_get_tag2(WA_HScroll, 0, 0, tags))                          w->Flags |= WFLG_HSCROLL;
+    if (wa_get_tag2(WA_Borderless, NDK_WA_DUMMY + 0x25U, 0, tags))    w->Flags |= WFLG_BORDERLESS;
+    if (wa_get_tag2(WA_Backdrop, NDK_WA_DUMMY + 0x22U, 0, tags))      w->Flags |= WFLG_BACKDROP;
+    if (wa_get_tag2(WA_GimmeZeroZero, NDK_WA_DUMMY + 0x2EU, 0, tags)) w->Flags |= WFLG_GIMMEZEROZERO;
+    if (wa_get_tag2(WA_SimpleRefresh, NDK_WA_DUMMY + 0x29U, 0, tags)) w->Flags |= WFLG_SIMPLE_REFRESH;
+    struct TagItem *act_ti = wa_find_tag2(WA_Activate, NDK_WA_DUMMY + 0x26U, tags);
     if (act_ti) {
         if (act_ti->ti_Data) w->Flags |= WFLG_ACTIVATE;
         else w->Flags &= ~WFLG_ACTIVATE;
@@ -983,38 +994,38 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
         w->BorderBottom = (BYTE)((w->Flags & (WFLG_SIZEGADGET | WFLG_HSCROLL)) ? 16 : 4);
     }
 
-    w->LeftEdge = (WORD)GetTagData(WA_Left, nw ? (ULONG)nw->LeftEdge : 60, tags);
-    w->TopEdge  = (WORD)GetTagData(WA_Top,  nw ? (ULONG)nw->TopEdge  : 40, tags);
-    ULONG inner_w = GetTagData(WA_InnerWidth, 0, tags);
-    ULONG inner_h = GetTagData(WA_InnerHeight, 0, tags);
-    w->Width    = (WORD)(inner_w ? (inner_w + (ULONG)w->BorderLeft + (ULONG)w->BorderRight) : GetTagData(WA_Width, nw ? (ULONG)nw->Width : 360, tags));
-    w->Height   = (WORD)(inner_h ? (inner_h + (ULONG)w->BorderTop + (ULONG)w->BorderBottom) : GetTagData(WA_Height, nw ? (ULONG)nw->Height : 220, tags));
+    w->LeftEdge = (WORD)wa_get_tag2(WA_Left, NDK_WA_DUMMY + 0x01U, nw ? (IPTR)nw->LeftEdge : 60, tags);
+    w->TopEdge  = (WORD)wa_get_tag2(WA_Top,  NDK_WA_DUMMY + 0x02U, nw ? (IPTR)nw->TopEdge  : 40, tags);
+    ULONG inner_w = (ULONG)wa_get_tag2(WA_InnerWidth, NDK_WA_DUMMY + 0x13U, 0, tags);
+    ULONG inner_h = (ULONG)wa_get_tag2(WA_InnerHeight, NDK_WA_DUMMY + 0x14U, 0, tags);
+    w->Width    = (WORD)(inner_w ? (inner_w + (ULONG)w->BorderLeft + (ULONG)w->BorderRight) : (ULONG)wa_get_tag2(WA_Width, NDK_WA_DUMMY + 0x03U, nw ? (IPTR)nw->Width : 360, tags));
+    w->Height   = (WORD)(inner_h ? (inner_h + (ULONG)w->BorderTop + (ULONG)w->BorderBottom) : (ULONG)wa_get_tag2(WA_Height, NDK_WA_DUMMY + 0x04U, nw ? (IPTR)nw->Height : 220, tags));
     w->GZZWidth  = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
     w->GZZHeight = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
-    w->MinWidth  = (WORD)GetTagData(WA_MinWidth, (nw && nw->MinWidth) ? (ULONG)nw->MinWidth : 120, tags);
-    w->MinHeight = (WORD)GetTagData(WA_MinHeight, (nw && nw->MinHeight) ? (ULONG)nw->MinHeight : 64, tags);
-    w->MaxWidth  = (UWORD)GetTagData(WA_MaxWidth, (nw && nw->MaxWidth) ? (ULONG)nw->MaxWidth : (ULONG)scr->Width, tags);
-    w->MaxHeight = (UWORD)GetTagData(WA_MaxHeight, (nw && nw->MaxHeight) ? (ULONG)nw->MaxHeight : (ULONG)scr->Height, tags);
-    WORD *zoom = (WORD *)(uintptr_t)GetTagData(WA_Zoom, 0, tags);
+    w->MinWidth  = (WORD)wa_get_tag2(WA_MinWidth, NDK_WA_DUMMY + 0x0FU, (nw && nw->MinWidth) ? (IPTR)nw->MinWidth : 120, tags);
+    w->MinHeight = (WORD)wa_get_tag2(WA_MinHeight, NDK_WA_DUMMY + 0x10U, (nw && nw->MinHeight) ? (IPTR)nw->MinHeight : 64, tags);
+    w->MaxWidth  = (UWORD)wa_get_tag2(WA_MaxWidth, NDK_WA_DUMMY + 0x11U, (nw && nw->MaxWidth) ? (IPTR)nw->MaxWidth : (IPTR)scr->Width, tags);
+    w->MaxHeight = (UWORD)wa_get_tag2(WA_MaxHeight, NDK_WA_DUMMY + 0x12U, (nw && nw->MaxHeight) ? (IPTR)nw->MaxHeight : (IPTR)scr->Height, tags);
+    WORD *zoom = (WORD *)(uintptr_t)wa_get_tag2(WA_Zoom, NDK_WA_DUMMY + 0x1AU, 0, tags);
     if (zoom) {
         w->ZoomBox[0] = zoom[0]; w->ZoomBox[1] = zoom[1];
         w->ZoomBox[2] = zoom[2]; w->ZoomBox[3] = zoom[3];
         w->HasZoomBox = TRUE;
     }
-    w->IDCMPFlags = GetTagData(WA_IDCMP, nw ? nw->IDCMPFlags : 0, tags);
+    w->IDCMPFlags = (ULONG)wa_get_tag2(WA_IDCMP, NDK_WA_DUMMY + 0x07U, nw ? (IPTR)nw->IDCMPFlags : 0, tags);
 #ifdef PFS3_FREESTANDING
     if (w->IDCMPFlags != 0) {
         w->UserPort = exec_create_port(NULL, 0);
     }
 #endif
-    const char *ttl = (const char *)GetTagData(WA_Title, (ULONG)(uintptr_t)(nw ? nw->Title : ""), tags);
+    const char *ttl = (const char *)(uintptr_t)wa_get_tag2(WA_Title, NDK_WA_DUMMY + 0x0BU, (IPTR)(uintptr_t)(nw ? nw->Title : ""), tags);
     if (ttl) {
         char *tc = (char *)wb_malloc(wb_strlen(ttl) + 1);
         wb_strcpy(tc, ttl); w->Title = tc;
     }
-    w->ScreenTitle = (STRPTR)GetTagData(WA_ScreenTitle, 0, tags);
-    w->FirstGadget = (struct Gadget *)GetTagData(WA_Gadgets, (ULONG)(uintptr_t)(nw ? nw->FirstGadget : NULL), tags);
-    w->UserData = (APTR)GetTagData(WA_UserData, 0, tags);
+    w->ScreenTitle = (STRPTR)(uintptr_t)wa_get_tag2(WA_ScreenTitle, NDK_WA_DUMMY + 0x0CU, 0, tags);
+    w->FirstGadget = (struct Gadget *)(uintptr_t)wa_get_tag2(WA_Gadgets, NDK_WA_DUMMY + 0x09U, (IPTR)(uintptr_t)(nw ? nw->FirstGadget : NULL), tags);
+    w->UserData = (APTR)(uintptr_t)wa_get_tag2(WA_UserData, 0, 0, tags);
     w->VScrollInfo.VertBody = MAXBODY; w->HScrollInfo.HorizBody = MAXBODY;
     w->RPort = (struct RastPort *)wb_zalloc(sizeof(struct RastPort));
     InitRastPort(w->RPort);

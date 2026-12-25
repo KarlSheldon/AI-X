@@ -11,7 +11,13 @@ Live QEMU Q35 + OVMF verification for Milestone 2:
       * <cstdio>, <type_traits>, <utility>, structured bindings, generic lambdas, new/delete
   - /usr/bin/glibc_compliance_test_dyn (30/30 regression)
 """
-import http.server, os, select, socketserver, subprocess, sys, threading, time
+import ctypes, http.server, os, select, signal, socketserver, subprocess, sys, threading, time
+
+def set_pdeathsig():
+    try:
+        ctypes.CDLL("libc.so.6").prctl(1, signal.SIGKILL)
+    except Exception:
+        pass
 
 BUILD_DIR = "/home/antigravity/AmigaDev/build/linux-full"
 USB_IMG   = os.path.join(BUILD_DIR, "AmigaOS68k-AmigaDOS-USB.img")
@@ -193,6 +199,7 @@ def send_line(proc, line):
         time.sleep(0.01)
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     mode = "all"
     if len(sys.argv) >= 3 and sys.argv[1] == "--only":
         mode = sys.argv[2]
@@ -211,7 +218,7 @@ def main():
         "-device", "e1000e,netdev=net0",
         "-serial", "stdio", "-display", "none", "-no-reboot",
     ]
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=set_pdeathsig)
     ok_all = False
     try:
         log, ok = read_until(p, "Amiga Workbench 3.2 (v47.10) active!", 120)
@@ -227,7 +234,7 @@ def main():
         if mode in ("all", "posix"):
             cmds += [
                 (f"WGet http://10.0.2.2:{port}/test_posix_conc.c OUT /tmp/test_posix_conc.c", "HTTP 200", 30),
-                ("/usr/bin/gcc -O0 -pthread /tmp/test_posix_conc.c -o /tmp/test_posix_conc", "1.SYS:>", 600),
+                ("/usr/bin/gcc -O0 -pthread /tmp/test_posix_conc.c -o /tmp/test_posix_conc", "1.SYS:>", 480),
                 ("/tmp/test_posix_conc", "[POSIX-CONC] PASS", 90),
             ]
         if mode in ("all", "cpp17"):
@@ -237,14 +244,21 @@ def main():
                 ("/tmp/test_cpp17", "[CPP17] sum=100 PASS", 90),
             ]
         cmds.append(("SYS:Tests/glibc_compliance_test_dyn", "passed, 0 failed", 120))
+        full_log = log
         for c, expect, tmo in cmds:
             send_line(p, c)
-            _, hit = read_until(p, expect, tmo)
+            out, hit = read_until(p, expect, tmo)
+            full_log += out
             if not hit:
                 print(f"\nFAIL: command '{c}' did not produce '{expect}'")
                 return 1
             if expect != "1.SYS:>":
-                read_until(p, "1.SYS:>", 30)
+                tail, _ = read_until(p, "1.SYS:>", 30)
+                full_log += tail
+
+        if "[68060 MMU FAULT]" in full_log:
+            print("FAIL: detected [68060 MMU FAULT] in serial log!")
+            return 1
 
         send_line(p, "Shutdown")
         p.wait(timeout=20)
@@ -256,7 +270,7 @@ def main():
             p.wait(timeout=5)
 
     if ok_all:
-        print(f"\n=== MILESTONE 2 POSIX CONCURRENCY & C++17 QEMU TEST ({mode}): PASS ===")
+        print(f"\n=== MILESTONE 2 POSIX CONCURRENCY & C++17 QEMU TEST ({mode}): PASS (0 MMU faults) ===")
         return 0
     return 1
 

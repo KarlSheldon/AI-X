@@ -102,6 +102,7 @@ if [ ! -f "${SYSROOT}/.stamp_glibc" ]; then
     done
     # Strip runtime libs cleanly (keep .o and .a unstripped!)
     m68k-linux-gnu-strip --strip-unneeded "${SYSROOT}/lib/"*.so* 2>/dev/null || true
+    chmod 0755 "${SYSROOT}/lib/"*.so* 2>/dev/null || true
     touch "${SYSROOT}/.stamp_glibc"
     echo "[OK] glibc 2.39 installed into ${SYSROOT}"
     ls -lh "${SYSROOT}/lib/ld.so.1" "${SYSROOT}/lib/libc.so.6" "${SYSROOT}/lib/libm.so.6"

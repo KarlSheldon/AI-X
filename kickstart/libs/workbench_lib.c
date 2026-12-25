@@ -168,3 +168,25 @@ ULONG WhichWorkbenchObjectA(struct Window *window, LONG x, LONG y, const struct 
     (void)window; (void)x; (void)y; (void)tags;
     return 0U;
 }
+
+BOOL wb_notify_appicon_click(struct AppIcon *ai) {
+#ifdef PFS3_FREESTANDING
+    if (!ai || !ai->ai_MsgPort) return FALSE;
+    struct AppMessage *am = (struct AppMessage *)exec_alloc_mem((ULONG)sizeof(struct AppMessage), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!am) return FALSE;
+    am->am_Message.mn_Node.ln_Type = NT_MESSAGE;
+    am->am_Message.mn_Length = (UWORD)sizeof(struct AppMessage);
+    am->am_Type = 8U; /* AMTYPE_APPICON */
+    am->am_UserData = ai->ai_UserData;
+    am->am_ID = ai->ai_ID;
+    am->am_NumArgs = 0;
+    am->am_Version = 1U;
+    am->am_MouseX = ai->ai_X;
+    am->am_MouseY = ai->ai_Y;
+    exec_put_msg(ai->ai_MsgPort, &am->am_Message);
+    return TRUE;
+#else
+    (void)ai;
+    return FALSE;
+#endif
+}

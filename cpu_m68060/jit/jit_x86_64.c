@@ -413,9 +413,9 @@ static void em_atc_lookup(emit_t *e, int sz, bool is_write, uint8_t is_super) {
     em8(e, 0x4D); em8(e, 0x01); em8(e, 0xCA);
 }
 
-/* Load big-endian [r10] into dst (RAX/RCX), zero-extended */
-static void em_be_read_r10(emit_t *e, int dst, int sz) {
-    em_load_mem(e, dst, XR_R10, 0, sz);
+/* Load big-endian [r10 + disp] into dst (RAX/RCX), zero-extended */
+static void em_be_read_r10_disp(emit_t *e, int dst, int32_t disp, int sz) {
+    em_load_mem(e, dst, XR_R10, disp, sz);
     if (sz == 2) {
         /* rol dst16, 8 */
         em8(e, 0x66);
@@ -428,14 +428,22 @@ static void em_be_read_r10(emit_t *e, int dst, int sz) {
     }
 }
 
-/* Store big-endian ECX into [r10] (clobbers ECX for sz=2/4) */
-static void em_be_write_r10_ecx(emit_t *e, int sz) {
+static void em_be_read_r10(emit_t *e, int dst, int sz) {
+    em_be_read_r10_disp(e, dst, 0, sz);
+}
+
+/* Store big-endian ECX into [r10 + disp] (clobbers ECX for sz=2/4) */
+static void em_be_write_r10_ecx_disp(emit_t *e, int32_t disp, int sz) {
     if (sz == 2) {
         em8(e, 0x66); em8(e, 0xC1); em8(e, 0xC1); em8(e, 8); /* rol cx, 8 */
     } else if (sz == 4) {
         em8(e, 0x0F); em8(e, 0xC9); /* bswap ecx */
     }
-    em_store_mem(e, XR_R10, 0, XR_RCX, sz);
+    em_store_mem(e, XR_R10, disp, XR_RCX, sz);
+}
+
+static void em_be_write_r10_ecx(emit_t *e, int sz) {
+    em_be_write_r10_ecx_disp(e, 0, sz);
 }
 
 /* Update cpu->sr from live x86 CF/OF/ZF/SF. Clobbers RAX/RCX/RDX/R8/R9. */
@@ -1273,6 +1281,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
     bool terminated = false;
 
     while (insn_count < JIT_MAX_INSNS && !terminated && !em.overflow) {
+        if (em.pos + 1024U > em.cap) break;
         uint32_t saved_va = dec.cur_va;
         uint32_t insn_end_va = saved_va;
         bool followed_bra = false;
@@ -1375,12 +1384,17 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                 jea_t ea;
                 if (dec_ea(&dec, mode, reg, 4, false, &ea) && ea.kind == 2 &&
                     (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3))) {
-                    em_ea_addr(&em, &ea);
-                    em_mov_rr32(&em, XR_RDX, XR_RAX); /* save target in EDX */
-                    em_push32_sp(&em, dec.cur_va, is_super);
-                    em_store_mem(&em, XR_RBX, (int32_t)OFF_PC, XR_RDX, 4);
-                    em_add_r12(&em, (uint32_t)insn_count + 1U);
-                    if (exit_patch_count < 8) exit_patches[exit_patch_count++] = em_jmp_rel32(&em);
+                    if (ea.is_abs && em.chain_count < JIT_MAX_CHAINS) {
+                        em_push32_sp(&em, dec.cur_va, is_super);
+                        em_exit_chain_to_pc(&em, (uint32_t)insn_count + 1U, ea.abs_va, NULL, NULL);
+                    } else {
+                        em_ea_addr(&em, &ea);
+                        em_mov_rr32(&em, XR_RDX, XR_RAX); /* save target in EDX */
+                        em_push32_sp(&em, dec.cur_va, is_super);
+                        em_store_mem(&em, XR_RBX, (int32_t)OFF_PC, XR_RDX, 4);
+                        em_add_r12(&em, (uint32_t)insn_count + 1U);
+                        if (exit_patch_count < 8) exit_patches[exit_patch_count++] = em_jmp_rel32(&em);
+                    }
                     ok = true;
                     terminated = true;
                 }
@@ -1422,6 +1436,129 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     em_ccr_nz(&em, 4);
                 }
                 ok = true;
+            } else if ((op & 0xFFC0U) == 0x4C00U) { /* MULU.L / MULS.L */
+                uint16_t ext;
+                jea_t ea;
+                if (dec_fetch16(&dec, &ext) && dec_ea(&dec, mode, reg, 4, false, &ea) && ea.kind != 1) {
+                    bool sz64 = (ext & 0x0400U) != 0;
+                    bool is_signed = (ext & 0x0800U) != 0;
+                    int dq = (ext >> 12) & 7;
+                    int dh = ext & 7;
+                    em_read_ea(&em, &ea, XR_RCX, is_super);
+                    em_commit_ea(&em, &ea);
+                    em_load_d(&em, XR_RAX, dq, 4);
+                    em8(&em, 0xF7); em8(&em, is_signed ? 0xE9 : 0xE1); /* imul/mul ecx -> edx:eax */
+                    em_store_d(&em, dq, XR_RAX, 4);
+                    if (sz64) em_store_d(&em, dh, XR_RDX, 4);
+                    /* Z = ((eax | edx) == 0) << 2 into r8d */
+                    em8(&em, 0x41); em8(&em, 0x89); em8(&em, 0xC1);             /* mov r9d, eax */
+                    em8(&em, 0x41); em8(&em, 0x09); em8(&em, 0xD1);             /* or r9d, edx */
+                    em8(&em, 0x41); em8(&em, 0x0F); em8(&em, 0x94); em8(&em, 0xC0); /* setz r8b */
+                    em8(&em, 0x45); em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC0); /* movzx r8d, r8b */
+                    em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xE0); em8(&em, 2);    /* shl r8d, 2 */
+                    /* N = bit 31 of edx (signed or 64-bit) else bit 31 of eax */
+                    if (is_signed || sz64) { em8(&em, 0x85); em8(&em, 0xD2); }  /* test edx, edx */
+                    else { em8(&em, 0x85); em8(&em, 0xC0); }                    /* test eax, eax */
+                    em8(&em, 0x41); em8(&em, 0x0F); em8(&em, 0x98); em8(&em, 0xC1); /* sets r9b */
+                    em8(&em, 0x45); em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC9); /* movzx r9d, r9b */
+                    em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xE1); em8(&em, 3);    /* shl r9d, 3 */
+                    em8(&em, 0x45); em8(&em, 0x09); em8(&em, 0xC8);             /* or r8d, r9d */
+                    /* V = 0 (64-bit), edx != 0 (unsigned 32-bit), edx != (eax>>31) (signed 32-bit) */
+                    if (!sz64) {
+                        if (!is_signed) {
+                            em8(&em, 0x85); em8(&em, 0xD2);                     /* test edx, edx */
+                        } else {
+                            em8(&em, 0x41); em8(&em, 0x89); em8(&em, 0xC1);     /* mov r9d, eax */
+                            em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xF9); em8(&em, 31); /* sar r9d, 31 */
+                            em8(&em, 0x44); em8(&em, 0x39); em8(&em, 0xCA);     /* cmp edx, r9d */
+                        }
+                        em8(&em, 0x41); em8(&em, 0x0F); em8(&em, 0x95); em8(&em, 0xC1); /* setnz r9b */
+                        em8(&em, 0x45); em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC9); /* movzx r9d, r9b */
+                        em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xE1); em8(&em, 1);    /* shl r9d, 1 */
+                        em8(&em, 0x45); em8(&em, 0x09); em8(&em, 0xC8);         /* or r8d, r9d */
+                    }
+                    em_load_mem(&em, XR_RCX, XR_RBX, (int32_t)OFF_SR, 2);
+                    em8(&em, 0x81); em8(&em, 0xE1); em32(&em, 0xFFF0U);         /* keep X and upper SR */
+                    em8(&em, 0x44); em8(&em, 0x09); em8(&em, 0xC1);             /* or ecx, r8d */
+                    em_store_mem(&em, XR_RBX, (int32_t)OFF_SR, XR_RCX, 2);
+                    ok = true;
+                }
+            } else if ((op & 0xFB80U) == 0x4880U && mode >= 2) { /* MOVEM.W / MOVEM.L */
+                int dir = (op >> 10) & 1; /* 0=reg->mem, 1=mem->reg */
+                int sz  = (op & 0x0040U) ? 4 : 2;
+                uint16_t mask;
+                if (dec_fetch16(&dec, &mask)) {
+                    int nregs = 0;
+                    for (int i = 0; i < 16; i++) if (mask & (1U << i)) nregs++;
+                    int32_t tot = nregs * sz;
+                    if (!dir && mode == 4) {
+                        if (nregs > 0) {
+                            em_load_mem(&em, XR_RAX, XR_RBX, (int32_t)off_a(reg), 4);
+                            em_add_r32_imm(&em, XR_RAX, -tot);
+                            em_atc_lookup(&em, tot, true, is_super);
+                            int32_t off = tot;
+                            for (int i = 0; i < 16; i++) {
+                                if (mask & (1U << i)) {
+                                    off -= sz;
+                                    int rn = 15 - i;
+                                    int32_t roff = (int32_t)(rn >= 8 ? off_a(rn - 8) : off_d(rn));
+                                    em_load_mem(&em, XR_RCX, XR_RBX, roff, sz);
+                                    em_be_write_r10_ecx_disp(&em, off, sz);
+                                }
+                            }
+                            em_load_mem(&em, XR_RCX, XR_RBX, (int32_t)off_a(reg), 4);
+                            em_add_r32_imm(&em, XR_RCX, -tot);
+                            em_store_mem(&em, XR_RBX, (int32_t)off_a(reg), XR_RCX, 4);
+                        }
+                        ok = true;
+                    } else if (dir && mode == 3) {
+                        if (nregs > 0) {
+                            em_load_mem(&em, XR_RAX, XR_RBX, (int32_t)off_a(reg), 4);
+                            em_mov_rr32(&em, XR_RDX, XR_RAX);
+                            em_add_r32_imm(&em, XR_RDX, tot);
+                            em_atc_lookup(&em, tot, false, is_super);
+                            int32_t off = 0;
+                            for (int i = 0; i < 16; i++) {
+                                if (mask & (1U << i)) {
+                                    em_be_read_r10_disp(&em, XR_RAX, off, sz);
+                                    if (sz == 2) { em8(&em, 0x0F); em8(&em, 0xBF); em8(&em, 0xC0); } /* movsx eax, ax */
+                                    int32_t roff = (int32_t)(i >= 8 ? off_a(i - 8) : off_d(i));
+                                    em_store_mem(&em, XR_RBX, roff, XR_RAX, 4);
+                                    off += sz;
+                                }
+                            }
+                            em_store_mem(&em, XR_RBX, (int32_t)off_a(reg), XR_RDX, 4);
+                            em_inval_d(&em, -1);
+                        }
+                        ok = true;
+                    } else if (mode == 2 || mode == 5 || mode == 6 ||
+                               (mode == 7 && (dir ? reg <= 3 : reg <= 1))) {
+                        jea_t ea;
+                        if (dec_ea(&dec, mode, reg, sz, !dir, &ea) && ea.kind == 2) {
+                            if (nregs > 0) {
+                                em_ea_addr(&em, &ea);
+                                em_atc_lookup(&em, tot, !dir, is_super);
+                                int32_t off = 0;
+                                for (int i = 0; i < 16; i++) {
+                                    if (mask & (1U << i)) {
+                                        int32_t roff = (int32_t)(i >= 8 ? off_a(i - 8) : off_d(i));
+                                        if (!dir) {
+                                            em_load_mem(&em, XR_RCX, XR_RBX, roff, sz);
+                                            em_be_write_r10_ecx_disp(&em, off, sz);
+                                        } else {
+                                            em_be_read_r10_disp(&em, XR_RAX, off, sz);
+                                            if (sz == 2) { em8(&em, 0x0F); em8(&em, 0xBF); em8(&em, 0xC0); }
+                                            em_store_mem(&em, XR_RBX, roff, XR_RAX, 4);
+                                        }
+                                        off += sz;
+                                    }
+                                }
+                                if (dir) em_inval_d(&em, -1);
+                            }
+                            ok = true;
+                        }
+                    }
+                }
             } else if ((op & 0xF1C0U) == 0x41C0U &&
                        (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3))) { /* LEA */
                 jea_t ea;
@@ -1578,6 +1715,39 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     ok = true;
                     terminated = true;
                 }
+            } else if ((op & 0x00C0U) == 0x00C0U && mode != 1 && !(mode == 7 && reg >= 2)) { /* Scc */
+                jea_t ea;
+                if (dec_ea(&dec, mode, reg, 1, true, &ea) &&
+                    (ea.kind == 0 || (ea.kind == 2 && ea_is_writable(&ea)))) {
+                    int cc = (op >> 8) & 0xF;
+                    if (cc == 0) {
+                        em_mov_r32_imm(&em, XR_RDX, 0xFFU);
+                    } else if (cc == 1) {
+                        em_mov_r32_imm(&em, XR_RDX, 0U);
+                    } else {
+                        em_mov_r32_imm(&em, XR_RDX, 0U);
+                        uint32_t skip_cc = 0xFFFFFFFFU;
+                        uint32_t cc_taken = em_emit_branch_if_cc(&em, cc, &skip_cc);
+                        uint32_t j_done = em_jmp_rel32(&em);
+                        uint32_t set_off = (uint32_t)em.pos;
+                        if (cc_taken != 0xFFFFFFFFU) patch_rel32(&em, cc_taken, set_off);
+                        if (cc == 15 && skip_cc != 0xFFFFFFFFU) patch_rel32(&em, skip_cc, set_off);
+                        em_mov_r32_imm(&em, XR_RDX, 0xFFU);
+                        uint32_t done_off = (uint32_t)em.pos;
+                        patch_rel32(&em, j_done, done_off);
+                        if (cc == 14 && skip_cc != 0xFFFFFFFFU) patch_rel32(&em, skip_cc, done_off);
+                    }
+                    if (ea.kind == 0) {
+                        em_store_d(&em, ea.reg, XR_RDX, 1);
+                    } else {
+                        em_ea_addr(&em, &ea);
+                        em_atc_lookup(&em, 1, true, is_super);
+                        em_mov_rr32(&em, XR_RCX, XR_RDX);
+                        em_be_write_r10_ecx(&em, 1);
+                        em_commit_ea(&em, &ea);
+                    }
+                    ok = true;
+                }
             } else if ((op & 0x00C0U) != 0x00C0U) { /* ADDQ / SUBQ */
                 uint32_t q = rhi ? (uint32_t)rhi : 8U;
                 int sz = 1 << ((op >> 6) & 3);
@@ -1684,6 +1854,60 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     ok = true;
                     terminated = true;
                 }
+            }
+        }
+        /* 0x0: Bit ops (BTST/BCHG/BCLR/BSET) */
+        else if (group == 0x0 && ((op & 0x0100U) || ((op & 0xFF00U) == 0x0800U)) &&
+                 mode != 1 && (op & 0xFF00U) != 0x0E00U) {
+            bool is_dyn = (op & 0x0100U) != 0;
+            int bop = (op >> 6) & 3;
+            uint16_t bw = 0;
+            bool bit_ok = is_dyn || dec_fetch16(&dec, &bw);
+            int bsz = (mode == 0) ? 4 : 1;
+            jea_t ea;
+            if (bit_ok && dec_ea(&dec, mode, reg, bsz, bop != 0, &ea) &&
+                (ea.kind == 0 || (ea.kind == 3 && bop == 0) ||
+                 (ea.kind == 2 && (bop == 0 || ea_is_writable(&ea))))) {
+                if (is_dyn) {
+                    em_load_d(&em, XR_RCX, rhi, 4);
+                    if (bsz == 1) { em8(&em, 0x83); em8(&em, 0xE1); em8(&em, 7); } /* and ecx, 7 */
+                    em_mov_r32_imm(&em, XR_RDX, 1U);
+                    em8(&em, 0xD3); em8(&em, 0xE2); /* shl edx, cl */
+                } else {
+                    uint32_t bmod = (bsz == 4) ? ((uint32_t)bw & 31U) : ((uint32_t)bw & 7U);
+                    em_mov_r32_imm(&em, XR_RDX, 1U << bmod);
+                }
+                if (ea.kind == 0) {
+                    em_load_d(&em, XR_RAX, ea.reg, 4);
+                } else if (ea.kind == 3) {
+                    em_mov_r32_imm(&em, XR_RAX, ea.imm);
+                } else {
+                    em_ea_addr(&em, &ea);
+                    em_atc_lookup(&em, 1, bop != 0, is_super);
+                    em_be_read_r10(&em, XR_RAX, 1);
+                }
+                /* Update ONLY M68K_SR_Z (bit 2), preserving N/V/C/X and upper SR */
+                em8(&em, 0x85); em8(&em, 0xD0);                                 /* test eax, edx */
+                em8(&em, 0x0F); em8(&em, 0x94); em8(&em, 0xC1);                 /* setz cl */
+                em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC9);                 /* movzx ecx, cl */
+                em8(&em, 0xC1); em8(&em, 0xE1); em8(&em, 2);                    /* shl ecx, 2 */
+                em_load_mem(&em, XR_R8, XR_RBX, (int32_t)OFF_SR, 2);
+                em8(&em, 0x41); em8(&em, 0x83); em8(&em, 0xE0); em8(&em, 0xFB); /* and r8d, ~4 */
+                em8(&em, 0x41); em8(&em, 0x09); em8(&em, 0xC8);                 /* or r8d, ecx */
+                em_store_mem(&em, XR_RBX, (int32_t)OFF_SR, XR_R8, 2);
+                if (bop != 0) {
+                    if (bop == 1) { em8(&em, 0x31); em8(&em, 0xD0); }           /* xor eax, edx */
+                    else if (bop == 2) { em8(&em, 0xF7); em8(&em, 0xD2); em8(&em, 0x21); em8(&em, 0xD0); } /* not edx; and eax, edx */
+                    else { em8(&em, 0x09); em8(&em, 0xD0); }                    /* or eax, edx */
+                    if (ea.kind == 0) {
+                        em_store_d(&em, ea.reg, XR_RAX, 4);
+                    } else {
+                        em_mov_rr32(&em, XR_RCX, XR_RAX);
+                        em_be_write_r10_ecx(&em, 1);
+                    }
+                }
+                em_commit_ea(&em, &ea);
+                ok = true;
             }
         }
         /* 0x0: Immediate ops (ORI, ANDI, SUBI, ADDI, EORI, CMPI) */
@@ -1904,29 +2128,51 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                 }
             }
         }
-        /* 0xE: LSL / LSR / ASR / ASL(#1) immediate on Dn */
+        /* 0xE: LSL / LSR / ASR / ASL(#1) / ROL.L / ROR.L immediate on Dn */
         else if (group == 0xE && (op & 0xF8C0U) != 0xE8C0U && (op & 0x00C0U) != 0x00C0U &&
                  !(op & 0x0020U)) {
             int sz = 1 << ((op >> 6) & 3);
             int kind = (op >> 3) & 3;
             int dir_left = (op & 0x0100U) != 0;
             int cnt = rhi ? rhi : 8;
-            bool safe_flags = false;
-            uint8_t sh_ext = 0; /* /4=shl, /5=shr, /7=sar */
-            if (kind == 1 && dir_left && cnt < sz * 8) { safe_flags = true; sh_ext = 4; }
-            else if (kind == 1 && !dir_left && cnt < sz * 8) { safe_flags = true; sh_ext = 5; }
-            else if (kind == 0 && !dir_left && cnt < sz * 8) { safe_flags = true; sh_ext = 7; }
-            else if (kind == 0 && dir_left && cnt == 1) { safe_flags = true; sh_ext = 4; }
-            if (safe_flags) {
-                em_load_d(&em, XR_RAX, reg, sz);
-                if (sz == 1) { em8(&em, 0xC0); }
-                else if (sz == 2) { em8(&em, 0x66); em8(&em, 0xC1); }
-                else { em8(&em, 0xC1); }
-                em8(&em, (uint8_t)(0xC0 | (sh_ext << 3) | XR_RAX));
-                em8(&em, (uint8_t)cnt);
-                em_store_d(&em, reg, XR_RAX, sz);
-                em_ccr_from_flags(&em, true, !(kind == 0 && dir_left));
+            if (kind == 3 && sz == 4) {
+                em_load_d(&em, XR_RAX, reg, 4);
+                em8(&em, 0xC1); em8(&em, (uint8_t)(dir_left ? 0xC0 : 0xC8)); em8(&em, (uint8_t)cnt);
+                em8(&em, 0x0F); em8(&em, 0x92); em8(&em, 0xC2);                 /* setc dl */
+                em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xD2);                 /* movzx edx, dl */
+                em_store_d(&em, reg, XR_RAX, 4);
+                em8(&em, 0x85); em8(&em, 0xC0);                                 /* test eax, eax */
+                em8(&em, 0x0F); em8(&em, 0x94); em8(&em, 0xC1);                 /* setz cl */
+                em8(&em, 0x41); em8(&em, 0x0F); em8(&em, 0x98); em8(&em, 0xC0); /* sets r8b */
+                em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC9);                 /* movzx ecx, cl */
+                em8(&em, 0x45); em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC0); /* movzx r8d, r8b */
+                em8(&em, 0xC1); em8(&em, 0xE1); em8(&em, 2);                    /* shl ecx, 2 (Z) */
+                em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xE0); em8(&em, 3);    /* shl r8d, 3 (N) */
+                em8(&em, 0x09); em8(&em, 0xCA);                                 /* or edx, ecx */
+                em8(&em, 0x44); em8(&em, 0x09); em8(&em, 0xC2);                 /* or edx, r8d */
+                em_load_mem(&em, XR_RCX, XR_RBX, (int32_t)OFF_SR, 2);
+                em8(&em, 0x81); em8(&em, 0xE1); em32(&em, 0xFFF0U);             /* keep X, clear V/C/Z/N */
+                em8(&em, 0x09); em8(&em, 0xD1);                                 /* or ecx, edx */
+                em_store_mem(&em, XR_RBX, (int32_t)OFF_SR, XR_RCX, 2);
                 ok = true;
+            } else {
+                bool safe_flags = false;
+                uint8_t sh_ext = 0; /* /4=shl, /5=shr, /7=sar */
+                if (kind == 1 && dir_left && cnt < sz * 8) { safe_flags = true; sh_ext = 4; }
+                else if (kind == 1 && !dir_left && cnt < sz * 8) { safe_flags = true; sh_ext = 5; }
+                else if (kind == 0 && !dir_left && cnt < sz * 8) { safe_flags = true; sh_ext = 7; }
+                else if (kind == 0 && dir_left && cnt == 1) { safe_flags = true; sh_ext = 4; }
+                if (safe_flags) {
+                    em_load_d(&em, XR_RAX, reg, sz);
+                    if (sz == 1) { em8(&em, 0xC0); }
+                    else if (sz == 2) { em8(&em, 0x66); em8(&em, 0xC1); }
+                    else { em8(&em, 0xC1); }
+                    em8(&em, (uint8_t)(0xC0 | (sh_ext << 3) | XR_RAX));
+                    em8(&em, (uint8_t)cnt);
+                    em_store_d(&em, reg, XR_RAX, sz);
+                    em_ccr_from_flags(&em, true, !(kind == 0 && dir_left));
+                    ok = true;
+                }
             }
         }
         /* 0xF2xx: Native x87 80-bit FPU lowering (stack depth always 0 between insns & before bailouts) */

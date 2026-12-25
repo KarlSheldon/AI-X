@@ -59,6 +59,19 @@ static void make_procedural_icon(int wb_type, const char *hint, ULONG *nrm, ULON
             fill_box(nrm, w, h, 12, 16, 4, 2, dbl);
             fill_box(nrm, w, h, 18, 16, 4, 2, dbl);
             fill_box(nrm, w, h, 24, 16, 4, 2, dbl);
+        } else if (hint && (wb_strstr(hint, "GDRIVE") || wb_strstr(hint, "gdrive") ||
+                            wb_strstr(hint, "GD0") || wb_strstr(hint, "Google"))) {
+            ULONG gblu = 0xFF4285F4U, ggrn = 0xFF34A853U, gylw = 0xFFFBBC05U, sky = 0xFF4A9BE8U;
+            fill_box(nrm, w, h, 5, 11, 30, 11, sky);
+            fill_box(nrm, w, h, 5, 11, 30, 2, lbu);
+            /* Crisp cloud silhouette */
+            fill_box(nrm, w, h, 12, 17, 16, 4, wht);
+            fill_box(nrm, w, h, 14, 14, 11, 4, wht);
+            fill_box(nrm, w, h, 17, 12, 6, 3, wht);
+            /* Google Drive tri-color accent stripe along front bezel */
+            fill_box(nrm, w, h, 6, 25, 7, 2, gblu);
+            fill_box(nrm, w, h, 13, 25, 7, 2, ggrn);
+            fill_box(nrm, w, h, 20, 25, 7, 2, gylw);
         }
         /* Selected: glowing gold LED & lifted highlight */
         wb_memcpy(sel, nrm, (size_t)w * (size_t)h * 4);

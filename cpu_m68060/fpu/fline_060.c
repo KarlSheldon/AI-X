@@ -124,6 +124,61 @@ static bool fp_test_cc(const m68060_cpu_t *c, int cond) {
     return false;
 }
 
+static fp80_t fp80_round_int_exact(fp80_t x, int trunc, uint32_t fpcr) {
+    if (fp80_is_nan(x) || fp80_is_inf(x) || fp80_is_zero(x)) return x;
+    int sign = fp80_is_neg(x);
+    int exp = (int)(x.exp_sign & 0x7FFFU) - 16383;
+    if (exp >= 63) return x; /* all 64 mantissa bits are already integer */
+    int rnd = trunc ? 1 : (int)((fpcr >> 4) & 3U); /* 0=RN,1=RZ,2=RM,3=RP */
+    if (exp < 0) {
+        int up = 0;
+        if (rnd == 0) up = (exp == -1 && (x.mant & 0x7FFFFFFFFFFFFFFFULL) != 0);
+        else if (rnd == 2) up = sign;
+        else if (rnd == 3) up = !sign;
+        if (!up) { fp80_t z = { 0ULL, (uint16_t)(sign ? 0x8000U : 0U), { 0, 0, 0 } }; return z; }
+        fp80_t one = fp80_const(0x32);
+        return sign ? fp80_neg(one) : one;
+    }
+    int frac_bits = 63 - exp;
+    uint64_t mask = (frac_bits >= 64) ? ~0ULL : ((1ULL << frac_bits) - 1ULL);
+    uint64_t frac = x.mant & mask;
+    uint64_t m = x.mant & ~mask;
+    if (frac != 0) {
+        int inc = 0;
+        if (rnd == 0) {
+            uint64_t half_b = 1ULL << (frac_bits - 1);
+            uint64_t lsb = 1ULL << frac_bits;
+            if (frac > half_b || (frac == half_b && (m & lsb))) inc = 1;
+        } else if (rnd == 2) inc = sign;
+        else if (rnd == 3) inc = !sign;
+        if (inc) {
+            uint64_t step = 1ULL << frac_bits;
+            if (m + step < m) {
+                m = 0x8000000000000000ULL;
+                exp++;
+            } else {
+                m += step;
+            }
+        }
+    }
+    fp80_t out;
+    out.mant = m;
+    out.exp_sign = (uint16_t)((sign ? 0x8000U : 0U) | (uint16_t)(exp + 16383));
+    out.pad[0] = out.pad[1] = out.pad[2] = 0;
+    return out;
+}
+
+static void apply_prec_round(int fop, fp80_t *res) {
+    if (fop == 0x24 || fop == 0x27 || fop == 0x40 || fop == 0x41 ||
+        fop == 0x58 || fop == 0x5A || fop == 0x60 || fop == 0x62 ||
+        fop == 0x63 || fop == 0x68) {
+        *res = fp80_from_f32(fp80_to_f32(*res));
+    } else if (fop == 0x44 || fop == 0x45 || fop == 0x5C || fop == 0x5E ||
+               fop == 0x64 || fop == 0x66 || fop == 0x67 || fop == 0x6C) {
+        *res = fp80_from_f64(fp80_to_f64(*res));
+    }
+}
+
 void m68060_exec_fline(m68060_cpu_t *c, uint16_t op) {
     int sub  = (op >> 6) & 7;
     int mode = (op >> 3) & 7;
@@ -148,8 +203,14 @@ void m68060_exec_fline(m68060_cpu_t *c, uint16_t op) {
         else if (mode != 2) (void)fp_mem_ea(c, mode, reg, 12);
         return;
     }
-    if (sub == 1) { /* FScc / FDBcc */
+    if (sub == 1) { /* FScc / FDBcc / FTRAPcc */
         uint16_t cond = m68k_fetch16(c) & 0x3F;
+        if (mode == 7 && (reg == 2 || reg == 3 || reg == 4)) {
+            if (reg == 2) (void)m68k_fetch16(c);
+            else if (reg == 3) (void)m68k_fetch32(c);
+            if (fp_test_cc(c, cond)) m68060_raise_exception(c, VEC_TRAPV, c->fault_pc);
+            return;
+        }
         if (mode == 1) {
             int16_t disp = (int16_t)m68k_fetch16(c);
             if (!fp_test_cc(c, cond)) {
@@ -282,13 +343,13 @@ void m68060_exec_fline(m68060_cpu_t *c, uint16_t op) {
     fp80_t res = src;
     switch (fop) {
         case 0x00: case 0x40: case 0x44: res = src; break; /* FMOVE */
-        case 0x01: res = fp80_from_int32(fp80_to_int32(src, 0)); break; /* FINT */
+        case 0x01: res = fp80_round_int_exact(src, 0, c->fpcr); break; /* FINT */
         case 0x02: { /* FSINH */
             fp80_t ep = fp80_exp(src), em = fp80_exp(fp80_neg(src));
             res = fp80_mul(half, fp80_sub(ep, em));
             break;
         }
-        case 0x03: res = fp80_from_int32(fp80_to_int32(src, 1)); break; /* FINTRZ */
+        case 0x03: res = fp80_round_int_exact(src, 1, c->fpcr); break; /* FINTRZ */
         case 0x04: case 0x41: case 0x45: res = fp80_sqrt(src); break;
         case 0x06: res = fp80_log(fp80_add(one, src)); break; /* FLOGNP1 */
         case 0x08: res = fp80_sub(fp80_exp(src), one); break; /* FETOXM1 */
@@ -356,6 +417,8 @@ void m68060_exec_fline(m68060_cpu_t *c, uint16_t op) {
         case 0x3A: fp_set_cc(c, src); return; /* FTST */
         default: res = src; break;
     }
+    apply_prec_round(fop, &res);
     c->fp[dst] = res;
     fp_set_cc(c, res);
 }
+

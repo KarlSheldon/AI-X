@@ -468,6 +468,36 @@ static void populate_desktop_icons(void) {
         add_desk_icon(right_icons[i].lbl, right_icons[i].path, right_icons[i].wt, rx, ry);
         ry = (WORD)(ry + step);
     }
+    /* Load user Leave-Out icons persisted in SYS:.backdrop */
+    {
+        UBYTE *bd = NULL; ULONG bd_len = 0;
+        if (wb_file_read_all("SYS:.backdrop", &bd, &bd_len) == 0 && bd && bd_len > 0) {
+            WORD bx = 116, by = 34;
+            char *s = (char *)bd;
+            while (*s && g_desk_cnt < MAX_DESK_ICONS) {
+                while (*s == '\r' || *s == '\n' || *s == ' ' || *s == '\t') s++;
+                if (!*s) break;
+                char line[128]; size_t k = 0;
+                while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+                line[k] = '\0';
+                if (!line[0]) continue;
+                BOOL dup = FALSE;
+                for (int i = 0; i < g_desk_cnt; i++) {
+                    if (wb_stricmp(g_desk_icons[i].path, line) == 0) { dup = TRUE; break; }
+                }
+                if (dup) continue;
+                const char *lbl = line;
+                for (const char *p = line; *p; p++) if (*p == '/' || *p == ':') lbl = p + 1;
+                fs_stat_t st;
+                int wbt = WBPROJECT;
+                if (vfs_stat(line, &st) == 0 && (st.mode & FS_MODE_IFDIR)) wbt = WBDRAWER;
+                add_desk_icon(lbl[0] ? lbl : line, line, wbt, bx, by);
+                by = (WORD)(by + step);
+                if (by + 64 > sh) { by = 34; bx = (WORD)(bx + 86); }
+            }
+        }
+        if (bd) wb_free(bd);
+    }
 }
 
 void wb_desktop_refresh_volumes(void) {
@@ -737,7 +767,9 @@ void wb_desktop_open_file(const char *path) {
         return;
     }
     if (wb_stricmp(base, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
+    if (wb_stricmp(base, "GDrive") == 0 || wb_stricmp(base, "GDrivePrefs") == 0) { wb_app_prefs_gdrive(); return; }
     if (wb_stricmp(base, "AmigaWeb") == 0) { wb_app_amigaweb(NULL); return; }
+    if (wb_stricmp(base, "BP7IDE") == 0 || wb_stricmp(base, "BP") == 0) { wb_app_bp7ide(NULL); return; }
     if (wb_stricmp(base, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(base, "MUI") == 0 || wb_stricmp(base, "MUIPrefs") == 0) { wb_app_prefs_mui(); return; }
     if (wb_stricmp(base, "PSI") == 0) { wb_app_mui_psi(); return; }
@@ -752,7 +784,10 @@ void wb_desktop_open_file(const char *path) {
             wb_free(hdr); wb_desktop_run_command(path); return;
         }
         if (hlen >= 4 && hdr[0] == 0 && hdr[1] == 0 && hdr[2] == 0x03 && hdr[3] == 0xF3) {
-            wb_free(hdr); wb_desktop_run_command(path); return;
+            wb_free(hdr);
+            extern int hunk_amiga_exec_wb(const char *path, const char *arg_path_opt);
+            (void)hunk_amiga_exec_wb(path, NULL);
+            return;
         }
         if (wb_strncmp((const char *)hdr, "#!AMIGACMD ", 11) == 0) {
             char cmd[128]; size_t k = 0;
@@ -803,6 +838,21 @@ void wb_desktop_open_file(const char *path) {
             FreeDiskObject(dob); wb_desktop_run_command(cmd); return;
         }
         if (wb_stricmp(dtb, "MultiView") != 0) {
+            char cands[4][160];
+            wb_snprintf(cands[0], sizeof(cands[0]), "%s", dt);
+            wb_snprintf(cands[1], sizeof(cands[1]), "C:%s", dtb);
+            wb_snprintf(cands[2], sizeof(cands[2]), "SYS:Utilities/%s", dtb);
+            wb_snprintf(cands[3], sizeof(cands[3]), "SYS:Tools/%s", dtb);
+            for (int ci = 0; ci < 4; ci++) {
+                UBYTE magic[4]; uint32_t got = 0;
+                if (vfs_read_at(cands[ci], 0, magic, 4, &got) == 0 && got == 4 &&
+                    magic[0] == 0 && magic[1] == 0 && magic[2] == 0x03 && magic[3] == 0xF3) {
+                    extern int hunk_amiga_exec_wb(const char *path, const char *arg_path_opt);
+                    FreeDiskObject(dob);
+                    (void)hunk_amiga_exec_wb(cands[ci], path);
+                    return;
+                }
+            }
             char dname[64]; wb_strncpy(dname, dtb, 63); dname[63] = 0;
             FreeDiskObject(dob);
             wb_launch_named_app(dname, path);
@@ -851,10 +901,12 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
+    if (wb_stricmp(app_name, "GDrive") == 0 || wb_stricmp(app_name, "GDrivePrefs") == 0) { wb_app_prefs_gdrive(); return; }
     if (wb_stricmp(app_name, "MUI") == 0 || wb_stricmp(app_name, "MUIPrefs") == 0) { wb_app_prefs_mui(); return; }
     if (wb_stricmp(app_name, "PSI") == 0) { wb_app_mui_psi(); return; }
     if (wb_stricmp(app_name, "Memory") == 0 || wb_stricmp(app_name, "MemPrefs") == 0) { wb_app_prefs_memory(); return; }
     if (wb_stricmp(app_name, "AmigaWeb") == 0) { wb_app_amigaweb(arg); return; }
+    if (wb_stricmp(app_name, "BP7IDE") == 0 || wb_stricmp(app_name, "BP") == 0) { wb_app_bp7ide(arg); return; }
     wb_desktop_open_file(app_name);
 }
 
@@ -1015,7 +1067,9 @@ void wb_desktop_open_drawer(const char *path) {
     drawer_win_t *dw = (drawer_win_t *)wb_zalloc(sizeof(drawer_win_t));
     wb_strncpy(dw->path, path, 127);
     dw->show_all = FALSE;
-    if (wb_stricmp(path, wb_downloads_get_dir()) == 0 || wb_stricmp(path, "SYS:Downloads") == 0) {
+    if (wb_stricmp(path, wb_downloads_get_dir()) == 0 || wb_stricmp(path, "SYS:Downloads") == 0 ||
+        wb_strnicmp(path, "GDRIVE:", 7) == 0 || wb_strnicmp(path, "GD0:", 4) == 0 ||
+        wb_strnicmp(path, "GoogleDrive:", 12) == 0 || wb_strnicmp(path, "/mnt/gdrive", 11) == 0) {
         dw->show_all = TRUE;
     }
     dw->view_mode = 0;
@@ -1073,8 +1127,13 @@ static void desktop_click(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) {
     for (int i = 0; i < ac; i++) {
         struct AppIcon *ai = wb_appicon_get(i);
         if (ai && mx >= ai->ai_X - 8 && mx < ai->ai_X + 52 && my >= ai->ai_Y && my < ai->ai_Y + 54) {
-            if (dbl && ai->ai_IsIconifiedWin) {
-                UniconifyWindow((struct Window *)(uintptr_t)ai->ai_UserData);
+            if (dbl) {
+                if (ai->ai_IsIconifiedWin) {
+                    UniconifyWindow((struct Window *)(uintptr_t)ai->ai_UserData);
+                } else {
+                    extern void wb_notify_appicon_click(struct AppIcon *ai);
+                    wb_notify_appicon_click(ai);
+                }
             }
             return;
         }
@@ -1344,6 +1403,47 @@ void wb_handle_menu_pick(UWORD code) {
                 FreeDiskObject(dob);
                 wb_desktop_set_status("Icon position snapshotted to .info.");
             }
+        } else if (it == 3 && sel_path) { /* Leave Out -> SYS:.backdrop */
+            UBYTE *bd = NULL; ULONG bd_len = 0;
+            BOOL exists = FALSE;
+            (void)wb_file_read_all("SYS:.backdrop", &bd, &bd_len);
+            if (bd && wb_strstr((const char *)bd, sel_path)) exists = TRUE;
+            if (!exists) {
+                char outbuf[2048];
+                size_t cur = 0;
+                if (bd && bd_len > 0) {
+                    cur = bd_len < sizeof(outbuf) - 160 ? bd_len : sizeof(outbuf) - 160;
+                    wb_memcpy(outbuf, bd, cur);
+                    if (cur > 0 && outbuf[cur - 1] != '\n') outbuf[cur++] = '\n';
+                }
+                int wn = wb_snprintf(outbuf + cur, sizeof(outbuf) - cur, "%s\n", sel_path);
+                if (wn > 0) (void)vfs_write_all("SYS:.backdrop", outbuf, (uint32_t)(cur + (size_t)wn));
+            }
+            if (bd) wb_free(bd);
+            populate_desktop_icons();
+            intuition_redraw_all();
+            wb_desktop_set_status("Icon left out on Workbench.");
+        } else if (it == 4 && sel_path) { /* Put Away <- SYS:.backdrop */
+            UBYTE *bd = NULL; ULONG bd_len = 0;
+            if (wb_file_read_all("SYS:.backdrop", &bd, &bd_len) == 0 && bd) {
+                char outbuf[2048]; size_t o = 0;
+                char *s = (char *)bd;
+                while (*s) {
+                    while (*s == '\r' || *s == '\n') s++;
+                    if (!*s) break;
+                    char line[128]; size_t k = 0;
+                    while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+                    line[k] = '\0';
+                    if (wb_stricmp(line, sel_path) != 0 && o + k + 2 < sizeof(outbuf)) {
+                        wb_memcpy(outbuf + o, line, k); o += k; outbuf[o++] = '\n';
+                    }
+                }
+                (void)vfs_write_all("SYS:.backdrop", outbuf, (uint32_t)o);
+                wb_free(bd);
+            }
+            populate_desktop_icons();
+            intuition_redraw_all();
+            wb_desktop_set_status("Icon put away from Workbench.");
         } else if (it == 6) {
             wb_empty_trash();
         }
@@ -1426,8 +1526,17 @@ static void wb_run_wbstartup(void) {
         }
     }
     for (int i = 0; i < cnt; i++) {
-        cx_broker_command(items[i].name, CXCMD_ENABLE);
-        if (items[i].popup) cx_broker_command(items[i].name, CXCMD_APPEAR);
+        char fp[160];
+        wb_snprintf(fp, sizeof(fp), "SYS:WBStartup/%s", items[i].name);
+        UBYTE magic[4]; uint32_t got = 0;
+        if (vfs_read_at(fp, 0, magic, 4, &got) == 0 && got == 4 &&
+            magic[0] == 0 && magic[1] == 0 && magic[2] == 0x03 && magic[3] == 0xF3) {
+            extern int hunk_amiga_exec_wb(const char *path, const char *arg_path_opt);
+            (void)hunk_amiga_exec_wb(fp, NULL);
+        } else {
+            cx_broker_command(items[i].name, CXCMD_ENABLE);
+            if (items[i].popup) cx_broker_command(items[i].name, CXCMD_APPEAR);
+        }
     }
     wb_free(items);
     wb_free(ents);

@@ -60,23 +60,30 @@ def main():
             print("FAIL: no 1.SYS:> prompt")
             return 1
 
+        full_log = ""
         for bin_path in ["/Tests/glibc_compliance_test_dyn", "/Tests/glibc_compliance_test_static"]:
             print(f"\n=== Running {bin_path} ===")
             send_line(p, bin_path)
-            out, hit = read_until(p, "[GLIBC-TEST] SUMMARY:", 180)
+            out, hit = read_until(p, "[GLIBC-TEST] SUMMARY:", 240)
+            full_log += out
             if not hit:
                 print(f"\nFAIL: {bin_path} did not print summary")
                 return 1
             tail, _ = read_until(p, "1.SYS:>", 30, acc=out[out.rfind("[GLIBC-TEST] SUMMARY:"):])
+            full_log += tail
             m = SUMMARY_RE.search(tail)
             if not m:
                 print(f"\nFAIL: could not parse summary for {bin_path}: {tail[:200]!r}")
                 return 1
             passed, failed = int(m.group(1)), int(m.group(2))
             print(f"\n>>> {bin_path}: {passed} passed, {failed} failed")
-            if failed != 0 or passed < 60:
-                print(f"FAIL: {bin_path} thresholds not met (need >=60 passed, 0 failed)")
+            if failed != 0 or passed < 75:
+                print(f"FAIL: {bin_path} thresholds not met (need >=75 passed, 0 failed)")
                 return 1
+
+        if "[68060 MMU FAULT]" in full_log:
+            print("FAIL: detected [68060 MMU FAULT] in serial log!")
+            return 1
 
         send_line(p, "Shutdown")
         p.wait(timeout=20)
@@ -87,7 +94,7 @@ def main():
             p.wait(timeout=5)
 
     if ok_all:
-        print("\n=== FULL POSIX & GLIBC 2.39 QEMU SUITE: PASS ===")
+        print("\n=== FULL POSIX & GLIBC 2.39 QEMU SUITE: PASS (0 MMU faults) ===")
         return 0
     return 1
 

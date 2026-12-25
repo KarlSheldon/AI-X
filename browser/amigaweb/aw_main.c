@@ -112,6 +112,15 @@ void aw_tab_close(aw_app_t *app, int idx) {
 
 int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     if (!tab || !url || !url[0]) return -1;
+    char norm_url[AW_MAX_URL];
+    if (!strstr(url, "://") &&
+        strncasecmp(url, "SYS:", 4) != 0 &&
+        strncasecmp(url, "RAM:", 4) != 0 &&
+        strncasecmp(url, "DH0:", 4) != 0 &&
+        url[0] != '/') {
+        snprintf(norm_url, sizeof(norm_url), "https://%s", url);
+        url = norm_url;
+    }
     snprintf(tab->url, sizeof(tab->url), "%s", url);
     if (push_hist) {
         if (tab->hist_pos < tab->hist_len) tab->hist_len = tab->hist_pos;
@@ -122,12 +131,13 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     }
     aw_net_resp_t resp;
     int rc = aw_net_fetch(app, url, "GET", NULL, 0, &resp);
+    tab->last_status = resp.status;
     if (rc != 0 || !resp.body) {
-        char err_html[512];
+        char err_html[1024];
         snprintf(err_html, sizeof(err_html),
                  "<html><head><title>Load Error</title></head>"
                  "<body style=\"background:#1c1215;color:#fed7d7\">"
-                 "<h1>Cannot Load Page</h1><p>%s</p><p>%s</p></body></html>",
+                 "<h1>Cannot Load Page</h1><p>%.256s</p><p>%.200s</p></body></html>",
                  url, resp.err[0] ? resp.err : "Network error");
         aw_dom_parse_html(app, tab, err_html, strlen(err_html));
         aw_layout_tab(app, tab, app->win_w);
@@ -137,6 +147,7 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     }
     snprintf(tab->url, sizeof(tab->url), "%s", resp.final_url[0] ? resp.final_url : url);
     tab->is_tls = resp.is_tls;
+    tab->last_status = resp.status;
     snprintf(tab->http_ver, sizeof(tab->http_ver), "%s", resp.http_ver);
 
     if (strstr(resp.content_type, "svg")) {
@@ -259,6 +270,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--download") == 0 && i + 1 < argc) dl_url = argv[++i];
         else if (strcmp(argv[i], "--insecure") == 0) app->insecure_tls = true;
         else if (strcmp(argv[i], "--open-devtools") == 0) app->show_devtools = true;
+        else if (strcmp(argv[i], "--devtools-network") == 0) { app->show_devtools = true; app->devtools_tab = 1; }
         else if (strcmp(argv[i], "--dump-dom") == 0) dump_dom = true;
         else if (strcmp(argv[i], "--ready-marker") == 0 && i + 1 < argc)
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
@@ -311,8 +323,11 @@ int main(int argc, char **argv) {
             app->dirty = false;
             if (!printed_ready) {
                 printed_ready = true;
-                printf("[AMIGAWEB-READY] tab='%s' url='%s'\n",
-                       app->tabs[app->active_tab].title, app->tabs[app->active_tab].url);
+                aw_tab_t *at = &app->tabs[app->active_tab];
+                printf("[AMIGAWEB-READY] tab='%s' url='%s' status=%ld http=%s tls=%d\n",
+                       at->title, at->url, at->last_status,
+                       at->http_ver[0] ? at->http_ver : "NONE",
+                       at->is_tls ? 1 : 0);
                 fflush(stdout);
             }
         }

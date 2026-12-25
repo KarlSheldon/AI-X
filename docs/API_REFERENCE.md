@@ -29,6 +29,8 @@ All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-
 | `scanner.device` v40.1 | 8 LVOs (`-42..-84`), Canon/HP/Epson USB & WiFi (eSCL/BJNP-Scan) drivers, 10 `GID_PICTURE` encoders, crop/scale, direct Scan-to-PDF, Copy-to-Printer |
 | `muimaster.library` v20.68060 | MUI 3.8 / MUI 5 (29 LVOs `-30..-234`), BOOPSI ABI, standard classes, 16 built-in MCCs (`BetterString`, `Textinput`, `NList`, `NListview`, `NFloattext`, `NBalance`, `TextEditor`, `Textinputscroll`, `Busy`, `Lamp`, `Urltext`, `Hyperlink`, `TheButton`, `TheBar`, `TheBarVirt`, `Aboutbox`), disk `.mcc` loader (`MCC_Query`), `MUIPrefs`, `PSI` |
 | `highmem.library` v1.0 | Extended PC High-Memory (`PV_HMEM` @ `0xFF00C000`, 12 LVOs `-30..-96`), >4 GiB PC RAM pool, 2032 MiB bank switching (`$80000000`), 16 MiB supervisor aperture (`$F2000000`), pinned Exec Fast RAM, 64-bit extents, user-sized `RAD:` RAM drives (`PFS3`/`FFS`/`FAT32`) |
+| `reqtools.library` v38.1436 / `openurl.library` v7.11 / `resource.library` v44.1 | Clean-room requester toolkit, browser/URL dispatch, and ReAction `.resource` UI loader |
+| ReAction BOOPSI classes | `window.class`, `requester.class`, `arexx.class`, `images/glyph.image`, and 22 gadgets (`layout`, `button`, `string`, `checkbox`, `chooser`, `listbrowser`, `integer`, `clicktab`, `scroller`, `slider`, `fuelgauge`, `radiobutton`, `space`, `speedbar`, `getfile`, `getfont`, `getscreenmode`, `texteditor`, `page`, etc.) |
 | `mathieeedoub*` / `mathffp` | IEEE 754 & Motorola FFP math |
 
 ## DataTypes v47.2 Extensions (`<amigaos68k/datatypes_ext.h>`)
@@ -50,7 +52,7 @@ Query extended disk image attributes via `GetDTAttrsA()`:
 
 ## Hybrid POSIX ↔ AmigaOS Bridge (`SYS_AMIGA_LVO` = `#499`)
 
-Header: `<amigaos68k/posix_bridge.h>` and `<amigaos68k/amiga_lvo.h>` (link with `-lamiga_elf`).
+Header: `<amigaos68k/posix_bridge.h>`, `<amigaos68k/amiga_lvo.h>`, and `m68k_kernel/include/gdrive_ipc.h` (link with `-lamiga_elf`).
 
 | `op` (`d1`) | Constant | Arguments (`d2..d5`) | Returns (`d0`) |
 | --- | --- | --- | --- |
@@ -61,6 +63,15 @@ Header: `<amigaos68k/posix_bridge.h>` and `<amigaos68k/amiga_lvo.h>` (link with 
 | `4` | `AMIGA_LVO_UNMOUNT` | `d2=dev_uva` | `0` on success, negative errno on error |
 | `5` | `AMIGA_LVO_DTPROBE` | `d2=path_uva`, `d3=amiga_dt_info_t_uva` | `0` or `-ENOENT` |
 | `6` | `AMIGA_LVO_SYSBASE` | — | `AbsExecBase` pointer |
+| `7..15` | Workbench Surface / Downloads / DT ARGB | See `amiga_lvo.h` | Window handle (`>=0`), bytes, or `0`/errno |
+| `16` | `GD_IPC_MOUNT` | `d2=gdrive_ipc_mount_t_uva` | `0` on success (`FS_TYPE_GDRIVE=17`) |
+| `17` | `GD_IPC_UNMOUNT` | — | `0` on success |
+| `18` | `GD_IPC_CLEAR_TREE` | — | `0` on success |
+| `19` | `GD_IPC_PUT_NODE` | `d2=gdrive_ipc_node_t_uva` | `0` on success |
+| `20` | `GD_IPC_POP_OP` | `d2=gdrive_ipc_op_t_uva` | `1` if op popped, `0` if empty |
+| `21` | `GD_IPC_ACK_OP` | `d2=gdrive_ipc_ack_t_uva` | `0` on success |
+| `22` | `GD_IPC_STATUS` | `d2=gdrive_ipc_status_t_uva` | `0` on success |
+| `23` | `GD_IPC_SET_QUOTA` | `d2=gdrive_ipc_quota_t_uva` | `0` on success |
 
 C wrapper functions in `libamiga_elf.a`:
 ```c
@@ -85,10 +96,14 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 - `kmod.h` — Host x86_64 `.kmod` module descriptor ABI
 - `vesa.h` — VESA (`0x5001xxxx`), RTG (`0x5000xxxx`), PAL/NTSC/Multiscan/A2024 ModeIDs
 - `highmem.h` — `PV_HMEM` (`0xFF00C000`), `highmem.library` v1.0 bank switching, 64-bit extents, Exec Fast RAM, and `RAD:` RAM drive API
-- `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes (`0..15`)
+- `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes (`0..23`, including `gdrive_ipc.h` `16..23`)
 
 See `docs/WEB_BROWSER_AND_SCRIPTING.md` for `AmigaWeb`, the 13 upstream C web/scripting library ports (`mbedTLS`, `Brotli`, `nghttp2`, `libcurl`, `Lexbor`, `libpng`, `libjpeg-turbo`, `libwebp`, `FreeType 2`, `QuickJS-NG`, `Wasm3`, `Lua 5.4`, `NanoSVG`), the 13 Web Format DataTypes, and `DownloadsPrefs`.
 
 See `docs/MUI_GUIDE.md` for clean-room MUI 3.8 / MUI 5 (`muimaster.library` v20.68060), built-in & disk `.mcc` custom classes, `MUIPrefs`, `PSI`, and NDK Examples 11–12.
 
 See `docs/HIGH_MEMORY.md` for >4 GiB PC RAM discovery, 2032 MiB bank switching, pinned Exec Fast RAM, `highmem.library` v1.0, `HIGHMEM`/`RAD`/`REMRAD`, and `MemPrefs`.
+
+See `docs/GDRIVE_CONNECTOR.md` for the Google Drive System Disk (`GDRIVE:` / `GD0:` / `/mnt/gdrive`, `FS_TYPE_GDRIVE=17`, `/usr/sbin/gdrived`, `MountGDrive`, `GDrivePrefs`, `ENVARC:GDrive/config.ini`).
+
+See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`/`tpc`), Free Pascal (`fpc`), 16 units, 4 examples, dual `-Tamiga` Hunk / `-Tposix` ELF32 backends, and the classic blue GUI/TUI IDE (`bp`/`fp`).

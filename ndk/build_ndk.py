@@ -685,6 +685,8 @@ def stage_docs(repo_root, stage_dir):
         ("SCANNER_DRIVERS.md",       "ScannerDrivers.guide",       "Canon/HP/Epson USB & WiFi Scanners"),
         ("MUI_GUIDE.md",             "MUI.guide",                  "MUI 3.8/5 Clean-Room Guide"),
         ("HIGH_MEMORY.md",           "HighMemory.guide",           "Extended PC Memory, Banks & RAD"),
+        ("GDRIVE_CONNECTOR.md",      "GDriveConnector.guide",      "Google Drive System Disk Connector"),
+        ("PASCAL_GUIDE.md",          "PascalGuide.guide",          "Borland Pascal 7 & Free Pascal Guide"),
         ("TOOLCHAIN_AND_TESTING.md", "ToolchainAndTesting.guide",  "Toolchain, FlexCat & Testing"),
     ]
     present = []
@@ -718,7 +720,7 @@ def stage_docs(repo_root, stage_dir):
         "  NDK:Include_I/lvo/      MC68060 assembly _LVO equates",
         "  NDK:Autodocs/AG/        AmigaOS 3.2R4 Autodocs (AmigaGuide)",
         "  NDK:FlexCat/            35 FlexCat .sd source description templates",
-        "  NDK:Examples/AmigaOS68k/ 12 compilable Hunk & POSIX-hybrid examples",
+        "  NDK:Examples/AmigaOS68k/ 13 compilable Hunk & POSIX-hybrid examples",
         "  NDK:Docs/DevKits/       Warp3D, Installer & NSDPatch documentation",
         "@endnode",
     ]

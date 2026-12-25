@@ -87,17 +87,1103 @@ download_and_extract() {
 # 1. Network config & Mozilla CA roots
 if [ ! -f "${SYSROOT}/.stamp_web_certs" ]; then
     echo "=== [1/14] Network config & Mozilla CA roots ==="
-    printf "127.0.0.1 localhost amiga060\n" > "${SYSROOT}/etc/hosts"
-    printf "hosts: files dns\n" > "${SYSROOT}/etc/nsswitch.conf"
+    printf "127.0.0.1 localhost amiga060\n::1 localhost\n" > "${SYSROOT}/etc/hosts"
+    printf "passwd: files\ngroup: files\nhosts: files dns\nservices: files\nprotocols: files\n" > "${SYSROOT}/etc/nsswitch.conf"
     cp -f /etc/ssl/certs/ca-certificates.crt "${SYSROOT}/etc/ssl/certs/ca-certificates.crt"
     cp -f /etc/ssl/certs/ca-certificates.crt "${SYSROOT}/Devs/Certs/cacert.pem"
     touch "${SYSROOT}/.stamp_web_certs"
 fi
 
-# 2. mbedTLS 3.6.2 (TLS 1.2 + TLS 1.3 + ALPN + SNI + PSA Crypto)
+# 2. mbedTLS 3.6.2 (TLS 1.2 + TLS 1.3 + ALPN + SNI + PSA Crypto + MC68060 mulu.l & Curve25519 fast-path)
 if [ ! -f "${SYSROOT}/.stamp_web_mbedtls" ]; then
     echo "=== [2/14] mbedTLS 3.6.2 ==="
     download_and_extract "mbedtls-3.6.2" "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2"
+    python3 - "${SRC_DIR}/mbedtls-3.6.2" <<'PYEOF'
+import os, sys
+
+root = sys.argv[1]
+
+# (a) library/bn_mul.h: enable branchless, zero-addx inline mulu.l MULADDC for MC68020-MC68060
+bn_path = os.path.join(root, "library", "bn_mul.h")
+with open(bn_path, "r") as f:
+    bn = f.read()
+start_tag = "#if defined(__mc68020__) || defined(__mcpu32__)"
+end_tag = "#endif /* MC68000 */"
+si = bn.find(start_tag)
+ei = bn.find(end_tag, si)
+assert si >= 0 and ei > si, "m68k MULADDC block not found in bn_mul.h"
+new_m68k = r"""#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || \
+    defined(__mc68060__) || defined(__mcpu32__)
+
+/* Clean-room branchless MC68060-friendly MULADDC using mulu.l + scs/extb.l/sub.l
+ * (avoids __muldi3 libgcc calls, avoids undefined-X bugs, 100% straight-line JIT). */
+#define MULADDC_X1_INIT                                 \
+    {                                                   \
+        mbedtls_mpi_uint _h, _l, _t;
+
+#define MULADDC_X1_CORE                                 \
+        _l = *s++;                                      \
+        __asm__ (                                       \
+            "mulu.l %5, %0:%1\n\t"                      \
+            "add.l  %2, %1\n\t"                         \
+            "scs    %4\n\t"                             \
+            "extb.l %4\n\t"                             \
+            "sub.l  %4, %0\n\t"                         \
+            "moveq  #0, %2\n\t"                         \
+            "add.l  %1, (%3)+\n\t"                      \
+            "scs    %4\n\t"                             \
+            "extb.l %4\n\t"                             \
+            "sub.l  %4, %2\n\t"                         \
+            "add.l  %0, %2\n\t"                         \
+            : "=&d" (_h), "+&d" (_l), "+&d" (c),        \
+              "+a" (d), "=&d" (_t)                      \
+            : "d" (b)                                   \
+            : "cc", "memory"                            \
+        );
+
+#define MULADDC_X1_STOP                                 \
+    }
+
+#endif /* MC68000 */"""
+bn = bn[:si] + new_m68k + bn[ei + len(end_tag):]
+with open(bn_path, "w") as f:
+    f.write(bn)
+
+# (b) library/ecp.c: clean-room constant-time RFC 7748 Curve25519 (8x32-bit limbs + mulu.l)
+ecp_path = os.path.join(root, "library", "ecp.c")
+with open(ecp_path, "r") as f:
+    ecp = f.read()
+
+helper_anchor = "static int ecp_mul_mxz(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,"
+hi = ecp.find(helper_anchor)
+assert hi >= 0, "ecp_mul_mxz not found in ecp.c"
+
+c25519_code = r"""#if defined(MBEDTLS_ECP_DP_CURVE25519_ENABLED)
+typedef uint32_t c25519_fe[8];
+
+static inline void c25519_mul32(uint32_t a, uint32_t b, uint32_t *hi, uint32_t *lo)
+{
+#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__)
+    uint32_t h, l = a;
+    __asm__("mulu.l %2,%0:%1" : "=d"(h), "+d"(l) : "d"(b));
+    *hi = h;
+    *lo = l;
+#else
+    uint64_t p = (uint64_t)a * (uint64_t)b;
+    *hi = (uint32_t)(p >> 32);
+    *lo = (uint32_t)p;
+#endif
+}
+
+static void c25519_add(c25519_fe out, const c25519_fe a, const c25519_fe b)
+{
+    uint32_t c = 0;
+    for (int i = 0; i < 8; i++) {
+        uint32_t s = a[i] + b[i];
+        uint32_t c1 = (s < a[i]);
+        uint32_t s2 = s + c;
+        uint32_t c2 = (s2 < s);
+        out[i] = s2;
+        c = c1 + c2;
+    }
+    uint32_t add = c * 38U;
+    for (int i = 0; i < 8; i++) {
+        uint32_t v = out[i] + add;
+        add = (v < out[i]);
+        out[i] = v;
+    }
+    out[0] += add * 38U;
+}
+
+static void c25519_sub(c25519_fe out, const c25519_fe a, const c25519_fe b)
+{
+    uint32_t brw = 0;
+    for (int i = 0; i < 8; i++) {
+        uint32_t d = a[i] - brw;
+        uint32_t b1 = (a[i] < brw);
+        uint32_t d2 = d - b[i];
+        uint32_t b2 = (d < b[i]);
+        out[i] = d2;
+        brw = b1 + b2;
+    }
+    uint32_t sub = brw * 38U;
+    for (int i = 0; i < 8; i++) {
+        uint32_t d = out[i] - sub;
+        sub = (out[i] < sub);
+        out[i] = d;
+    }
+    out[0] -= sub * 38U;
+}
+
+static void c25519_mul(c25519_fe out, const c25519_fe a, const c25519_fe b)
+{
+    uint32_t t[16];
+    memset(t, 0, sizeof(t));
+    for (int i = 0; i < 8; i++) {
+        uint32_t ai = a[i];
+        uint32_t carry = 0;
+        for (int j = 0; j < 8; j++) {
+            uint32_t hi, lo;
+            c25519_mul32(ai, b[j], &hi, &lo);
+            lo += carry; hi += (lo < carry);
+            uint32_t s = t[i + j] + lo;
+            hi += (s < lo);
+            t[i + j] = s;
+            carry = hi;
+        }
+        t[i + 8] = carry;
+    }
+    uint32_t carry = 0;
+    for (int i = 0; i < 8; i++) {
+        uint32_t hi, lo;
+        c25519_mul32(t[i + 8], 38U, &hi, &lo);
+        lo += carry; hi += (lo < carry);
+        uint32_t s = t[i] + lo;
+        hi += (s < lo);
+        out[i] = s;
+        carry = hi;
+    }
+    uint32_t add = carry * 38U;
+    for (int i = 0; i < 8; i++) {
+        uint32_t s = out[i] + add;
+        add = (s < out[i]);
+        out[i] = s;
+    }
+    uint32_t add2 = add * 38U;
+    for (int i = 0; i < 8; i++) {
+        uint32_t s = out[i] + add2;
+        add2 = (s < out[i]);
+        out[i] = s;
+    }
+    out[0] += add2 * 38U;
+}
+
+static void c25519_mul121665(c25519_fe out, const c25519_fe a)
+{
+    uint32_t carry = 0;
+    for (int i = 0; i < 8; i++) {
+        uint32_t hi, lo;
+        c25519_mul32(a[i], 121665U, &hi, &lo);
+        lo += carry; hi += (lo < carry);
+        out[i] = lo;
+        carry = hi;
+    }
+    uint32_t hi, lo;
+    c25519_mul32(carry, 38U, &hi, &lo);
+    for (int i = 0; i < 8; i++) {
+        uint32_t s = out[i] + lo;
+        lo = (s < out[i]);
+        out[i] = s;
+    }
+    out[0] += lo * 38U;
+}
+
+static void c25519_cswap(c25519_fe a, c25519_fe b, uint32_t swap)
+{
+    uint32_t mask = (uint32_t)0U - (swap & 1U);
+    for (int i = 0; i < 8; i++) {
+        uint32_t d = mask & (a[i] ^ b[i]);
+        a[i] ^= d;
+        b[i] ^= d;
+    }
+}
+
+static void c25519_freeze(c25519_fe r)
+{
+    for (int k = 0; k < 2; k++) {
+        uint32_t top = r[7] >> 31;
+        r[7] &= 0x7FFFFFFFU;
+        uint32_t add = top * 19U;
+        for (int i = 0; i < 8; i++) {
+            uint32_t s = r[i] + add;
+            add = (s < r[i]);
+            r[i] = s;
+        }
+    }
+    static const uint32_t p[8] = {
+        0xFFFFFFEDU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU,
+        0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0x7FFFFFFFU
+    };
+    c25519_fe t;
+    uint32_t brw = 0;
+    for (int i = 0; i < 8; i++) {
+        uint32_t d = r[i] - brw;
+        uint32_t b1 = (r[i] < brw);
+        uint32_t d2 = d - p[i];
+        uint32_t b2 = (d < p[i]);
+        t[i] = d2;
+        brw = b1 + b2;
+    }
+    uint32_t take_t = 0U - (1U - brw);
+    for (int i = 0; i < 8; i++) {
+        r[i] ^= take_t & (r[i] ^ t[i]);
+    }
+}
+
+static void c25519_inv(c25519_fe out, const c25519_fe z)
+{
+    c25519_fe r, t;
+    memcpy(t, z, sizeof(t));
+    memset(r, 0, sizeof(r));
+    r[0] = 1U;
+    for (int i = 0; i < 255; i++) {
+        if (i != 2 && i != 4) {
+            c25519_mul(r, r, t);
+        }
+        if (i < 254) {
+            c25519_mul(t, t, t);
+        }
+    }
+    memcpy(out, r, sizeof(r));
+}
+
+static int c25519_scalarmult(uint8_t out[32], const uint8_t k[32], const uint8_t u[32], int top_bit)
+{
+    c25519_fe x1, x2, z2, x3, z3, A, AA, B, BB, E, C, D, DA, CB, T;
+    for (int i = 0; i < 8; i++) {
+        x1[i] = (uint32_t)u[4 * i] | ((uint32_t)u[4 * i + 1] << 8) |
+                ((uint32_t)u[4 * i + 2] << 16) | ((uint32_t)u[4 * i + 3] << 24);
+    }
+    memset(x2, 0, sizeof(x2)); x2[0] = 1U;
+    memset(z2, 0, sizeof(z2));
+    memcpy(x3, x1, sizeof(x3));
+    memset(z3, 0, sizeof(z3)); z3[0] = 1U;
+    uint32_t swap = 0;
+    for (int t = top_bit; t >= 0; t--) {
+        uint32_t kt = (t < 256) ? ((k[t >> 3] >> (t & 7)) & 1U) : 0U;
+        swap ^= kt;
+        c25519_cswap(x2, x3, swap);
+        c25519_cswap(z2, z3, swap);
+        swap = kt;
+        c25519_add(A, x2, z2);
+        c25519_mul(AA, A, A);
+        c25519_sub(B, x2, z2);
+        c25519_mul(BB, B, B);
+        c25519_sub(E, AA, BB);
+        c25519_add(C, x3, z3);
+        c25519_sub(D, x3, z3);
+        c25519_mul(DA, D, A);
+        c25519_mul(CB, C, B);
+        c25519_add(T, DA, CB);
+        c25519_mul(x3, T, T);
+        c25519_sub(T, DA, CB);
+        c25519_mul(T, T, T);
+        c25519_mul(z3, x1, T);
+        c25519_mul(x2, AA, BB);
+        c25519_mul121665(T, E);
+        c25519_add(T, AA, T);
+        c25519_mul(z2, E, T);
+    }
+    c25519_cswap(x2, x3, swap);
+    c25519_cswap(z2, z3, swap);
+    c25519_fe zc;
+    memcpy(zc, z2, sizeof(zc));
+    c25519_freeze(zc);
+    uint32_t acc = 0;
+    for (int i = 0; i < 8; i++) acc |= zc[i];
+    if (acc == 0) return -1;
+    c25519_inv(T, z2);
+    c25519_mul(x2, x2, T);
+    c25519_freeze(x2);
+    for (int i = 0; i < 8; i++) {
+        out[4 * i]     = (uint8_t)(x2[i] & 0xFFU);
+        out[4 * i + 1] = (uint8_t)((x2[i] >> 8) & 0xFFU);
+        out[4 * i + 2] = (uint8_t)((x2[i] >> 16) & 0xFFU);
+        out[4 * i + 3] = (uint8_t)((x2[i] >> 24) & 0xFFU);
+    }
+    mbedtls_platform_zeroize(x2, sizeof(x2));
+    mbedtls_platform_zeroize(x3, sizeof(x3));
+    return 0;
+}
+#endif /* MBEDTLS_ECP_DP_CURVE25519_ENABLED */
+
+"""
+
+ecp = ecp[:hi] + c25519_code + ecp[hi:]
+call_anchor = """    if (f_rng == NULL) {
+        return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
+    }"""
+ci = ecp.find(call_anchor, hi)
+assert ci >= 0, "f_rng guard not found in ecp_mul_mxz"
+hook = call_anchor + r"""
+
+#if defined(MBEDTLS_ECP_DP_CURVE25519_ENABLED)
+    if (grp->id == MBEDTLS_ECP_DP_CURVE25519 &&
+        m->s == 1 && P->X.s == 1 &&
+        (int)grp->nbits <= 255 &&
+        mbedtls_mpi_size(m) <= 32 &&
+        mbedtls_mpi_size(&P->X) <= 32 &&
+        (P->Z.n == 0 || mbedtls_mpi_cmp_int(&P->Z, 1) == 0)) {
+        uint8_t k_in[32], u_in[32], u_out[32];
+        if (mbedtls_mpi_write_binary_le(m, k_in, 32) == 0 &&
+            mbedtls_mpi_write_binary_le(&P->X, u_in, 32) == 0 &&
+            c25519_scalarmult(u_out, k_in, u_in, (int)grp->nbits) == 0) {
+            mbedtls_mpi_free(&R->Y);
+            ret = mbedtls_mpi_read_binary_le(&R->X, u_out, 32);
+            if (ret == 0) {
+                ret = mbedtls_mpi_lset(&R->Z, 1);
+            }
+            mbedtls_platform_zeroize(k_in, sizeof(k_in));
+            mbedtls_platform_zeroize(u_out, sizeof(u_out));
+            if (ret == 0) {
+                return 0;
+            }
+        }
+        mbedtls_platform_zeroize(k_in, sizeof(k_in));
+    }
+#endif"""
+# Note: wait — we also need to NOT leak RP/PX/tmp initialized above if we return early!
+# Move the fast-path right before returning? Even better, free RP/PX/tmp or goto cleanup!
+hook = hook.replace("                return 0;", "                goto cleanup;")
+ecp = ecp[:ci] + hook + ecp[ci + len(call_anchor):]
+
+# (c) library/ecp.c: clean-room NIST P-256 (N=8) & P-384 (N=12) Montgomery Jacobian + Shamir's trick
+nist_anchor = "static int ecp_mul_comb(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,"
+ni = ecp.find(nist_anchor)
+assert ni >= 0, "ecp_mul_comb not found in ecp.c"
+
+nist_code = r"""#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED) || defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+static inline void nist_mul_c(uint32_t *tj, uint32_t ai, uint32_t bj, uint32_t *carry)
+{
+#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__)
+    uint32_t c = *carry, hi, lo = ai, z;
+    __asm__(
+        "mulu.l %3,%0:%1\n\t"
+        "add.l %4,%1\n\t"
+        "scs %b2\n\t"
+        "extb.l %2\n\t"
+        "sub.l %2,%0"
+        : "=&d"(hi), "+d"(lo), "=&d"(z)
+        : "d"(bj), "d"(c)
+    );
+    *tj = lo;
+    *carry = hi;
+#else
+    uint64_t p = (uint64_t)ai * (uint64_t)bj + (uint64_t)(*carry);
+    *tj = (uint32_t)p;
+    *carry = (uint32_t)(p >> 32);
+#endif
+}
+
+static inline void nist_mac(uint32_t *tj, uint32_t ai, uint32_t bj, uint32_t *carry)
+{
+#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__)
+    uint32_t hi, lo = ai, z;
+    __asm__(
+        "mulu.l %3,%0:%1\n\t"
+        "add.l %4,%1\n\t"
+        "scs %b2\n\t"
+        "extb.l %2\n\t"
+        "sub.l %2,%0\n\t"
+        "add.l %5,%1\n\t"
+        "scs %b2\n\t"
+        "extb.l %2\n\t"
+        "sub.l %2,%0"
+        : "=&d"(hi), "+d"(lo), "=&d"(z)
+        : "d"(bj), "d"(*tj), "d"(*carry)
+    );
+    *tj = lo;
+    *carry = hi;
+#else
+    uint64_t p = (uint64_t)ai * (uint64_t)bj + (uint64_t)(*tj) + (uint64_t)(*carry);
+    *tj = (uint32_t)p;
+    *carry = (uint32_t)(p >> 32);
+#endif
+}
+
+typedef struct {
+    int n;
+    const uint32_t *p;
+    const uint32_t *one;
+    const uint32_t *rr;
+    int bits;
+} nist_curve_t;
+
+#define NIST_MAX_N 12
+
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+static const uint32_t NIST_P256_P[8] = {
+    0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000001U, 0xFFFFFFFFU
+};
+static const uint32_t NIST_P256_ONE[8] = {
+    0x00000001U, 0x00000000U, 0x00000000U, 0xFFFFFFFFU,
+    0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFEU, 0x00000000U
+};
+static const uint32_t NIST_P256_RR[8] = {
+    0x00000003U, 0x00000000U, 0xFFFFFFFFU, 0xFFFFFFFBU,
+    0xFFFFFFFEU, 0xFFFFFFFFU, 0xFFFFFFFDU, 0x00000004U
+};
+static const nist_curve_t NIST_P256 = { 8, NIST_P256_P, NIST_P256_ONE, NIST_P256_RR, 256 };
+#endif
+
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+static const uint32_t NIST_P384_P[12] = {
+    0xFFFFFFFFU, 0x00000000U, 0x00000000U, 0xFFFFFFFFU,
+    0xFFFFFFFEU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU,
+    0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU
+};
+static const uint32_t NIST_P384_ONE[12] = {
+    0x00000001U, 0xFFFFFFFFU, 0xFFFFFFFFU, 0x00000000U,
+    0x00000001U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U
+};
+static const uint32_t NIST_P384_RR[12] = {
+    0x00000001U, 0xFFFFFFFEU, 0x00000000U, 0x00000002U,
+    0x00000000U, 0xFFFFFFFEU, 0x00000000U, 0x00000002U,
+    0x00000001U, 0x00000000U, 0x00000000U, 0x00000000U
+};
+static const nist_curve_t NIST_P384 = { 12, NIST_P384_P, NIST_P384_ONE, NIST_P384_RR, 384 };
+#endif
+
+static const nist_curve_t *nist_curve_for_id(mbedtls_ecp_group_id id)
+{
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+    if (id == MBEDTLS_ECP_DP_SECP256R1) return &NIST_P256;
+#endif
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+    if (id == MBEDTLS_ECP_DP_SECP384R1) return &NIST_P384;
+#endif
+    return NULL;
+}
+
+static inline int nist_is_zero(const uint32_t *a, int n)
+{
+    uint32_t acc = 0;
+    for (int i = 0; i < n; i++) acc |= a[i];
+    return acc == 0;
+}
+
+static inline int nist_cmp(const uint32_t *a, const uint32_t *b, int n)
+{
+    for (int i = n - 1; i >= 0; i--) {
+        if (a[i] != b[i]) return (a[i] < b[i]) ? -1 : 1;
+    }
+    return 0;
+}
+
+static inline void nist_copy(uint32_t *r, const uint32_t *a, int n)
+{
+    for (int i = 0; i < n; i++) r[i] = a[i];
+}
+
+static inline void nist_zero(uint32_t *r, int n)
+{
+    for (int i = 0; i < n; i++) r[i] = 0;
+}
+
+static void nist_add(uint32_t *r, const uint32_t *a, const uint32_t *b, const nist_curve_t *cv)
+{
+    int n = cv->n;
+    const uint32_t *p = cv->p;
+    uint32_t c = 0, t[NIST_MAX_N];
+    for (int i = 0; i < n; i++) {
+        uint32_t s = a[i] + b[i];
+        uint32_t c1 = (s < a[i]);
+        uint32_t s2 = s + c;
+        uint32_t c2 = (s2 < s);
+        t[i] = s2;
+        c = c1 + c2;
+    }
+    if (c || nist_cmp(t, p, n) >= 0) {
+        uint32_t brw = 0;
+        for (int i = 0; i < n; i++) {
+            uint32_t d = t[i] - brw;
+            uint32_t b1 = (t[i] < brw);
+            uint32_t d2 = d - p[i];
+            uint32_t b2 = (d < p[i]);
+            r[i] = d2;
+            brw = b1 + b2;
+        }
+    } else {
+        nist_copy(r, t, n);
+    }
+}
+
+static void nist_sub(uint32_t *r, const uint32_t *a, const uint32_t *b, const nist_curve_t *cv)
+{
+    int n = cv->n;
+    const uint32_t *p = cv->p;
+    uint32_t brw = 0, t[NIST_MAX_N];
+    for (int i = 0; i < n; i++) {
+        uint32_t d = a[i] - brw;
+        uint32_t b1 = (a[i] < brw);
+        uint32_t d2 = d - b[i];
+        uint32_t b2 = (d < b[i]);
+        t[i] = d2;
+        brw = b1 + b2;
+    }
+    if (brw) {
+        uint32_t c = 0;
+        for (int i = 0; i < n; i++) {
+            uint32_t s = t[i] + p[i];
+            uint32_t c1 = (s < t[i]);
+            uint32_t s2 = s + c;
+            uint32_t c2 = (s2 < s);
+            r[i] = s2;
+            c = c1 + c2;
+        }
+    } else {
+        nist_copy(r, t, n);
+    }
+}
+
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+static inline void p256_red_step(uint32_t t[10])
+{
+    uint32_t m = t[0];
+    if (m == 0) {
+        for (int k = 0; k < 9; k++) t[k] = t[k + 1];
+        t[9] = 0;
+        return;
+    }
+    uint32_t s, s2, c, c1, c7, b, m_adj, c8a, c8b;
+    t[0] = t[1];
+    t[1] = t[2];
+    s = t[3] + m; c = (s < m); t[2] = s;
+    s = t[4] + c; c = (s < c); t[3] = s;
+    s = t[5] + c; c = (s < c); t[4] = s;
+    s = t[6] + c; c1 = (s < c);
+    s2 = s + m; c = c1 + (s2 < m); t[5] = s2;
+    s = t[7] + c; c7 = (s < c);
+    b = (s < m); t[6] = s - m;
+    m_adj = m - b; /* b==1 => m>=1, never underflows */
+    s = t[8] + m_adj; c8a = (s < m_adj);
+    s2 = s + c7; c8b = (s2 < c7);
+    t[7] = s2;
+    t[8] = t[9] + c8a + c8b;
+    t[9] = 0;
+}
+
+/* Fixed-size CIOS Montgomery multiply for NIST P-256 (zero memset, multiply-free reduction) */
+static void p256_mont_mul(uint32_t *r, const uint32_t *a, const uint32_t *b)
+{
+    uint32_t t[10];
+    uint32_t carry = 0;
+    uint32_t a0 = a[0];
+    for (int j = 0; j < 8; j++) {
+        nist_mul_c(&t[j], a0, b[j], &carry);
+    }
+    t[8] = carry;
+    t[9] = 0;
+    p256_red_step(t);
+
+    for (int i = 1; i < 8; i++) {
+        uint32_t ai = a[i];
+        carry = 0;
+        for (int j = 0; j < 8; j++) {
+            nist_mac(&t[j], ai, b[j], &carry);
+        }
+        uint32_t s1 = t[8] + carry;
+        t[9] = (s1 < carry);
+        t[8] = s1;
+        p256_red_step(t);
+    }
+
+    if (t[8] || nist_cmp(t, NIST_P256_P, 8) >= 0) {
+        uint32_t brw = 0;
+        for (int i = 0; i < 8; i++) {
+            uint32_t d = t[i] - brw;
+            uint32_t b1 = (t[i] < brw);
+            uint32_t d2 = d - NIST_P256_P[i];
+            uint32_t b2 = (d < NIST_P256_P[i]);
+            r[i] = d2;
+            brw = b1 + b2;
+        }
+    } else {
+        nist_copy(r, t, 8);
+    }
+}
+#endif
+
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+static inline void p384_red_step(uint32_t t[14])
+{
+    uint32_t m = t[0];
+    if (m == 0) {
+        for (int k = 0; k < 13; k++) t[k] = t[k + 1];
+        t[13] = 0;
+        return;
+    }
+    uint32_t s, c, c2, b2, c3, b3a, b3b, brw, m_adj, c11;
+    s = t[1] + m; c = (s < m); t[0] = s;
+    s = t[2] + c; c = (s < c); t[1] = s;
+    s = t[3] + c; c2 = (s < c);
+    b2 = (s < m); t[2] = s - m;
+    s = t[4] + c2; c3 = (s < c2);
+    b3a = (s < b2); s -= b2;
+    b3b = (s < m); t[3] = s - m;
+    brw = (b3a + b3b) - c3; /* m>=1 => always in {0,1} */
+    for (int k = 4; k <= 10; k++) {
+        uint32_t tk = t[k + 1];
+        t[k] = tk - brw;
+        brw = (tk < brw);
+    }
+    m_adj = m - brw; /* brw==1 => m>=1, never underflows */
+    s = t[12] + m_adj; c11 = (s < m_adj);
+    t[11] = s;
+    t[12] = t[13] + c11;
+    t[13] = 0;
+}
+
+/* Fixed-size CIOS Montgomery multiply for NIST P-384 (zero memset, multiply-free reduction) */
+static void p384_mont_mul(uint32_t *r, const uint32_t *a, const uint32_t *b)
+{
+    uint32_t t[14];
+    uint32_t carry = 0;
+    uint32_t a0 = a[0];
+    for (int j = 0; j < 12; j++) {
+        nist_mul_c(&t[j], a0, b[j], &carry);
+    }
+    t[12] = carry;
+    t[13] = 0;
+    p384_red_step(t);
+
+    for (int i = 1; i < 12; i++) {
+        uint32_t ai = a[i];
+        carry = 0;
+        for (int j = 0; j < 12; j++) {
+            nist_mac(&t[j], ai, b[j], &carry);
+        }
+        uint32_t s1 = t[12] + carry;
+        t[13] = (s1 < carry);
+        t[12] = s1;
+        p384_red_step(t);
+    }
+
+    if (t[12] || nist_cmp(t, NIST_P384_P, 12) >= 0) {
+        uint32_t brw = 0;
+        for (int i = 0; i < 12; i++) {
+            uint32_t d = t[i] - brw;
+            uint32_t b1 = (t[i] < brw);
+            uint32_t d2 = d - NIST_P384_P[i];
+            uint32_t b2 = (d < NIST_P384_P[i]);
+            r[i] = d2;
+            brw = b1 + b2;
+        }
+    } else {
+        nist_copy(r, t, 12);
+    }
+}
+#endif
+
+static void nist_mont_mul(uint32_t *r, const uint32_t *a, const uint32_t *b, const nist_curve_t *cv)
+{
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+    if (cv->n == 8) { p256_mont_mul(r, a, b); return; }
+#endif
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+    p384_mont_mul(r, a, b);
+#else
+    (void)r; (void)a; (void)b; (void)cv;
+#endif
+}
+
+static inline void nist_mont_sqr(uint32_t *r, const uint32_t *a, const nist_curve_t *cv)
+{
+    nist_mont_mul(r, a, a, cv);
+}
+
+static void nist_sqr_n(uint32_t *r, const uint32_t *a, int count, const nist_curve_t *cv)
+{
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+    if (cv->n == 8) {
+        p256_mont_mul(r, a, a);
+        for (int i = 1; i < count; i++) p256_mont_mul(r, r, r);
+        return;
+    }
+#endif
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+    p384_mont_mul(r, a, a);
+    for (int i = 1; i < count; i++) p384_mont_mul(r, r, r);
+#else
+    (void)r; (void)a; (void)count; (void)cv;
+#endif
+}
+
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+static void p256_mont_inv(uint32_t *r, const uint32_t *a)
+{
+    uint32_t t2[8], t4[8], t8[8], t16[8], t32[8], x[8];
+    p256_mont_mul(t2, a, a); p256_mont_mul(t2, t2, a);
+    nist_sqr_n(t4, t2, 2, &NIST_P256); p256_mont_mul(t4, t4, t2);
+    nist_sqr_n(t8, t4, 4, &NIST_P256); p256_mont_mul(t8, t8, t4);
+    nist_sqr_n(t16, t8, 8, &NIST_P256); p256_mont_mul(t16, t16, t8);
+    nist_sqr_n(t32, t16, 16, &NIST_P256); p256_mont_mul(t32, t32, t16);
+
+    nist_copy(x, t32, 8);
+    nist_sqr_n(x, x, 32, &NIST_P256); p256_mont_mul(x, x, a);
+    nist_sqr_n(x, x, 128, &NIST_P256); p256_mont_mul(x, x, t32);
+    nist_sqr_n(x, x, 32, &NIST_P256); p256_mont_mul(x, x, t32);
+    nist_sqr_n(x, x, 16, &NIST_P256); p256_mont_mul(x, x, t16);
+    nist_sqr_n(x, x, 8, &NIST_P256); p256_mont_mul(x, x, t8);
+    nist_sqr_n(x, x, 4, &NIST_P256); p256_mont_mul(x, x, t4);
+    nist_sqr_n(x, x, 2, &NIST_P256); p256_mont_mul(x, x, t2);
+    nist_sqr_n(x, x, 2, &NIST_P256); p256_mont_mul(r, x, a);
+}
+#endif
+
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+static void p384_mont_inv(uint32_t *r, const uint32_t *a)
+{
+    uint32_t t2[12], t4[12], t8[12], t16[12], t32[12], t64[12], t128[12], x[12];
+    p384_mont_mul(t2, a, a); p384_mont_mul(t2, t2, a);
+    nist_sqr_n(t4, t2, 2, &NIST_P384); p384_mont_mul(t4, t4, t2);
+    nist_sqr_n(t8, t4, 4, &NIST_P384); p384_mont_mul(t8, t8, t4);
+    nist_sqr_n(t16, t8, 8, &NIST_P384); p384_mont_mul(t16, t16, t8);
+    nist_sqr_n(t32, t16, 16, &NIST_P384); p384_mont_mul(t32, t32, t16);
+    nist_sqr_n(t64, t32, 32, &NIST_P384); p384_mont_mul(t64, t64, t32);
+    nist_sqr_n(t128, t64, 64, &NIST_P384); p384_mont_mul(t128, t128, t64);
+
+    nist_copy(x, t128, 12);
+    nist_sqr_n(x, x, 64, &NIST_P384); p384_mont_mul(x, x, t64);
+    nist_sqr_n(x, x, 32, &NIST_P384); p384_mont_mul(x, x, t32);
+    nist_sqr_n(x, x, 16, &NIST_P384); p384_mont_mul(x, x, t16);
+    nist_sqr_n(x, x, 8, &NIST_P384); p384_mont_mul(x, x, t8);
+    nist_sqr_n(x, x, 4, &NIST_P384); p384_mont_mul(x, x, t4);
+    nist_sqr_n(x, x, 2, &NIST_P384); p384_mont_mul(x, x, t2);
+    nist_sqr_n(x, x, 1, &NIST_P384); p384_mont_mul(x, x, a);
+    nist_sqr_n(x, x, 1, &NIST_P384);
+    nist_sqr_n(x, x, 32, &NIST_P384); p384_mont_mul(x, x, t32);
+    nist_sqr_n(x, x, 64, &NIST_P384);
+    nist_sqr_n(x, x, 16, &NIST_P384); p384_mont_mul(x, x, t16);
+    nist_sqr_n(x, x, 8, &NIST_P384); p384_mont_mul(x, x, t8);
+    nist_sqr_n(x, x, 4, &NIST_P384); p384_mont_mul(x, x, t4);
+    nist_sqr_n(x, x, 2, &NIST_P384); p384_mont_mul(x, x, t2);
+    nist_sqr_n(x, x, 2, &NIST_P384); p384_mont_mul(r, x, a);
+}
+#endif
+
+static void nist_mont_inv(uint32_t *r, const uint32_t *a, const nist_curve_t *cv)
+{
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED)
+    if (cv->n == 8) { p256_mont_inv(r, a); return; }
+#endif
+#if defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+    p384_mont_inv(r, a);
+#else
+    (void)r; (void)a; (void)cv;
+#endif
+}
+
+typedef struct {
+    uint32_t X[NIST_MAX_N];
+    uint32_t Y[NIST_MAX_N];
+    uint32_t Z[NIST_MAX_N];
+} nist_jac_t;
+
+static void nist_jac_dbl(nist_jac_t *R, const nist_jac_t *A, const nist_curve_t *cv)
+{
+    int n = cv->n;
+    if (nist_is_zero(A->Z, n) || nist_is_zero(A->Y, n)) {
+        nist_zero(R->Z, n);
+        return;
+    }
+    uint32_t delta[NIST_MAX_N], gamma[NIST_MAX_N], beta[NIST_MAX_N], alpha[NIST_MAX_N];
+    uint32_t t1[NIST_MAX_N], t2[NIST_MAX_N], X3[NIST_MAX_N], Y3[NIST_MAX_N], Z3[NIST_MAX_N];
+    nist_mont_sqr(delta, A->Z, cv);
+    nist_mont_sqr(gamma, A->Y, cv);
+    nist_mont_mul(beta, A->X, gamma, cv);
+    nist_sub(t1, A->X, delta, cv);
+    nist_add(t2, A->X, delta, cv);
+    nist_mont_mul(t1, t1, t2, cv);
+    nist_add(alpha, t1, t1, cv);
+    nist_add(alpha, alpha, t1, cv);
+    nist_add(t1, beta, beta, cv);
+    nist_add(t1, t1, t1, cv);
+    nist_add(t2, t1, t1, cv);
+    nist_mont_sqr(X3, alpha, cv);
+    nist_sub(X3, X3, t2, cv);
+    nist_add(Z3, A->Y, A->Z, cv);
+    nist_mont_sqr(Z3, Z3, cv);
+    nist_sub(Z3, Z3, gamma, cv);
+    nist_sub(Z3, Z3, delta, cv);
+    nist_sub(t1, t1, X3, cv);
+    nist_mont_mul(Y3, alpha, t1, cv);
+    nist_mont_sqr(t2, gamma, cv);
+    nist_add(t2, t2, t2, cv);
+    nist_add(t2, t2, t2, cv);
+    nist_add(t2, t2, t2, cv);
+    nist_sub(Y3, Y3, t2, cv);
+    nist_copy(R->X, X3, n);
+    nist_copy(R->Y, Y3, n);
+    nist_copy(R->Z, Z3, n);
+}
+
+static void nist_jac_add_mixed(nist_jac_t *R, const nist_jac_t *A,
+                               const uint32_t *Bx, const uint32_t *By,
+                               const nist_curve_t *cv)
+{
+    int n = cv->n;
+    if (nist_is_zero(A->Z, n)) {
+        nist_copy(R->X, Bx, n);
+        nist_copy(R->Y, By, n);
+        nist_copy(R->Z, cv->one, n);
+        return;
+    }
+    uint32_t Z1Z1[NIST_MAX_N], U2[NIST_MAX_N], S2[NIST_MAX_N], H[NIST_MAX_N], rr[NIST_MAX_N];
+    uint32_t HH[NIST_MAX_N], I[NIST_MAX_N], J[NIST_MAX_N], V[NIST_MAX_N], t1[NIST_MAX_N];
+    uint32_t X3[NIST_MAX_N], Y3[NIST_MAX_N], Z3[NIST_MAX_N];
+    nist_mont_sqr(Z1Z1, A->Z, cv);
+    nist_mont_mul(U2, Bx, Z1Z1, cv);
+    nist_mont_mul(S2, By, A->Z, cv);
+    nist_mont_mul(S2, S2, Z1Z1, cv);
+    nist_sub(H, U2, A->X, cv);
+    nist_sub(rr, S2, A->Y, cv);
+    nist_add(rr, rr, rr, cv);
+    if (nist_is_zero(H, n)) {
+        if (nist_is_zero(rr, n)) nist_jac_dbl(R, A, cv);
+        else nist_zero(R->Z, n);
+        return;
+    }
+    nist_add(HH, H, H, cv);
+    nist_mont_sqr(I, HH, cv);
+    nist_mont_mul(J, H, I, cv);
+    nist_mont_mul(V, A->X, I, cv);
+    nist_mont_sqr(X3, rr, cv);
+    nist_sub(X3, X3, J, cv);
+    nist_sub(X3, X3, V, cv);
+    nist_sub(X3, X3, V, cv);
+    nist_sub(t1, V, X3, cv);
+    nist_mont_mul(Y3, rr, t1, cv);
+    nist_mont_mul(t1, A->Y, J, cv);
+    nist_add(t1, t1, t1, cv);
+    nist_sub(Y3, Y3, t1, cv);
+    nist_add(Z3, A->Z, H, cv);
+    nist_mont_sqr(Z3, Z3, cv);
+    nist_sub(Z3, Z3, Z1Z1, cv);
+    nist_mont_sqr(HH, H, cv);
+    nist_sub(Z3, Z3, HH, cv);
+    nist_copy(R->X, X3, n);
+    nist_copy(R->Y, Y3, n);
+    nist_copy(R->Z, Z3, n);
+}
+
+static int nist_jac_to_affine_mont(uint32_t *ax, uint32_t *ay, const nist_jac_t *A, const nist_curve_t *cv)
+{
+    int n = cv->n;
+    if (nist_is_zero(A->Z, n)) return 1;
+    uint32_t zi[NIST_MAX_N], z2[NIST_MAX_N], z3[NIST_MAX_N];
+    nist_mont_inv(zi, A->Z, cv);
+    nist_mont_sqr(z2, zi, cv);
+    nist_mont_mul(z3, z2, zi, cv);
+    nist_mont_mul(ax, A->X, z2, cv);
+    nist_mont_mul(ay, A->Y, z3, cv);
+    return 0;
+}
+
+static void nist_bytes_to_limbs(uint32_t *out, const uint8_t *in, int n)
+{
+    for (int i = 0; i < n; i++) {
+        out[i] = (uint32_t)in[4 * i] | ((uint32_t)in[4 * i + 1] << 8) |
+                 ((uint32_t)in[4 * i + 2] << 16) | ((uint32_t)in[4 * i + 3] << 24);
+    }
+}
+
+static void nist_limbs_to_bytes(uint8_t *out, const uint32_t *in, int n)
+{
+    for (int i = 0; i < n; i++) {
+        out[4 * i]     = (uint8_t)(in[i] & 0xFFU);
+        out[4 * i + 1] = (uint8_t)((in[i] >> 8) & 0xFFU);
+        out[4 * i + 2] = (uint8_t)((in[i] >> 16) & 0xFFU);
+        out[4 * i + 3] = (uint8_t)((in[i] >> 24) & 0xFFU);
+    }
+}
+
+static void nist_to_mont(uint32_t *r, const uint32_t *a, const nist_curve_t *cv)
+{
+    nist_mont_mul(r, a, cv->rr, cv);
+}
+
+static void nist_from_mont(uint32_t *r, const uint32_t *a, const nist_curve_t *cv)
+{
+    uint32_t one_raw[NIST_MAX_N];
+    nist_zero(one_raw, cv->n);
+    one_raw[0] = 1U;
+    nist_mont_mul(r, a, one_raw, cv);
+}
+
+static void nist_muladd(uint8_t *Rx, uint8_t *Ry, int *Rz_zero,
+                        const uint8_t *m, const uint8_t *Px, const uint8_t *Py,
+                        const uint8_t *n_sc, const uint8_t *Qx, const uint8_t *Qy,
+                        const nist_curve_t *cv)
+{
+    int n = cv->n;
+    uint32_t tmp[NIST_MAX_N], Pxm[NIST_MAX_N], Pym[NIST_MAX_N], Qxm[NIST_MAX_N], Qym[NIST_MAX_N];
+    uint32_t PQxm[NIST_MAX_N], PQym[NIST_MAX_N];
+    nist_bytes_to_limbs(tmp, Px, n); nist_to_mont(Pxm, tmp, cv);
+    nist_bytes_to_limbs(tmp, Py, n); nist_to_mont(Pym, tmp, cv);
+    nist_bytes_to_limbs(tmp, Qx, n); nist_to_mont(Qxm, tmp, cv);
+    nist_bytes_to_limbs(tmp, Qy, n); nist_to_mont(Qym, tmp, cv);
+
+    nist_jac_t PQ;
+    memset(&PQ, 0, sizeof(PQ));
+    nist_copy(PQ.X, Pxm, n);
+    nist_copy(PQ.Y, Pym, n);
+    nist_copy(PQ.Z, cv->one, n);
+    nist_jac_add_mixed(&PQ, &PQ, Qxm, Qym, cv);
+    int pq_inf = nist_jac_to_affine_mont(PQxm, PQym, &PQ, cv);
+
+    nist_jac_t acc;
+    memset(&acc, 0, sizeof(acc));
+    int start = cv->bits - 1;
+    while (start >= 0 &&
+           !((m[start >> 3] >> (start & 7)) & 1U) &&
+           !((n_sc[start >> 3] >> (start & 7)) & 1U)) {
+        start--;
+    }
+    for (int bit = start; bit >= 0; bit--) {
+        if (!nist_is_zero(acc.Z, n)) nist_jac_dbl(&acc, &acc, cv);
+        int sel = (((m[bit >> 3] >> (bit & 7)) & 1U) << 1) |
+                  ((n_sc[bit >> 3] >> (bit & 7)) & 1U);
+        if (sel == 1) nist_jac_add_mixed(&acc, &acc, Qxm, Qym, cv);
+        else if (sel == 2) nist_jac_add_mixed(&acc, &acc, Pxm, Pym, cv);
+        else if (sel == 3 && !pq_inf) nist_jac_add_mixed(&acc, &acc, PQxm, PQym, cv);
+    }
+    uint32_t axm[NIST_MAX_N], aym[NIST_MAX_N], ax[NIST_MAX_N], ay[NIST_MAX_N];
+    if (nist_jac_to_affine_mont(axm, aym, &acc, cv)) {
+        *Rz_zero = 1;
+        return;
+    }
+    nist_from_mont(ax, axm, cv);
+    nist_from_mont(ay, aym, cv);
+    nist_limbs_to_bytes(Rx, ax, n);
+    nist_limbs_to_bytes(Ry, ay, n);
+    *Rz_zero = 0;
+}
+
+static void nist_mul(uint8_t *Rx, uint8_t *Ry, int *Rz_zero,
+                     const uint8_t *m, const uint8_t *Px, const uint8_t *Py,
+                     const nist_curve_t *cv)
+{
+    int n = cv->n;
+    uint32_t tmp[NIST_MAX_N], Txm[3][NIST_MAX_N], Tym[3][NIST_MAX_N];
+    int tinf[3] = {0, 0, 0};
+    nist_bytes_to_limbs(tmp, Px, n); nist_to_mont(Txm[0], tmp, cv);
+    nist_bytes_to_limbs(tmp, Py, n); nist_to_mont(Tym[0], tmp, cv);
+    nist_jac_t Jp;
+    memset(&Jp, 0, sizeof(Jp));
+    nist_copy(Jp.X, Txm[0], n); nist_copy(Jp.Y, Tym[0], n); nist_copy(Jp.Z, cv->one, n);
+    nist_jac_dbl(&Jp, &Jp, cv);
+    tinf[1] = nist_jac_to_affine_mont(Txm[1], Tym[1], &Jp, cv);
+    if (!tinf[1]) {
+        nist_copy(Jp.X, Txm[1], n); nist_copy(Jp.Y, Tym[1], n); nist_copy(Jp.Z, cv->one, n);
+        nist_jac_add_mixed(&Jp, &Jp, Txm[0], Tym[0], cv);
+        tinf[2] = nist_jac_to_affine_mont(Txm[2], Tym[2], &Jp, cv);
+    } else {
+        nist_copy(Txm[2], Txm[0], n); nist_copy(Tym[2], Tym[0], n);
+    }
+    nist_jac_t acc;
+    memset(&acc, 0, sizeof(acc));
+    int nw = cv->bits / 2;
+    for (int w = nw - 1; w >= 0; w--) {
+        if (!nist_is_zero(acc.Z, n)) {
+            nist_jac_dbl(&acc, &acc, cv);
+            nist_jac_dbl(&acc, &acc, cv);
+        }
+        int b = w * 2;
+        int d = (((m[(b + 1) >> 3] >> ((b + 1) & 7)) & 1U) << 1) |
+                ((m[b >> 3] >> (b & 7)) & 1U);
+        if (d != 0 && !tinf[d - 1]) {
+            nist_jac_add_mixed(&acc, &acc, Txm[d - 1], Tym[d - 1], cv);
+        }
+    }
+    uint32_t axm[NIST_MAX_N], aym[NIST_MAX_N], ax[NIST_MAX_N], ay[NIST_MAX_N];
+    if (nist_jac_to_affine_mont(axm, aym, &acc, cv)) {
+        *Rz_zero = 1;
+        return;
+    }
+    nist_from_mont(ax, axm, cv);
+    nist_from_mont(ay, aym, cv);
+    nist_limbs_to_bytes(Rx, ax, n);
+    nist_limbs_to_bytes(Ry, ay, n);
+    *Rz_zero = 0;
+}
+#endif
+
+"""
+
+ecp = ecp[:ni] + nist_code + ecp[ni:]
+
+# Hook ecp_mul_comb
+comb_entry = "    ECP_RS_ENTER(rsm);"
+ci2 = ecp.find(comb_entry, ni)
+assert ci2 >= 0, "ECP_RS_ENTER(rsm) not found in ecp_mul_comb"
+comb_hook = r"""#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED) || defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+    if (rs_ctx == NULL) {
+        const nist_curve_t *ncv = nist_curve_for_id(grp->id);
+        size_t nbytes = ncv ? (size_t)(ncv->n * 4) : 0;
+        if (ncv != NULL && m->s == 1 && P->X.s == 1 && P->Y.s == 1 &&
+            mbedtls_mpi_size(m) <= nbytes &&
+            mbedtls_mpi_cmp_int(&P->Z, 1) == 0 &&
+            mbedtls_mpi_cmp_mpi(&P->X, &grp->P) < 0 &&
+            mbedtls_mpi_cmp_mpi(&P->Y, &grp->P) < 0) {
+            uint8_t mb[48], px[48], py[48], rx[48], ry[48];
+            int rz = 0;
+            if (mbedtls_mpi_write_binary_le(m, mb, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(&P->X, px, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(&P->Y, py, nbytes) == 0) {
+                nist_mul(rx, ry, &rz, mb, px, py, ncv);
+                mbedtls_platform_zeroize(mb, nbytes);
+                if (rz) {
+                    return mbedtls_ecp_set_zero(R);
+                }
+                ret = mbedtls_mpi_read_binary_le(&R->X, rx, nbytes);
+                if (ret == 0) ret = mbedtls_mpi_read_binary_le(&R->Y, ry, nbytes);
+                if (ret == 0) ret = mbedtls_mpi_lset(&R->Z, 1);
+                if (ret == 0) return 0;
+            }
+            mbedtls_platform_zeroize(mb, nbytes);
+        }
+    }
+#endif
+""" + comb_entry
+ecp = ecp[:ci2] + comb_hook + ecp[ci2 + len(comb_entry):]
+
+# Hook mbedtls_ecp_muladd_restartable
+ma_entry = """    if (mbedtls_ecp_get_type(grp) != MBEDTLS_ECP_TYPE_SHORT_WEIERSTRASS) {
+        return MBEDTLS_ERR_ECP_FEATURE_UNAVAILABLE;
+    }"""
+mi = ecp.find(ma_entry, ci2)
+assert mi >= 0, "muladd entry not found in ecp.c"
+ma_hook = ma_entry + r"""
+
+#if defined(MBEDTLS_ECP_DP_SECP256R1_ENABLED) || defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+    if (rs_ctx == NULL) {
+        const nist_curve_t *ncv = nist_curve_for_id(grp->id);
+        size_t nbytes = ncv ? (size_t)(ncv->n * 4) : 0;
+        if (ncv != NULL && m->s == 1 && n->s == 1 &&
+            P->X.s == 1 && P->Y.s == 1 && Q->X.s == 1 && Q->Y.s == 1 &&
+            mbedtls_mpi_size(m) <= nbytes && mbedtls_mpi_size(n) <= nbytes &&
+            mbedtls_mpi_cmp_int(&P->Z, 1) == 0 && mbedtls_mpi_cmp_int(&Q->Z, 1) == 0 &&
+            mbedtls_mpi_cmp_mpi(&P->X, &grp->P) < 0 && mbedtls_mpi_cmp_mpi(&P->Y, &grp->P) < 0 &&
+            mbedtls_mpi_cmp_mpi(&Q->X, &grp->P) < 0 && mbedtls_mpi_cmp_mpi(&Q->Y, &grp->P) < 0) {
+            uint8_t mb[48], nb[48], px[48], py[48], qx[48], qy[48], rx[48], ry[48];
+            int rz = 0;
+            if (mbedtls_mpi_write_binary_le(m, mb, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(n, nb, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(&P->X, px, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(&P->Y, py, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(&Q->X, qx, nbytes) == 0 &&
+                mbedtls_mpi_write_binary_le(&Q->Y, qy, nbytes) == 0) {
+                nist_muladd(rx, ry, &rz, mb, px, py, nb, qx, qy, ncv);
+                if (rz) {
+                    return mbedtls_ecp_set_zero(R);
+                }
+                ret = mbedtls_mpi_read_binary_le(&R->X, rx, nbytes);
+                if (ret == 0) ret = mbedtls_mpi_read_binary_le(&R->Y, ry, nbytes);
+                if (ret == 0) ret = mbedtls_mpi_lset(&R->Z, 1);
+                if (ret == 0) return 0;
+            }
+        }
+    }
+#endif"""
+ecp = ecp[:mi] + ma_hook + ecp[mi + len(ma_entry):]
+
+with open(ecp_path, "w") as f:
+    f.write(ecp)
+print("[PATCH] mbedTLS 3.6.2 bn_mul.h + ecp.c (Curve25519 + P-256 + P-384) patched for MC68060")
+PYEOF
     rm -rf "${BLD_DIR}/mbedtls"
     cmake -S "${SRC_DIR}/mbedtls-3.6.2" -B "${BLD_DIR}/mbedtls" "${CMAKE_COMMON[@]}" \
         -DENABLE_TESTING=OFF \
@@ -151,10 +1237,212 @@ if [ ! -f "${SYSROOT}/.stamp_web_nghttp2" ]; then
     touch "${SYSROOT}/.stamp_web_nghttp2"
 fi
 
-# 5. libcurl 8.11.1 (mbedTLS + nghttp2 + Brotli + zlib + WebSockets)
+# 5. libcurl 8.11.1 (mbedTLS + nghttp2 + Brotli + zlib + WebSockets + pre-connect CA cache)
 if [ ! -f "${SYSROOT}/.stamp_web_curl" ]; then
     echo "=== [5/14] libcurl 8.11.1 ==="
     download_and_extract "curl-8.11.1" "https://github.com/curl/curl/releases/download/curl-8_11_1/curl-8.11.1.tar.gz"
+    python3 - "${SRC_DIR}/curl-8.11.1" <<'PYEOF'
+import os, sys
+
+root = sys.argv[1]
+
+# (a) lib/vtls/mbedtls.h: export Curl_mbedtls_prewarm_ca
+mh_path = os.path.join(root, "lib", "vtls", "mbedtls.h")
+with open(mh_path, "r") as f:
+    mh = f.read()
+mh_old = "extern const struct Curl_ssl Curl_ssl_mbedtls;"
+assert mh_old in mh
+mh = mh.replace(mh_old, mh_old + "\nvoid Curl_mbedtls_prewarm_ca(const char *cafile);", 1)
+with open(mh_path, "w") as f:
+    f.write(mh)
+
+# (b) lib/vtls/mbedtls.c: static CA bundle cache keyed by path + mtime
+mc_path = os.path.join(root, "lib", "vtls", "mbedtls.c")
+with open(mc_path, "r") as f:
+    mc = f.read()
+
+inc_old = '#include "curl_setup.h"'
+assert inc_old in mc
+mc = mc.replace(inc_old, inc_old + "\n#include <sys/stat.h>", 1)
+
+cache_anchor = "static CURLcode\nmbed_connect_step1("
+if cache_anchor not in mc:
+    cache_anchor = "static CURLcode mbed_connect_step1("
+assert cache_anchor in mc
+cache_code = r"""static mbedtls_x509_crt g_mbed_ca_cache;
+static int g_mbed_ca_valid = 0;
+static char g_mbed_ca_path[256];
+static time_t g_mbed_ca_mtime = 0;
+
+void Curl_mbedtls_prewarm_ca(const char *cafile)
+{
+#ifdef MBEDTLS_FS_IO
+  struct stat st;
+  if(!cafile || !cafile[0])
+    return;
+  if(stat(cafile, &st) != 0)
+    return;
+  if(g_mbed_ca_valid &&
+     strcmp(g_mbed_ca_path, cafile) == 0 &&
+     g_mbed_ca_mtime == st.st_mtime) {
+    return;
+  }
+  if(g_mbed_ca_valid) {
+    mbedtls_x509_crt_free(&g_mbed_ca_cache);
+    g_mbed_ca_valid = 0;
+  }
+  mbedtls_x509_crt_init(&g_mbed_ca_cache);
+  if(mbedtls_x509_crt_parse_file(&g_mbed_ca_cache, cafile) >= 0) {
+    size_t len = strlen(cafile);
+    if(len >= sizeof(g_mbed_ca_path)) len = sizeof(g_mbed_ca_path) - 1;
+    memcpy(g_mbed_ca_path, cafile, len);
+    g_mbed_ca_path[len] = '\0';
+    g_mbed_ca_mtime = st.st_mtime;
+    g_mbed_ca_valid = 1;
+  }
+  else {
+    mbedtls_x509_crt_free(&g_mbed_ca_cache);
+  }
+#else
+  (void)cafile;
+#endif
+}
+
+"""
+mc = mc.replace(cache_anchor, cache_code + cache_anchor, 1)
+
+# Use cached CA inside mbed_connect_step1 when ssl_cafile && verifypeer && !ssl_capath && !ca_info_blob
+cacert_decl = "  const char * const ssl_capath = conn_config->CApath;"
+assert cacert_decl in mc
+mc = mc.replace(cacert_decl, cacert_decl + "\n  mbedtls_x509_crt *ca_chain_ptr = &backend->cacert;", 1)
+
+cafile_block = """  if(ssl_cafile && verifypeer) {
+#ifdef MBEDTLS_FS_IO
+    ret = mbedtls_x509_crt_parse_file(&backend->cacert, ssl_cafile);
+
+    if(ret < 0) {
+      mbedtls_strerror(ret, errorbuf, sizeof(errorbuf));
+      failf(data, "Error reading ca cert file %s - mbedTLS: (-0x%04X) %s",
+            ssl_cafile, -ret, errorbuf);
+      return CURLE_SSL_CACERT_BADFILE;
+    }
+#else
+    failf(data, "mbedtls: functions that use the filesystem not built in");
+    return CURLE_NOT_BUILT_IN;
+#endif
+  }"""
+assert cafile_block in mc
+cafile_new = """  if(ssl_cafile && verifypeer) {
+#ifdef MBEDTLS_FS_IO
+    if(!ssl_capath && !ca_info_blob) {
+      Curl_mbedtls_prewarm_ca(ssl_cafile);
+      if(g_mbed_ca_valid && strcmp(g_mbed_ca_path, ssl_cafile) == 0) {
+        ca_chain_ptr = &g_mbed_ca_cache;
+      }
+    }
+    if(ca_chain_ptr == &backend->cacert) {
+      ret = mbedtls_x509_crt_parse_file(&backend->cacert, ssl_cafile);
+
+      if(ret < 0) {
+        mbedtls_strerror(ret, errorbuf, sizeof(errorbuf));
+        failf(data, "Error reading ca cert file %s - mbedTLS: (-0x%04X) %s",
+              ssl_cafile, -ret, errorbuf);
+        return CURLE_SSL_CACERT_BADFILE;
+      }
+    }
+#else
+    failf(data, "mbedtls: functions that use the filesystem not built in");
+    return CURLE_NOT_BUILT_IN;
+#endif
+  }"""
+mc = mc.replace(cafile_block, cafile_new, 1)
+
+conf_ca_old = """  mbedtls_ssl_conf_ca_chain(&backend->config,
+                            &backend->cacert,"""
+assert conf_ca_old in mc
+mc = mc.replace(conf_ca_old, """  mbedtls_ssl_conf_ca_chain(&backend->config,
+                            ca_chain_ptr,""", 1)
+
+cleanup_old = "  (void)Curl_mbedtlsthreadlock_thread_cleanup();"
+assert cleanup_old in mc
+mc = mc.replace(cleanup_old, """  if(g_mbed_ca_valid) {
+    mbedtls_x509_crt_free(&g_mbed_ca_cache);
+    g_mbed_ca_valid = 0;
+  }
+  (void)Curl_mbedtlsthreadlock_thread_cleanup();""", 1)
+
+eof_old = """    case MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY:
+      *curlcode = CURLE_OK;
+      ret = 0;
+      break;"""
+assert eof_old in mc
+mc = mc.replace(eof_old, """    case 0:
+    case MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY:
+      *curlcode = CURLE_OK;
+      ret = 0;
+      break;""", 1)
+
+with open(mc_path, "w") as f:
+    f.write(mc)
+
+# (c) lib/vtls/vtls.h: declare Curl_ssl_prewarm_ca
+vh_path = os.path.join(root, "lib", "vtls", "vtls.h")
+with open(vh_path, "r") as f:
+    vh = f.read()
+vh_old1 = "int Curl_ssl_init(void);"
+assert vh_old1 in vh
+vh = vh.replace(vh_old1, vh_old1 + "\nvoid Curl_ssl_prewarm_ca(struct Curl_easy *data);", 1)
+vh_old2 = "#define Curl_ssl_init() 1"
+assert vh_old2 in vh
+vh = vh.replace(vh_old2, vh_old2 + "\n#define Curl_ssl_prewarm_ca(a) Curl_nop_stmt", 1)
+with open(vh_path, "w") as f:
+    f.write(vh)
+
+# (d) lib/vtls/vtls.c: define Curl_ssl_prewarm_ca and call it from cf_ssl_create() fallback
+vc_path = os.path.join(root, "lib", "vtls", "vtls.c")
+with open(vc_path, "r") as f:
+    vc = f.read()
+vc_init = "int Curl_ssl_init(void)"
+assert vc_init in vc
+vc_func = """void Curl_ssl_prewarm_ca(struct Curl_easy *data)
+{
+#ifdef USE_MBEDTLS
+  const char *ca;
+  if(!data || !data->set.ssl.primary.verifypeer ||
+     data->set.ssl.primary.CApath || data->set.ssl.primary.ca_info_blob)
+    return;
+  ca = data->set.ssl.primary.CAfile;
+  if(!ca || !ca[0])
+    ca = data->set.str[STRING_SSL_CAFILE];
+  if(ca && ca[0])
+    Curl_mbedtls_prewarm_ca(ca);
+#else
+  (void)data;
+#endif
+}
+
+"""
+vc = vc.replace(vc_init, vc_func + vc_init, 1)
+vc_old = """  result = Curl_cf_create(&cf, &Curl_cft_ssl, ctx);"""
+assert vc_old in vc
+vc_new = """  Curl_ssl_prewarm_ca(data);
+  result = Curl_cf_create(&cf, &Curl_cft_ssl, ctx);"""
+vc = vc.replace(vc_old, vc_new, 1)
+with open(vc_path, "w") as f:
+    f.write(vc)
+
+# (e) lib/connect.c: prewarm CA bundle at start of Curl_conn_setup() BEFORE TCP SYN!
+cc_path = os.path.join(root, "lib", "connect.c")
+with open(cc_path, "r") as f:
+    cc = f.read()
+cc_old = "  DEBUGASSERT(data);\n  DEBUGASSERT(conn->handler);"
+assert cc_old in cc
+cc_new = cc_old + "\n\n  if(ssl_mode != CURL_CF_SSL_DISABLE)\n    Curl_ssl_prewarm_ca(data);"
+cc = cc.replace(cc_old, cc_new, 1)
+with open(cc_path, "w") as f:
+    f.write(cc)
+print("[PATCH] curl 8.11.1 pre-TCP Curl_conn_setup mbedTLS CA cache applied")
+PYEOF
     rm -rf "${BLD_DIR}/curl"
     cmake -S "${SRC_DIR}/curl-8.11.1" -B "${BLD_DIR}/curl" "${CMAKE_COMMON[@]}" \
         -DBUILD_SHARED_LIBS=OFF \

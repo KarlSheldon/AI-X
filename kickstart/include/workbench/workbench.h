@@ -85,11 +85,6 @@ struct AppMenuItem {
     void (*am_OnSelect)(ULONG id, ULONG userdata);
 };
 
-struct WBArg {
-    BPTR   wa_Lock;
-    STRPTR wa_Name;
-};
-
 #define AMTYPE_APPWINDOW   7U
 #define AMTYPE_APPICON     8U
 #define AMTYPE_APPMENUITEM 9U

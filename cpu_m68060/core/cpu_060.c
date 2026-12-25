@@ -576,6 +576,7 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op);
 /* Primary single-instruction MC68060 executor */
 int m68060_step(m68060_cpu_t *c) {
     if (c->halted) return 0;
+    c->faulted = false;
 
     /* Check pending interrupt against IPL mask */
     uint8_t ipl = (uint8_t)((c->sr >> 8) & 7U);
@@ -606,6 +607,7 @@ int m68060_step(m68060_cpu_t *c) {
             c->sr   = c->exc_sr;
             c->pc   = c->exc_pc;
         }
+        c->faulted = false;
         return 1;
     }
     c->insns++;
@@ -620,6 +622,7 @@ int m68060_step(m68060_cpu_t *c) {
         c->sr   = c->exc_sr;
         c->pc   = c->exc_pc;
     }
+    c->faulted = false;
     return rc;
 }
 
@@ -680,13 +683,17 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
             int sz = ((op >> 9) & 3) == 0 ? 1 : (((op >> 9) & 3) == 1 ? 2 : 4);
             uint16_t ext = m68k_fetch16(c);
             ea_t ea = decode_ea(c, mode, reg, sz, false);
-            int32_t lo = sext_sz(read_ea(c, &ea, sz), sz);
+            uint32_t ulo = mask_sz(read_ea(c, &ea, sz), sz);
             ea.addr += (uint32_t)sz;
-            int32_t hi = sext_sz(read_ea(c, &ea, sz), sz);
-            int32_t rv = sext_sz((ext & 0x8000U) ? c->a[(ext>>12)&7] : c->d[(ext>>12)&7], sz);
+            uint32_t uhi = mask_sz(read_ea(c, &ea, sz), sz);
+            uint32_t urv = mask_sz((ext & 0x8000U) ? c->a[(ext>>12)&7] : c->d[(ext>>12)&7], sz);
+            int32_t lo = sext_sz(ulo, sz), hi = sext_sz(uhi, sz), rv = sext_sz(urv, sz);
+            bool in_bounds;
+            if (lo <= hi) in_bounds = (rv >= lo && rv <= hi);
+            else          in_bounds = (urv >= ulo || urv <= uhi);
             c->sr &= (uint16_t)~(M68K_SR_Z | M68K_SR_C);
-            if (rv == lo || rv == hi) c->sr |= M68K_SR_Z;
-            if (rv < lo || rv > hi) {
+            if (urv == ulo || urv == uhi) c->sr |= M68K_SR_Z;
+            if (!in_bounds) {
                 c->sr |= M68K_SR_C;
                 if (ext & 0x0800U) m68060_raise_exception(c, VEC_CHK, c->pc);
             }
@@ -1135,6 +1142,7 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
             c->sr &= (uint16_t)~(M68K_SR_N | M68K_SR_Z | M68K_SR_V | M68K_SR_C);
             if (opm == 7) {
                 int32_t num = (int32_t)c->d[rhi], den = (int16_t)d;
+                if (num == (-2147483647 - 1) && den == -1) { c->sr |= M68K_SR_V; return 1; }
                 int32_t q = num / den, r = num % den;
                 if (q < -32768 || q > 32767) { c->sr |= M68K_SR_V; return 1; }
                 c->d[rhi] = ((uint32_t)(uint16_t)r << 16) | (uint16_t)q;
@@ -1149,11 +1157,46 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
         }
         if ((op & 0x01F0U) == 0x0100U) { /* SBCD */
             if (op & 8) {
-                c->a[reg]--; c->a[rhi]--;
+                c->a[reg] -= (reg == 7) ? 2U : 1U;
+                c->a[rhi] -= (rhi == 7) ? 2U : 1U;
                 uint32_t s = m68k_read8(c, c->a[reg]), d = m68k_read8(c, c->a[rhi]);
                 m68k_write8(c, c->a[rhi], (uint8_t)do_sbcd(c, d, s));
             } else {
                 c->d[rhi] = (c->d[rhi] & ~0xFFU) | do_sbcd(c, c->d[rhi] & 0xFFU, c->d[reg] & 0xFFU);
+            }
+            return 1;
+        }
+        if ((op & 0x01F0U) == 0x0140U) { /* PACK */
+            uint16_t adj = m68k_fetch16(c);
+            uint16_t src;
+            if (op & 8) {
+                c->a[reg] -= 2U;
+                src = m68k_read16(c, c->a[reg]);
+                uint16_t v = (uint16_t)(src + adj);
+                uint8_t dst = (uint8_t)(((v >> 4) & 0xF0U) | (v & 0x0FU));
+                c->a[rhi] -= (rhi == 7) ? 2U : 1U;
+                m68k_write8(c, c->a[rhi], dst);
+            } else {
+                src = (uint16_t)(c->d[reg] & 0xFFFFU);
+                uint16_t v = (uint16_t)(src + adj);
+                uint8_t dst = (uint8_t)(((v >> 4) & 0xF0U) | (v & 0x0FU));
+                c->d[rhi] = (c->d[rhi] & ~0xFFU) | dst;
+            }
+            return 1;
+        }
+        if ((op & 0x01F0U) == 0x0180U) { /* UNPK */
+            uint16_t adj = m68k_fetch16(c);
+            uint8_t b;
+            if (op & 8) {
+                c->a[reg] -= (reg == 7) ? 2U : 1U;
+                b = m68k_read8(c, c->a[reg]);
+                uint16_t v = (uint16_t)((((uint16_t)(b & 0xF0U) << 4) | (b & 0x0FU)) + adj);
+                c->a[rhi] -= 2U;
+                m68k_write16(c, c->a[rhi], v);
+            } else {
+                b = (uint8_t)(c->d[reg] & 0xFFU);
+                uint16_t v = (uint16_t)((((uint16_t)(b & 0xF0U) << 4) | (b & 0x0FU)) + adj);
+                c->d[rhi] = (c->d[rhi] & ~0xFFFFU) | v;
             }
             return 1;
         }
@@ -1250,7 +1293,8 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
         }
         if ((op & 0x01F0U) == 0x0100U) { /* ABCD */
             if (op & 8) {
-                c->a[reg]--; c->a[rhi]--;
+                c->a[reg] -= (reg == 7) ? 2U : 1U;
+                c->a[rhi] -= (rhi == 7) ? 2U : 1U;
                 uint32_t s = m68k_read8(c, c->a[reg]), d = m68k_read8(c, c->a[rhi]);
                 m68k_write8(c, c->a[rhi], (uint8_t)do_abcd(c, d, s));
             } else {

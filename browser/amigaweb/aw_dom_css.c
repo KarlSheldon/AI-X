@@ -594,7 +594,7 @@ static void aw_layout_node(aw_lay_ctx_t *lc, int nidx, int x, int w,
         while (o > 0 && norm[o - 1] == ' ') o--;
         norm[o] = 0;
         if (norm[0] && t->box_count < AW_MAX_BOXES) {
-            int cw = fs > 0 ? (fs * 6) / 10 : 8;
+            int cw = fs > 0 ? (fs * 64) / 100 : 8;
             if (cw < 6) cw = 6;
             int max_chars = iw / cw;
             if (max_chars < 16) max_chars = 16;

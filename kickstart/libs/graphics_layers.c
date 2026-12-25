@@ -2026,3 +2026,104 @@ BOOL ClearRectRegion(struct Region *region, const struct Rectangle *rect) {
     return TRUE;
 }
 
+void WaitBlit(void) { }
+void OwnBlitter(void) { }
+void DisownBlitter(void) { }
+void WaitTOF(void) {
+#ifdef PFS3_FREESTANDING
+    uint32_t st = pv_r32(KPV_RTC_BASE + 0x08);
+    while ((pv_r32(KPV_RTC_BASE + 0x08) - st) < 16U) { }
+#endif
+}
+
+void BltClear(APTR memBlock, ULONG byteCount, ULONG flags) {
+    if (!memBlock || byteCount == 0) return;
+    if (flags & 2U) { /* pattern in high 16 bits */
+        ULONG pat = flags >> 16;
+        UWORD *wp = (UWORD *)memBlock;
+        ULONG nw = byteCount / 2U;
+        for (ULONG i = 0; i < nw; i++) wp[i] = (UWORD)pat;
+    } else {
+        wb_memset(memBlock, 0, byteCount);
+    }
+}
+
+void BltTemplate(const UBYTE *src, LONG srcX, LONG srcMod, struct RastPort *rp,
+                 LONG dstX, LONG dstY, LONG sizeX, LONG sizeY) {
+    if (!src || !rp || sizeX <= 0 || sizeY <= 0) return;
+    for (LONG y = 0; y < sizeY; y++) {
+        const UBYTE *row = src + y * srcMod;
+        for (LONG x = 0; x < sizeX; x++) {
+            LONG sx = srcX + x;
+            if ((row[sx >> 3] & (0x80U >> (sx & 7))) != 0) {
+                WritePixel(rp, dstX + x, dstY + y);
+            }
+        }
+    }
+}
+
+void BltPattern(struct RastPort *rp, const UBYTE *mask, LONG xMin, LONG yMin,
+                LONG xMax, LONG yMax, ULONG maskBPR) {
+    if (!rp || xMax < xMin || yMax < yMin) return;
+    if (!mask) { RectFill(rp, xMin, yMin, xMax, yMax); return; }
+    for (LONG y = yMin; y <= yMax; y++) {
+        const UBYTE *row = mask + (ULONG)(y - yMin) * maskBPR;
+        for (LONG x = xMin; x <= xMax; x++) {
+            LONG sx = x - xMin;
+            if ((row[sx >> 3] & (0x80U >> (sx & 7))) != 0) {
+                WritePixel(rp, x, y);
+            }
+        }
+    }
+}
+
+void PolyDraw(struct RastPort *rp, LONG count, const WORD *polyTable) {
+    if (!rp || !polyTable || count <= 0) return;
+    for (LONG i = 0; i < count; i++) {
+        Draw(rp, polyTable[i * 2], polyTable[i * 2 + 1]);
+    }
+}
+
+UBYTE *AllocRaster(ULONG width, ULONG height) {
+    ULONG bpr = ((width + 15U) / 16U) * 2U;
+    ULONG sz = bpr * height;
+    return sz ? (UBYTE *)wb_zalloc(sz) : NULL;
+}
+
+void FreeRaster(UBYTE *p, ULONG width, ULONG height) {
+    (void)width; (void)height;
+    if (p) wb_free(p);
+}
+
+LONG ReadPixelLine8(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG width, UBYTE *array, struct RastPort *tempRP) {
+    (void)tempRP;
+    if (!rp || !array) return 0;
+    for (ULONG x = 0; x < width; x++) array[x] = (UBYTE)ReadPixel(rp, (LONG)(xstart + x), (LONG)ystart);
+    return (LONG)width;
+}
+
+LONG WritePixelLine8(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG width, UBYTE *array, struct RastPort *tempRP) {
+    (void)tempRP;
+    if (!rp || !array) return 0;
+    WriteChunkyPixels(rp, xstart, ystart, xstart + width - 1U, ystart, array, width);
+    return (LONG)width;
+}
+
+LONG ReadPixelArray8(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG xstop, ULONG ystop, UBYTE *array, struct RastPort *tempRP) {
+    (void)tempRP;
+    if (!rp || !array || xstop < xstart || ystop < ystart) return 0;
+    ULONG w = xstop - xstart + 1U;
+    LONG tot = 0;
+    for (ULONG y = ystart; y <= ystop; y++) {
+        tot += ReadPixelLine8(rp, xstart, y, w, array + (y - ystart) * w, tempRP);
+    }
+    return tot;
+}
+
+LONG WritePixelArray8(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG xstop, ULONG ystop, UBYTE *array, struct RastPort *tempRP) {
+    (void)tempRP;
+    if (!rp || !array || xstop < xstart || ystop < ystart) return 0;
+    WriteChunkyPixels(rp, xstart, ystart, xstop, ystop, array, xstop - xstart + 1U);
+    return (LONG)((xstop - xstart + 1U) * (ystop - ystart + 1U));
+}
+

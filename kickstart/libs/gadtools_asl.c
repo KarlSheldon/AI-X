@@ -70,16 +70,37 @@ struct Gadget *CreateGadgetA(ULONG kind, struct Gadget *prev, const struct NewGa
             }
             break;
         case PALETTE_KIND: g->gt_Value = (LONG)GetTagData(GTPA_Color, 0, tags); break;
-        case LISTVIEW_KIND:
-            g->gt_ListData = (APTR)GetTagData(GTLV_Labels, 0, tags);
+        case LISTVIEW_KIND: {
+            APTR ld = (APTR)GetTagData(GTLV_Labels, 0, tags);
             g->gt_Value = (LONG)GetTagData(GTLV_Selected, 0, tags);
             g->gt_ListTop = (int)GetTagData(GTLV_Top, 0, tags);
-            if (g->gt_ListData) {
-                const char **arr = (const char **)g->gt_ListData;
-                int c = 0; while (arr[c]) c++;
-                g->gt_ListCount = c;
+            if (ld) {
+                const struct List *lst = (const struct List *)ld;
+                if (lst->lh_Tail == NULL && lst->lh_Head && lst->lh_TailPred &&
+                    ((uintptr_t)lst->lh_Head & 1U) == 0) {
+                    static const char *g_lv_tmp[64];
+                    int c = 0;
+                    for (const struct Node *n = lst->lh_Head; n && n->ln_Succ && c < 63; n = n->ln_Succ) {
+                        g_lv_tmp[c++] = n->ln_Name ? n->ln_Name : "";
+                    }
+                    g_lv_tmp[c] = NULL;
+                    const char **cp = (const char **)wb_zalloc((size_t)(c + 1) * sizeof(char *));
+                    if (cp) {
+                        for (int i = 0; i <= c; i++) cp[i] = g_lv_tmp[i];
+                        g->gt_ListData = cp;
+                    } else {
+                        g->gt_ListData = ld;
+                    }
+                    g->gt_ListCount = c;
+                } else {
+                    g->gt_ListData = ld;
+                    const char **arr = (const char **)ld;
+                    int c = 0; while (arr[c]) c++;
+                    g->gt_ListCount = c;
+                }
             }
             break;
+        }
         case STRING_KIND:
         case INTEGER_KIND: {
             struct StringInfo *si = (struct StringInfo *)wb_zalloc(sizeof(struct StringInfo));
@@ -115,8 +136,27 @@ void GT_SetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const st
         else if (ti->ti_Tag == GTPA_Color) g->gt_Value = (LONG)ti->ti_Data;
         else if (ti->ti_Tag == GTLV_Selected) g->gt_Value = (LONG)ti->ti_Data;
         else if (ti->ti_Tag == GTLV_Labels) {
-            g->gt_ListData = (APTR)ti->ti_Data;
-            int c = 0; if (g->gt_ListData) { const char **a = (const char **)g->gt_ListData; while (a[c]) c++; }
+            APTR ld = (APTR)ti->ti_Data;
+            int c = 0;
+            if (ld) {
+                const struct List *lst = (const struct List *)ld;
+                if (lst->lh_Tail == NULL && lst->lh_Head && lst->lh_TailPred &&
+                    ((uintptr_t)lst->lh_Head & 1U) == 0) {
+                    const char *tmp[64];
+                    for (const struct Node *n = lst->lh_Head; n && n->ln_Succ && c < 63; n = n->ln_Succ)
+                        tmp[c++] = n->ln_Name ? n->ln_Name : "";
+                    const char **cp = (const char **)wb_zalloc((size_t)(c + 1) * sizeof(char *));
+                    if (cp) {
+                        for (int i = 0; i < c; i++) cp[i] = tmp[i];
+                        cp[c] = NULL;
+                        g->gt_ListData = cp;
+                    } else g->gt_ListData = ld;
+                } else {
+                    g->gt_ListData = ld;
+                    const char **a = (const char **)ld;
+                    while (a[c]) c++;
+                }
+            } else g->gt_ListData = NULL;
             g->gt_ListCount = c;
         } else if (ti->ti_Tag == GTTX_Text && g->GadgetText) g->GadgetText->IText = (STRPTR)ti->ti_Data;
         else if (ti->ti_Tag == GTST_String && g->SpecialInfo) {

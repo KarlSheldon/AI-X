@@ -13,6 +13,14 @@
 #define EXT_BASE       0x00E00000U
 #define EXT_SIZE       (1024U * 1024U)
 
+#define PV_BLK_CACHE_SLOTS 4096U /* 4096 x 4 KiB = 16 MiB direct-mapped write-through block cache */
+
+typedef struct {
+    uint64_t blk;        /* 8-sector (4 KiB) block index = lba >> 3 */
+    uint32_t sel;        /* blk_sel device index */
+    uint32_t valid_secs; /* 0 = invalid, 1..8 = number of valid 512B sectors */
+} pv_blk_tag_t;
+
 typedef struct {
     uint8_t *ram;          /* 64 MiB physical RAM mapped at 0x00000000..0x03FFFFFF */
     uint8_t *rom;          /* 512 KB Kickstart 3.1 primary ROM */
@@ -24,7 +32,11 @@ typedef struct {
     uint32_t fb_logical_w, fb_logical_h, fb_depth, fb_mode_flags, fb_border_color, fb_oscan_xy;
     uk_hid_event_t last_hid;
 
-    uint32_t blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
+    uint32_t      blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
+    uint8_t      *blk_cache_data;
+    pv_blk_tag_t *blk_cache_tags;
+    uint8_t      *blk_ra_buf;
+    uint32_t      blk_cache_slots;
     uint32_t aud_rate, aud_fmt, aud_buf_pa, aud_len, aud_status;
     uint32_t prn_buf_pa, prn_len, prn_res;
     uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
@@ -196,6 +208,65 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
     return 0;
 }
 
+static void pv_blk_cache_invalidate(pv_state_t *s, uint32_t sel, uint64_t lba, uint32_t nsec) {
+    if (!s->blk_cache_tags || s->blk_cache_slots == 0 || nsec == 0) return;
+    uint64_t b0 = lba >> 3;
+    uint64_t b1 = (lba + (uint64_t)nsec - 1ULL) >> 3;
+    for (uint64_t b = b0; b <= b1; b++) {
+        uint32_t slot = (uint32_t)((b ^ ((uint64_t)sel * 2654435761ULL)) & (s->blk_cache_slots - 1U));
+        if (s->blk_cache_tags[slot].valid_secs &&
+            s->blk_cache_tags[slot].sel == sel &&
+            s->blk_cache_tags[slot].blk == b) {
+            s->blk_cache_tags[slot].valid_secs = 0;
+        }
+    }
+}
+
+static int pv_blk_cached_read(pv_state_t *s, uk_blk_dev_t *d, uint32_t sel, uint64_t lba, uint32_t nsec, uint8_t *dst) {
+    if (!s->blk_cache_data || !s->blk_cache_tags || s->blk_cache_slots == 0 ||
+        d->sector_size != 512U || nsec == 0) {
+        return d->read(d, lba, nsec, dst);
+    }
+    uint32_t done = 0;
+    while (done < nsec) {
+        uint64_t cur = lba + (uint64_t)done;
+        uint64_t blk = cur >> 3;
+        uint32_t sub = (uint32_t)(cur & 7ULL);
+        uint32_t take = 8U - sub;
+        if (take > nsec - done) take = nsec - done;
+        uint32_t slot = (uint32_t)((blk ^ ((uint64_t)sel * 2654435761ULL)) & (s->blk_cache_slots - 1U));
+        pv_blk_tag_t *t = &s->blk_cache_tags[slot];
+        uint8_t *cbuf = s->blk_cache_data + (size_t)slot * 4096U;
+        if (!(t->valid_secs > 0 && t->sel == sel && t->blk == blk && (sub + take) <= t->valid_secs)) {
+            uint64_t base_lba = blk << 3;
+            if (base_lba >= d->total_sectors) {
+                return d->read(d, cur, nsec - done, dst + (size_t)done * 512U);
+            }
+            if ((blk & 3ULL) == 0 && (base_lba + 32ULL) <= d->total_sectors && s->blk_ra_buf) {
+                if (d->read(d, base_lba, 32U, s->blk_ra_buf) != 0) return -1;
+                for (uint32_t k = 0; k < 4U; k++) {
+                    uint64_t bk = blk + (uint64_t)k;
+                    uint32_t sl = (uint32_t)((bk ^ ((uint64_t)sel * 2654435761ULL)) & (s->blk_cache_slots - 1U));
+                    kmemcpy(s->blk_cache_data + (size_t)sl * 4096U, s->blk_ra_buf + (size_t)k * 4096U, 4096U);
+                    s->blk_cache_tags[sl].blk = bk;
+                    s->blk_cache_tags[sl].sel = sel;
+                    s->blk_cache_tags[sl].valid_secs = 8U;
+                }
+            } else {
+                uint32_t fetch = 8U;
+                if (base_lba + fetch > d->total_sectors) fetch = (uint32_t)(d->total_sectors - base_lba);
+                if (d->read(d, base_lba, fetch, cbuf) != 0) return -1;
+                t->blk = blk;
+                t->sel = sel;
+                t->valid_secs = fetch;
+            }
+        }
+        kmemcpy(dst + (size_t)done * 512U, cbuf + (size_t)sub * 512U, (size_t)take * 512U);
+        done += take;
+    }
+    return 0;
+}
+
 static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
     pv_state_t *s = (pv_state_t *)ctx;
     uint32_t page = paddr & 0xFFFFF000U;
@@ -302,7 +373,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 uint32_t bytes = s->blk_nsec * d->sector_size;
                 if (val == 1) {
                     if (s->blk_buf_pa + bytes <= s->ram_size) {
-                        s->blk_status = (uint32_t)d->read(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
+                        s->blk_status = (uint32_t)pv_blk_cached_read(s, d, s->blk_sel, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
                         if (s->blk_status == 0 && bytes > 0 && g_cpu.jit) {
                             uint32_t pg0 = s->blk_buf_pa >> 12;
                             uint32_t pg1 = (s->blk_buf_pa + bytes - 1U) >> 12;
@@ -314,9 +385,10 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         }
                     } else s->blk_status = 2;
                 } else if (val == 2) {
-                    if (s->blk_buf_pa + bytes <= s->ram_size)
+                    if (s->blk_buf_pa + bytes <= s->ram_size) {
                         s->blk_status = (uint32_t)d->write(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
-                    else s->blk_status = 2;
+                        pv_blk_cache_invalidate(s, s->blk_sel, lba, s->blk_nsec);
+                    } else s->blk_status = 2;
                 } else if (val == 3) {
                     s->blk_status = (uint32_t)(d->flush ? d->flush(d) : 0);
                 } else if (val == 4 && s->blk_buf_pa + 32 <= s->ram_size) {
@@ -581,6 +653,22 @@ void m68060_boot_and_run(const BootInfo *bi) {
     g_pv.rom = (uint8_t *)(uintptr_t)rom_phys;
     g_pv.ext = (uint8_t *)(uintptr_t)ext_phys;
 
+    if (pmm_free_bytes() > (64ULL * 1024ULL * 1024ULL)) {
+        uint64_t data_phys = pmm_alloc_pages(PV_BLK_CACHE_SLOTS);
+        uint32_t tag_pages = (uint32_t)((PV_BLK_CACHE_SLOTS * sizeof(pv_blk_tag_t) + 4095U) / 4096U);
+        uint64_t tag_phys  = pmm_alloc_pages(tag_pages);
+        uint64_t ra_phys   = pmm_alloc_pages(4U);
+        if (data_phys && tag_phys && ra_phys) {
+            g_pv.blk_cache_data  = (uint8_t *)(uintptr_t)data_phys;
+            g_pv.blk_cache_tags  = (pv_blk_tag_t *)(uintptr_t)tag_phys;
+            g_pv.blk_ra_buf      = (uint8_t *)(uintptr_t)ra_phys;
+            kmemset(g_pv.blk_cache_tags, 0, PV_BLK_CACHE_SLOTS * sizeof(pv_blk_tag_t));
+            g_pv.blk_cache_slots = PV_BLK_CACHE_SLOTS;
+            kprintf("[68060-BLK] Write-through block cache online (%u MiB, 4 KiB blocks + 16 KiB RA)\n",
+                    (PV_BLK_CACHE_SLOTS * 4U) / 1024U);
+        }
+    }
+
     g_pv.fb_fg = 0xFFFFFFFFU;
     g_pv.fb_bg = 0xFF0055AAU;
 
@@ -629,12 +717,12 @@ void m68060_boot_and_run(const BootInfo *bi) {
             (unsigned long)(pv_hmem_free_bytes(&g_hmem) >> 20), pv_hmem_bank_count(&g_hmem),
             PV_HMEM_WIN_BYTES >> 20, PV_HMEM_WIN_BASE_ADDR);
     if (m68060_jit_init(&g_cpu)) {
-        uint32_t thresh = pv_is_qemu_tcg() ? 64U : 8U;
+        uint32_t thresh = pv_is_qemu_tcg() ? 16U : 8U;
         m68060_jit_set_threshold(&g_cpu, thresh);
         m68k_jit_stats_t js;
         m68060_jit_get_stats(&g_cpu, &js);
         kprintf("[68060-JIT] x86_64 dynamic recompiler online (%lu KiB RWX arena, 4-way 32K cache, hot_thresh=%u%s)\n",
-                (unsigned long)(js.code_bytes_cap / 1024ULL), thresh, thresh == 64U ? " [TCG]" : "");
+                (unsigned long)(js.code_bytes_cap / 1024ULL), thresh, thresh == 16U ? " [TCG]" : "");
     }
     kprintf("[68060] Cold boot! PCR=0x%08x SSP=0x%08x PC=0x%08x\n",
             g_cpu.pcr, g_cpu.a[7], g_cpu.pc);

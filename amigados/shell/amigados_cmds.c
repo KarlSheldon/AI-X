@@ -4,6 +4,8 @@
 #include "libraries/keymap.h"
 #include "libraries/diskfont.h"
 #include "datatypes/datatypes.h"
+#include "intuition/intuition.h"
+#include "libraries/asl.h"
 #include "workbench_apps.h"
 
 /* Complete Clean-Room AmigaDOS 3.1/3.2 C: Commands
@@ -1990,24 +1992,60 @@ int dcmd_resident(const char *args) {
     APTR ra = parse_cmd_args("NAME,FILE,REMOVE/S,ADD/S,REPLACE/S,PURE/S,SYSTEM/S", arr, 7, args);
     if (!ra) return 10;
     const char *nm = arr[0] ? (const char *)(uintptr_t)arr[0] : NULL;
+    const char *fl = arr[1] ? (const char *)(uintptr_t)arr[1] : NULL;
     if (!nm) {
-        kcon_puts("Name                      State\n");
-        for (int i = 0; i < g_dos_res_cnt; i++) kcon_printf("%-24s  PURE\n", g_dos_residents[i]);
+        kcon_puts("Name                      State    Seg\n");
+        for (int i = 0; i < g_dos_res_cnt; i++) {
+            kcon_printf("%-24s  %-7s  %s\n", g_dos_residents[i],
+                        g_dos_res_segs[i] ? "LOADED" : "PURE",
+                        g_dos_res_paths[i][0] ? g_dos_res_paths[i] : "(internal)");
+        }
         dos_free_args(ra); return 0;
     }
     if (arr[2]) { /* REMOVE */
         for (int i = 0; i < g_dos_res_cnt; i++) {
             if (k68_stricmp(g_dos_residents[i], nm) == 0) {
-                k68_strcpy(g_dos_residents[i], g_dos_residents[--g_dos_res_cnt]);
+                if (g_dos_res_segs[i]) dos_UnLoadSeg(g_dos_res_segs[i]);
+                int last = --g_dos_res_cnt;
+                k68_strcpy(g_dos_residents[i], g_dos_residents[last]);
+                g_dos_res_segs[i] = g_dos_res_segs[last];
+                k68_strcpy(g_dos_res_paths[i], g_dos_res_paths[last]);
+                g_dos_res_segs[last] = 0;
+                g_dos_res_paths[last][0] = '\0';
                 dos_free_args(ra); return 0;
             }
         }
         dos_free_args(ra); return 5;
     }
+    int slot = -1;
     for (int i = 0; i < g_dos_res_cnt; i++) {
-        if (k68_stricmp(g_dos_residents[i], nm) == 0) { dos_free_args(ra); return 0; }
+        if (k68_stricmp(g_dos_residents[i], nm) == 0) {
+            if (!arr[4]) { dos_free_args(ra); return 0; } /* not REPLACE */
+            slot = i;
+            break;
+        }
     }
-    if (g_dos_res_cnt < DOS_MAX_RESIDENTS) k68_strncpy(g_dos_residents[g_dos_res_cnt++], nm, 31);
+    if (slot < 0) {
+        if (g_dos_res_cnt >= DOS_MAX_RESIDENTS) { dos_free_args(ra); return 10; }
+        slot = g_dos_res_cnt++;
+    } else if (g_dos_res_segs[slot]) {
+        dos_UnLoadSeg(g_dos_res_segs[slot]);
+        g_dos_res_segs[slot] = 0;
+    }
+    k68_strncpy(g_dos_residents[slot], nm, 31);
+    g_dos_residents[slot][31] = '\0';
+    g_dos_res_segs[slot] = 0;
+    g_dos_res_paths[slot][0] = '\0';
+    if (fl && fl[0]) {
+        char rp[256];
+        dos_resolve_rel(fl, rp, sizeof(rp));
+        BPTR seg = dos_LoadSeg(rp);
+        if (seg) {
+            g_dos_res_segs[slot] = seg;
+            k68_strncpy(g_dos_res_paths[slot], rp, sizeof(g_dos_res_paths[slot]) - 1);
+            g_dos_res_paths[slot][sizeof(g_dos_res_paths[slot]) - 1] = '\0';
+        }
+    }
     dos_free_args(ra);
     return 0;
 }
@@ -2540,6 +2578,18 @@ int dcmd_requestchoice(const char *args) {
     LONG arr[4];
     APTR ra = parse_cmd_args("TITLE/A,BODY/A,GADGETS/A,PUBSCREEN/K", arr, 4, args);
     if (!ra) { kcon_puts("REQUESTCHOICE: usage: RequestChoice <title> <body> <gads>\n"); return 10; }
+    if (intuition_get_wb_screen() != NULL) {
+        struct EasyStruct es;
+        es.es_StructSize = sizeof(es);
+        es.es_Flags = 0;
+        es.es_Title = (STRPTR)(uintptr_t)arr[0];
+        es.es_TextFormat = (STRPTR)(uintptr_t)arr[1];
+        es.es_GadgetFormat = (STRPTR)(uintptr_t)arr[2];
+        LONG rc = EasyRequestArgs(NULL, &es, NULL, NULL);
+        kcon_printf("%ld\n", (long)rc);
+        dos_free_args(ra);
+        return 0;
+    }
     kcon_printf("[%s] %s (%s): ", (const char *)(uintptr_t)arr[0], (const char *)(uintptr_t)arr[1], (const char *)(uintptr_t)arr[2]);
     char line[32]; line[0] = '\0';
     kcon_readline(line, sizeof(line));
@@ -2554,6 +2604,22 @@ int dcmd_requestfile(const char *args) {
     APTR ra = parse_cmd_args("DRAWER,FILE,TITLE/K", arr, 3, args);
     const char *dr = (ra && arr[0]) ? (const char *)(uintptr_t)arr[0] : g_cwd;
     const char *fl = (ra && arr[1]) ? (const char *)(uintptr_t)arr[1] : "";
+    if (intuition_get_wb_screen() != NULL) {
+        APTR ar = AllocAslRequest(0U /* ASL_FileRequest */, NULL);
+        if (ar) {
+            BOOL ok = AslRequest(ar, NULL);
+            if (ok) {
+                char *fr_file = *(char **)((uint8_t *)ar + 4);
+                char *fr_dir  = *(char **)((uint8_t *)ar + 8);
+                char out[256];
+                dos_join_amiga(fr_dir ? fr_dir : dr, fr_file ? fr_file : fl, out, sizeof(out));
+                kcon_printf("\"%s\"\n", out);
+            }
+            FreeAslRequest(ar);
+            if (ra) dos_free_args(ra);
+            return ok ? 0 : 5;
+        }
+    }
     char out[256];
     dos_join_amiga(dr, fl, out, sizeof(out));
     kcon_printf("\"%s\"\n", out);
@@ -2565,12 +2631,58 @@ int dcmd_requeststring(const char *args) {
     LONG arr[3];
     APTR ra = parse_cmd_args("TITLE/A,BODY/A,DEFAULT/K", arr, 3, args);
     if (!ra) return 10;
-    kcon_printf("[%s] %s: ", (const char *)(uintptr_t)arr[0], (const char *)(uintptr_t)arr[1]);
+    const char *title = (const char *)(uintptr_t)arr[0];
+    const char *body  = (const char *)(uintptr_t)arr[1];
+    const char *defv  = arr[2] ? (const char *)(uintptr_t)arr[2] : "";
+    kcon_printf("[%s] %s: ", title, body);
     char line[128]; line[0] = '\0';
     kcon_readline(line, sizeof(line));
-    if (!line[0] && arr[2]) k68_strncpy(line, (const char *)(uintptr_t)arr[2], sizeof(line) - 1);
+    if (!line[0] && defv[0]) k68_strncpy(line, defv, sizeof(line) - 1);
     kcon_printf("%s\n", line);
     dos_free_args(ra);
+    return 0;
+}
+
+int dcmd_open(const char *args) {
+    const char *p = args;
+    char tok[256]; tok[0] = '\0';
+    dos_tok(&p, tok, sizeof(tok));
+    if (!tok[0]) { kcon_puts("OPEN: usage: Open <file-or-drawer>\n"); return 10; }
+    char rp[256]; dos_resolve_rel(tok, rp, sizeof(rp));
+    fs_stat_t st;
+    if (vfs_stat(rp, &st) != 0) { kcon_printf("OPEN: '%s' not found\n", tok); return 10; }
+    if (wb_desktop_is_running()) {
+        if (st.mode & FS_MODE_IFDIR) wb_desktop_open_drawer(rp);
+        else wb_desktop_open_file(rp);
+    } else {
+        kcon_printf("OPEN: %s\n", rp);
+    }
+    return 0;
+}
+
+int dcmd_wbrun(const char *args) {
+    const char *p = args;
+    char prog[256], argf[256];
+    prog[0] = '\0'; argf[0] = '\0';
+    dos_tok(&p, prog, sizeof(prog));
+    dos_tok(&p, argf, sizeof(argf));
+    if (!prog[0]) { kcon_puts("WBRUN: usage: WBRun <program> [argfile]\n"); return 10; }
+    char rp[256], ra[256];
+    dos_resolve_rel(prog, rp, sizeof(rp));
+    ra[0] = '\0';
+    if (argf[0]) dos_resolve_rel(argf, ra, sizeof(ra));
+    int rc = hunk_amiga_exec_wb(rp, ra[0] ? ra : NULL);
+    if (rc < 0) {
+        kcon_printf("WBRUN: failed to launch '%s'\n", rp);
+        return 20;
+    }
+    return rc;
+}
+
+int dcmd_flush(const char *args) {
+    (void)args;
+    exec_expunge_unused_libs();
+    kcon_puts("Flushed unused libraries.\n");
     return 0;
 }
 

@@ -155,7 +155,12 @@ def main():
             f.write(
                 "export NDK=/sys/NDK\n"
                 "export INCLUDE=/sys/NDK/Include_H\n"
-                "export PATH=/usr/local/bin:/usr/bin:/bin:/sys/NDK/Tools:$PATH\n"
+                "export PATH=/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin:/sys/NDK/Tools:$PATH\n"
+                "export HOME=/root\n"
+                "export TMPDIR=/tmp\n"
+                "export TERM=vt100\n"
+                "export SHELL=/bin/bash\n"
+                "export LC_ALL=C\n"
             )
 
         # Populate clean-room Workbench 3.1/3.2 Fonts (Bitmap/Intellifont/TTF/OTF), GlowIcons, DataTypes, Samples & Apps!
@@ -178,6 +183,7 @@ def main():
             for src_rel, dst_rel, mode in [
                 ("DemoGauge.mcc", "MUI/Libs/mui/DemoGauge.mcc", 0o644),
                 ("11_mui_showcase", "MUI/Demos/MUIShowcase", 0o755),
+                ("13_amiga_wb_reaction_app", "Tools/ReActionDemo", 0o755),
             ]:
                 sp = os.path.join(ex_dir, src_rel)
                 if os.path.isfile(sp):
@@ -230,6 +236,49 @@ def main():
             shutil.copy2(aw_bin, aw_dst)
             os.chmod(aw_dst, 0o755)
             print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
+        gd_bin = os.path.join(build_dir, "gdrived")
+        if os.path.isfile(gd_bin):
+            gd_dst = os.path.join(sys_dir, "usr", "sbin", "gdrived")
+            os.makedirs(os.path.dirname(gd_dst), exist_ok=True)
+            shutil.copy2(gd_bin, gd_dst)
+            os.chmod(gd_dst, 0o755)
+            print(f"[mkusbimg] Staged /usr/sbin/gdrived ({os.path.getsize(gd_bin) // 1024} KiB)")
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        bpc_bin = os.path.join(build_dir, "bpc")
+        bp_ide_bin = os.path.join(build_dir, "bp")
+        if os.path.isfile(bpc_bin):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            os.makedirs(ub, exist_ok=True)
+            shutil.copy2(bpc_bin, os.path.join(ub, "bpc"))
+            os.chmod(os.path.join(ub, "bpc"), 0o755)
+            for sym_nm in ["tpc", "fpc"]:
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("bpc", sp)
+            print(f"[mkusbimg] Staged /usr/bin/bpc (+ tpc, fpc symlinks, {os.path.getsize(bpc_bin) // 1024} KiB)")
+        if os.path.isfile(bp_ide_bin):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            os.makedirs(ub, exist_ok=True)
+            shutil.copy2(bp_ide_bin, os.path.join(ub, "bp"))
+            os.chmod(os.path.join(ub, "bp"), 0o755)
+            fp_sym = os.path.join(ub, "fp")
+            if os.path.lexists(fp_sym):
+                os.unlink(fp_sym)
+            os.symlink("bp", fp_sym)
+            print(f"[mkusbimg] Staged /usr/bin/bp (+ fp symlink, {os.path.getsize(bp_ide_bin) // 1024} KiB)")
+        bp7_dst = os.path.join(sys_dir, "usr", "share", "bp7")
+        bp7_lib_dst = os.path.join(bp7_dst, "lib")
+        os.makedirs(bp7_lib_dst, exist_ok=True)
+        for lib_nm in ["libbp7rtl_amiga.a", "libbp7rtl_posix.a"]:
+            lp = os.path.join(build_dir, lib_nm)
+            if os.path.isfile(lp):
+                shutil.copy2(lp, os.path.join(bp7_lib_dst, lib_nm))
+        for sub_nm in ["units", "examples"]:
+            sd = os.path.join(repo_root, "pascal", sub_nm)
+            if os.path.isdir(sd):
+                copy_tree_symlinks(sd, os.path.join(bp7_dst, sub_nm))
 
         # Size PFS3 partition AFTER populating sys_dir (sysroot + wb_assets + SYS:NDK)
         sr_mb = dir_size_mb(sys_dir)

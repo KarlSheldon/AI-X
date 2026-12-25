@@ -112,7 +112,7 @@ static IPTR root_dispatch(struct IClass *cl, APTR obj, Msg msg) {
         a->alloc_sz = total;
         a->hdr.o_Class = true_cl;
         true_cl->cl_ObjectCount++;
-        if (true_cl->cl_InstOffset == 0 && true_cl->cl_InstSize <= 64U) {
+        if (!boopsi_is_subclass(true_cl, "Notify.mui")) {
             struct opSet *os = (struct opSet *)msg;
             struct TagItem *p = os->ops_AttrList, *ti;
             while ((ti = NextTagItem(&p)) != NULL) {
@@ -124,21 +124,16 @@ static IPTR root_dispatch(struct IClass *cl, APTR obj, Msg msg) {
     if (!boopsi_is_object(obj)) return 0;
     boopsi_alloc_t *a = boopsi_get_alloc(obj);
     if (mid == OM_SET || mid == OM_UPDATE) {
-        struct IClass *tc = a->hdr.o_Class;
-        if (tc && tc->cl_InstOffset == 0 && tc->cl_InstSize <= 64U) {
-            struct opSet *os = (struct opSet *)msg;
-            struct TagItem *p = os->ops_AttrList, *ti;
-            while ((ti = NextTagItem(&p)) != NULL) {
-                boopsi_set_prop(a, ti->ti_Tag, ti->ti_Data);
-            }
-            return 1;
+        struct opSet *os = (struct opSet *)msg;
+        struct TagItem *p = os->ops_AttrList, *ti;
+        while ((ti = NextTagItem(&p)) != NULL) {
+            boopsi_set_prop(a, ti->ti_Tag, ti->ti_Data);
         }
-        return 0;
+        return 1;
     }
     if (mid == OM_GET) {
         struct opGet *og = (struct opGet *)msg;
-        struct IClass *tc = a->hdr.o_Class;
-        if (tc && tc->cl_InstOffset == 0 && tc->cl_InstSize <= 64U && og->opg_Storage) {
+        if (og->opg_Storage) {
             IPTR v = 0;
             if (boopsi_get_prop(a, og->opg_AttrID, &v)) {
                 *og->opg_Storage = v;
@@ -408,17 +403,32 @@ APTR NextObject(APTR objectPtrPtr) {
     return BASEOBJECT(cur);
 }
 
+static IPTR icclass_dispatch(struct IClass *cl, APTR obj, Msg msg) {
+    if (!msg) return 0;
+    if (msg[0] == OM_UPDATE) {
+        IPTR tgt = 0;
+        if (boopsi_get_attr_ptr(TAG_USER + 0x40001U, obj, &tgt) && tgt && boopsi_is_object((APTR)tgt)) {
+            return boopsi_do_method((APTR)tgt, msg);
+        }
+        return 1;
+    }
+    return boopsi_do_super(cl, obj, msg);
+}
+
 void intuition_register_base_classes(void) {
     if (g_base_classes_done) return;
     g_base_classes_done = TRUE;
     struct IClass *rc = MakeClass(ROOTCLASS, NULL, NULL, 0, 0);
     struct IClass *gc = MakeClass(GADGETCLASS, NULL, rc, 32, 0);
     struct IClass *ic = MakeClass(IMAGECLASS, NULL, rc, 16, 0);
+    struct IClass *icc = MakeClass("icclass", NULL, rc, 16, 0);
+    if (icc) boopsi_set_dispatcher(icc, icclass_dispatch);
+    MakeClass("modelclass", NULL, icc, 16, 0);
+    MakeClass("groupgclass", NULL, gc, 24, 0);
+    MakeClass("fillrectclass", NULL, ic, 8, 0);
     MakeClass(SYSICLASS, NULL, ic, 8, 0);
     MakeClass(FRAMEICLASS, NULL, ic, 8, 0);
     MakeClass(BUTTONGCLASS, NULL, gc, 16, 0);
     MakeClass(STRGCLASS, NULL, gc, 64, 0);
     MakeClass(PROPGCLASS, NULL, gc, 24, 0);
-    MakeClass(WINDOWCLASS, NULL, rc, 32, 0);
-    MakeClass(LAYOUTGADGET, NULL, gc, 32, 0);
 }

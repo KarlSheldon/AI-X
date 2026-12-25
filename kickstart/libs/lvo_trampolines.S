@@ -1025,4 +1025,261 @@ LVO2 lvo2_hm_winptr,       hm_lib_window_ptr,     %d0, %d1
 LVO3 lvo2_hm_createrad,    hm_lib_create_rad,     %d0, %a0, %a1
 LVO1 lvo2_hm_removerad,    hm_lib_remove_rad,     %a0
 
+/* ==================== Wave 1 Disk-Lib LVO Caller & Assembly StackSwap ==================== */
+.global k68_call_lib_lvo
+k68_call_lib_lvo:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a6
+    move.l  52(%sp), %d2
+    move.l  56(%sp), %d0
+    move.l  60(%sp), %d1
+    move.l  64(%sp), %a1
+    move.l  %a6, %a0
+    add.l   %d2, %a0
+    jsr     (%a0)
+    move.l  %d0, %a0
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo2_exec_stackswap
+lvo2_exec_stackswap:
+    move.l  (%sp)+, %a1
+    move.l  8(%a0), %d0
+    move.l  %sp, 8(%a0)
+    move.l  %d0, %sp
+    move.l  %a1, -(%sp)
+    move.l  g_sysbase, %a1
+    move.l  276(%a1), %a1
+    move.l  0(%a0), %d0
+    move.l  58(%a1), 0(%a0)
+    move.l  %d0, 58(%a1)
+    move.l  4(%a0), %d0
+    move.l  62(%a1), 4(%a0)
+    move.l  %d0, 62(%a1)
+    rts
+
+/* ==================== Additional exec.library v47 LVOs ==================== */
+LVO3 lvo2_exec_initstruct, exec_init_struct,      %a1, %a2, %d0
+LVO5 lvo2_exec_makelib,    exec_make_library,     %a0, %a1, %a2, %d0, %d1
+LVO3 lvo2_exec_makefuncs,  exec_make_functions,   %a0, %a1, %a2
+LVO2 lvo2_exec_allocate,   exec_allocate,         %a0, %d0
+LVO3 lvo2_exec_deallocate, exec_deallocate,       %a0, %a1, %d0
+LVO2 lvo2_exec_allocabs,   exec_alloc_abs,        %d0, %a1
+LVO1 lvo2_exec_allocentry, exec_alloc_entry,      %a0
+LVO1 lvo2_exec_freeentry,  exec_free_entry,       %a0
+LVO3 lvo2_exec_addtask,    exec_add_task,         %a1, %a2, %a3
+LVO1 lvo2_exec_remtask,    exec_rem_task,         %a1
+LVO1 lvo2_exec_obtsemlist, exec_obtain_sem_list,  %a0
+LVO1 lvo2_exec_relsemlist, exec_release_sem_list, %a0
+
+/* ==================== Additional dos.library v47 LVOs ==================== */
+LVO1 lvo2_dos_exit,         dos_Exit,             %d1
+LVO2 lvo2_dos_waitforchar,  dos_WaitForChar,      %d1, %d2
+LVO2 lvo2_dos_allocobj,     dos_AllocDosObject,   %d1, %d2
+LVO2 lvo2_dos_freeobj,      dos_FreeDosObject,    %d1, %d2
+LVO1 lvo2_dos_duplkfh,      dos_DupLockFromFH,    %d1
+LVO1 lvo2_dos_openfromlk,   dos_OpenFromLock,     %d1
+LVO1 lvo2_dos_parentfh,     dos_ParentOfFH,       %d1
+LVO3 lvo2_dos_namefromfh,   dos_NameFromFH,       %d1, %d2, %d3
+LVO5 lvo2_dos_splitname,    dos_SplitName,        %d1, %d2, %d3, %d4, %d5
+LVO2 lvo2_dos_setmode,      dos_SetMode,          %d1, %d2
+LVO5 lvo2_dos_readlink,     dos_ReadLink,         %d1, %d2, %d3, %d4, %d5
+LVO3 lvo2_dos_makelink,     dos_MakeLink,         %d1, %d2, %d3
+LVO3 lvo2_dos_setfilesize,  dos_SetFileSize,      %d1, %d2, %d3
+LVO4 lvo2_dos_errorrep,     dos_ErrorReport,      %d1, %d2, %d3, %d4
+LVO0 lvo2_dos_cli,          dos_Cli
+LVO1 lvo2_dos_createnewproc,dos_CreateNewProc,    %d1
+LVO4 lvo2_dos_runcmd,       dos_RunCommand,       %d1, %d2, %d3, %d4
+LVO0 lvo2_dos_getargstr,    dos_GetArgStr
+LVO1 lvo2_dos_setargstr,    dos_SetArgStr,        %d1
+LVO1 lvo2_dos_findcliproc,  dos_FindCliProc,      %d1
+LVO0 lvo2_dos_maxcli,       dos_MaxCli
+LVO1 lvo2_dos_setcurdirname,dos_SetCurrentDirName,%d1
+LVO2 lvo2_dos_getcurdirname,dos_GetCurrentDirName,%d1, %d2
+LVO1 lvo2_dos_setprogname,  dos_SetProgramName,   %d1
+LVO2 lvo2_dos_getprogname,  dos_GetProgramName,   %d1, %d2
+LVO1 lvo2_dos_setprompt,    dos_SetPrompt,        %d1
+LVO2 lvo2_dos_getprompt,    dos_GetPrompt,        %d1, %d2
+LVO1 lvo2_dos_setprogdir,   dos_SetProgramDir,    %d1
+LVO0 lvo2_dos_getprogdir,   dos_GetProgramDir
+LVO2 lvo2_dos_assignlate,   dos_AssignLate,       %d1, %d2
+LVO1 lvo2_dos_lockdl,       dos_LockDosList,      %d1
+LVO1 lvo2_dos_unlockdl,     dos_UnLockDosList,    %d1
+LVO1 lvo2_dos_attlockdl,    dos_AttemptLockDosList,%d1
+LVO3 lvo2_dos_finddose,     dos_FindDosEntry,     %d1, %d2, %d3
+LVO2 lvo2_dos_nextdose,     dos_NextDosEntry,     %d1, %d2
+LVO2 lvo2_dos_makedose,     dos_MakeDosEntry,     %d1, %d2
+LVO1 lvo2_dos_freedose,     dos_FreeDosEntry,     %d1
+LVO1 lvo2_dos_isfs,         dos_IsFileSystem,     %d1
+LVO2 lvo2_dos_relabel,      dos_Relabel,          %d1, %d2
+LVO2 lvo2_dos_inhibit,      dos_Inhibit,          %d1, %d2
+LVO2 lvo2_dos_addbufs,      dos_AddBuffers,       %d1, %d2
+LVO2 lvo2_dos_newloadseg,   dos_NewLoadSeg,       %d1, %d2
+LVO1 lvo2_dos_checksig,     dos_CheckSignal,      %d1
+LVO2 lvo2_dos_samedev,      dos_SameDevice,       %d1, %d2
+LVO0 lvo2_dos_getcurdir,    dos_GetCurrentDir
+LVO1 lvo2_dos_puterrstr,    dos_PutErrStr,        %d1
+LVO0 lvo2_dos_errout,       dos_ErrorOutput
+LVO1 lvo2_dos_selerr,       dos_SelectError,      %d1
+
+/* ==================== Utility / Keymap / ASL / Gfx / GadTools / Locale / IFF / Icon / WB / DT / AG / Input ==================== */
+LVO1 lvo2_util_alloctags,    AllocateTagItems,       %d0
+LVO1 lvo2_util_clonetags,    CloneTagItems,          %a0
+LVO1 lvo2_util_freetags,     FreeTagItems,           %a0
+LVO3 lvo2_util_packstruct,   PackStructureTags,      %a0, %a1, %a2
+LVO3 lvo2_util_unpackstruct, UnpackStructureTags,    %a0, %a1, %a2
+LVO1 lvo2_util_attremno,     AttemptRemNamedObject,  %a0
+LVO4 lvo2_km_maprawkey,      MapRawKey_lvo,          %a0, %a1, %d1, %a2
+LVO5 lvo2_km_mapansi,        MapANSI,                %a0, %d0, %a1, %d1, %a2
+LVO0 lvo2_asl_allocfr,       AllocFileRequest
+LVO1 lvo2_asl_freefr,        FreeFileRequest,        %a0
+LVO1 lvo2_asl_reqfile,       RequestFile,            %a0
+
+LVO8 lvo2_gfx_blttmpl,       BltTemplate,            %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO0 lvo2_gfx_waitblit,      WaitBlit
+LVO0 lvo2_gfx_waittof,       WaitTOF
+LVO3 lvo2_gfx_bltclear,      BltClear,               %a1, %d0, %d1
+LVO7 lvo2_gfx_bltpat,        BltPattern,             %a1, %a0, %d0, %d1, %d2, %d3, %d4
+LVO3 lvo2_gfx_polydraw,      PolyDraw,               %a1, %d0, %a0
+LVO0 lvo2_gfx_ownblit,       OwnBlitter
+LVO0 lvo2_gfx_disownblit,    DisownBlitter
+LVO2 lvo2_gfx_allocrast,     AllocRaster,            %d0, %d1
+LVO3 lvo2_gfx_freerast,      FreeRaster,             %a0, %d0, %d1
+LVO6 lvo2_gfx_rdpxline8,     ReadPixelLine8,         %a0, %d0, %d1, %d2, %a2, %a1
+LVO6 lvo2_gfx_wrpxline8,     WritePixelLine8,        %a0, %d0, %d1, %d2, %a2, %a1
+LVO7 lvo2_gfx_rdpxarr8,      ReadPixelArray8,        %a0, %d0, %d1, %d2, %d3, %a2, %a1
+LVO7 lvo2_gfx_wrpxarr8,      WritePixelArray8,       %a0, %d0, %d1, %d2, %d3, %a2, %a1
+LVO6 lvo2_gfx_obtpen,        ObtainPen,              %a0, %d0, %d1, %d2, %d3, %d4
+
+LVO3 lvo2_gt_layitems,       LayoutMenuItemsA,       %a0, %a1, %a2
+LVO1 lvo2_gt_getimsg,        GT_GetIMsg,             %a0
+LVO1 lvo2_gt_repimsg,        GT_ReplyIMsg,           %a1
+LVO2 lvo2_gt_refwin,         GT_RefreshWindow,       %a0, %a1
+LVO1 lvo2_gt_begref,         GT_BeginRefresh,        %a0
+LVO2 lvo2_gt_endref,         GT_EndRefresh,          %a0, %d0
+LVO1 lvo2_gt_fltimsg,        GT_FilterIMsg,          %a1
+LVO1 lvo2_gt_postimsg,       GT_PostFilterIMsg,      %a1
+LVO4 lvo2_gt_getattrs,       GT_GetGadgetAttrsA,     %a0, %a1, %a2, %a3
+
+LVO4 lvo2_loc_fmtdate,       FormatDate,             %a0, %a1, %a2, %a3
+LVO2 lvo2_loc_iscntrl,       Loc_IsCntrl,            %a0, %d0
+LVO2 lvo2_loc_isgraph,       Loc_IsGraph,            %a0, %d0
+LVO2 lvo2_loc_islower,       Loc_IsLower,            %a0, %d0
+LVO2 lvo2_loc_isprint,       Loc_IsPrint,            %a0, %d0
+LVO2 lvo2_loc_ispunct,       Loc_IsPunct,            %a0, %d0
+LVO2 lvo2_loc_isupper,       Loc_IsUpper,            %a0, %d0
+LVO2 lvo2_loc_isxdigit,      Loc_IsXDigit,           %a0, %d0
+
+LVO4 lvo2_iff_readrec,       ReadChunkRecords,       %a0, %a1, %d0, %d1
+LVO4 lvo2_iff_writerec,      WriteChunkRecords,      %a0, %a1, %d0, %d1
+LVO3 lvo2_iff_props,         PropChunks,             %a0, %a1, %d0
+LVO3 lvo2_iff_stops,         StopChunks,             %a0, %a1, %d0
+LVO3 lvo2_iff_colls,         CollectionChunks,       %a0, %a1, %d0
+LVO3 lvo2_iff_initiff,       InitIFF,                %a0, %d0, %a1
+
+LVO1 lvo2_icon_putdef,       PutDefDiskObject,       %a0
+LVO2 lvo2_icon_ctrl,         IconControlA,           %a0, %a1
+LVO3 lvo2_wb_update,         UpdateWorkbench,        %a0, %a1, %d0
+LVO3 lvo2_wb_info,           WBInfo,                 %a0, %a1, %a2
+LVO2 lvo2_wb_closeobj,       CloseWorkbenchObjectA,  %a0, %a1
+LVO2 lvo2_wb_ctrl,           WorkbenchControlA,      %a0, %a1
+LVO4 lvo2_dt_setattrs,       SetDTAttrsA,            %a0, %a1, %a2, %a3
+LVO4 lvo2_dt_addobj,         AddDTObject,            %a0, %a1, %a2, %d0
+LVO4 lvo2_dt_refobj,         RefreshDTObjectA,       %a0, %a1, %a2, %a3
+LVO4 lvo2_dt_domethod,       DoDTMethodA,            %a0, %a1, %a2, %a3
+LVO2 lvo2_dt_remobj,         RemoveDTObject,         %a0, %a1
+LVO2 lvo2_ag_openasync,      OpenAmigaGuideAsyncA,   %a0, %d0
+LVO1 lvo2_ag_sig,            AmigaGuideSignal,       %a0
+LVO1 lvo2_ag_getmsg,         GetAmigaGuideMsg,       %a0
+LVO1 lvo2_ag_repmsg,         ReplyAmigaGuideMsg,     %a0
+LVO3 lvo2_ag_sendcmd,        SendAmigaGuideCmdA,     %a0, %d0, %d1
+LVO0 lvo2_inp_peekqual,      inp_PeekQualifier
+
+/* ==================== reqtools / openurl / resource / ReAction aux LVOs ==================== */
+LVO2 lvo2_rtq_alloc,         rtAllocRequestA,        %d0, %a0
+LVO1 lvo2_rtq_free,          rtFreeRequest,          %a1
+LVO1 lvo2_rtq_freebuf,       rtFreeReqBuffer,        %a1
+LVO2 lvo2_rtq_chgattr,       rtChangeReqAttrA,       %a1, %a0
+LVO4 lvo2_rtq_filereq,       rtFileRequestA,         %a1, %a2, %a3, %a0
+LVO1 lvo2_rtq_freefl,        rtFreeFileList,         %a0
+LVO5 lvo2_rtq_ezreq,         rtEZRequestA,           %a1, %a2, %a3, %a4, %a0
+LVO5 lvo2_rtq_getstr,        rtGetStringA,           %a1, %d0, %a2, %a3, %a0
+LVO4 lvo2_rtq_getlong,       rtGetLongA,             %a1, %a2, %a3, %a0
+LVO3 lvo2_rtq_fontreq,       rtFontRequestA,         %a1, %a3, %a0
+LVO3 lvo2_rtq_palreq,        rtPaletteRequestA,      %a2, %a3, %a0
+LVO3 lvo2_rtq_smreq,         rtScreenModeRequestA,   %a1, %a3, %a0
+
+LVO2 lvo2_url_open,          URL_OpenA,              %a0, %a1
+LVO1 lvo2_url_getprefs,      URL_GetPrefs,           %a0
+LVO1 lvo2_url_freeprefs,     URL_FreePrefs,          %a0
+LVO2 lvo2_url_setprefs,      URL_SetPrefs,           %a0, %d0
+LVO1 lvo2_url_launchprefs,   URL_LaunchPrefsAppA,    %a0
+
+LVO3 lvo2_res_open,          RL_OpenResource,        %a0, %a1, %a2
+LVO1 lvo2_res_close,         RL_CloseResource,       %a0
+LVO3 lvo2_res_newobj,        RL_NewObjectA,          %a0, %d0, %a1
+LVO2 lvo2_res_dispobj,       RL_DisposeObject,       %a0, %a1
+LVO3 lvo2_res_newgrp,        RL_NewGroupA,           %a0, %d0, %a1
+LVO2 lvo2_res_dispgrp,       RL_DisposeGroup,        %a0, %a1
+LVO3 lvo2_res_getarr,        RL_GetObjectArray,      %a0, %a1, %d0
+
+LVO0 lvo2_rx_fuelgauge,      rx_get_fuelgauge
+LVO0 lvo2_rx_radiobutton,    rx_get_radiobutton
+LVO0 lvo2_rx_space,          rx_get_space
+LVO0 lvo2_rx_speedbar,       rx_get_speedbar
+LVO0 lvo2_rx_getfile,        rx_get_getfile
+LVO0 lvo2_rx_getfont,        rx_get_getfont
+LVO0 lvo2_rx_getscreenmode,  rx_get_getscreenmode
+LVO0 lvo2_rx_texteditor,     rx_get_texteditor
+LVO0 lvo2_rx_glyph,          rx_get_glyph
+LVO0 lvo2_rx_arexx,          rx_get_arexx
+
+LVO4 lvo2_lay_actgad,        ActivateLayoutGadget,   %a0, %a1, %a2, %d0
+LVO1 lvo2_lay_flush,         FlushLayoutDomainCache, %a0
+LVO4 lvo2_lay_rethink,       RethinkLayout,          %a0, %a1, %a2, %d0
+LVO4 lvo2_lay_limits,        LayoutLimits,           %a0, %a1, %a2, %a3
+LVO0 lvo2_lay_pageclass,     PAGE_GetClass
+LVO5 lvo2_lay_setpage,       SetPageGadgetAttrsA,    %a0, %a1, %a2, %a3, %a4
+LVO4 lvo2_lay_refpage,       RefreshPageGadget,      %a0, %a1, %a2, %a3
+
+LVO1 lvo2_ch_allocnode,      AllocChooserNodeA,      %a0
+LVO1 lvo2_ch_freenode,       FreeChooserNode,        %a0
+LVO2 lvo2_ch_setnode,        SetChooserNodeAttrsA,   %a0, %a1
+LVO2 lvo2_ch_getnode,        GetChooserNodeAttrsA,   %a0, %a1
+LVO4 lvo2_ch_show,           ShowChooser,            %a0, %a1, %d0, %d1
+LVO2 lvo2_ch_hide,           HideChooser,            %a0, %a1
+
+LVO1 lvo2_ct_allocnode,      AllocClickTabNodeA,     %a0
+LVO1 lvo2_ct_freenode,       FreeClickTabNode,       %a0
+LVO2 lvo2_ct_setnode,        SetClickTabNodeAttrsA,  %a0, %a1
+LVO2 lvo2_ct_getnode,        GetClickTabNodeAttrsA,  %a0, %a1
+
+LVO2 lvo2_lb_allocnode,      AllocListBrowserNodeA,  %d0, %a0
+LVO1 lvo2_lb_freenode,       FreeListBrowserNode,    %a0
+LVO2 lvo2_lb_setnode,        SetListBrowserNodeAttrsA,%a0, %a1
+LVO2 lvo2_lb_getnode,        GetListBrowserNodeAttrsA,%a0, %a1
+LVO1 lvo2_lb_selall,         ListBrowserSelectAll,   %a0
+LVO2 lvo2_lb_showch,         ShowListBrowserNodeChildren, %a0, %d0
+LVO1 lvo2_lb_hidech,         HideListBrowserNodeChildren, %a0
+LVO1 lvo2_lb_showall,        ShowAllListBrowserChildren,  %a0
+LVO1 lvo2_lb_hideall,        HideAllListBrowserChildren,  %a0
+LVO1 lvo2_lb_freelist,       FreeListBrowserList,    %a0
+LVO2 lvo2_lb_alloccol,       AllocLBColumnInfoA,     %d0, %a0
+LVO2 lvo2_lb_setcol,         SetLBColumnInfoAttrsA,  %a1, %a0
+LVO2 lvo2_lb_getcol,         GetLBColumnInfoAttrsA,  %a1, %a0
+LVO1 lvo2_lb_freecol,        FreeLBColumnInfo,       %a0
+LVO1 lvo2_lb_clrall,         ListBrowserClearAll,    %a0
+
+LVO2 lvo2_rb_allocnode,      AllocRadioButtonNodeA,  %d0, %a0
+LVO1 lvo2_rb_freenode,       FreeRadioButtonNode,    %a0
+LVO2 lvo2_rb_setnode,        SetRadioButtonNodeAttrsA,%a0, %a1
+LVO2 lvo2_rb_getnode,        GetRadioButtonNodeAttrsA,%a0, %a1
+
+LVO2 lvo2_sb_allocnode,      AllocSpeedButtonNodeA,  %d0, %a0
+LVO1 lvo2_sb_freenode,       FreeSpeedButtonNode,    %a0
+LVO2 lvo2_sb_setnode,        SetSpeedButtonNodeAttrsA,%a0, %a1
+LVO2 lvo2_sb_getnode,        GetSpeedButtonNodeAttrsA,%a0, %a1
+
+LVO4 lvo2_te_hilite,         HighlightSetFormat,     %a0, %d0, %d1, %d2
+
 .section .note.GNU-stack,"",@progbits

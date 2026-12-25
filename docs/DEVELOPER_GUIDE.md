@@ -8,6 +8,7 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 +----------------------------------------------------------------------+
 |  User Applications                                                    |
 |   - Classic AmigaOS 3.1/3.2 Hunk binaries (0x000003F3, Exec LVOs)    |
+|   - Borland Pascal 7.0 w/ Objects & Free Pascal (bpc/tpc/fpc, bp/fp) |
 |   - POSIX / glibc 2.39 / GNU m68k ELF32 binaries (TRAP #0 syscalls)  |
 |   - Hybrid POSIX + AmigaOS ELF32 apps (libamiga_elf.a, syscall #499) |
 |   - ARexx scripts (RexxMast MsgPort IPC) & AMPL OS Plugins           |
@@ -21,10 +22,12 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 |   camd.library v40.1, midi.device v40.1 (USB-MIDI 1.0),                |
 |   scanner.device v40.1 (Canon/HP/Epson USB+WiFi, 10 encoders),         |
 |   muimaster.library v20.68060 (MUI 3.8/5, 16 built-in MCCs),           |
+|   ReAction classes (window/requester/arexx/gadgets/glyph),             |
+|   reqtools v38, openurl v7, resource v44,                              |
 |   highmem.library v1.0 (PV_HMEM >4 GiB, 2032 MiB bank switch, RAD:)    |
 +----------------------------------------------------------------------+
 |  Multi-FS & Container VFS (PFS3, OFS/FFS, ISO9660+Joliet/RR, FAT,    |
-|   exFAT, NTFS, ext2/3/4, HFS+, ArchiveFS, raw 2352B Mode1/2 BIN/CUE) |
+|   exFAT, NTFS, ext2/3/4, HFS+, ArchiveFS, GDriveFS, BIN/CUE)         |
 +----------------------------------------------------------------------+
 |  MC68060 CPU/FPU/MMU Engine + x86_64 JIT (cpu_m68060/)               |
 |  Host x86_64 UEFI Microkernel + Loadable .kmod Drivers (host_ukernel)|
@@ -39,12 +42,12 @@ AmigaOS68k natively executes two binary formats via `exec_any_binary()`:
    - Loaded by `hunk_amiga_exec()` (up to 2 MiB, 16 hunks, `HUNK_CODE`, `HUNK_DATA`, `HUNK_BSS`, `HUNK_RELOC32`, `HUNK_RELOC32SHORT`, `HUNK_DREL32`; skips `HUNK_SYMBOL`, `HUNK_DEBUG`, `HUNK_NAME`, `HUNK_EXT`).
    - Entry receives CLI argument string in `A0` (newline-terminated) and length in `D0`, returning status code in `D0`.
    - `AbsExecBase` is mapped at address `$00000004`.
-   - Built with `ndk-gcc` (default mode) using `amiga_hunk.ld`, `crt0_amiga.o`, `libamiga.a`, and `elf2hunk`.
+   - Built with `ndk-gcc` (default mode) using `amiga_hunk.ld`, `crt0_amiga.o`, `libamiga.a`, and `elf2hunk`, or with `bpc`/`tpc`/`fpc -Tamiga`.
 
 2. **POSIX / glibc 2.39 ELF32 Executables (`\x7fELF`, `EM_68K`)**
    - Executed in isolated MC68060 MMU user address space (`0x01000000`–`0xBFFFFFFF`).
-   - Supports static and dynamically linked glibc 2.39 binaries (`PT_INTERP` `/lib/ld.so.1`), full `fork`/`execve`/`mmap`/`epoll`/`pthread`/BSD sockets.
-   - Hybrid programs link `-lamiga_elf` (`ndk-gcc --posix`) to call AmigaOS libraries, probe DataTypes, and mount/unmount disk images or archives through syscall `#499` (`SYS_AMIGA_LVO`).
+   - Supports static and dynamically linked glibc 2.39 binaries (`PT_INTERP` `/lib/ld.so.1`), full `fork`/`execve`/`mmap`/`epoll`/`pthread`/BSD sockets (108/108 dynamic, 107/107 static compliance), plus full GNU toolchain (`gcc`, `g++`, `binutils`, `make`, `bash`, `bzip2`, `xz`, `flex`, `bison`, `perl`, `autoconf`, `automake`, `libtool`, `pkgconf`).
+   - Hybrid programs link `-lamiga_elf` (`ndk-gcc --posix`) or `bpc`/`fpc -Tposix` to call AmigaOS libraries, probe DataTypes, open Workbench ARGB surfaces, mount containers, and drive `GDRIVE:` through syscall `#499` (`SYS_AMIGA_LVO`).
 
 ## Memory Map (Guest MC68060)
 
@@ -83,7 +86,7 @@ Boot `S:Startup-Sequence` sets:
 | `NDK:Tools/` | `ndk-gcc`, `elf2hunk`, `FlexCat` |
 | `NDK:FlexCat/` | All 35 `.sd` source description templates from `AmigaSDK-gcc` |
 | `NDK:Docs/` | Developer guides (`.md` + `.guide`), `INDEX.guide`, and `DevKits/` (Warp3D, Installer, NSDPatch, NDK 3.9 tutorials) |
-| `NDK:Examples/AmigaOS68k/` | 12 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, AHI audio, USB-MIDI/CAMD, Scanner, WB surface, MUI showcase, and external `.mcc` demos |
+| `NDK:Examples/AmigaOS68k/` | 13 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, AHI audio, USB-MIDI/CAMD, Scanner, WB surface, MUI showcase, external `.mcc`, and ReAction demos |
 
 ## Quick Start
 
@@ -130,7 +133,19 @@ RAD SIZE=3072 NAME=BigRAM
 MemPrefs
 REMRAD RAD
 
-# Launch AmigaWeb browser & web scripting runtimes (see docs/WEB_BROWSER_AND_SCRIPTING.md)
+# Google Drive System Disk (see docs/GDRIVE_CONNECTOR.md)
+MountGDrive
+GDrivePrefs
+Dir GDRIVE:
+
+# Borland Pascal 7.0 with Objects / Free Pascal & IDE (see docs/PASCAL_GUIDE.md)
+bpc -Tamiga /usr/share/bp7/examples/hello_bp7.pas -o /tmp/hello_bp7
+/tmp/hello_bp7
+fpc -Tposix /usr/share/bp7/examples/fpc_modern.pas -o /tmp/fpc_modern
+/tmp/fpc_modern
+bp /usr/share/bp7/examples/hello_bp7.pas
+
+# Launch AmigaWeb browser (strict-TLS HTTPS) & web scripting runtimes
 AmigaWeb --url https://example.com/
 qjs -e "console.log(6*7)"
 lua -e "print(2^10)"

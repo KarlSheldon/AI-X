@@ -13,6 +13,9 @@
 #include "datatypes/datatypes.h"
 #include "rtg/rtg_api.h"
 #include "devices/ahi_api.h"
+#include "gdrive_ipc.h"
+
+extern void gdrive_vfs_get_status(gdrive_ipc_status_t *out);
 
 /* Clean-room Workbench 3.1/3.2 Preferences Editors (ENV:/ENVARC:Sys/<name>.prefs IFF PREF):
  *   Font, Palette, ScreenMode, WBPattern, Pointer, Time, Input, Locale,
@@ -3360,5 +3363,345 @@ int cmd_memprefs(const char *args) {
     }
     kcon_puts("Usage: MemPrefs [SHOW | FASTRAM <MiB> | RAD <MiB> [FS] [LABEL] | SAVE | RESET]\n");
     return 10;
+}
+#endif
+
+/* ==================== Google Drive Preferences (GDrivePrefs) ==================== */
+#define GD_PREFS_INI "ENVARC:GDrive/config.ini"
+
+typedef struct {
+    char api_base[192];
+    char upload_base[192];
+    char token_url[192];
+    char client_id[160];
+    char client_secret[160];
+    char refresh_token[256];
+    char label[36];
+    char cacert[192];
+    BOOL auto_sync;
+    int  insecure;
+} gd_ini_t;
+
+static void gd_trim(char *s) {
+    size_t n = wb_strlen(s);
+    while (n > 0 && (s[n - 1] == '\r' || s[n - 1] == '\n' || s[n - 1] == ' ' || s[n - 1] == '\t')) {
+        s[--n] = '\0';
+    }
+    size_t i = 0;
+    while (s[i] == ' ' || s[i] == '\t') i++;
+    if (i > 0) {
+        size_t j = 0;
+        while (s[i + j]) { s[j] = s[i + j]; j++; }
+        s[j] = '\0';
+    }
+}
+
+static void gd_ini_load(gd_ini_t *c) {
+    wb_memset(c, 0, sizeof(*c));
+    wb_strcpy(c->api_base, "https://www.googleapis.com/drive/v3");
+    wb_strcpy(c->upload_base, "https://www.googleapis.com/upload/drive/v3");
+    wb_strcpy(c->token_url, "https://oauth2.googleapis.com/token");
+    wb_strcpy(c->label, "GoogleDrive");
+    wb_strcpy(c->cacert, "/etc/ssl/certs/ca-certificates.crt");
+    c->auto_sync = TRUE;
+    UBYTE *buf = NULL; ULONG len = 0;
+    if (wb_file_read_all(GD_PREFS_INI, &buf, &len) != 0 || !buf) return;
+    char *s = (char *)buf;
+    while (*s) {
+        char line[512]; size_t k = 0;
+        while (*s && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+        if (*s == '\n') s++;
+        line[k] = '\0';
+        gd_trim(line);
+        if (!line[0] || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
+        char *eq = (char *)wb_strchr(line, '=');
+        if (!eq) continue;
+        *eq++ = '\0';
+        gd_trim(line); gd_trim(eq);
+        if (wb_strcmp(line, "api_base") == 0 && eq[0]) wb_strncpy(c->api_base, eq, sizeof(c->api_base) - 1);
+        else if (wb_strcmp(line, "upload_base") == 0 && eq[0]) wb_strncpy(c->upload_base, eq, sizeof(c->upload_base) - 1);
+        else if (wb_strcmp(line, "token_url") == 0 && eq[0]) wb_strncpy(c->token_url, eq, sizeof(c->token_url) - 1);
+        else if (wb_strcmp(line, "client_id") == 0) wb_strncpy(c->client_id, eq, sizeof(c->client_id) - 1);
+        else if (wb_strcmp(line, "client_secret") == 0) wb_strncpy(c->client_secret, eq, sizeof(c->client_secret) - 1);
+        else if (wb_strcmp(line, "refresh_token") == 0) wb_strncpy(c->refresh_token, eq, sizeof(c->refresh_token) - 1);
+        else if (wb_strcmp(line, "label") == 0 && eq[0]) wb_strncpy(c->label, eq, sizeof(c->label) - 1);
+        else if (wb_strcmp(line, "cacert") == 0 && eq[0]) wb_strncpy(c->cacert, eq, sizeof(c->cacert) - 1);
+        else if (wb_strcmp(line, "auto_sync") == 0) c->auto_sync = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "insecure") == 0) c->insecure = (wb_atoi(eq) != 0);
+    }
+    wb_free(buf);
+}
+
+static void gd_ini_save(const gd_ini_t *c) {
+#ifdef PFS3_FREESTANDING
+    (void)vfs_mkdir("/sys/Prefs/Env-Archive/GDrive");
+#endif
+    char out[1280];
+    int n = wb_snprintf(out, sizeof(out),
+                        "[gdrive]\n"
+                        "api_base=%s\n"
+                        "upload_base=%s\n"
+                        "token_url=%s\n"
+                        "client_id=%s\n"
+                        "client_secret=%s\n"
+                        "refresh_token=%s\n"
+                        "label=%s\n"
+                        "cacert=%s\n"
+                        "auto_sync=%d\n"
+                        "insecure=%d\n",
+                        c->api_base, c->upload_base, c->token_url,
+                        c->client_id, c->client_secret, c->refresh_token,
+                        c->label, c->cacert, c->auto_sync ? 1 : 0, c->insecure ? 1 : 0);
+    if (n > 0) (void)wb_file_write_all(GD_PREFS_INI, out, (ULONG)n);
+}
+
+typedef struct {
+    struct Gadget *glist;
+    struct Gadget *g_api;
+    struct Gadget *g_lbl;
+    struct Gadget *g_cid;
+    struct Gadget *g_auto;
+    gd_ini_t       cfg;
+    char           status[128];
+} gdp_st_t;
+
+static void gdp_sync_from_ui(gdp_st_t *st) {
+    if (st->g_api && st->g_api->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)st->g_api->SpecialInfo;
+        if (si->Buffer) wb_strncpy(st->cfg.api_base, (const char *)si->Buffer, sizeof(st->cfg.api_base) - 1);
+    }
+    if (st->g_lbl && st->g_lbl->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)st->g_lbl->SpecialInfo;
+        if (si->Buffer) wb_strncpy(st->cfg.label, (const char *)si->Buffer, sizeof(st->cfg.label) - 1);
+    }
+    if (st->g_cid && st->g_cid->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)st->g_cid->SpecialInfo;
+        if (si->Buffer) wb_strncpy(st->cfg.client_id, (const char *)si->Buffer, sizeof(st->cfg.client_id) - 1);
+    }
+    if (st->g_auto) st->cfg.auto_sync = st->g_auto->gt_Value ? TRUE : FALSE;
+}
+
+static void gdp_draw(struct Window *w, struct RastPort *rp) {
+    gdp_st_t *st = (gdp_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    if (!st) return;
+    gdrive_ipc_status_t gs;
+    wb_memset(&gs, 0, sizeof(gs));
+#ifdef PFS3_FREESTANDING
+    gdrive_vfs_get_status(&gs);
+#endif
+    /* Header band (inner coords, clear of gadgets starting at inner y~54) */
+    gfx_fill_rect_argb(rp, 8, 6, iw - 16, 40, 0xFF1F4E8CU);
+    LONG sw = (iw - 16) / 3;
+    gfx_fill_rect_argb(rp, 8, 43, sw, 3, 0xFF4285F4U);
+    gfx_fill_rect_argb(rp, 8 + sw, 43, sw, 3, 0xFF34A853U);
+    gfx_fill_rect_argb(rp, 8 + 2 * sw, 43, (iw - 16) - 2 * sw, 3, 0xFFFBBC05U);
+    gfx_draw_text_argb(rp, 16, 22, gs.mounted ? "Google Drive  [Connected]" : "Google Drive  [Disconnected]",
+                       -1, 0xFFFFFFFFU, 0, TRUE);
+    char acct[128];
+    if (gs.mounted) {
+        wb_snprintf(acct, sizeof(acct), "%s | %u item(s) | %u pending",
+                    gs.email[0] ? gs.email : "OAuth2", (unsigned)gs.node_cnt, (unsigned)gs.pending_ops);
+    } else {
+        wb_snprintf(acct, sizeof(acct), "Refresh Token: %s",
+                    st->cfg.refresh_token[0] ? "configured (hidden)" : "not set");
+    }
+    gfx_draw_text_argb(rp, 16, 37, acct, -1, 0xFFDCEBFFU, 0, FALSE);
+
+    /* Quota bar */
+    uint64_t tot = ((uint64_t)gs.total_hi << 32) | (uint64_t)gs.total_lo;
+    uint64_t used = ((uint64_t)gs.used_hi << 32) | (uint64_t)gs.used_lo;
+    if (tot == 0) tot = 15ULL * 1024ULL * 1024ULL * 1024ULL;
+    LONG bx = 12, by = 152, bw = iw - 24, bh = 16;
+    gfx_fill_rect_argb(rp, bx, by, bw, bh, 0xFFCCCCCCU);
+    gfx_draw_bevel(rp, bx, by, bw, bh, TRUE, 0xFFFFFFFFU, 0xFF555555U);
+    LONG fill = (LONG)((used * (uint64_t)(bw - 4)) / tot);
+    if (used > 0 && fill < 6) fill = 6;
+    if (fill > bw - 4) fill = bw - 4;
+    if (gs.mounted && fill > 0) gfx_fill_rect_argb(rp, bx + 2, by + 2, fill, bh - 4, 0xFF34A853U);
+    char qtxt[96];
+    wb_snprintf(qtxt, sizeof(qtxt), "Storage: %lu / %lu MiB used  (GDRIVE: / GD0: / /mnt/gdrive)",
+                (unsigned long)(used >> 20), (unsigned long)(tot >> 20));
+    gfx_draw_text_argb(rp, bx, by - 5, qtxt, -1, 0xFF000000U, 0, FALSE);
+
+    /* Status line */
+    gfx_fill_rect_argb(rp, 8, ih - 24, iw - 16, 18, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 14, ih - 11, st->status, -1, 0xFFFFFFFFU, 0, FALSE);
+}
+
+static void gdp_close(struct Window *w) {
+    gdp_st_t *st = (gdp_st_t *)w->UserData;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (st) { if (st->glist) FreeGadgets(st->glist); wb_free(st); }
+}
+
+static void gdp_ev(struct Window *w, struct IntuiMessage *m) {
+    gdp_st_t *st = (gdp_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { gdp_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        gdp_sync_from_ui(st);
+        if (gid == 10) { /* Mount */
+            gd_ini_save(&st->cfg);
+#ifdef PFS3_FREESTANDING
+            int rc = cmd_mountgdrive("--mount");
+            wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Mounted GDRIVE: successfully." : "Mount failed (check OAuth2/network).");
+#endif
+            intuition_redraw_all();
+        } else if (gid == 11) { /* Sync Now */
+#ifdef PFS3_FREESTANDING
+            int rc = cmd_mountgdrive("--sync");
+            wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Synced pending changes." : "Sync failed.");
+#endif
+            intuition_redraw_window(w);
+        } else if (gid == 12) { /* Unmount */
+#ifdef PFS3_FREESTANDING
+            (void)cmd_mountgdrive("--unmount");
+#endif
+            wb_strcpy(st->status, "Unmounted GDRIVE:.");
+            intuition_redraw_all();
+        } else if (gid == 13) { /* Open GDRIVE: */
+            wb_desktop_open_drawer("GDRIVE:");
+        } else if (gid == 20) { /* Save */
+            gd_ini_save(&st->cfg);
+#ifdef PFS3_FREESTANDING
+            gdrive_vfs_set_auto_sync(st->cfg.auto_sync ? true : false);
+#endif
+            wb_strcpy(st->status, "Saved ENVARC:GDrive/config.ini.");
+            gdp_close(w);
+        } else if (gid == 21) { /* Cancel */
+            gdp_close(w);
+        }
+    }
+}
+
+void wb_app_prefs_gdrive(void) {
+    gdp_st_t *st = (gdp_st_t *)wb_zalloc(sizeof(gdp_st_t));
+    if (!st) return;
+    gd_ini_load(&st->cfg);
+    wb_strcpy(st->status, "Google Drive API v3 & OAuth2 (strict TLS via mbedTLS).");
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 128, 76, 368, 20, (STRPTR)"API Base:", NULL, 1, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)st->cfg.api_base }, { GTST_MaxChars, 190 }, { TAG_DONE, 0 } };
+    g = st->g_api = CreateGadgetA(STRING_KIND, g, &n1, t1);
+
+    struct NewGadget n2 = { 128, 102, 180, 20, (STRPTR)"Volume Label:", NULL, 2, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)st->cfg.label }, { GTST_MaxChars, 32 }, { TAG_DONE, 0 } };
+    g = st->g_lbl = CreateGadgetA(STRING_KIND, g, &n2, t2);
+
+    struct NewGadget n3 = { 326, 104, 20, 16, (STRPTR)"Auto-Sync on write", NULL, 3, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t3[] = { { GTCB_Checked, st->cfg.auto_sync ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = st->g_auto = CreateGadgetA(CHECKBOX_KIND, g, &n3, t3);
+
+    struct NewGadget n4 = { 128, 128, 368, 20, (STRPTR)"Client ID:", NULL, 4, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t4[] = { { GTST_String, (IPTR)st->cfg.client_id }, { GTST_MaxChars, 158 }, { TAG_DONE, 0 } };
+    g = st->g_cid = CreateGadgetA(STRING_KIND, g, &n4, t4);
+
+    struct NewGadget bm = { 18, 206, 108, 22, (STRPTR)"Mount", NULL, 10, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bm, NULL);
+    struct NewGadget bs = { 134, 206, 114, 22, (STRPTR)"Sync Now", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
+    struct NewGadget bu = { 256, 206, 108, 22, (STRPTR)"Unmount", NULL, 12, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bu, NULL);
+    struct NewGadget bo = { 372, 206, 124, 22, (STRPTR)"Open GDRIVE:", NULL, 13, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bo, NULL);
+
+    struct NewGadget bsv = { 18, 238, 110, 22, (STRPTR)"Save", NULL, 20, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bsv, NULL);
+    struct NewGadget bcn = { 386, 238, 110, 22, (STRPTR)"Cancel", NULL, 21, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bcn, NULL);
+
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 330 }, { WA_Top, 280 }, { WA_Width, 514 }, { WA_Height, 304 },
+        { WA_Title, (IPTR)"Google Drive Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = gdp_draw; w->OnEvent = gdp_ev; w->OnClose = gdp_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+#ifdef PFS3_FREESTANDING
+int cmd_mountgdrive(const char *args) {
+    const char *p = args ? args : "";
+    while (*p == ' ' || *p == '\t') p++;
+    if (!p[0] || wb_stricmp(p, "MOUNT") == 0) return exec_any_binary("/usr/sbin/gdrived", "--mount");
+    if (wb_stricmp(p, "SYNC") == 0) return exec_any_binary("/usr/sbin/gdrived", "--sync");
+    if (wb_stricmp(p, "UNMOUNT") == 0) return exec_any_binary("/usr/sbin/gdrived", "--unmount");
+    if (wb_stricmp(p, "STATUS") == 0) return exec_any_binary("/usr/sbin/gdrived", "--status");
+    if (wb_stricmp(p, "DEVICEAUTH") == 0) return exec_any_binary("/usr/sbin/gdrived", "--device-auth");
+    /* If caller passed raw --flags without an explicit action flag, add --mount */
+    if (p[0] == '-' && !wb_strstr(p, "--mount") && !wb_strstr(p, "--sync") &&
+        !wb_strstr(p, "--unmount") && !wb_strstr(p, "--status") &&
+        !wb_strstr(p, "--device-auth") && !wb_strstr(p, "--fetch")) {
+        char buf[512];
+        wb_snprintf(buf, sizeof(buf), "--mount %s", p);
+        return exec_any_binary("/usr/sbin/gdrived", buf);
+    }
+    return exec_any_binary("/usr/sbin/gdrived", p);
+}
+
+int cmd_gdriveprefs(const char *args) {
+    const char *p = args ? args : "";
+    char op[32];
+    dl_tok(&p, op, sizeof(op));
+    if (!op[0]) {
+        if (wb_desktop_is_running()) { wb_app_prefs_gdrive(); return 0; }
+        wb_strcpy(op, "SHOW");
+    }
+    if (wb_stricmp(op, "OPEN") == 0) {
+        if (wb_desktop_is_running()) {
+            wb_desktop_open_drawer("GDRIVE:");
+            return 0;
+        }
+        return 0;
+    }
+    if (wb_stricmp(op, "SHOW") == 0 || wb_stricmp(op, "STATUS") == 0) {
+        gdrive_ipc_status_t gs;
+        gdrive_vfs_get_status(&gs);
+        kcon_printf("GDRIVE: %s (label='%s', nodes=%u, pending=%u, auto_sync=%s)\n",
+                    gs.mounted ? "MOUNTED" : "DISCONNECTED",
+                    gs.label[0] ? gs.label : "GoogleDrive",
+                    (unsigned)gs.node_cnt, (unsigned)gs.pending_ops,
+                    gs.auto_sync ? "ON" : "OFF");
+        return 0;
+    }
+    if (wb_stricmp(op, "MOUNT") == 0) return cmd_mountgdrive("--mount");
+    if (wb_stricmp(op, "SYNC") == 0) return cmd_mountgdrive("--sync");
+    if (wb_stricmp(op, "UNMOUNT") == 0) return cmd_mountgdrive("--unmount");
+    kcon_puts("Usage: GDrivePrefs [SHOW | STATUS | MOUNT | SYNC | UNMOUNT | OPEN]\n");
+    return 10;
+}
+
+void wb_app_bp7ide(const char *file) {
+    char cmd[320];
+    if (file && file[0]) wb_snprintf(cmd, sizeof(cmd), "/usr/bin/bp \"%s\"", file);
+    else wb_strcpy(cmd, "/usr/bin/bp");
+    wb_desktop_run_command(cmd);
+}
+
+int cmd_bp7ide(const char *args) {
+    return exec_any_binary("/usr/bin/bp", (args && args[0]) ? args : "");
+}
+
+int cmd_bpc(const char *args) {
+    return exec_any_binary("/usr/bin/bpc", (args && args[0]) ? args : "");
+}
+
+int cmd_tpc(const char *args) {
+    return exec_any_binary("/usr/bin/tpc", (args && args[0]) ? args : "");
+}
+
+int cmd_fpc(const char *args) {
+    return exec_any_binary("/usr/bin/fpc", (args && args[0]) ? args : "");
 }
 #endif

@@ -90,11 +90,13 @@ void wb_app_prefs_ahi(void);
 void wb_app_prefs_midi(void);
 void wb_app_prefs_scanner(void);
 void wb_app_prefs_downloads(void);
+void wb_app_prefs_gdrive(void);
 void wb_app_prefs_picasso96mode(void);
 void wb_app_prefs_mui(void);
 void wb_app_mui_psi(void);
 void wb_app_prefs_memory(void);
 void wb_app_amigaweb(const char *url);
+void wb_app_bp7ide(const char *file);
 
 typedef struct wb_downloads_prefs {
     char dir_amiga[160];

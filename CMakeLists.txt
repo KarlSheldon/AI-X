@@ -111,6 +111,8 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/mui_widgets.c
         kickstart/libs/mui_lists.c
         kickstart/libs/mui_mcc.c
+        kickstart/libs/ext_compat_libs.c
+        kickstart/libs/reaction_classes.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
@@ -132,6 +134,17 @@ if(BUILD_HOST_TESTS)
 
     add_executable(elf2hunk ndk/tools/elf2hunk.c)
     add_executable(flexcat ndk/tools/flexcat.c)
+    if(UNIX)
+        add_executable(bpc_host
+            pascal/compiler/pas_lexer.c
+            pascal/compiler/pas_types.c
+            pascal/compiler/pas_parser.c
+            pascal/compiler/pas_codegen.c
+            pascal/compiler/pas_driver.c
+        )
+        target_include_directories(bpc_host PRIVATE pascal/compiler)
+        target_compile_options(bpc_host PRIVATE -O2 -Wall)
+    endif()
 
     if(MSVC)
         foreach(_t test_m68060 test_m68060_jit run_68060_host fs_host_tool test_workbench_subsystems test_tcpip_stack elf2hunk flexcat)
@@ -263,6 +276,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/vfs/console_blk_vfs.c
         m68k_kernel/vfs/container_vfs.c
         m68k_kernel/vfs/hmem_rad.c
+        m68k_kernel/vfs/gdrive_vfs.c
         m68k_kernel/net/tcpip_stack.c
         m68k_kernel/posix/posix_loaders.c
         kickstart/libs/utility_lib.c
@@ -298,6 +312,8 @@ if(BUILD_M68K_OS)
         kickstart/libs/workbench_lib.c
         kickstart/libs/dos_lib.c
         kickstart/libs/math_libs.c
+        kickstart/libs/ext_compat_libs.c
+        kickstart/libs/reaction_classes.c
         kickstart/libs/sys_libs_devices.c
         kickstart/libs/lvo_trampolines.S
         workbench/desktop/workbench_desktop.c
@@ -557,12 +573,116 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amigaweb_m68k ALL DEPENDS ${AMIGAWEB_BIN})
+
+        set(GDRIVED_BIN ${CMAKE_BINARY_DIR}/gdrived)
+        add_custom_command(
+            OUTPUT ${GDRIVED_BIN}
+            COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/m68k_kernel/include
+                    ${CMAKE_SOURCE_DIR}/tools/gdrived/gdrived.c
+                    -Wl,--start-group
+                    -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
+                    -lbrotlidec -lbrotlienc -lbrotlicommon
+                    -lz
+                    -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${GDRIVED_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${GDRIVED_BIN} ${GDRIVED_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${GDRIVED_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/tools/gdrived/gdrived.c ${CMAKE_SOURCE_DIR}/m68k_kernel/include/gdrive_ipc.h
+        )
+        add_custom_target(gdrived_m68k ALL DEPENDS ${GDRIVED_BIN})
+
+        set(BP7_CRT_OBJ_A ${CMAKE_BINARY_DIR}/bp7_crt_amiga.o)
+        set(BP7_RTL_OBJ_A ${CMAKE_BINARY_DIR}/bp7_rtl_amiga.o)
+        set(BP7_RTL_AMIGA ${CMAKE_BINARY_DIR}/libbp7rtl_amiga.a)
+        add_custom_command(
+            OUTPUT ${BP7_RTL_AMIGA}
+            COMMAND ${M68K_GCC} -m68060 -c ${CMAKE_SOURCE_DIR}/pascal/rtl/bp7_crt_m68k.S -o ${BP7_CRT_OBJ_A}
+            COMMAND ${M68K_GCC} -m68060 -Os -std=c11 -Wall -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector
+                    -DBP7_TARGET_AMIGA -I${CMAKE_SOURCE_DIR}/pascal/rtl
+                    -c ${CMAKE_SOURCE_DIR}/pascal/rtl/bp7_rtl.c -o ${BP7_RTL_OBJ_A}
+            COMMAND ${M68K_AR} rcs ${BP7_RTL_AMIGA} ${BP7_CRT_OBJ_A} ${BP7_RTL_OBJ_A}
+            DEPENDS pascal/rtl/bp7_crt_m68k.S pascal/rtl/bp7_rtl.h pascal/rtl/bp7_rtl.c
+        )
+
+        set(BP7_CRT_OBJ_P ${CMAKE_BINARY_DIR}/bp7_crt_posix.o)
+        set(BP7_RTL_OBJ_P ${CMAKE_BINARY_DIR}/bp7_rtl_posix.o)
+        set(BP7_RTL_POSIX ${CMAKE_BINARY_DIR}/libbp7rtl_posix.a)
+        add_custom_command(
+            OUTPUT ${BP7_RTL_POSIX}
+            COMMAND ${M68K_GCC} -m68060 -c ${CMAKE_SOURCE_DIR}/pascal/rtl/bp7_crt_m68k.S -o ${BP7_CRT_OBJ_P}
+            COMMAND ${M68K_GCC} -m68060 -O2 -std=gnu11 -Wall -U_TIME_BITS -U_FILE_OFFSET_BITS
+                    -DBP7_TARGET_POSIX -D__AMIGAOS68K_POSIX__
+                    --sysroot=${AW_SYSROOT} -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext -I${CMAKE_SOURCE_DIR}/pascal/rtl
+                    -c ${CMAKE_SOURCE_DIR}/pascal/rtl/bp7_rtl.c -o ${BP7_RTL_OBJ_P}
+            COMMAND ${M68K_AR} rcs ${BP7_RTL_POSIX} ${BP7_CRT_OBJ_P} ${BP7_RTL_OBJ_P}
+            DEPENDS pascal/rtl/bp7_crt_m68k.S pascal/rtl/bp7_rtl.h pascal/rtl/bp7_rtl.c
+        )
+        add_custom_target(bp7_rtl_m68k ALL DEPENDS ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX})
+
+        set(BPC_BIN ${CMAKE_BINARY_DIR}/bpc)
+        set(BPC_SRCS
+            ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_lexer.c
+            ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_types.c
+            ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_parser.c
+            ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_codegen.c
+            ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_driver.c
+        )
+        add_custom_command(
+            OUTPUT ${BPC_BIN}
+            COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/pascal/compiler
+                    ${BPC_SRCS}
+                    -o ${BPC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${BPC_BIN} ${BPC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${BPC_BIN}.unstripped
+            DEPENDS ${BPC_SRCS} ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_common.h
+        )
+        add_custom_target(bpc_m68k ALL DEPENDS ${BPC_BIN})
+
+        set(BP_IDE_BIN ${CMAKE_BINARY_DIR}/bp)
+        add_custom_command(
+            OUTPUT ${BP_IDE_BIN}
+            COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    -D__AMIGAOS68K_POSIX__
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_ide.c ${NDK_LIBAMIGA_ELF}
+                    -o ${BP_IDE_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${BP_IDE_BIN} ${BP_IDE_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${BP_IDE_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/pascal/ide/bp_ide.c ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(bp_ide_m68k ALL DEPENDS ${BP_IDE_BIN})
+    else()
+        set(GDRIVED_BIN "")
+        set(BP7_RTL_AMIGA "")
+        set(BP7_RTL_POSIX "")
+        set(BPC_BIN "")
+        set(BP_IDE_BIN "")
     endif()
 
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BPC_BIN} ${BP_IDE_BIN} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

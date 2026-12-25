@@ -160,8 +160,8 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 180L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.0 (AmigaOS68k MC68060) libcurl/8.11.1");
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
     curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
@@ -248,8 +248,8 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     char errbuf[160] = "";
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 180L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.0 (AmigaOS68k MC68060)");
     if (app && app->insecure_tls) {
         curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
@@ -275,8 +275,8 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     if (out_bytes) *out_bytes = (size_t)sz;
     if (app && app->download_count < AW_MAX_DOWNLOADS) {
         aw_download_entry_t *de = &app->downloads[app->download_count++];
-        snprintf(de->filename, sizeof(de->filename), "%s", fname);
-        snprintf(de->full_path, sizeof(de->full_path), "%s", dest);
+        snprintf(de->filename, sizeof(de->filename), "%.*s", (int)sizeof(de->filename) - 1, fname);
+        snprintf(de->full_path, sizeof(de->full_path), "%.*s", (int)sizeof(de->full_path) - 1, dest);
         de->bytes = (size_t)sz;
         de->ok = (rc == CURLE_OK && status >= 200 && status < 400);
         snprintf(de->status, sizeof(de->status), de->ok ? "Saved" : "Failed");
@@ -301,10 +301,15 @@ int aw_net_ws_roundtrip(aw_app_t *app, const char *ws_url, const char *msg, char
     if (!c) return -1;
     curl_easy_setopt(c, CURLOPT_URL, ws_url);
     curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 2L); /* WebSocket mode */
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
     if (app && app->insecure_tls) {
+        curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+    } else {
+        curl_easy_setopt(c, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
     }
     CURLcode rc = curl_easy_perform(c);
     if (rc != CURLE_OK) {

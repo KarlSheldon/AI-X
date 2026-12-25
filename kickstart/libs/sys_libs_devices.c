@@ -185,6 +185,16 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
             io->io_Actual = (rc == 0) ? io->io_Length : 0;
             return rc;
+        } else if (ior->io_Command == 10U /* PRD_PRTCOMMAND */ || ior->io_Command == 11U /* PRD_DUMPRPORT */) {
+            io->io_Actual = 0;
+            return 0;
+        } else if (ior->io_Command == 12U /* PRD_QUERY */) {
+            if (io->io_Data && io->io_Length >= 2U) {
+                uint8_t *q = (uint8_t *)io->io_Data;
+                q[0] = 0; q[1] = 0; /* parallel printer ready, online */
+                io->io_Actual = 2;
+            }
+            return 0;
         }
         return 0;
     }
@@ -196,7 +206,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             bool wr = (ior->io_Command == CMD_WRITE || ior->io_Command == TD_WRITE64);
             uint64_t off64 = io->io_Offset;
             if (ior->io_Command == TD_READ64 || ior->io_Command == TD_WRITE64) {
-                off64 |= ((uint64_t)io->io_Actual << 32);
+                off64 |= ((uint64_t)hi_off << 32);
             }
             uint32_t done = 0;
             if (hmem_rad_unit0_rw(wr, off64, io->io_Data, io->io_Length, &done) == 0) {
@@ -221,7 +231,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "scsi.device") == 0 ||
         k68_stricmp(devName, "pcblk.device") == 0 ||
         k68_stricmp(devName, "trackdisk.device") == 0) {
-        k68_disk_t *dk = k68_blk_get(0);
+        static ULONG g_td_motor[8];
+        int unit = (int)(uintptr_t)ior->io_Unit;
+        k68_disk_t *dk = k68_blk_get(unit);
+        if (!dk) dk = k68_blk_get(0);
         if (ior->io_Command == TD_GETGEOMETRY && io->io_Data && dk) {
             uint8_t *g = (uint8_t *)io->io_Data;
             k68_memset(g, 0, 32);
@@ -234,13 +247,38 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             io->io_Actual = 32;
             return 0;
         } else if (ior->io_Command == NSCMD_DEVICEQUERY && io->io_Data) {
-            static const UWORD cmds[] = { CMD_READ, CMD_WRITE, TD_GETGEOMETRY, TD_READ64, TD_WRITE64, NSCMD_DEVICEQUERY, 0 };
+            static const UWORD cmds[] = {
+                CMD_READ, CMD_WRITE,
+                9U /* TD_MOTOR */, 11U /* TD_FORMAT */, 13U /* TD_CHANGENUM */, 14U /* TD_CHANGESTATE */,
+                15U /* TD_PROTSTATUS */, 18U /* TD_GETDRIVETYPE */, 19U /* TD_GETNUMTRACKS */, TD_GETGEOMETRY,
+                TD_READ64, TD_WRITE64, 28U /* HD_SCSICMD */, NSCMD_DEVICEQUERY, 0
+            };
             uint8_t *q = (uint8_t *)io->io_Data;
             fs_wr32be(q + 0, 0);
             fs_wr32be(q + 4, 16);
             q[8] = 0; q[9] = 5; /* NSDEVTYPE_TRACKDISK */
             fs_wr32be(q + 12, (uint32_t)(uintptr_t)cmds);
             io->io_Actual = 16;
+            return 0;
+        } else if (ior->io_Command == 9U /* TD_MOTOR */) {
+            int ui = (unit >= 0 && unit < 8) ? unit : 0;
+            io->io_Actual = g_td_motor[ui];
+            g_td_motor[ui] = io->io_Length ? 1U : 0U;
+            return 0;
+        } else if (ior->io_Command == 13U /* TD_CHANGENUM */) {
+            io->io_Actual = 1;
+            return 0;
+        } else if (ior->io_Command == 14U /* TD_CHANGESTATE */) {
+            io->io_Actual = dk ? 0U : 1U; /* 0 = disk present */
+            return 0;
+        } else if (ior->io_Command == 15U /* TD_PROTSTATUS */) {
+            io->io_Actual = 0; /* writable */
+            return 0;
+        } else if (ior->io_Command == 18U /* TD_GETDRIVETYPE */) {
+            io->io_Actual = 1; /* DRIVE3_5 */
+            return 0;
+        } else if (ior->io_Command == 19U /* TD_GETNUMTRACKS */) {
+            io->io_Actual = dk ? (ULONG)(dk->total_sectors / 64ULL) : 0U;
             return 0;
         } else if ((ior->io_Command == CMD_READ || ior->io_Command == TD_READ64) && io->io_Data && dk) {
             uint64_t lba = (((uint64_t)hi_off << 32) | io->io_Offset) / 512ULL;
@@ -251,6 +289,227 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             }
             ior->io_Error = -1;
             return -1;
+        } else if ((ior->io_Command == CMD_WRITE || ior->io_Command == TD_WRITE64 ||
+                    ior->io_Command == 11U /* TD_FORMAT */) && io->io_Data && dk) {
+            uint64_t lba = (((uint64_t)hi_off << 32) | io->io_Offset) / 512ULL;
+            uint32_t secs = io->io_Length / 512U;
+            if (secs > 0 && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, secs, io->io_Data) == 0) {
+                io->io_Actual = secs * 512U;
+                return 0;
+            }
+            ior->io_Error = -1;
+            return -1;
+        } else if (ior->io_Command == 28U /* HD_SCSICMD */ && io->io_Data && dk) {
+            uint8_t *sc = (uint8_t *)io->io_Data;
+            uint8_t *sdata = (uint8_t *)(uintptr_t)fs_rd32be(sc + 0);
+            uint32_t slen = fs_rd32be(sc + 4);
+            const uint8_t *cdb = (const uint8_t *)(uintptr_t)fs_rd32be(sc + 12);
+            uint16_t clen = fs_rd16be(sc + 16);
+            fs_wr32be(sc + 8, 0);
+            fs_wr16be(sc + 18, clen);
+            sc[21] = 0; /* scsi_Status = GOOD */
+            if (!cdb || clen == 0) { ior->io_Error = 45; return 45; }
+            uint8_t op = cdb[0];
+            if (op == 0x00U) { /* TEST UNIT READY */
+                io->io_Actual = sizeof(uint32_t) * 7U;
+                return 0;
+            } else if (op == 0x12U && sdata && slen >= 36U) { /* INQUIRY */
+                k68_memset(sdata, 0, 36);
+                sdata[0] = 0x00; /* direct-access block device */
+                sdata[2] = 0x02; /* SCSI-2 */
+                sdata[3] = 0x02;
+                sdata[4] = 31;
+                k68_memcpy(sdata + 8,  "AMIGA68K", 8);
+                k68_memcpy(sdata + 16, "VIRTUAL SCSI HD ", 16);
+                k68_memcpy(sdata + 32, "4710", 4);
+                fs_wr32be(sc + 8, 36);
+                io->io_Actual = 36;
+                return 0;
+            } else if (op == 0x25U && sdata && slen >= 8U) { /* READ CAPACITY */
+                uint32_t last_lba = dk->total_sectors ? (uint32_t)(dk->total_sectors - 1ULL) : 0U;
+                uint32_t blk_sz = dk->sector_size ? dk->sector_size : 512U;
+                fs_wr32be(sdata + 0, last_lba);
+                fs_wr32be(sdata + 4, blk_sz);
+                fs_wr32be(sc + 8, 8);
+                io->io_Actual = 8;
+                return 0;
+            } else if (op == 0x28U && sdata && clen >= 10U) { /* READ(10) */
+                uint32_t lba = fs_rd32be(cdb + 2);
+                uint32_t cnt = fs_rd16be(cdb + 7);
+                if (cnt > 0 && slen >= cnt * 512U && dk->bdev.read(&dk->bdev, lba, cnt, sdata) == 0) {
+                    fs_wr32be(sc + 8, cnt * 512U);
+                    io->io_Actual = cnt * 512U;
+                    return 0;
+                }
+                sc[21] = 2; ior->io_Error = -1; return -1;
+            } else if (op == 0x2AU && sdata && clen >= 10U) { /* WRITE(10) */
+                uint32_t lba = fs_rd32be(cdb + 2);
+                uint32_t cnt = fs_rd16be(cdb + 7);
+                if (cnt > 0 && slen >= cnt * 512U && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, cnt, sdata) == 0) {
+                    fs_wr32be(sc + 8, cnt * 512U);
+                    io->io_Actual = cnt * 512U;
+                    return 0;
+                }
+                sc[21] = 2; ior->io_Error = -1; return -1;
+            }
+            sc[21] = 2; /* CHECK CONDITION */
+            ior->io_Error = 45;
+            return 45;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "input.device") == 0) {
+        static APTR g_inp_handlers[8];
+        if (ior->io_Command == 9U /* IND_ADDHANDLER */ && io->io_Data) {
+            for (int i = 0; i < 8; i++) {
+                if (!g_inp_handlers[i]) { g_inp_handlers[i] = io->io_Data; break; }
+            }
+            return 0;
+        } else if (ior->io_Command == 10U /* IND_REMHANDLER */ && io->io_Data) {
+            for (int i = 0; i < 8; i++) {
+                if (g_inp_handlers[i] == io->io_Data) { g_inp_handlers[i] = NULL; break; }
+            }
+            return 0;
+        } else if (ior->io_Command >= 11U && ior->io_Command <= 16U) {
+            /* IND_WRITEEVENT / SETTHRESH / SETPERIOD / SETMPORT / SETMTYPE / SETMTRIG */
+            return 0;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "keyboard.device") == 0) {
+        if (ior->io_Command == 10U /* KBD_READMATRIX */ && io->io_Data) {
+            ULONG n = io->io_Length < 16U ? io->io_Length : 16U;
+            k68_memset(io->io_Data, 0, n);
+            io->io_Actual = n;
+            return 0;
+        } else if (ior->io_Command == 9U /* KBD_READEVENT */) {
+            io->io_Actual = 0;
+            return 0;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "gameport.device") == 0) {
+        static uint8_t g_gp_ctype = 1; /* GPCT_MOUSE */
+        static uint8_t g_gp_trig[8];
+        if (ior->io_Command == 10U /* GPD_ASKCTYPE */ && io->io_Data && io->io_Length >= 1U) {
+            *(uint8_t *)io->io_Data = g_gp_ctype;
+            io->io_Actual = 1;
+            return 0;
+        } else if (ior->io_Command == 11U /* GPD_SETCTYPE */ && io->io_Data && io->io_Length >= 1U) {
+            g_gp_ctype = *(const uint8_t *)io->io_Data;
+            io->io_Actual = 1;
+            return 0;
+        } else if (ior->io_Command == 12U /* GPD_ASKTRIGGER */ && io->io_Data && io->io_Length >= 8U) {
+            k68_memcpy(io->io_Data, g_gp_trig, 8);
+            io->io_Actual = 8;
+            return 0;
+        } else if (ior->io_Command == 13U /* GPD_SETTRIGGER */ && io->io_Data && io->io_Length >= 8U) {
+            k68_memcpy(g_gp_trig, io->io_Data, 8);
+            io->io_Actual = 8;
+            return 0;
+        } else if (ior->io_Command == 9U /* GPD_READEVENT */) {
+            io->io_Actual = 0;
+            return 0;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "serial.device") == 0) {
+        if (ior->io_Command == CMD_WRITE && io->io_Data) {
+            const char *s = (const char *)io->io_Data;
+            for (ULONG i = 0; i < io->io_Length; i++) kcon_serial_putc_raw(s[i]);
+            io->io_Actual = io->io_Length;
+            return 0;
+        } else if (ior->io_Command == CMD_READ && io->io_Data) {
+            char *d = (char *)io->io_Data;
+            ULONG n = 0;
+            while (n < io->io_Length) {
+                int c = kcon_serial_try_getc();
+                if (c < 0) break;
+                d[n++] = (char)c;
+            }
+            io->io_Actual = n;
+            return 0;
+        } else if (ior->io_Command == 9U /* SDCMD_QUERY */) {
+            if (ior->io_Message.mn_Length >= 34) {
+                uint8_t *raw = (uint8_t *)ior;
+                raw[32] = 0; raw[33] = 0; /* io_Status = ready */
+            }
+            io->io_Actual = 0;
+            return 0;
+        } else if (ior->io_Command == 11U /* SDCMD_SETPARAMS */) {
+            return 0;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "parallel.device") == 0) {
+        if (ior->io_Command == CMD_WRITE && io->io_Data) {
+            char msg[160];
+            int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
+            io->io_Actual = (rc == 0) ? io->io_Length : 0;
+            return rc;
+        } else if (ior->io_Command == 9U /* PDCMD_QUERY */) {
+            if (ior->io_Message.mn_Length >= 33) ((uint8_t *)ior)[32] = 0;
+            io->io_Actual = 0;
+            return 0;
+        } else if (ior->io_Command == 10U /* PDCMD_SETPARAMS */) {
+            return 0;
+        }
+        return 0;
+    }
+
+    if (k68_stricmp(devName, "amiganet.device") == 0) {
+        static BOOL g_s2_online = TRUE;
+        if (ior->io_Command == 9U /* S2_DEVICEQUERY */ && io->io_Data) {
+            uint8_t *q = (uint8_t *)io->io_Data;
+            uint32_t avail = fs_rd32be(q + 0);
+            if (avail >= 30U) {
+                fs_wr32be(q + 4, 30U);         /* SizeSupplied */
+                fs_wr32be(q + 8, 0U);          /* DevQueryFormat */
+                fs_wr32be(q + 12, 0U);         /* DeviceLevel */
+                fs_wr16be(q + 16, 48U);        /* AddrFieldSize (bits) */
+                fs_wr32be(q + 18, 1500U);      /* MTU */
+                fs_wr32be(q + 22, 100000000U); /* BPS (100 Mbps) */
+                fs_wr32be(q + 26, 1U);         /* S2WireType_Ethernet */
+            }
+            io->io_Actual = 0;
+            return 0;
+        } else if (ior->io_Command == 10U /* S2_GETSTATIONADDRESS */) {
+            uint32_t mlo = pv_r32(KPV_NET_BASE + 0x04);
+            uint32_t mhi = pv_r32(KPV_NET_BASE + 0x08);
+            uint8_t mac[6];
+            mac[0] = (uint8_t)(mlo >> 24); mac[1] = (uint8_t)(mlo >> 16);
+            mac[2] = (uint8_t)(mlo >> 8);  mac[3] = (uint8_t)mlo;
+            mac[4] = (uint8_t)(mhi >> 8);  mac[5] = (uint8_t)mhi;
+            if (ior->io_Message.mn_Length >= 74) {
+                uint8_t *raw = (uint8_t *)ior;
+                k68_memcpy(raw + 52, mac, 6); /* ios2_SrcAddr */
+                k68_memcpy(raw + 68, mac, 6); /* ios2_DstAddr */
+            }
+            return 0;
+        } else if (ior->io_Command == 11U /* S2_CONFIGINTERFACE */) {
+            g_s2_online = TRUE;
+            return 0;
+        } else if (ior->io_Command == 18U /* S2_GETGLOBALSTATS */ && io->io_Data) {
+            k68_memset(io->io_Data, 0, io->io_Length ? io->io_Length : 64U);
+            return 0;
+        } else if (ior->io_Command == 22U /* S2_OFFLINE */) {
+            g_s2_online = FALSE;
+            return 0;
+        } else if (ior->io_Command == 23U /* S2_ONLINE */) {
+            g_s2_online = TRUE;
+            return 0;
+        } else if (ior->io_Command == CMD_WRITE || ior->io_Command == 26U /* S2_BROADCAST */) {
+            if (!g_s2_online) { ior->io_Error = 1; return 1; }
+            io->io_Actual = io->io_Length;
+            return 0;
+        } else if (ior->io_Command == CMD_READ) {
+            io->io_Actual = 0;
+            return 0;
         }
         return 0;
     }
@@ -326,25 +585,32 @@ void  bc_WriteBattClock(ULONG secs) {
     g_battclock_offset = secs - am;
 }
 
+static UWORD g_inp_qual = 0;
+UWORD inp_PeekQualifier(void) { return g_inp_qual; }
+
 void bm_ObtainSemaphore(void)  { }
 void bm_ReleaseSemaphore(void) { }
 ULONG bm_ReadBattMem(APTR buf, ULONG offset, ULONG len) {
-    if (!buf) return 1;
+    if (!buf || offset + len > (ULONG)(sizeof(g_battmem_store) * 8U)) return 1;
     uint8_t *d = (uint8_t *)buf;
     ULONG nbytes = (len + 7U) / 8U;
-    ULONG b0 = offset / 8U;
-    for (ULONG i = 0; i < nbytes; i++) {
-        d[i] = (b0 + i < sizeof(g_battmem_store)) ? g_battmem_store[b0 + i] : 0;
+    k68_memset(d, 0, nbytes);
+    for (ULONG i = 0; i < len; i++) {
+        ULONG sbit = offset + i;
+        uint8_t bit = (uint8_t)((g_battmem_store[sbit >> 3] >> (7U - (sbit & 7U))) & 1U);
+        if (bit) d[i >> 3] |= (uint8_t)(1U << (7U - (i & 7U)));
     }
     return 0;
 }
 ULONG bm_WriteBattMem(CONST_APTR buf, ULONG offset, ULONG len) {
-    if (!buf) return 1;
+    if (!buf || offset + len > (ULONG)(sizeof(g_battmem_store) * 8U)) return 1;
     const uint8_t *s = (const uint8_t *)buf;
-    ULONG nbytes = (len + 7U) / 8U;
-    ULONG b0 = offset / 8U;
-    for (ULONG i = 0; i < nbytes; i++) {
-        if (b0 + i < sizeof(g_battmem_store)) g_battmem_store[b0 + i] = s[i];
+    for (ULONG i = 0; i < len; i++) {
+        ULONG dbit = offset + i;
+        uint8_t bit = (uint8_t)((s[i >> 3] >> (7U - (i & 7U))) & 1U);
+        uint8_t mask = (uint8_t)(1U << (7U - (dbit & 7U)));
+        if (bit) g_battmem_store[dbit >> 3] |= mask;
+        else     g_battmem_store[dbit >> 3] &= (uint8_t)~mask;
     }
     return 0;
 }
@@ -378,7 +644,7 @@ LONG  disk_ReadUnitID(LONG unitNum){ (void)unitNum; return 0; }
 struct FileSysResource *sys_get_filesysres(void) {
     if (!g_fsr.fsr_Creator) {
         g_fsr.fsr_Node.ln_Type = NT_RESOURCE;
-        g_fsr.fsr_Node.ln_Name = "filesysres.resource";
+        g_fsr.fsr_Node.ln_Name = "FileSystem.resource";
         g_fsr.fsr_Creator = "AmigaOS68k Clean-Room ROM 40.68";
         exec_new_list(&g_fsr.fsr_FileSysEntries, NT_RESOURCE);
     }
@@ -552,52 +818,41 @@ void cw_ConvertRGBToHSB_lvo(const struct ColorWheelRGB *rgb, struct ColorWheelHS
     hsb->cw_Brightness = b * 0x01010101U;
 }
 
-/* ==================== OS 3.2 ReAction / BOOPSI Class Libraries ==================== */
-static struct IClass *g_reaction_classes[16];
-static const char *const g_reaction_names[16] = {
-    "window.class",
-    "requester.class",
-    "gadgets/layout.gadget",
-    "gadgets/button.gadget",
-    "gadgets/string.gadget",
-    "gadgets/checkbox.gadget",
-    "gadgets/chooser.gadget",
-    "gadgets/listbrowser.gadget",
-    "gadgets/integer.gadget",
-    "gadgets/clicktab.gadget",
-    "gadgets/scroller.gadget",
-    "gadgets/slider.gadget",
-    "images/bevel.image",
-    "images/label.image",
-    "images/bitmap.image",
-    "images/penmap.image",
+/* ==================== OS 3.2 ReAction / BOOPSI Class Libraries (implemented in reaction_classes.c) ==================== */
+extern struct IClass *reaction_get_class(int idx);
+extern struct IClass *PAGE_GetClass(void);
+
+static const struct {
+    const char *name;
+    UWORD       neg_sz;
+} g_rx_lib_defs[26] = {
+    { "window.class",                60 },
+    { "requester.class",             60 },
+    { "gadgets/layout.gadget",       84 },
+    { "gadgets/button.gadget",       60 },
+    { "gadgets/string.gadget",       60 },
+    { "gadgets/checkbox.gadget",     60 },
+    { "gadgets/chooser.gadget",      78 },
+    { "gadgets/listbrowser.gadget", 132 },
+    { "gadgets/integer.gadget",      60 },
+    { "gadgets/clicktab.gadget",     66 },
+    { "gadgets/scroller.gadget",     60 },
+    { "gadgets/slider.gadget",       60 },
+    { "images/bevel.image",          60 },
+    { "images/label.image",          60 },
+    { "images/bitmap.image",         60 },
+    { "images/penmap.image",         60 },
+    { "gadgets/fuelgauge.gadget",    60 },
+    { "gadgets/radiobutton.gadget",  66 },
+    { "gadgets/space.gadget",        60 },
+    { "gadgets/speedbar.gadget",     66 },
+    { "gadgets/getfile.gadget",      60 },
+    { "gadgets/getfont.gadget",      60 },
+    { "gadgets/getscreenmode.gadget",60 },
+    { "gadgets/texteditor.gadget",   60 },
+    { "images/glyph.image",          60 },
+    { "arexx.class",                 60 },
 };
-
-struct IClass *reaction_get_class(int idx) {
-    if (idx < 0 || idx >= 16) return NULL;
-    if (!g_reaction_classes[idx]) {
-        g_reaction_classes[idx] = MakeClass((ClassID)g_reaction_names[idx], "rootclass", NULL, 32, 0);
-        if (g_reaction_classes[idx]) AddClass(g_reaction_classes[idx]);
-    }
-    return g_reaction_classes[idx];
-}
-
-struct IClass *rx_get_window(void)      { return reaction_get_class(0); }
-struct IClass *rx_get_requester(void)   { return reaction_get_class(1); }
-struct IClass *rx_get_layout(void)      { return reaction_get_class(2); }
-struct IClass *rx_get_button(void)      { return reaction_get_class(3); }
-struct IClass *rx_get_string(void)      { return reaction_get_class(4); }
-struct IClass *rx_get_checkbox(void)    { return reaction_get_class(5); }
-struct IClass *rx_get_chooser(void)     { return reaction_get_class(6); }
-struct IClass *rx_get_listbrowser(void) { return reaction_get_class(7); }
-struct IClass *rx_get_integer(void)     { return reaction_get_class(8); }
-struct IClass *rx_get_clicktab(void)    { return reaction_get_class(9); }
-struct IClass *rx_get_scroller(void)    { return reaction_get_class(10); }
-struct IClass *rx_get_slider(void)      { return reaction_get_class(11); }
-struct IClass *rx_get_bevel(void)       { return reaction_get_class(12); }
-struct IClass *rx_get_label(void)       { return reaction_get_class(13); }
-struct IClass *rx_get_bitmap(void)      { return reaction_get_class(14); }
-struct IClass *rx_get_penmap(void)      { return reaction_get_class(15); }
 
 void sys_libs_register_all(void) {
     /* Seed default Autoconfig expansion device (AmigaOS68k Virtual PCI Bridge) */
@@ -626,11 +881,12 @@ void sys_libs_register_all(void) {
         intuition_register_base_classes();
     }
 #endif
-    /* Pre-register all 16 OS 3.2 ReAction/BOOPSI class libraries */
-    for (int i = 0; i < 16; i++) {
-        exec_register_library(g_reaction_names[i], 47, 10, g_reaction_names[i], NULL, 60);
+    /* Pre-register all 26 OS 3.2 ReAction/BOOPSI class libraries with exact LVO jump table sizes */
+    for (int i = 0; i < 26; i++) {
+        exec_register_library(g_rx_lib_defs[i].name, 47, 10, g_rx_lib_defs[i].name, NULL, g_rx_lib_defs[i].neg_sz);
         (void)reaction_get_class(i);
     }
+    (void)PAGE_GetClass();
 #ifdef PFS3_FREESTANDING
     mui_init();
 #endif

@@ -265,14 +265,98 @@ extern void lvo2_rx_window(void), lvo2_rx_requester(void), lvo2_rx_layout(void),
 extern void lvo2_rx_string(void), lvo2_rx_checkbox(void), lvo2_rx_chooser(void), lvo2_rx_listbrowser(void);
 extern void lvo2_rx_integer(void), lvo2_rx_clicktab(void), lvo2_rx_scroller(void), lvo2_rx_slider(void);
 extern void lvo2_rx_bevel(void), lvo2_rx_label(void), lvo2_rx_bitmap(void), lvo2_rx_penmap(void);
+extern void lvo2_rx_fuelgauge(void), lvo2_rx_radiobutton(void), lvo2_rx_space(void), lvo2_rx_speedbar(void);
+extern void lvo2_rx_getfile(void), lvo2_rx_getfont(void), lvo2_rx_getscreenmode(void), lvo2_rx_texteditor(void);
+extern void lvo2_rx_glyph(void), lvo2_rx_arexx(void);
+extern void lvo2_lay_actgad(void), lvo2_lay_flush(void), lvo2_lay_rethink(void), lvo2_lay_limits(void);
+extern void lvo2_lay_pageclass(void), lvo2_lay_setpage(void), lvo2_lay_refpage(void);
+extern void lvo2_ch_allocnode(void), lvo2_ch_freenode(void), lvo2_ch_setnode(void), lvo2_ch_getnode(void);
+extern void lvo2_ch_show(void), lvo2_ch_hide(void);
+extern void lvo2_ct_allocnode(void), lvo2_ct_freenode(void), lvo2_ct_setnode(void), lvo2_ct_getnode(void);
+extern void lvo2_lb_allocnode(void), lvo2_lb_freenode(void), lvo2_lb_setnode(void), lvo2_lb_getnode(void);
+extern void lvo2_lb_selall(void), lvo2_lb_showch(void), lvo2_lb_hidech(void), lvo2_lb_showall(void), lvo2_lb_hideall(void);
+extern void lvo2_lb_freelist(void), lvo2_lb_alloccol(void), lvo2_lb_setcol(void), lvo2_lb_getcol(void), lvo2_lb_freecol(void), lvo2_lb_clrall(void);
+extern void lvo2_rb_allocnode(void), lvo2_rb_freenode(void), lvo2_rb_setnode(void), lvo2_rb_getnode(void);
+extern void lvo2_sb_allocnode(void), lvo2_sb_freenode(void), lvo2_sb_setnode(void), lvo2_sb_getnode(void);
+extern void lvo2_te_hilite(void);
+
+extern void lvo2_exec_initstruct(void), lvo2_exec_makelib(void), lvo2_exec_makefuncs(void);
+extern void lvo2_exec_allocate(void), lvo2_exec_deallocate(void), lvo2_exec_allocabs(void);
+extern void lvo2_exec_allocentry(void), lvo2_exec_freeentry(void);
+extern void lvo2_exec_addtask(void), lvo2_exec_remtask(void);
+extern void lvo2_exec_obtsemlist(void), lvo2_exec_relsemlist(void), lvo2_exec_stackswap(void);
+
+extern void lvo2_dos_exit(void), lvo2_dos_waitforchar(void), lvo2_dos_allocobj(void), lvo2_dos_freeobj(void);
+extern void lvo2_dos_duplkfh(void), lvo2_dos_openfromlk(void), lvo2_dos_parentfh(void), lvo2_dos_namefromfh(void);
+extern void lvo2_dos_splitname(void), lvo2_dos_setmode(void), lvo2_dos_readlink(void), lvo2_dos_makelink(void);
+extern void lvo2_dos_setfilesize(void), lvo2_dos_errorrep(void), lvo2_dos_cli(void), lvo2_dos_createnewproc(void);
+extern void lvo2_dos_runcmd(void), lvo2_dos_getargstr(void), lvo2_dos_setargstr(void);
+extern void lvo2_dos_findcliproc(void), lvo2_dos_maxcli(void), lvo2_dos_setcurdirname(void), lvo2_dos_getcurdirname(void);
+extern void lvo2_dos_setprogname(void), lvo2_dos_getprogname(void), lvo2_dos_setprompt(void), lvo2_dos_getprompt(void);
+extern void lvo2_dos_setprogdir(void), lvo2_dos_getprogdir(void), lvo2_dos_assignlate(void);
+extern void lvo2_dos_lockdl(void), lvo2_dos_unlockdl(void), lvo2_dos_attlockdl(void);
+extern void lvo2_dos_finddose(void), lvo2_dos_nextdose(void), lvo2_dos_makedose(void), lvo2_dos_freedose(void);
+extern void lvo2_dos_isfs(void), lvo2_dos_relabel(void), lvo2_dos_inhibit(void), lvo2_dos_addbufs(void);
+extern void lvo2_dos_newloadseg(void), lvo2_dos_checksig(void), lvo2_dos_samedev(void);
+extern void lvo2_dos_getcurdir(void), lvo2_dos_puterrstr(void), lvo2_dos_errout(void), lvo2_dos_selerr(void);
+
+extern void lvo2_util_alloctags(void), lvo2_util_clonetags(void), lvo2_util_freetags(void);
+extern void lvo2_util_packstruct(void), lvo2_util_unpackstruct(void), lvo2_util_attremno(void);
+extern void lvo2_km_maprawkey(void), lvo2_km_mapansi(void);
+extern void lvo2_asl_allocfr(void), lvo2_asl_freefr(void), lvo2_asl_reqfile(void);
+extern void lvo2_gfx_blttmpl(void), lvo2_gfx_waitblit(void), lvo2_gfx_waittof(void);
+extern void lvo2_gfx_bltclear(void), lvo2_gfx_bltpat(void), lvo2_gfx_polydraw(void);
+extern void lvo2_gfx_ownblit(void), lvo2_gfx_disownblit(void), lvo2_gfx_allocrast(void), lvo2_gfx_freerast(void);
+extern void lvo2_gfx_rdpxline8(void), lvo2_gfx_wrpxline8(void), lvo2_gfx_rdpxarr8(void), lvo2_gfx_wrpxarr8(void);
+extern void lvo2_gfx_obtpen(void);
+extern void lvo2_gt_layitems(void), lvo2_gt_getimsg(void), lvo2_gt_repimsg(void);
+extern void lvo2_gt_refwin(void), lvo2_gt_begref(void), lvo2_gt_endref(void);
+extern void lvo2_gt_fltimsg(void), lvo2_gt_postimsg(void), lvo2_gt_getattrs(void);
+extern void lvo2_loc_fmtdate(void), lvo2_loc_iscntrl(void), lvo2_loc_isgraph(void);
+extern void lvo2_loc_islower(void), lvo2_loc_isprint(void), lvo2_loc_ispunct(void);
+extern void lvo2_loc_isupper(void), lvo2_loc_isxdigit(void);
+extern void lvo2_iff_readrec(void), lvo2_iff_writerec(void), lvo2_iff_props(void), lvo2_iff_stops(void), lvo2_iff_colls(void);
+extern void lvo2_iff_initiff(void);
+extern void lvo2_icon_putdef(void), lvo2_icon_ctrl(void);
+extern void lvo2_wb_update(void), lvo2_wb_info(void), lvo2_wb_closeobj(void), lvo2_wb_ctrl(void);
+extern void lvo2_dt_setattrs(void), lvo2_dt_addobj(void), lvo2_dt_refobj(void), lvo2_dt_domethod(void), lvo2_dt_remobj(void);
+extern void lvo2_ag_openasync(void), lvo2_ag_sig(void), lvo2_ag_getmsg(void), lvo2_ag_repmsg(void), lvo2_ag_sendcmd(void);
+extern void lvo2_inp_peekqual(void);
+
+extern void lvo2_rtq_alloc(void), lvo2_rtq_free(void), lvo2_rtq_freebuf(void), lvo2_rtq_chgattr(void);
+extern void lvo2_rtq_filereq(void), lvo2_rtq_freefl(void), lvo2_rtq_ezreq(void), lvo2_rtq_getstr(void);
+extern void lvo2_rtq_getlong(void), lvo2_rtq_fontreq(void), lvo2_rtq_palreq(void), lvo2_rtq_smreq(void);
+extern void lvo2_url_open(void), lvo2_url_getprefs(void), lvo2_url_freeprefs(void), lvo2_url_setprefs(void), lvo2_url_launchprefs(void);
+extern void lvo2_res_open(void), lvo2_res_close(void), lvo2_res_newobj(void), lvo2_res_dispobj(void);
+extern void lvo2_res_newgrp(void), lvo2_res_dispgrp(void), lvo2_res_getarr(void);
 
 extern struct FileSysResource *sys_get_filesysres(void);
+extern void *k68_call_lib_init(void *fn, uint32_t d0_arg, void *a0_arg, void *a6_base);
+extern void *k68_call_lib_lvo(void *lib_base, int32_t lvo_off, uint32_t d0_arg, uint32_t d1_arg, void *a1_arg);
+
+#ifdef __m68k__
+_Static_assert(offsetof(struct ExecBase, ThisTask) == 276, "ExecBase.ThisTask != 276");
+_Static_assert(offsetof(struct ExecBase, AttnFlags) == 296, "ExecBase.AttnFlags != 296");
+_Static_assert(offsetof(struct ExecBase, LibList) == 378, "ExecBase.LibList != 378");
+_Static_assert(offsetof(struct ExecBase, VBlankFrequency) == 530, "ExecBase.VBlankFrequency != 530");
+_Static_assert(offsetof(struct ExecBase, ex_EClockFrequency) == 568, "ExecBase.ex_EClockFrequency != 568");
+_Static_assert(sizeof(struct Task) == 92, "sizeof(Task) != 92");
+_Static_assert(sizeof(struct MsgPort) == 34, "sizeof(MsgPort) != 34");
+_Static_assert(offsetof(struct Process, pr_MsgPort) == 92, "Process.pr_MsgPort != 92");
+_Static_assert(offsetof(struct Process, pr_CLI) == 172, "Process.pr_CLI != 172");
+_Static_assert(sizeof(struct Process) == 228, "sizeof(Process) != 228");
+#endif
 
 struct ExecBase *g_sysbase = NULL;
-static struct Task g_root_task;
-static struct List g_sem_list;
+static struct Process g_root_proc;
+static struct CommandLineInterface g_root_cli;
+static uint32_t g_cli_setname_w[16];
+static uint32_t g_cli_cmdname_w[16];
+static uint32_t g_cli_prompt_w[16];
 
-#define MAX_RESIDENTS 96
+struct Process *exec_root_process(void) { return &g_root_proc; }
+
+#define MAX_RESIDENTS 128
 static struct Resident g_residents[MAX_RESIDENTS];
 static int g_resident_cnt = 0;
 
@@ -362,9 +446,24 @@ struct Node *exec_find_name(struct List *l, const char *name) {
 
 /* ==================== Tasks, Signals & Semaphores ==================== */
 struct Task *exec_find_task(const char *name) {
-    if (!name) return g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
-    if (g_root_task.tc_Node.ln_Name && k68_stricmp(name, g_root_task.tc_Node.ln_Name) == 0) return &g_root_task;
+    if (!name) return g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
+    if (g_root_proc.pr_Task.tc_Node.ln_Name && k68_stricmp(name, g_root_proc.pr_Task.tc_Node.ln_Name) == 0)
+        return &g_root_proc.pr_Task;
     return (struct Task *)exec_find_name(&g_sysbase->TaskReady, name);
+}
+
+APTR exec_add_task(struct Task *task, APTR initPC, APTR finalPC) {
+    (void)initPC; (void)finalPC;
+    if (!task) return NULL;
+    if (task->tc_Node.ln_Type == 0) task->tc_Node.ln_Type = NT_TASK;
+    if (task->tc_SigAlloc == 0) task->tc_SigAlloc = 0x0000FFFFU;
+    exec_enqueue_node(&g_sysbase->TaskReady, &task->tc_Node);
+    return task;
+}
+
+void exec_rem_task(struct Task *task) {
+    if (!task || task == &g_root_proc.pr_Task) return;
+    exec_remove(&task->tc_Node);
 }
 
 BYTE exec_set_task_pri(struct Task *t, LONG pri) {
@@ -375,7 +474,7 @@ BYTE exec_set_task_pri(struct Task *t, LONG pri) {
 }
 
 ULONG exec_set_signal(ULONG newSigs, ULONG sigMask) {
-    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     ULONG old = t->tc_SigRecvd;
     t->tc_SigRecvd = (old & ~sigMask) | (newSigs & sigMask);
     return old;
@@ -386,14 +485,14 @@ extern void intuition_process_tick(void);
 extern BOOL intuition_has_userport_windows(void);
 
 ULONG exec_wait_sig(ULONG sigSet) {
-    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     if (sigSet == 0) return 0;
     ULONG got = t->tc_SigRecvd & sigSet;
     if (got) {
         t->tc_SigRecvd &= ~got;
         return got;
     }
-    if (mui_has_active_apps() || intuition_has_userport_windows()) {
+    if (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows()) {
         for (;;) {
             intuition_poll_input();
             intuition_process_tick();
@@ -418,7 +517,7 @@ void exec_signal_task(struct Task *t, ULONG sigSet) {
 }
 
 LONG exec_alloc_signal(LONG sigNum) {
-    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     if (sigNum >= 0 && sigNum < 32) {
         ULONG bit = 1UL << sigNum;
         if (t->tc_SigAlloc & bit) return -1;
@@ -433,7 +532,7 @@ LONG exec_alloc_signal(LONG sigNum) {
 }
 
 void exec_free_signal(LONG sigNum) {
-    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     if (sigNum >= 0 && sigNum < 32) t->tc_SigAlloc &= ~(1UL << sigNum);
 }
 
@@ -447,7 +546,7 @@ void exec_init_semaphore(struct SignalSemaphore *ss) {
 
 void exec_obtain_semaphore(struct SignalSemaphore *ss) {
     if (!ss) return;
-    ss->ss_Owner = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    ss->ss_Owner = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     ss->ss_NestCount++;
     ss->ss_QueueCount++;
 }
@@ -461,7 +560,7 @@ void exec_release_semaphore(struct SignalSemaphore *ss) {
 
 LONG exec_attempt_semaphore(struct SignalSemaphore *ss) {
     if (!ss) return 0;
-    struct Task *me = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    struct Task *me = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     if (ss->ss_Owner && ss->ss_Owner != me) return 0;
     ss->ss_Owner = me;
     ss->ss_NestCount++;
@@ -469,16 +568,237 @@ LONG exec_attempt_semaphore(struct SignalSemaphore *ss) {
     return 1;
 }
 
+void exec_obtain_sem_list(struct List *sigList) {
+    if (!sigList) return;
+    for (struct Node *n = sigList->lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+        exec_obtain_semaphore((struct SignalSemaphore *)n);
+    }
+}
+
+void exec_release_sem_list(struct List *sigList) {
+    if (!sigList) return;
+    for (struct Node *n = sigList->lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+        exec_release_semaphore((struct SignalSemaphore *)n);
+    }
+}
+
 struct SignalSemaphore *exec_find_semaphore(const char *name) {
-    return (struct SignalSemaphore *)exec_find_name(&g_sem_list, name);
+    return (struct SignalSemaphore *)exec_find_name(&g_sysbase->SemaphoreList, name);
 }
 void exec_add_semaphore(struct SignalSemaphore *ss) {
     if (!ss) return;
     exec_init_semaphore(ss);
-    exec_enqueue_node(&g_sem_list, &ss->ss_Link);
+    exec_enqueue_node(&g_sysbase->SemaphoreList, &ss->ss_Link);
 }
 void exec_rem_semaphore(struct SignalSemaphore *ss) {
     if (ss) exec_remove(&ss->ss_Link);
+}
+
+/* ==================== InitStruct, MakeFunctions, MakeLibrary, MemHeader/MemList ==================== */
+void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size) {
+    if (!initTable || !memory) return;
+    if (size) k68_memset(memory, 0, size);
+    const uint8_t *p = initTable;
+    while (*p != 0x00U) {
+        uint8_t cmd = *p++;
+        uint8_t dest_mode = (cmd >> 6) & 3U;
+        uint8_t type = (cmd >> 4) & 3U;
+        ULONG count = (cmd & 0x0FU) + 1U;
+        ULONG unit = (type == 0) ? 4U : ((type == 1) ? 2U : 1U);
+        ULONG off = 0;
+        if (dest_mode == 2U || dest_mode == 3U) {
+            off = *p++;
+            if (dest_mode == 3U) {
+                off = (off << 16) | ((ULONG)p[0] << 8) | (ULONG)p[1];
+                p += 2;
+            }
+            if ((uintptr_t)p & 1U) p++;
+        } else if (dest_mode == 1U) {
+            if ((uintptr_t)p & 1U) p++;
+            off = ((ULONG)p[0] << 8) | (ULONG)p[1];
+            p += 2;
+        } else {
+            off = *p++;
+            if ((uintptr_t)p & 1U) p++;
+        }
+        if (dest_mode == 0U || dest_mode == 2U) {
+            for (ULONG i = 0; i < count; i++) {
+                k68_memcpy(memory + off, p, unit);
+                off += unit;
+                p += unit;
+            }
+        } else {
+            for (ULONG i = 0; i < count; i++) {
+                k68_memcpy(memory + off, p, unit);
+                off += unit;
+            }
+            p += unit;
+        }
+        if ((uintptr_t)p & 1U) p++;
+    }
+}
+
+ULONG exec_make_functions(uint8_t *target, const void *funcArray, const void *funcDispBase) {
+    if (!target || !funcArray) return 0;
+    ULONG n = 0;
+    if (funcDispBase) {
+        const int16_t *wo = (const int16_t *)funcArray;
+        const uint8_t *base = (const uint8_t *)funcDispBase;
+        while ((uint16_t)wo[n] != 0xFFFFU && n < 512U) {
+            uint32_t addr = (uint32_t)(uintptr_t)(base + wo[n]);
+            uint8_t *slot = target - (n + 1U) * 6U;
+            slot[0] = 0x4E; slot[1] = 0xF9;
+            fs_wr32be(slot + 2, addr);
+            n++;
+        }
+    } else {
+        const uint32_t *ptrs = (const uint32_t *)funcArray;
+        if (fs_rd16be((const uint8_t *)funcArray) == 0xFFFFU) {
+            const int16_t *wo = (const int16_t *)funcArray + 1;
+            const uint8_t *base = (const uint8_t *)funcArray;
+            while ((uint16_t)wo[n] != 0xFFFFU && n < 512U) {
+                uint32_t addr = (uint32_t)(uintptr_t)(base + wo[n]);
+                uint8_t *slot = target - (n + 1U) * 6U;
+                slot[0] = 0x4E; slot[1] = 0xF9;
+                fs_wr32be(slot + 2, addr);
+                n++;
+            }
+        } else {
+            while (ptrs[n] != 0xFFFFFFFFU && n < 512U) {
+                uint8_t *slot = target - (n + 1U) * 6U;
+                slot[0] = 0x4E; slot[1] = 0xF9;
+                fs_wr32be(slot + 2, ptrs[n]);
+                n++;
+            }
+        }
+    }
+    return n * 6U;
+}
+
+struct Library *exec_make_library(const void *funcInit, const uint8_t *structInit,
+                                  void *libInit, ULONG dataSize, ULONG segList) {
+    ULONG nfuncs = 0;
+    if (funcInit) {
+        if (fs_rd16be((const uint8_t *)funcInit) == 0xFFFFU) {
+            const int16_t *wo = (const int16_t *)funcInit + 1;
+            while ((uint16_t)wo[nfuncs] != 0xFFFFU && nfuncs < 512U) nfuncs++;
+        } else {
+            const uint32_t *ptrs = (const uint32_t *)funcInit;
+            while (ptrs[nfuncs] != 0xFFFFFFFFU && nfuncs < 512U) nfuncs++;
+        }
+    }
+    ULONG neg_sz = (nfuncs * 6U + 3U) & ~3U;
+    if (neg_sz < 6U) neg_sz = 6U;
+    ULONG pos_sz = (dataSize < sizeof(struct Library)) ? sizeof(struct Library) : dataSize;
+    uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!raw) return NULL;
+    struct Library *lib = (struct Library *)(raw + neg_sz);
+    if (funcInit) (void)exec_make_functions((uint8_t *)lib, funcInit, NULL);
+    lib->lib_NegSize = (UWORD)neg_sz;
+    lib->lib_PosSize = (UWORD)pos_sz;
+    if (structInit) exec_init_struct(structInit, (uint8_t *)lib, pos_sz);
+    k68_pflusha_asm();
+    if (libInit) {
+        lib = (struct Library *)k68_call_lib_init(libInit, (uint32_t)(uintptr_t)lib,
+                                                  (void *)(uintptr_t)segList, (void *)g_sysbase);
+    }
+    return lib;
+}
+
+APTR exec_allocate(struct MemHeader *mh, ULONG byteSize) {
+    if (!mh || byteSize == 0) return NULL;
+    ULONG sz = (byteSize + 7U) & ~7U;
+    struct MemChunk **pp = &mh->mh_First;
+    while (*pp) {
+        struct MemChunk *c = *pp;
+        if (c->mc_Bytes >= sz) {
+            APTR ret = (APTR)c;
+            if (c->mc_Bytes == sz) {
+                *pp = c->mc_Next;
+            } else {
+                struct MemChunk *rem = (struct MemChunk *)((uint8_t *)c + sz);
+                rem->mc_Next = c->mc_Next;
+                rem->mc_Bytes = c->mc_Bytes - sz;
+                *pp = rem;
+            }
+            mh->mh_Free -= sz;
+            return ret;
+        }
+        pp = &c->mc_Next;
+    }
+    return NULL;
+}
+
+void exec_deallocate(struct MemHeader *mh, APTR memBlock, ULONG byteSize) {
+    if (!mh || !memBlock || byteSize == 0) return;
+    ULONG sz = (byteSize + 7U) & ~7U;
+    uint8_t *blk = (uint8_t *)memBlock;
+    struct MemChunk **pp = &mh->mh_First;
+    struct MemChunk *prev = NULL;
+    while (*pp && (uint8_t *)(*pp) < blk) {
+        prev = *pp;
+        pp = &(*pp)->mc_Next;
+    }
+    struct MemChunk *cur = (struct MemChunk *)blk;
+    cur->mc_Bytes = sz;
+    cur->mc_Next = *pp;
+    *pp = cur;
+    mh->mh_Free += sz;
+    if (cur->mc_Next && (uint8_t *)cur + cur->mc_Bytes == (uint8_t *)cur->mc_Next) {
+        cur->mc_Bytes += cur->mc_Next->mc_Bytes;
+        cur->mc_Next = cur->mc_Next->mc_Next;
+    }
+    if (prev && (uint8_t *)prev + prev->mc_Bytes == (uint8_t *)cur) {
+        prev->mc_Bytes += cur->mc_Bytes;
+        prev->mc_Next = cur->mc_Next;
+    }
+}
+
+APTR exec_alloc_abs(ULONG byteSize, APTR location) {
+    (void)byteSize;
+    uint32_t a = (uint32_t)(uintptr_t)location;
+    if ((a >= K68_SHARED_EXEC_VA && a < K68_SHARED_EXEC_VA + K68_SHARED_EXEC_SZ) ||
+        (a >= 0x00100000U && a < 0x00E00000U)) {
+        return location;
+    }
+    return NULL;
+}
+
+struct MemList *exec_alloc_entry(const struct MemList *entry) {
+    if (!entry) return NULL;
+    ULONG n = entry->ml_NumEntries;
+    ULONG hdr_sz = (ULONG)offsetof(struct MemList, ml_ME) + n * (ULONG)sizeof(struct MemEntry);
+    struct MemList *out = (struct MemList *)exec_alloc_mem(hdr_sz, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!out) return (struct MemList *)(uintptr_t)(0x80000000U | MEMF_PUBLIC);
+    out->ml_NumEntries = (UWORD)n;
+    for (ULONG i = 0; i < n; i++) {
+        ULONG reqs = entry->ml_ME[i].me_Un.meu_Reqs;
+        ULONG len  = entry->ml_ME[i].me_Length;
+        APTR p = len ? exec_alloc_mem(len, reqs) : NULL;
+        if (len && !p) {
+            for (ULONG j = 0; j < i; j++) {
+                if (out->ml_ME[j].me_Un.meu_Addr && out->ml_ME[j].me_Length)
+                    exec_free_mem(out->ml_ME[j].me_Un.meu_Addr, out->ml_ME[j].me_Length);
+            }
+            exec_free_mem(out, hdr_sz);
+            return (struct MemList *)(uintptr_t)(0x80000000U | reqs);
+        }
+        out->ml_ME[i].me_Un.meu_Addr = p;
+        out->ml_ME[i].me_Length = len;
+    }
+    return out;
+}
+
+void exec_free_entry(struct MemList *entry) {
+    if (!entry) return;
+    ULONG n = entry->ml_NumEntries;
+    for (ULONG i = 0; i < n; i++) {
+        if (entry->ml_ME[i].me_Un.meu_Addr && entry->ml_ME[i].me_Length) {
+            exec_free_mem(entry->ml_ME[i].me_Un.meu_Addr, entry->ml_ME[i].me_Length);
+        }
+    }
+    ULONG hdr_sz = (ULONG)offsetof(struct MemList, ml_ME) + n * (ULONG)sizeof(struct MemEntry);
+    exec_free_mem(entry, hdr_sz);
 }
 
 /* ==================== Exec Pools, CopyMem, TypeOfMem & Cache ==================== */
@@ -574,7 +894,7 @@ struct MsgPort *exec_create_port(const char *name, BYTE pri) {
     mp->mp_Flags = 0; /* PA_SIGNAL */
     LONG sb = exec_alloc_signal(-1);
     mp->mp_SigBit = (UBYTE)(sb >= 0 ? sb : 0);
-    mp->mp_SigTask = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    mp->mp_SigTask = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
     if (name) exec_add_tail(&g_sysbase->PortList, &mp->mp_Node);
     return mp;
@@ -609,7 +929,20 @@ struct Message *exec_get_msg(struct MsgPort *mp) {
 }
 struct Message *exec_wait_port(struct MsgPort *mp) {
     if (!mp) return NULL;
-    while (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail) { }
+    while (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail) {
+        if (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows()) {
+            intuition_poll_input();
+            intuition_process_tick();
+            mui_tick_all();
+        }
+        net_poll();
+        int ch = kcon_try_getc();
+        if (ch == 0x03) { /* Ctrl-C breaks WaitPort safely */
+            struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
+            t->tc_SigRecvd |= (1UL << 12);
+            return NULL;
+        }
+    }
     return (struct Message *)mp->mp_MsgList.lh_Head;
 }
 void exec_reply_msg(struct Message *msg) {
@@ -674,14 +1007,39 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     const char *lookup = devName;
     if (k68_strnicmp(lookup, "DEVS:", 5) == 0) lookup += 5;
     struct Node *n = exec_find_name(&g_sysbase->DeviceList, lookup);
+    if (!n) {
+        char probes[2][128];
+        k68_snprintf(probes[0], sizeof(probes[0]), "DEVS:%s", lookup);
+        k68_snprintf(probes[1], sizeof(probes[1]), "SYS:Devs/%s", lookup);
+        for (int pi = 0; pi < 2; pi++) {
+            fs_stat_t st;
+            if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
+            uint8_t magic[4]; uint32_t mn = 0;
+            if (vfs_read_all(probes[pi], magic, 4, &mn) == 0 && mn >= 4 &&
+                fs_rd32be(magic) == 0x000003F3U) {
+                struct Device *loaded = hunk_load_device(probes[pi]);
+                if (loaded) {
+                    loaded->dd_Library.lib_Flags |= LIBF_DISK_HUNK;
+                    n = &loaded->dd_Library.lib_Node;
+                    break;
+                }
+            }
+        }
+    }
     if (!n) return -1;
+    struct Device *dev = (struct Device *)n;
+    if (dev->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
+        LONG rc = (LONG)(uintptr_t)k68_call_lib_lvo(dev, -6, unitNum, flags, ior);
+        if (rc != 0) return rc;
+        ior->io_Device = dev;
+        return 0;
+    }
     if (k68_stricmp(lookup, "ahi.device") == 0) {
         if (ahi_dev_open(unitNum, ior, flags) != 0) return -1;
     } else {
         ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
         ior->io_Error = 0;
     }
-    struct Device *dev = (struct Device *)n;
     dev->dd_Library.lib_OpenCnt++;
     ior->io_Device = dev;
     return 0;
@@ -689,6 +1047,11 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
 
 void exec_close_device(struct IORequest *ior) {
     if (!ior || !ior->io_Device) return;
+    if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
+        (void)k68_call_lib_lvo(ior->io_Device, -12, 0, 0, ior);
+        ior->io_Device = NULL;
+        return;
+    }
     if (ior->io_Device->dd_Library.lib_Node.ln_Name &&
         k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
         ahi_dev_close(ior);
@@ -699,11 +1062,20 @@ void exec_close_device(struct IORequest *ior) {
 
 LONG exec_do_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device || !ior->io_Device->dd_Library.lib_Node.ln_Name) return -1;
+    if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
+        ior->io_Flags |= IOF_QUICK;
+        (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+        return (LONG)ior->io_Error;
+    }
     return sys_dev_dispatch(ior->io_Device->dd_Library.lib_Node.ln_Name, ior);
 }
 
 void exec_send_io(struct IORequest *ior) {
     if (!ior) return;
+    if (ior->io_Device && (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK)) {
+        (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+        return;
+    }
     (void)exec_do_io(ior);
     if (!(ior->io_Flags & IOF_QUICK) && ior->io_Message.mn_ReplyPort) {
         exec_reply_msg(&ior->io_Message);
@@ -713,7 +1085,11 @@ void exec_send_io(struct IORequest *ior) {
 struct IORequest *exec_check_io(struct IORequest *ior) { return ior; }
 LONG exec_wait_io(struct IORequest *ior) { return ior ? (LONG)ior->io_Error : -1; }
 LONG exec_abort_io(struct IORequest *ior) {
-    if (ior && ior->io_Device && ior->io_Device->dd_Library.lib_Node.ln_Name &&
+    if (!ior || !ior->io_Device) return 0;
+    if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
+        return (LONG)(uintptr_t)k68_call_lib_lvo(ior->io_Device, -36, 0, 0, ior);
+    }
+    if (ior->io_Device->dd_Library.lib_Node.ln_Name &&
         k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
         return ahi_dev_abort(ior);
     }
@@ -722,7 +1098,10 @@ LONG exec_abort_io(struct IORequest *ior) {
 
 APTR exec_open_resource(const char *resName) {
     if (!resName) return NULL;
-    if (k68_stricmp(resName, "filesysres.resource") == 0) return sys_get_filesysres();
+    if (k68_stricmp(resName, "FileSystem.resource") == 0 ||
+        k68_stricmp(resName, "filesysres.resource") == 0) {
+        return sys_get_filesysres();
+    }
     return exec_find_name(&g_sysbase->ResourceList, resName);
 }
 
@@ -857,15 +1236,20 @@ static struct Library *alloc_lib_with_lvos(const char *name, UWORD ver, UWORD re
 }
 
 static const lvo_ent_t g_exec_lvos[] = {
-    { 96,  (APTR)lvo2_exec_findres },   { 102, (APTR)lvo2_exec_initres },
-    { 120, (APTR)lvo2_exec_noop },      { 126, (APTR)lvo2_exec_noop },
-    { 132, (APTR)lvo2_exec_noop },      { 138, (APTR)lvo2_exec_noop },
-    { 198, (APTR)lvo_exec_allocmem },   { 210, (APTR)lvo_exec_freemem },
-    { 216, (APTR)lvo_exec_availmem },   { 234, (APTR)lvo2_exec_insert },
+    { 78,  (APTR)lvo2_exec_initstruct },{ 84,  (APTR)lvo2_exec_makelib },
+    { 90,  (APTR)lvo2_exec_makefuncs }, { 96,  (APTR)lvo2_exec_findres },
+    { 102, (APTR)lvo2_exec_initres },   { 120, (APTR)lvo2_exec_noop },
+    { 126, (APTR)lvo2_exec_noop },      { 132, (APTR)lvo2_exec_noop },
+    { 138, (APTR)lvo2_exec_noop },      { 186, (APTR)lvo2_exec_allocate },
+    { 192, (APTR)lvo2_exec_deallocate },{ 198, (APTR)lvo_exec_allocmem },
+    { 204, (APTR)lvo2_exec_allocabs },  { 210, (APTR)lvo_exec_freemem },
+    { 216, (APTR)lvo_exec_availmem },   { 222, (APTR)lvo2_exec_allocentry },
+    { 228, (APTR)lvo2_exec_freeentry }, { 234, (APTR)lvo2_exec_insert },
     { 240, (APTR)lvo2_exec_addhead },   { 246, (APTR)lvo2_exec_addtail },
     { 252, (APTR)lvo2_exec_remove },    { 258, (APTR)lvo2_exec_remhead },
     { 264, (APTR)lvo2_exec_remtail },   { 270, (APTR)lvo2_exec_enqueue },
-    { 276, (APTR)lvo2_exec_findname },  { 294, (APTR)lvo2_exec_findtask },
+    { 276, (APTR)lvo2_exec_findname },  { 282, (APTR)lvo2_exec_addtask },
+    { 288, (APTR)lvo2_exec_remtask },   { 294, (APTR)lvo2_exec_findtask },
     { 300, (APTR)lvo2_exec_settaskpri },{ 306, (APTR)lvo2_exec_setsig },
     { 318, (APTR)lvo2_exec_wait },      { 324, (APTR)lvo2_exec_signal },
     { 330, (APTR)lvo2_exec_allocsig },  { 336, (APTR)lvo2_exec_freesig },
@@ -885,6 +1269,7 @@ static const lvo_ent_t g_exec_lvos[] = {
     { 534, (APTR)lvo2_exec_typeofmem }, { 552, (APTR)lvo_exec_openlib },
     { 558, (APTR)lvo2_exec_initsem },   { 564, (APTR)lvo2_exec_obtsem },
     { 570, (APTR)lvo2_exec_relsem },    { 576, (APTR)lvo2_exec_attsem },
+    { 582, (APTR)lvo2_exec_obtsemlist },{ 588, (APTR)lvo2_exec_relsemlist },
     { 594, (APTR)lvo2_exec_findsem },   { 600, (APTR)lvo2_exec_addsem },
     { 606, (APTR)lvo2_exec_remsem },    { 624, (APTR)lvo2_exec_copymem },
     { 630, (APTR)lvo2_exec_copymem },   { 636, (APTR)lvo2_exec_cacheclru },
@@ -895,8 +1280,9 @@ static const lvo_ent_t g_exec_lvos[] = {
     { 690, (APTR)lvo2_exec_freevec },   { 696, (APTR)lvo2_exec_createpool },
     { 702, (APTR)lvo2_exec_deletepool },{ 708, (APTR)lvo2_exec_allocpool },
     { 714, (APTR)lvo2_exec_freepool },  { 720, (APTR)lvo2_exec_attsem },
-    { 762, (APTR)lvo2_exec_noop },      { 768, (APTR)lvo2_exec_noop },
-    { 810, (APTR)lvo2_exec_taggedopen },{ 828, (APTR)lvo2_exec_newminlist },
+    { 732, (APTR)lvo2_exec_stackswap }, { 762, (APTR)lvo2_exec_noop },
+    { 768, (APTR)lvo2_exec_noop },      { 810, (APTR)lvo2_exec_taggedopen },
+    { 828, (APTR)lvo2_exec_newminlist },
 };
 
 void exec_init(void) {
@@ -906,10 +1292,34 @@ void exec_init(void) {
     for (int off = 6; off <= (int)neg; off += 6) set_lvo((uint8_t *)g_sysbase, off, (APTR)lvo_exec_stub_ok);
     SET_LVOS((uint8_t *)g_sysbase, neg, g_exec_lvos);
 
-    k68_memset(&g_root_task, 0, sizeof(g_root_task));
-    g_root_task.tc_Node.ln_Type = NT_PROCESS;
-    g_root_task.tc_Node.ln_Name = "AmigaDOS Shell";
-    g_root_task.tc_SigAlloc = 0x0000FFFFU;
+    k68_memset(&g_root_proc, 0, sizeof(g_root_proc));
+    k68_memset(&g_root_cli, 0, sizeof(g_root_cli));
+    k68_memset(g_cli_setname_w, 0, sizeof(g_cli_setname_w));
+    k68_memset(g_cli_cmdname_w, 0, sizeof(g_cli_cmdname_w));
+    k68_memset(g_cli_prompt_w, 0, sizeof(g_cli_prompt_w));
+    {
+        uint8_t *sn = (uint8_t *)g_cli_setname_w;
+        sn[0] = 4; sn[1] = 'S'; sn[2] = 'Y'; sn[3] = 'S'; sn[4] = ':';
+        uint8_t *pr = (uint8_t *)g_cli_prompt_w;
+        pr[0] = 5; pr[1] = '%'; pr[2] = 'S'; pr[3] = '>'; pr[4] = ' '; pr[5] = '\0';
+    }
+    g_root_proc.pr_Task.tc_Node.ln_Type = NT_PROCESS;
+    g_root_proc.pr_Task.tc_Node.ln_Name = "AmigaDOS Shell";
+    g_root_proc.pr_Task.tc_SigAlloc = 0x0000FFFFU;
+    g_root_proc.pr_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+    g_root_proc.pr_MsgPort.mp_Flags = 0; /* PA_SIGNAL */
+    g_root_proc.pr_MsgPort.mp_SigBit = 8;
+    g_root_proc.pr_MsgPort.mp_SigTask = &g_root_proc.pr_Task;
+    exec_new_list(&g_root_proc.pr_MsgPort.mp_MsgList, NT_MESSAGE);
+    g_root_proc.pr_StackSize = 65536;
+    g_root_proc.pr_TaskNum = 1;
+    g_root_proc.pr_CLI = MKBADDR(&g_root_cli);
+    exec_new_minlist(&g_root_proc.pr_LocalVars);
+    g_root_cli.cli_SetName = MKBADDR(g_cli_setname_w);
+    g_root_cli.cli_CommandName = MKBADDR(g_cli_cmdname_w);
+    g_root_cli.cli_Prompt = MKBADDR(g_cli_prompt_w);
+    g_root_cli.cli_DefaultStack = 16384;
+    g_root_cli.cli_Interactive = -1;
 
     g_sysbase->LibNode.lib_Node.ln_Type = NT_LIBRARY;
     g_sysbase->LibNode.lib_Node.ln_Name = "exec.library";
@@ -921,7 +1331,10 @@ void exec_init(void) {
     g_sysbase->SoftVer   = 47;
     g_sysbase->MaxLocMem = K68_SHARED_EXEC_SZ;
     g_sysbase->AttnFlags = AFF_68010|AFF_68020|AFF_68030|AFF_68040|AFF_68060|AFF_68881|AFF_68882|AFF_FPU40;
-    g_sysbase->ThisTask  = &g_root_task;
+    g_sysbase->ThisTask  = &g_root_proc.pr_Task;
+    g_sysbase->VBlankFrequency = 50;
+    g_sysbase->PowerSupplyFrequency = 50;
+    g_sysbase->ex_EClockFrequency = 709379U;
 
     exec_new_list(&g_sysbase->MemList, 0);
     exec_new_list(&g_sysbase->ResourceList, NT_RESOURCE);
@@ -931,76 +1344,107 @@ void exec_init(void) {
     exec_new_list(&g_sysbase->PortList, NT_MSGPORT);
     exec_new_list(&g_sysbase->TaskReady, NT_TASK);
     exec_new_list(&g_sysbase->TaskWait, NT_TASK);
-    exec_new_list(&g_sem_list, NT_SIGNALSEM);
+    exec_new_list(&g_sysbase->SemaphoreList, NT_SIGNALSEM);
 
     exec_add_tail(&g_sysbase->LibList, &g_sysbase->LibNode.lib_Node);
-    exec_add_tail(&g_sysbase->TaskReady, &g_root_task.tc_Node);
+    exec_add_tail(&g_sysbase->TaskReady, &g_root_proc.pr_Task.tc_Node);
     exec_register_resident("exec.library", "exec 47.10", 47, NT_LIBRARY, 100);
     exec_register_resident("ramlib", "ramlib 40.2", 40, NT_TASK, 0);
 
     volatile uintptr_t abs_exec = ABS_EXEC_BASE_ADDR;
     *(volatile uint32_t *)abs_exec = (uint32_t)(uintptr_t)g_sysbase;
     dos_lib_init();
+    g_root_proc.pr_CIS = dos_Input();
+    g_root_proc.pr_COS = dos_Output();
+    g_root_cli.cli_StandardInput  = g_root_cli.cli_CurrentInput  = g_root_proc.pr_CIS;
+    g_root_cli.cli_StandardOutput = g_root_cli.cli_CurrentOutput = g_root_proc.pr_COS;
 }
 
 static const lvo_ent_t g_dos_lvos[] = {
-    { 30, (APTR)lvo2_dos_open },       { 36, (APTR)lvo2_dos_close },
-    { 42, (APTR)lvo2_dos_read },       { 48, (APTR)lvo2_dos_write },
-    { 54, (APTR)lvo2_dos_input },      { 60, (APTR)lvo2_dos_output },
-    { 66, (APTR)lvo2_dos_seek },       { 72, (APTR)lvo2_dos_delete },
-    { 78, (APTR)lvo2_dos_rename },     { 84, (APTR)lvo2_dos_lock },
-    { 90, (APTR)lvo2_dos_unlock },     { 96, (APTR)lvo2_dos_duplock },
-    { 102, (APTR)lvo2_dos_examine },   { 108, (APTR)lvo2_dos_exnext },
-    { 114, (APTR)lvo2_dos_info },      { 120, (APTR)lvo2_dos_createdir },
-    { 126, (APTR)lvo2_dos_currentdir },{ 132, (APTR)lvo2_dos_ioerr },
-    { 150, (APTR)lvo2_dos_loadseg },   { 156, (APTR)lvo2_dos_unloadseg },
-    { 186, (APTR)lvo2_dos_setprot },   { 180, (APTR)lvo2_dos_setcomment },
-    { 192, (APTR)lvo2_dos_datestamp }, { 198, (APTR)lvo2_dos_delay },
-    { 204, (APTR)lvo2_dos_isinter },   { 210, (APTR)lvo2_dos_parentdir },
-    { 222, (APTR)lvo2_dos_execute },   { 294, (APTR)lvo2_dos_selin },
-    { 300, (APTR)lvo2_dos_selout },    { 306, (APTR)lvo2_dos_fgetc },
-    { 312, (APTR)lvo2_dos_fputc },     { 318, (APTR)lvo2_dos_ungetc },
-    { 324, (APTR)lvo2_dos_fread },     { 330, (APTR)lvo2_dos_fwrite },
-    { 336, (APTR)lvo2_dos_fgets },     { 342, (APTR)lvo2_dos_fputs },
-    { 354, (APTR)lvo2_dos_vfprintf },  { 360, (APTR)lvo2_dos_flush },
-    { 390, (APTR)lvo2_dos_examinefh }, { 396, (APTR)lvo2_dos_setfiledate },
-    { 402, (APTR)lvo2_dos_namefromlk },{ 420, (APTR)lvo2_dos_samelock },
-    { 468, (APTR)lvo2_dos_setioerr },  { 474, (APTR)lvo2_dos_fault },
-    { 480, (APTR)lvo2_dos_printfault },{ 606, (APTR)lvo2_dos_systags },
-    { 612, (APTR)lvo2_dos_assignlock },{ 618, (APTR)lvo2_dos_assignpath },
-    { 630, (APTR)lvo2_dos_assignadd }, { 636, (APTR)lvo2_dos_remassign },
-    { 744, (APTR)lvo2_dos_datetostr }, { 750, (APTR)lvo2_dos_strtodate },
-    { 756, (APTR)lvo2_dos_cmpdates },  { 798, (APTR)lvo2_dos_readargs },
-    { 804, (APTR)lvo2_dos_findarg },   { 816, (APTR)lvo2_dos_freeargs },
-    { 822, (APTR)lvo2_dos_matchfirst },{ 828, (APTR)lvo2_dos_matchnext },
-    { 834, (APTR)lvo2_dos_matchend },  { 840, (APTR)lvo2_dos_parsepat },
-    { 846, (APTR)lvo2_dos_matchpat },  { 870, (APTR)lvo2_dos_filepart },
-    { 876, (APTR)lvo2_dos_pathpart },  { 882, (APTR)lvo2_dos_addpart },
-    { 900, (APTR)lvo2_dos_setvar },    { 906, (APTR)lvo2_dos_getvar },
-    { 912, (APTR)lvo2_dos_delvar },    { 918, (APTR)lvo2_dos_findvar },
-    { 942, (APTR)lvo2_dos_writechars },{ 948, (APTR)lvo_dos_puts },
-    { 954, (APTR)lvo2_dos_vprintf },   { 966, (APTR)lvo2_dos_parsepatnc },
-    { 972, (APTR)lvo2_dos_matchpatnc },{ 990, (APTR)lvo2_dos_strtolong },
-    { 1032, (APTR)lvo2_dos_getfilesize },{ 1038, (APTR)lvo2_dos_chpos },
+    { 30, (APTR)lvo2_dos_open },        { 36, (APTR)lvo2_dos_close },
+    { 42, (APTR)lvo2_dos_read },        { 48, (APTR)lvo2_dos_write },
+    { 54, (APTR)lvo2_dos_input },       { 60, (APTR)lvo2_dos_output },
+    { 66, (APTR)lvo2_dos_seek },        { 72, (APTR)lvo2_dos_delete },
+    { 78, (APTR)lvo2_dos_rename },      { 84, (APTR)lvo2_dos_lock },
+    { 90, (APTR)lvo2_dos_unlock },      { 96, (APTR)lvo2_dos_duplock },
+    { 102, (APTR)lvo2_dos_examine },    { 108, (APTR)lvo2_dos_exnext },
+    { 114, (APTR)lvo2_dos_info },       { 120, (APTR)lvo2_dos_createdir },
+    { 126, (APTR)lvo2_dos_currentdir }, { 132, (APTR)lvo2_dos_ioerr },
+    { 144, (APTR)lvo2_dos_exit },       { 150, (APTR)lvo2_dos_loadseg },
+    { 156, (APTR)lvo2_dos_unloadseg },  { 180, (APTR)lvo2_dos_setcomment },
+    { 186, (APTR)lvo2_dos_setprot },    { 192, (APTR)lvo2_dos_datestamp },
+    { 198, (APTR)lvo2_dos_delay },      { 204, (APTR)lvo2_dos_waitforchar },
+    { 210, (APTR)lvo2_dos_parentdir },  { 216, (APTR)lvo2_dos_isinter },
+    { 222, (APTR)lvo2_dos_execute },    { 228, (APTR)lvo2_dos_allocobj },
+    { 234, (APTR)lvo2_dos_freeobj },    { 294, (APTR)lvo2_dos_selin },
+    { 300, (APTR)lvo2_dos_selout },     { 306, (APTR)lvo2_dos_fgetc },
+    { 312, (APTR)lvo2_dos_fputc },      { 318, (APTR)lvo2_dos_ungetc },
+    { 324, (APTR)lvo2_dos_fread },      { 330, (APTR)lvo2_dos_fwrite },
+    { 336, (APTR)lvo2_dos_fgets },      { 342, (APTR)lvo2_dos_fputs },
+    { 354, (APTR)lvo2_dos_vfprintf },   { 360, (APTR)lvo2_dos_flush },
+    { 372, (APTR)lvo2_dos_duplkfh },    { 378, (APTR)lvo2_dos_openfromlk },
+    { 384, (APTR)lvo2_dos_parentfh },   { 390, (APTR)lvo2_dos_examinefh },
+    { 396, (APTR)lvo2_dos_setfiledate },{ 402, (APTR)lvo2_dos_namefromlk },
+    { 408, (APTR)lvo2_dos_namefromfh }, { 414, (APTR)lvo2_dos_splitname },
+    { 420, (APTR)lvo2_dos_samelock },   { 426, (APTR)lvo2_dos_setmode },
+    { 438, (APTR)lvo2_dos_readlink },   { 444, (APTR)lvo2_dos_makelink },
+    { 456, (APTR)lvo2_dos_setfilesize },{ 462, (APTR)lvo2_dos_setioerr },
+    { 468, (APTR)lvo2_dos_fault },      { 474, (APTR)lvo2_dos_printfault },
+    { 480, (APTR)lvo2_dos_errorrep },   { 492, (APTR)lvo2_dos_cli },
+    { 498, (APTR)lvo2_dos_createnewproc },{ 504, (APTR)lvo2_dos_runcmd },
+    { 534, (APTR)lvo2_dos_getargstr },  { 540, (APTR)lvo2_dos_setargstr },
+    { 546, (APTR)lvo2_dos_findcliproc },{ 552, (APTR)lvo2_dos_maxcli },
+    { 558, (APTR)lvo2_dos_setcurdirname },{ 564, (APTR)lvo2_dos_getcurdirname },
+    { 570, (APTR)lvo2_dos_setprogname },{ 576, (APTR)lvo2_dos_getprogname },
+    { 582, (APTR)lvo2_dos_setprompt },  { 588, (APTR)lvo2_dos_getprompt },
+    { 594, (APTR)lvo2_dos_setprogdir }, { 600, (APTR)lvo2_dos_getprogdir },
+    { 606, (APTR)lvo2_dos_systags },    { 612, (APTR)lvo2_dos_assignlock },
+    { 618, (APTR)lvo2_dos_assignlate }, { 624, (APTR)lvo2_dos_assignpath },
+    { 630, (APTR)lvo2_dos_assignadd },  { 636, (APTR)lvo2_dos_remassign },
+    { 654, (APTR)lvo2_dos_lockdl },     { 660, (APTR)lvo2_dos_unlockdl },
+    { 666, (APTR)lvo2_dos_attlockdl },  { 684, (APTR)lvo2_dos_finddose },
+    { 690, (APTR)lvo2_dos_nextdose },   { 696, (APTR)lvo2_dos_makedose },
+    { 702, (APTR)lvo2_dos_freedose },   { 708, (APTR)lvo2_dos_isfs },
+    { 720, (APTR)lvo2_dos_relabel },    { 726, (APTR)lvo2_dos_inhibit },
+    { 732, (APTR)lvo2_dos_addbufs },    { 738, (APTR)lvo2_dos_cmpdates },
+    { 744, (APTR)lvo2_dos_datetostr },  { 750, (APTR)lvo2_dos_strtodate },
+    { 768, (APTR)lvo2_dos_newloadseg }, { 792, (APTR)lvo2_dos_checksig },
+    { 798, (APTR)lvo2_dos_readargs },   { 804, (APTR)lvo2_dos_findarg },
+    { 816, (APTR)lvo2_dos_strtolong },  { 822, (APTR)lvo2_dos_matchfirst },
+    { 828, (APTR)lvo2_dos_matchnext },  { 834, (APTR)lvo2_dos_matchend },
+    { 840, (APTR)lvo2_dos_parsepat },   { 846, (APTR)lvo2_dos_matchpat },
+    { 858, (APTR)lvo2_dos_freeargs },   { 870, (APTR)lvo2_dos_filepart },
+    { 876, (APTR)lvo2_dos_pathpart },   { 882, (APTR)lvo2_dos_addpart },
+    { 900, (APTR)lvo2_dos_setvar },     { 906, (APTR)lvo2_dos_getvar },
+    { 912, (APTR)lvo2_dos_delvar },     { 918, (APTR)lvo2_dos_findvar },
+    { 942, (APTR)lvo2_dos_writechars }, { 948, (APTR)lvo_dos_puts },
+    { 954, (APTR)lvo2_dos_vprintf },    { 966, (APTR)lvo2_dos_parsepatnc },
+    { 972, (APTR)lvo2_dos_matchpatnc }, { 984, (APTR)lvo2_dos_samedev },
+    { 1026, (APTR)lvo2_dos_getcurdir }, { 1032, (APTR)lvo2_dos_getfilesize },
+    { 1038, (APTR)lvo2_dos_chpos },     { 1128, (APTR)lvo2_dos_puterrstr },
+    { 1134, (APTR)lvo2_dos_errout },    { 1140, (APTR)lvo2_dos_selerr },
 };
 
 static const lvo_ent_t g_util_lvos[] = {
-    { 30, (APTR)lvo2_util_findtag },   { 36, (APTR)lvo2_util_gettag },
-    { 42, (APTR)lvo2_util_packbool },  { 48, (APTR)lvo2_util_nexttag },
-    { 54, (APTR)lvo2_util_filterchg }, { 60, (APTR)lvo2_util_maptags },
-    { 66, (APTR)lvo2_util_refclone },  { 90, (APTR)lvo2_util_taginarr },
-    { 96, (APTR)lvo2_util_filtertag }, { 102, (APTR)lvo2_util_callhook },
-    { 120, (APTR)lvo2_util_amiga2date },{ 126, (APTR)lvo2_util_date2amiga },
-    { 132, (APTR)lvo2_util_checkdate },{ 138, (APTR)lvo2_util_smult32 },
-    { 144, (APTR)lvo2_util_umult32 },  { 150, (APTR)lvo2_util_sdivmod32 },
-    { 156, (APTR)lvo2_util_udivmod32 },{ 162, (APTR)lvo_util_stricmp },
-    { 168, (APTR)lvo2_util_strnicmp }, { 174, (APTR)lvo2_util_toupper },
-    { 180, (APTR)lvo2_util_tolower },  { 186, (APTR)lvo2_util_applytag },
-    { 198, (APTR)lvo2_util_smult64 },  { 204, (APTR)lvo2_util_umult64 },
-    { 216, (APTR)lvo2_util_uniqueid }, { 228, (APTR)lvo2_util_addno },
-    { 234, (APTR)lvo2_util_allocno },  { 246, (APTR)lvo2_util_findno },
-    { 252, (APTR)lvo2_util_freeno },   { 258, (APTR)lvo2_util_noname },
-    { 264, (APTR)lvo2_util_relno },    { 270, (APTR)lvo2_util_remno },
+    { 30, (APTR)lvo2_util_findtag },    { 36, (APTR)lvo2_util_gettag },
+    { 42, (APTR)lvo2_util_packbool },   { 48, (APTR)lvo2_util_nexttag },
+    { 54, (APTR)lvo2_util_filterchg },  { 60, (APTR)lvo2_util_maptags },
+    { 66, (APTR)lvo2_util_alloctags },  { 72, (APTR)lvo2_util_clonetags },
+    { 78, (APTR)lvo2_util_freetags },   { 84, (APTR)lvo2_util_refclone },
+    { 90, (APTR)lvo2_util_taginarr },   { 96, (APTR)lvo2_util_filtertag },
+    { 102, (APTR)lvo2_util_callhook },  { 120, (APTR)lvo2_util_amiga2date },
+    { 126, (APTR)lvo2_util_date2amiga },{ 132, (APTR)lvo2_util_checkdate },
+    { 138, (APTR)lvo2_util_smult32 },   { 144, (APTR)lvo2_util_umult32 },
+    { 150, (APTR)lvo2_util_sdivmod32 }, { 156, (APTR)lvo2_util_udivmod32 },
+    { 162, (APTR)lvo_util_stricmp },    { 168, (APTR)lvo2_util_strnicmp },
+    { 174, (APTR)lvo2_util_toupper },   { 180, (APTR)lvo2_util_tolower },
+    { 186, (APTR)lvo2_util_applytag },  { 198, (APTR)lvo2_util_smult64 },
+    { 204, (APTR)lvo2_util_umult64 },   { 210, (APTR)lvo2_util_packstruct },
+    { 216, (APTR)lvo2_util_unpackstruct },{ 222, (APTR)lvo2_util_addno },
+    { 228, (APTR)lvo2_util_allocno },   { 234, (APTR)lvo2_util_attremno },
+    { 240, (APTR)lvo2_util_findno },    { 246, (APTR)lvo2_util_freeno },
+    { 252, (APTR)lvo2_util_noname },    { 258, (APTR)lvo2_util_relno },
+    { 264, (APTR)lvo2_util_remno },     { 270, (APTR)lvo2_util_uniqueid },
 };
 
 static const lvo_ent_t g_ffp_lvos[] = {
@@ -1051,8 +1495,9 @@ static const lvo_ent_t g_gfx_lvos[] = {
     { 570, (APTR)lvo2_gfx_getcm },   { 576, (APTR)lvo2_gfx_freecm },
     { 582, (APTR)lvo2_gfx_getrgb4 }, { 192, (APTR)lvo2_gfx_loadrgb4 },
     { 852, (APTR)lvo2_gfx_setrgb32 },{ 918, (APTR)lvo2_gfx_allocbm },
-    { 924, (APTR)lvo2_gfx_freebm },  { 942, (APTR)lvo2_gfx_obtbest },
-    { 948, (APTR)lvo2_gfx_relpen },  { 960, (APTR)lvo2_gfx_getbmattr },
+    { 924, (APTR)lvo2_gfx_freebm },  { 840, (APTR)lvo2_gfx_obtbest },
+    { 948, (APTR)lvo2_gfx_relpen },  { 954, (APTR)lvo2_gfx_obtpen },
+    { 960, (APTR)lvo2_gfx_getbmattr },
     { 1050, (APTR)lvo2_gfx_bestmode },
     { 714, (APTR)lvo2_gfx_openmon }, { 720, (APTR)lvo2_gfx_closemon },
     { 726, (APTR)lvo2_gfx_finddi },  { 732, (APTR)lvo2_gfx_nextdi },
@@ -1063,9 +1508,16 @@ static const lvo_ent_t g_gfx_lvos[] = {
     { 690, (APTR)lvo2_gfx_textext }, { 696, (APTR)lvo2_gfx_textfit },
     { 762, (APTR)lvo2_gfx_fontext }, { 816, (APTR)lvo2_gfx_extfont },
     { 822, (APTR)lvo2_gfx_stripfnt },
-    { 30,  (APTR)lvo2_gfx_bltbm },   { 318, (APTR)lvo2_gfx_readpx },
-    { 324, (APTR)lvo2_gfx_writepx }, { 552, (APTR)lvo2_gfx_clipblit },
-    { 606, (APTR)lvo2_gfx_bltbmrp }, { 882, (APTR)lvo2_gfx_loadrgb32 },
+    { 30,  (APTR)lvo2_gfx_bltbm },   { 36,  (APTR)lvo2_gfx_blttmpl },
+    { 228, (APTR)lvo2_gfx_waitblit },{ 270, (APTR)lvo2_gfx_waittof },
+    { 300, (APTR)lvo2_gfx_bltclear },{ 312, (APTR)lvo2_gfx_bltpat },
+    { 318, (APTR)lvo2_gfx_readpx },  { 324, (APTR)lvo2_gfx_writepx },
+    { 336, (APTR)lvo2_gfx_polydraw },{ 456, (APTR)lvo2_gfx_ownblit },
+    { 462, (APTR)lvo2_gfx_disownblit },{ 492, (APTR)lvo2_gfx_allocrast },
+    { 498, (APTR)lvo2_gfx_freerast },{ 552, (APTR)lvo2_gfx_clipblit },
+    { 606, (APTR)lvo2_gfx_bltbmrp }, { 768, (APTR)lvo2_gfx_rdpxline8 },
+    { 774, (APTR)lvo2_gfx_wrpxline8 },{ 780, (APTR)lvo2_gfx_rdpxarr8 },
+    { 786, (APTR)lvo2_gfx_wrpxarr8 },{ 882, (APTR)lvo2_gfx_loadrgb32 },
     { 900, (APTR)lvo2_gfx_getrgb32 },{ 1056,(APTR)lvo2_gfx_wrchunky },
 };
 
@@ -1169,9 +1621,9 @@ static const lvo_ent_t g_bullet_lvos[] = {
 };
 
 static const lvo_ent_t g_layers_lvos[] = {
-    { 90, (APTR)lvo2_lay_del },      { 102, (APTR)lvo2_lay_upfront },
-    { 108, (APTR)lvo2_lay_behind },  { 120, (APTR)lvo2_lay_lockinfo },
-    { 126, (APTR)lvo2_lay_unlockinf },{ 132, (APTR)lvo2_lay_which },
+    { 48, (APTR)lvo2_lay_upfront },  { 54, (APTR)lvo2_lay_behind },
+    { 90, (APTR)lvo2_lay_del },      { 120, (APTR)lvo2_lay_lockinfo },
+    { 132, (APTR)lvo2_lay_which },   { 138, (APTR)lvo2_lay_unlockinf },
     { 144, (APTR)lvo_layers_newinfo },{ 150, (APTR)lvo2_lay_dispose },
 };
 
@@ -1230,51 +1682,64 @@ static const lvo_ent_t g_hmem_lvos[] = {
 static const lvo_ent_t g_gt_lvos[] = {
     { 30, (APTR)lvo2_gt_creategad }, { 36, (APTR)lvo2_gt_freegads },
     { 42, (APTR)lvo2_gt_setattrs },  { 48, (APTR)lvo2_gt_createmen },
-    { 54, (APTR)lvo2_gt_freemen },   { 66, (APTR)lvo2_gt_laymenus },
+    { 54, (APTR)lvo2_gt_freemen },   { 60, (APTR)lvo2_gt_layitems },
+    { 66, (APTR)lvo2_gt_laymenus },  { 72, (APTR)lvo2_gt_getimsg },
+    { 78, (APTR)lvo2_gt_repimsg },   { 84, (APTR)lvo2_gt_refwin },
+    { 90, (APTR)lvo2_gt_begref },    { 96, (APTR)lvo2_gt_endref },
+    { 102, (APTR)lvo2_gt_fltimsg },  { 108, (APTR)lvo2_gt_postimsg },
     { 114, (APTR)lvo_gt_createctx }, { 120, (APTR)lvo2_gt_bevel },
     { 126, (APTR)lvo_gt_getvi },     { 132, (APTR)lvo2_gt_freevi },
+    { 174, (APTR)lvo2_gt_getattrs },
 };
 
 static const lvo_ent_t g_icon_lvos[] = {
     { 78, (APTR)lvo2_icon_getdo },   { 84, (APTR)lvo2_icon_putdo },
     { 90, (APTR)lvo_icon_free },     { 96, (APTR)lvo2_icon_findtt },
     { 102, (APTR)lvo2_icon_matchtv },{ 120, (APTR)lvo_icon_getdef },
-    { 132, (APTR)lvo2_icon_getdonew },{ 138, (APTR)lvo2_icon_deldo },
-    { 150, (APTR)lvo2_icon_dupdo },  { 162, (APTR)lvo2_icon_newdo },
+    { 126, (APTR)lvo2_icon_putdef }, { 132, (APTR)lvo2_icon_getdonew },
+    { 138, (APTR)lvo2_icon_deldo },  { 150, (APTR)lvo2_icon_dupdo },
+    { 156, (APTR)lvo2_icon_ctrl },   { 174, (APTR)lvo2_icon_newdo },
 };
 
 static const lvo_ent_t g_iff_lvos[] = {
     { 30, (APTR)lvo_iff_alloc },     { 36, (APTR)lvo2_iff_open },
     { 42, (APTR)lvo2_iff_parse },    { 48, (APTR)lvo2_iff_close },
     { 54, (APTR)lvo_iff_free },      { 60, (APTR)lvo2_iff_read },
-    { 66, (APTR)lvo2_iff_write },    { 78, (APTR)lvo2_iff_push },
-    { 84, (APTR)lvo2_iff_pop },      { 114, (APTR)lvo2_iff_prop },
-    { 126, (APTR)lvo2_iff_stop },    { 138, (APTR)lvo2_iff_coll },
-    { 156, (APTR)lvo2_iff_findprop },{ 162, (APTR)lvo2_iff_findcoll },
-    { 174, (APTR)lvo2_iff_curchunk },{ 180, (APTR)lvo2_iff_parchunk },
-    { 240, (APTR)lvo2_iff_openclip },{ 246, (APTR)lvo2_iff_closeclip },
-    { 252, (APTR)lvo2_iff_goodid },  { 258, (APTR)lvo2_iff_goodtype },
-    { 264, (APTR)lvo2_iff_idtostr }, { 270, (APTR)lvo2_iff_initdos },
-    { 276, (APTR)lvo2_iff_initclip },
+    { 66, (APTR)lvo2_iff_write },    { 72, (APTR)lvo2_iff_readrec },
+    { 78, (APTR)lvo2_iff_writerec }, { 84, (APTR)lvo2_iff_push },
+    { 90, (APTR)lvo2_iff_pop },      { 114, (APTR)lvo2_iff_prop },
+    { 120, (APTR)lvo2_iff_props },   { 126, (APTR)lvo2_iff_stop },
+    { 132, (APTR)lvo2_iff_stops },   { 138, (APTR)lvo2_iff_coll },
+    { 144, (APTR)lvo2_iff_colls },   { 156, (APTR)lvo2_iff_findprop },
+    { 162, (APTR)lvo2_iff_findcoll },{ 174, (APTR)lvo2_iff_curchunk },
+    { 180, (APTR)lvo2_iff_parchunk },{ 228, (APTR)lvo2_iff_initiff },
+    { 234, (APTR)lvo2_iff_initdos }, { 240, (APTR)lvo2_iff_initclip },
+    { 246, (APTR)lvo2_iff_openclip },{ 252, (APTR)lvo2_iff_closeclip },
+    { 258, (APTR)lvo2_iff_goodid },  { 264, (APTR)lvo2_iff_goodtype },
+    { 270, (APTR)lvo2_iff_idtostr },
 };
 
 static const lvo_ent_t g_cx_lvos[] = {
     { 30, (APTR)lvo2_cx_create },    { 36, (APTR)lvo2_cx_broker },
-    { 42, (APTR)lvo2_cx_activate },  { 54, (APTR)lvo2_cx_type },
+    { 42, (APTR)lvo2_cx_activate },  { 48, (APTR)lvo2_cx_delete },
+    { 54, (APTR)lvo2_cx_delall },    { 60, (APTR)lvo2_cx_type },
     { 84, (APTR)lvo2_cx_attach },    { 102, (APTR)lvo2_cx_remove },
-    { 108, (APTR)lvo2_cx_delete },   { 114, (APTR)lvo2_cx_delall },
-    { 126, (APTR)lvo2_cx_setflt },   { 132, (APTR)lvo_cx_parseix },
-    { 138, (APTR)lvo2_cx_setfltix }, { 144, (APTR)lvo2_cx_matchix },
+    { 120, (APTR)lvo2_cx_setflt },   { 126, (APTR)lvo2_cx_setfltix },
+    { 132, (APTR)lvo_cx_parseix },   { 204, (APTR)lvo2_cx_matchix },
 };
 
 static const lvo_ent_t g_loc_lvos[] = {
-    { 42, (APTR)lvo_loc_close },     { 48, (APTR)lvo2_loc_closecat },
-    { 54, (APTR)lvo2_loc_tolower },  { 60, (APTR)lvo2_loc_toupper },
-    { 72, (APTR)lvo2_loc_getcatstr },{ 78, (APTR)lvo2_loc_getstr },
-    { 84, (APTR)lvo2_loc_isalnum },  { 90, (APTR)lvo2_loc_isalpha },
-    { 102, (APTR)lvo2_loc_isdigit }, { 126, (APTR)lvo2_loc_isspace },
+    { 36, (APTR)lvo2_loc_closecat }, { 42, (APTR)lvo_loc_close },
+    { 48, (APTR)lvo2_loc_tolower },  { 54, (APTR)lvo2_loc_toupper },
+    { 60, (APTR)lvo2_loc_fmtdate },  { 72, (APTR)lvo2_loc_getcatstr },
+    { 78, (APTR)lvo2_loc_getstr },   { 84, (APTR)lvo2_loc_isalnum },
+    { 90, (APTR)lvo2_loc_isalpha },  { 96, (APTR)lvo2_loc_iscntrl },
+    { 102, (APTR)lvo2_loc_isdigit }, { 108, (APTR)lvo2_loc_isgraph },
+    { 114, (APTR)lvo2_loc_islower }, { 120, (APTR)lvo2_loc_isprint },
+    { 126, (APTR)lvo2_loc_ispunct }, { 132, (APTR)lvo2_loc_isspace },
+    { 138, (APTR)lvo2_loc_isupper }, { 144, (APTR)lvo2_loc_isxdigit },
     { 150, (APTR)lvo2_loc_opencat }, { 156, (APTR)lvo_loc_open },
-    { 174, (APTR)lvo2_loc_strncmp },
+    { 180, (APTR)lvo2_loc_strncmp },
 };
 
 static const lvo_ent_t g_bsd_lvos[] = {
@@ -1295,15 +1760,15 @@ static const lvo_ent_t g_bsd_lvos[] = {
 };
 
 static const lvo_ent_t g_exp_lvos[] = {
-    { 48, (APTR)lvo2_exp_alloccd }, { 30, (APTR)lvo2_exp_addcd },
+    { 30, (APTR)lvo2_exp_addcd },   { 48, (APTR)lvo2_exp_alloccd },
     { 72, (APTR)lvo2_exp_findcd },  { 84, (APTR)lvo2_exp_freecd },
-    { 132, (APTR)lvo2_exp_getcb },  { 138, (APTR)lvo2_exp_setcb },
+    { 132, (APTR)lvo2_exp_setcb },  { 138, (APTR)lvo2_exp_getcb },
     { 144, (APTR)lvo2_exp_makedos },{ 150, (APTR)lvo2_exp_adddos },
 };
 static const lvo_ent_t g_ll_lvos[] = {
     { 30, (APTR)lvo2_ll_readjoy }, { 36, (APTR)lvo2_ll_getlang },
     { 48, (APTR)lvo2_ll_getkey },  { 54, (APTR)lvo2_ll_querykeys },
-    { 102, (APTR)lvo2_ll_elapsed },{ 108, (APTR)lvo2_ll_sysctrl },
+    { 72, (APTR)lvo2_ll_sysctrl }, { 102, (APTR)lvo2_ll_elapsed },
 };
 static const lvo_ent_t g_nv_lvos[] = {
     { 30, (APTR)lvo2_nv_getcopy }, { 36, (APTR)lvo2_nv_free },
@@ -1314,8 +1779,68 @@ static const lvo_ent_t g_rt_lvos[] = {
     { 30, (APTR)lvo2_rt_lock },    { 36, (APTR)lvo2_rt_unlock },
     { 42, (APTR)lvo2_rt_createpl },{ 48, (APTR)lvo2_rt_deletepl },
     { 54, (APTR)lvo2_rt_setpl },   { 60, (APTR)lvo2_rt_setcond },
-    { 66, (APTR)lvo2_rt_nextcond },{ 72, (APTR)lvo2_rt_findcond },
-    { 78, (APTR)lvo2_rt_getpl },
+    { 72, (APTR)lvo2_rt_nextcond },
+    { 78, (APTR)lvo2_rt_findcond },{ 84, (APTR)lvo2_rt_getpl },
+};
+
+static const lvo_ent_t g_rtq_lvos[] = {
+    { 30, (APTR)lvo2_rtq_alloc },   { 36, (APTR)lvo2_rtq_free },
+    { 42, (APTR)lvo2_rtq_freebuf }, { 48, (APTR)lvo2_rtq_chgattr },
+    { 54, (APTR)lvo2_rtq_filereq }, { 60, (APTR)lvo2_rtq_freefl },
+    { 66, (APTR)lvo2_rtq_ezreq },   { 72, (APTR)lvo2_rtq_getstr },
+    { 78, (APTR)lvo2_rtq_getlong }, { 96, (APTR)lvo2_rtq_fontreq },
+    { 102, (APTR)lvo2_rtq_palreq }, { 150, (APTR)lvo2_rtq_smreq },
+};
+
+static const lvo_ent_t g_url_lvos[] = {
+    { 30, (APTR)lvo2_url_open },     { 36, (APTR)lvo2_url_getprefs },
+    { 42, (APTR)lvo2_url_freeprefs },{ 48, (APTR)lvo2_url_setprefs },
+    { 66, (APTR)lvo2_url_launchprefs },
+};
+
+static const lvo_ent_t g_res_lvos[] = {
+    { 30, (APTR)lvo2_res_open },    { 36, (APTR)lvo2_res_close },
+    { 42, (APTR)lvo2_res_newobj },  { 48, (APTR)lvo2_res_dispobj },
+    { 54, (APTR)lvo2_res_newgrp },  { 60, (APTR)lvo2_res_dispgrp },
+    { 66, (APTR)lvo2_res_getarr },
+};
+
+static const lvo_ent_t g_rx_layout_aux[] = {
+    { 30, (APTR)lvo2_rx_layout },    { 36, (APTR)lvo2_lay_actgad },
+    { 42, (APTR)lvo2_lay_flush },    { 48, (APTR)lvo2_lay_rethink },
+    { 54, (APTR)lvo2_lay_limits },   { 60, (APTR)lvo2_lay_pageclass },
+    { 66, (APTR)lvo2_lay_setpage },  { 72, (APTR)lvo2_lay_refpage },
+};
+static const lvo_ent_t g_rx_chooser_aux[] = {
+    { 30, (APTR)lvo2_rx_chooser },   { 36, (APTR)lvo2_ch_allocnode },
+    { 42, (APTR)lvo2_ch_freenode },  { 48, (APTR)lvo2_ch_setnode },
+    { 54, (APTR)lvo2_ch_getnode },   { 60, (APTR)lvo2_ch_show },
+    { 66, (APTR)lvo2_ch_hide },
+};
+static const lvo_ent_t g_rx_clicktab_aux[] = {
+    { 30, (APTR)lvo2_rx_clicktab },  { 36, (APTR)lvo2_ct_allocnode },
+    { 42, (APTR)lvo2_ct_freenode },  { 48, (APTR)lvo2_ct_setnode },
+    { 54, (APTR)lvo2_ct_getnode },
+};
+static const lvo_ent_t g_rx_lb_aux[] = {
+    { 30, (APTR)lvo2_rx_listbrowser },{ 36, (APTR)lvo2_lb_allocnode },
+    { 42, (APTR)lvo2_lb_freenode },   { 48, (APTR)lvo2_lb_setnode },
+    { 54, (APTR)lvo2_lb_getnode },    { 60, (APTR)lvo2_lb_selall },
+    { 66, (APTR)lvo2_lb_showch },     { 72, (APTR)lvo2_lb_hidech },
+    { 78, (APTR)lvo2_lb_showall },    { 84, (APTR)lvo2_lb_hideall },
+    { 90, (APTR)lvo2_lb_freelist },   { 96, (APTR)lvo2_lb_alloccol },
+    { 102, (APTR)lvo2_lb_setcol },    { 108, (APTR)lvo2_lb_getcol },
+    { 114, (APTR)lvo2_lb_freecol },   { 120, (APTR)lvo2_lb_clrall },
+};
+static const lvo_ent_t g_rx_rb_aux[] = {
+    { 30, (APTR)lvo2_rx_radiobutton },{ 36, (APTR)lvo2_rb_allocnode },
+    { 42, (APTR)lvo2_rb_freenode },   { 48, (APTR)lvo2_rb_setnode },
+    { 54, (APTR)lvo2_rb_getnode },
+};
+static const lvo_ent_t g_rx_sb_aux[] = {
+    { 30, (APTR)lvo2_rx_speedbar },   { 36, (APTR)lvo2_sb_allocnode },
+    { 42, (APTR)lvo2_sb_freenode },   { 48, (APTR)lvo2_sb_setnode },
+    { 54, (APTR)lvo2_sb_getnode },
 };
 
 static const lvo_ent_t g_rx_getters[] = {
@@ -1327,12 +1852,20 @@ static const lvo_ent_t g_rx_getters[] = {
     { 0, (APTR)lvo2_rx_scroller },    { 0, (APTR)lvo2_rx_slider },
     { 0, (APTR)lvo2_rx_bevel },       { 0, (APTR)lvo2_rx_label },
     { 0, (APTR)lvo2_rx_bitmap },      { 0, (APTR)lvo2_rx_penmap },
+    { 0, (APTR)lvo2_rx_fuelgauge },   { 0, (APTR)lvo2_rx_radiobutton },
+    { 0, (APTR)lvo2_rx_space },       { 0, (APTR)lvo2_rx_speedbar },
+    { 0, (APTR)lvo2_rx_getfile },     { 0, (APTR)lvo2_rx_getfont },
+    { 0, (APTR)lvo2_rx_getscreenmode },{ 0, (APTR)lvo2_rx_texteditor },
+    { 0, (APTR)lvo2_rx_glyph },       { 0, (APTR)lvo2_rx_arexx },
 };
-static const char *const g_rx_names[16] = {
+static const char *const g_rx_names[26] = {
     "window.class","requester.class","gadgets/layout.gadget","gadgets/button.gadget",
     "gadgets/string.gadget","gadgets/checkbox.gadget","gadgets/chooser.gadget","gadgets/listbrowser.gadget",
     "gadgets/integer.gadget","gadgets/clicktab.gadget","gadgets/scroller.gadget","gadgets/slider.gadget",
     "images/bevel.image","images/label.image","images/bitmap.image","images/penmap.image",
+    "gadgets/fuelgauge.gadget","gadgets/radiobutton.gadget","gadgets/space.gadget","gadgets/speedbar.gadget",
+    "gadgets/getfile.gadget","gadgets/getfont.gadget","gadgets/getscreenmode.gadget","gadgets/texteditor.gadget",
+    "images/glyph.image","arexx.class",
 };
 
 static const lvo_ent_t g_rxs_lvos[] = {
@@ -1361,17 +1894,38 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
     else if (k68_stricmp(name, "layers.library") == 0)            SET_LVOS(b, nsz, g_layers_lvos);
     else if (k68_stricmp(name, "intuition.library") == 0)         SET_LVOS(b, nsz, g_int_lvos);
     else if (k68_stricmp(name, "gadtools.library") == 0)          SET_LVOS(b, nsz, g_gt_lvos);
-    else if (k68_stricmp(name, "asl.library") == 0)               { set_lvo(b,48,(APTR)lvo_asl_alloc); set_lvo(b,54,(APTR)lvo_asl_free); set_lvo(b,60,(APTR)lvo2_asl_req); }
+    else if (k68_stricmp(name, "asl.library") == 0) {
+        set_lvo(b,30,(APTR)lvo2_asl_allocfr); set_lvo(b,36,(APTR)lvo2_asl_freefr); set_lvo(b,42,(APTR)lvo2_asl_reqfile);
+        set_lvo(b,48,(APTR)lvo_asl_alloc); set_lvo(b,54,(APTR)lvo_asl_free); set_lvo(b,60,(APTR)lvo2_asl_req);
+    }
     else if (k68_stricmp(name, "diskfont.library") == 0)          SET_LVOS(b, nsz, g_df_lvos);
     else if (k68_stricmp(name, "bullet.library") == 0)            SET_LVOS(b, nsz, g_bullet_lvos);
     else if (k68_stricmp(name, "icon.library") == 0)              SET_LVOS(b, nsz, g_icon_lvos);
     else if (k68_stricmp(name, "iffparse.library") == 0)          SET_LVOS(b, nsz, g_iff_lvos);
-    else if (k68_stricmp(name, "datatypes.library") == 0)         { set_lvo(b,36,(APTR)lvo_dt_obtain); set_lvo(b,42,(APTR)lvo2_dt_release); set_lvo(b,48,(APTR)lvo2_dt_newobj); set_lvo(b,54,(APTR)lvo2_dt_dispose); set_lvo(b,66,(APTR)lvo2_dt_getattrs); }
+    else if (k68_stricmp(name, "datatypes.library") == 0) {
+        set_lvo(b,36,(APTR)lvo_dt_obtain); set_lvo(b,42,(APTR)lvo2_dt_release); set_lvo(b,48,(APTR)lvo2_dt_newobj);
+        set_lvo(b,54,(APTR)lvo2_dt_dispose); set_lvo(b,60,(APTR)lvo2_dt_setattrs); set_lvo(b,66,(APTR)lvo2_dt_getattrs);
+        set_lvo(b,72,(APTR)lvo2_dt_addobj); set_lvo(b,78,(APTR)lvo2_dt_refobj); set_lvo(b,90,(APTR)lvo2_dt_domethod);
+        set_lvo(b,96,(APTR)lvo2_dt_remobj);
+    }
     else if (k68_stricmp(name, "commodities.library") == 0)       SET_LVOS(b, nsz, g_cx_lvos);
-    else if (k68_stricmp(name, "amigaguide.library") == 0)        { set_lvo(b,36,(APTR)lvo2_ag_lock); set_lvo(b,42,(APTR)lvo2_ag_unlock); set_lvo(b,54,(APTR)lvo2_ag_open); set_lvo(b,66,(APTR)lvo2_ag_close); set_lvo(b,210,(APTR)lvo2_ag_getstr); }
-    else if (k68_stricmp(name, "keymap.library") == 0)            { set_lvo(b,30,(APTR)lvo2_km_setdef); set_lvo(b,36,(APTR)lvo_km_default); }
+    else if (k68_stricmp(name, "amigaguide.library") == 0) {
+        set_lvo(b,36,(APTR)lvo2_ag_lock); set_lvo(b,42,(APTR)lvo2_ag_unlock); set_lvo(b,54,(APTR)lvo2_ag_open);
+        set_lvo(b,60,(APTR)lvo2_ag_openasync); set_lvo(b,66,(APTR)lvo2_ag_close); set_lvo(b,72,(APTR)lvo2_ag_sig);
+        set_lvo(b,78,(APTR)lvo2_ag_getmsg); set_lvo(b,84,(APTR)lvo2_ag_repmsg); set_lvo(b,102,(APTR)lvo2_ag_sendcmd);
+        set_lvo(b,210,(APTR)lvo2_ag_getstr);
+    }
+    else if (k68_stricmp(name, "keymap.library") == 0) {
+        set_lvo(b,30,(APTR)lvo2_km_setdef); set_lvo(b,36,(APTR)lvo_km_default);
+        set_lvo(b,42,(APTR)lvo2_km_maprawkey); set_lvo(b,48,(APTR)lvo2_km_mapansi);
+    }
     else if (k68_stricmp(name, "locale.library") == 0)            SET_LVOS(b, nsz, g_loc_lvos);
-    else if (k68_stricmp(name, "workbench.library") == 0)         { set_lvo(b,48,(APTR)lvo2_wb_addwin); set_lvo(b,54,(APTR)lvo2_wb_rmwin); set_lvo(b,60,(APTR)lvo_wb_addicon); set_lvo(b,66,(APTR)lvo2_wb_rmicon); set_lvo(b,72,(APTR)lvo2_wb_addmenu); set_lvo(b,78,(APTR)lvo2_wb_rmmenu); set_lvo(b,96,(APTR)lvo2_wb_openobj); }
+    else if (k68_stricmp(name, "workbench.library") == 0) {
+        set_lvo(b,30,(APTR)lvo2_wb_update); set_lvo(b,48,(APTR)lvo2_wb_addwin); set_lvo(b,54,(APTR)lvo2_wb_rmwin);
+        set_lvo(b,60,(APTR)lvo_wb_addicon); set_lvo(b,66,(APTR)lvo2_wb_rmicon); set_lvo(b,72,(APTR)lvo2_wb_addmenu);
+        set_lvo(b,78,(APTR)lvo2_wb_rmmenu); set_lvo(b,90,(APTR)lvo2_wb_info); set_lvo(b,96,(APTR)lvo2_wb_openobj);
+        set_lvo(b,102,(APTR)lvo2_wb_closeobj); set_lvo(b,108,(APTR)lvo2_wb_ctrl);
+    }
     else if (k68_stricmp(name, "colorwheel.library") == 0)        { set_lvo(b,30,(APTR)lvo2_cw_hsb2rgb); set_lvo(b,36,(APTR)lvo2_cw_rgb2hsb); }
     else if (k68_stricmp(name, "expansion.library") == 0)         SET_LVOS(b, nsz, g_exp_lvos);
     else if (k68_stricmp(name, "lowlevel.library") == 0)          SET_LVOS(b, nsz, g_ll_lvos);
@@ -1389,8 +1943,18 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
     else if (k68_stricmp(name, "camd.library") == 0)               SET_LVOS(b, nsz, g_camd_lvos);
     else if (k68_stricmp(name, "muimaster.library") == 0)          SET_LVOS(b, nsz, g_mui_lvos);
     else if (k68_stricmp(name, "highmem.library") == 0)            SET_LVOS(b, nsz, g_hmem_lvos);
+    else if (k68_stricmp(name, "reqtools.library") == 0)           SET_LVOS(b, nsz, g_rtq_lvos);
+    else if (k68_stricmp(name, "openurl.library") == 0)            SET_LVOS(b, nsz, g_url_lvos);
+    else if (k68_stricmp(name, "resource.library") == 0)           SET_LVOS(b, nsz, g_res_lvos);
+    else if (k68_stricmp(name, "gadgets/layout.gadget") == 0)      SET_LVOS(b, nsz, g_rx_layout_aux);
+    else if (k68_stricmp(name, "gadgets/chooser.gadget") == 0)     SET_LVOS(b, nsz, g_rx_chooser_aux);
+    else if (k68_stricmp(name, "gadgets/clicktab.gadget") == 0)    SET_LVOS(b, nsz, g_rx_clicktab_aux);
+    else if (k68_stricmp(name, "gadgets/listbrowser.gadget") == 0) SET_LVOS(b, nsz, g_rx_lb_aux);
+    else if (k68_stricmp(name, "gadgets/radiobutton.gadget") == 0) SET_LVOS(b, nsz, g_rx_rb_aux);
+    else if (k68_stricmp(name, "gadgets/speedbar.gadget") == 0)    SET_LVOS(b, nsz, g_rx_sb_aux);
+    else if (k68_stricmp(name, "gadgets/texteditor.gadget") == 0)  { set_lvo(b, 30, (APTR)lvo2_rx_texteditor); set_lvo(b, 36, (APTR)lvo2_te_hilite); }
     else {
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < 26; i++) {
             if (k68_stricmp(name, g_rx_names[i]) == 0) { set_lvo(b, 30, g_rx_getters[i].fn); break; }
         }
     }
@@ -1414,6 +1978,8 @@ void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id
         set_lvo(b, 66, (APTR)lvo2_tmr_getsystm);
     } else if (k68_stricmp(name, "console.device") == 0) {
         set_lvo(b, 48, (APTR)lvo2_con_rawkey);
+    } else if (k68_stricmp(name, "input.device") == 0) {
+        set_lvo(b, 42, (APTR)lvo2_inp_peekqual);
     } else if (k68_stricmp(name, "ahi.device") == 0) {
         SET_LVOS(b, nsz, g_ahi_lvos);
     } else if (k68_stricmp(name, "scanner.device") == 0) {
@@ -1463,14 +2029,15 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     if (!n && base != lookup) n = exec_find_name(&g_sysbase->LibList, base);
     if (!n && lookup != name) n = exec_find_name(&g_sysbase->LibList, name);
     if (!n) {
-        /* ramlib-style on-demand check for Hunk .library / .mcc / .class files */
-        char probes[5][128];
+        /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
+        char probes[6][128];
         k68_snprintf(probes[0], sizeof(probes[0]), "LIBS:%s", lookup);
         k68_snprintf(probes[1], sizeof(probes[1]), "MUI:Libs/%s", lookup);
         k68_snprintf(probes[2], sizeof(probes[2]), "MUI:Libs/mui/%s", base);
         k68_snprintf(probes[3], sizeof(probes[3]), "LIBS:mui/%s", base);
         k68_snprintf(probes[4], sizeof(probes[4]), "SYS:Classes/%s", lookup);
-        for (int pi = 0; pi < 5; pi++) {
+        k68_snprintf(probes[5], sizeof(probes[5]), "PROGDIR:Libs/%s", lookup);
+        for (int pi = 0; pi < 6; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4];
@@ -1479,19 +2046,19 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
                 fs_rd32be(magic) == 0x000003F3U) {
                 struct Library *loaded = hunk_load_library(probes[pi]);
                 if (loaded) {
+                    loaded->lib_Flags |= LIBF_DISK_HUNK;
                     n = &loaded->lib_Node;
                     break;
                 }
-            } else {
-                exec_register_library(lookup, (pi == 4) ? 47 : 40, 1, lookup, NULL, (pi == 4) ? 60 : 120);
-                n = exec_find_name(&g_sysbase->LibList, lookup);
-                break;
             }
         }
     }
     if (!n) return NULL;
     struct Library *lib = (struct Library *)n;
     if (ver > 0 && lib->lib_Version < ver) return NULL;
+    if (lib->lib_Flags & LIBF_DISK_HUNK) {
+        return (struct Library *)k68_call_lib_lvo(lib, -6, ver, 0, NULL);
+    }
     lib->lib_OpenCnt++;
     return lib;
 }
@@ -1511,12 +2078,30 @@ struct Library *exec_tagged_open_lib(LONG tag) {
 }
 
 void exec_close_library(struct Library *lib) {
-    if (lib && lib->lib_OpenCnt > 0) lib->lib_OpenCnt--;
+    if (!lib) return;
+    if (lib->lib_Flags & LIBF_DISK_HUNK) {
+        (void)k68_call_lib_lvo(lib, -12, 0, 0, NULL);
+        return;
+    }
+    if (lib->lib_OpenCnt > 0) lib->lib_OpenCnt--;
+}
+
+void exec_expunge_unused_libs(void) {
+    if (!g_sysbase) return;
+    struct Node *n = g_sysbase->LibList.lh_Head;
+    while (n && n->ln_Succ) {
+        struct Node *nx = n->ln_Succ;
+        struct Library *lib = (struct Library *)n;
+        if ((lib->lib_Flags & LIBF_DISK_HUNK) && lib->lib_OpenCnt == 0) {
+            (void)k68_call_lib_lvo(lib, -18, 0, 0, NULL);
+        }
+        n = nx;
+    }
 }
 
 /* Register ALL Kickstart 3.1 / 3.2 (v40-v47) Libraries, Devices, Resources & ReAction Classes */
 void kickstart_register_all_modules(void) {
-    exec_register_library("dos.library",               47, 3,  "dos 47.3",               NULL, 1080);
+    exec_register_library("dos.library",               47, 3,  "dos 47.3",               NULL, 1164);
     exec_register_library("utility.library",           40, 1,  "utility 40.1",           NULL, 300);
     exec_register_library("expansion.library",         40, 2,  "expansion 40.2",         NULL, 240);
     exec_register_library("rexxsyslib.library",        36, 23, "rexxsyslib 36.23",       NULL, 480);
@@ -1562,6 +2147,12 @@ void kickstart_register_all_modules(void) {
     exec_register_library("camd.library",              40, 1,  "camd 40.1 (USB-MIDI)", NULL, 240);
     exec_register_library("muimaster.library",         20, 60, "muimaster 20.68060 (MUI 3.8/5)", NULL, 240);
     exec_register_library("highmem.library",           1,  0,  "highmem 1.0 (PC >4GiB/Bank/RAD)", NULL, 102);
+    exec_register_library("68060.library",             46, 15, "68060 46.15 (Clean-Room)", NULL, 60);
+    exec_register_library("68040.library",             46, 15, "68040 46.15 (Clean-Room)", NULL, 60);
+    exec_register_library("mmu.library",               46, 15, "mmu 46.15 (Clean-Room)", NULL, 60);
+    exec_register_library("reqtools.library",          38, 1436,"reqtools 38.1436 (Clean-Room)", NULL, 156);
+    exec_register_library("openurl.library",           7,  11, "openurl 7.11 (AmigaWeb)", NULL, 120);
+    exec_register_library("resource.library",          44, 1,  "resource 44.1 (ReAction)", NULL, 96);
 
     exec_register_device("timer.device",     40, 1, "timer 40.1");
     exec_register_device("scsi.device",      40, 12,"scsi 40.12 (NVMe/SATA/USB TD64)");
@@ -1590,7 +2181,7 @@ void kickstart_register_all_modules(void) {
     exec_register_resource("misc.resource",       40, 1, "misc 40.1");
     exec_register_resource("potgo.resource",      40, 1, "potgo 40.1");
     exec_register_resource("disk.resource",       40, 1, "disk 40.1");
-    exec_register_resource("filesysres.resource", 40, 1, "filesysres 40.1");
+    exec_register_resource("FileSystem.resource", 40, 1, "FileSystem 40.1");
     exec_register_resource("card.resource",       40, 1, "card 40.1");
 
     sys_libs_register_all();

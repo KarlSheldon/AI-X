@@ -1354,6 +1354,7 @@ int fs_type_from_name(const char *n) {
     if (o_eq_ci(n, "APFS")) return FS_TYPE_APFS;
     if (o_eq_ci(n, "ISO9660")) return FS_TYPE_ISO9660;
     if (o_eq_ci(n, "ARCHIVE")) return FS_TYPE_ARCHIVE;
+    if (o_eq_ci(n, "GDRIVE")) return FS_TYPE_GDRIVE;
     return FS_TYPE_UNKNOWN;
 }
 
@@ -1375,6 +1376,7 @@ const char *fs_name_from_type(int t) {
         case FS_TYPE_APFS:    return "APFS";
         case FS_TYPE_ISO9660: return "ISO9660";
         case FS_TYPE_ARCHIVE: return "ARCHIVE";
+        case FS_TYPE_GDRIVE:  return "GDRIVE";
         default:              return "Unknown";
     }
 }

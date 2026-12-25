@@ -283,7 +283,7 @@ _start:
     move.l  %a0, %d1
     lea     704(%sp), %a0
     move.l  %a0, %d2
-    jsr     -990(%a6)               /* StrToLong */
+    jsr     -816(%a6)               /* StrToLong */
     cmp.l   #-1234, 704(%sp)
     beq.s   1f
     FAIL    0x1D
@@ -475,9 +475,9 @@ _start:
 1:  cmp.l   #2, %d1
     beq.s   1f
     FAIL    0x34
-1:  jsr     -216(%a6)               /* GetUniqueID */
+1:  jsr     -270(%a6)               /* GetUniqueID */
     move.l  %d0, %d4
-    jsr     -216(%a6)
+    jsr     -270(%a6)
     cmp.l   %d4, %d0
     bhi.s   1f
     FAIL    0x35
@@ -542,7 +542,7 @@ _start:
 1:  movea.l %d0, %a6
     suba.l  %a0, %a0
     moveq   #'a', %d0
-    jsr     -60(%a6)                /* ConvToUpper */
+    jsr     -54(%a6)                /* ConvToUpper */
     cmp.l   #'A', %d0
     beq.s   1f
     FAIL    0x51
@@ -564,7 +564,7 @@ _start:
     FAIL    0x53
 1:  movea.l %d0, %a6
     move.l  #0x494C424D, %d0        /* 'ILBM' */
-    jsr     -252(%a6)               /* GoodID */
+    jsr     -258(%a6)               /* GoodID */
     tst.l   %d0
     bne.s   1f
     FAIL    0x54
@@ -580,7 +580,7 @@ _start:
     FAIL    0x55
 1:  movea.l %d0, %a6
     moveq   #2, %d0                 /* WBDRAWER */
-    jsr     -162(%a6)               /* NewDiskObject */
+    jsr     -174(%a6)               /* NewDiskObject */
     tst.l   %d0
     bne.s   1f
     FAIL    0x56
@@ -661,7 +661,7 @@ _start:
     movea.l %a3, %a0
     jsr     -120(%a6)               /* LockLayerInfo */
     movea.l %a3, %a0
-    jsr     -126(%a6)               /* UnlockLayerInfo */
+    jsr     -138(%a6)               /* UnlockLayerInfo */
     movea.l %a3, %a0
     jsr     -150(%a6)               /* DisposeLayerInfo */
     movea.l %a6, %a1

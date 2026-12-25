@@ -24,6 +24,13 @@ void m68060_atc_flush_page(m68060_cpu_t *cpu, uint32_t va) {
         cpu->atc_r[s][idx].flags = 0;
         cpu->atc_w[s][idx].flags = 0;
     }
+    if (cpu->tc & 0x4000U) { /* 8 KiB page mode: flush partner 4 KiB slot too */
+        uint32_t idx2 = idx ^ 1U;
+        for (int s = 0; s < 2; s++) {
+            cpu->atc_r[s][idx2].flags = 0;
+            cpu->atc_w[s][idx2].flags = 0;
+        }
+    }
 }
 
 static bool ttr_match(uint32_t ttr, uint32_t va, bool is_super, bool *out_wp) {

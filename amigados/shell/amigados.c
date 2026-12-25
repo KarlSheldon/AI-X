@@ -31,6 +31,8 @@ int      g_dos_lvar_cnt = 0;
 dos_kv_t g_dos_aliases[DOS_MAX_VARS];
 int      g_dos_alias_cnt = 0;
 char     g_dos_residents[DOS_MAX_RESIDENTS][32];
+BPTR     g_dos_res_segs[DOS_MAX_RESIDENTS];
+char     g_dos_res_paths[DOS_MAX_RESIDENTS][128];
 int      g_dos_res_cnt = 0;
 char     g_dos_paths[DOS_MAX_PATHS][96];
 int      g_dos_path_cnt = 0;
@@ -1071,6 +1073,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
             vfs_rescan_and_mount();
             k68_strcpy(tok, "DEVS:DOSDrivers/#?");
         }
+        /* Helper inline macro-style block for printing parsed Key=Value summary */
         if (dos_has_wildcard(tok)) {
             char dir[256], pat[128], pbuf[256];
             dos_split_dir_pat(tok, dir, sizeof(dir), pat, sizeof(pat));
@@ -1087,8 +1090,35 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
                     dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
                     uint8_t *db = NULL; uint32_t dsz = 0;
                     if (dos_read_file_dyn(fp, &db, &dsz) == 0 && db) {
+                        char dev[64] = "", unit[16] = "", fs[64] = "", hnd[64] = "", bufs[16] = "";
+                        const char *s = (const char *)db;
+                        while (*s) {
+                            while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+                            if (!*s) break;
+                            if (*s == ';' || *s == '#') { while (*s && *s != '\n') s++; continue; }
+                            char line[160]; size_t k = 0;
+                            while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+                            line[k] = '\0';
+                            char *eq = (char *)k68_strchr(line, '=');
+                            if (!eq) continue;
+                            *eq++ = '\0';
+                            char *ke = eq - 1;
+                            while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+                            while (*eq == ' ' || *eq == '\t') eq++;
+                            if (k68_stricmp(line, "Device") == 0) k68_strncpy(dev, eq, sizeof(dev) - 1);
+                            else if (k68_stricmp(line, "Unit") == 0) k68_strncpy(unit, eq, sizeof(unit) - 1);
+                            else if (k68_stricmp(line, "FileSystem") == 0) k68_strncpy(fs, eq, sizeof(fs) - 1);
+                            else if (k68_stricmp(line, "Handler") == 0) k68_strncpy(hnd, eq, sizeof(hnd) - 1);
+                            else if (k68_stricmp(line, "Buffers") == 0) k68_strncpy(bufs, eq, sizeof(bufs) - 1);
+                        }
                         drv_cnt++;
-                        if (!quiet) kcon_printf("Mounted DOSDriver %s:\n", ents[i].name);
+                        if (!quiet) {
+                            kcon_printf("Mounted %s: (%s%s%s%s%s%s%s)\n", ents[i].name,
+                                        hnd[0] ? hnd : (dev[0] ? dev : "builtin"),
+                                        unit[0] ? " unit=" : "", unit,
+                                        fs[0] ? " fs=" : "", fs,
+                                        bufs[0] ? " buffers=" : "", bufs);
+                        }
                         k68_free(db);
                     }
                 }
@@ -1114,15 +1144,44 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
                 }
                 uint8_t *db = NULL; uint32_t dsz = 0;
                 if (dos_read_file_dyn(rp, &db, &dsz) == 0 && db) {
+                    char dev[64] = "", unit[16] = "", hnd[64] = "";
+                    const char *s = (const char *)db;
+                    while (*s) {
+                        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+                        if (!*s) break;
+                        if (*s == ';' || *s == '#') { while (*s && *s != '\n') s++; continue; }
+                        char line[160]; size_t k = 0;
+                        while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+                        line[k] = '\0';
+                        char *eq = (char *)k68_strchr(line, '=');
+                        if (!eq) continue;
+                        *eq++ = '\0';
+                        char *ke = eq - 1;
+                        while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+                        while (*eq == ' ' || *eq == '\t') eq++;
+                        if (k68_stricmp(line, "Device") == 0) k68_strncpy(dev, eq, sizeof(dev) - 1);
+                        else if (k68_stricmp(line, "Unit") == 0) k68_strncpy(unit, eq, sizeof(unit) - 1);
+                        else if (k68_stricmp(line, "Handler") == 0) k68_strncpy(hnd, eq, sizeof(hnd) - 1);
+                        else if (k68_stricmp(line, "FileSystem") == 0 && k68_stricmp(eq, "GDRIVE") == 0) k68_strcpy(hnd, "L:GDrive-Handler");
+                    }
                     drv_cnt++;
-                    if (!quiet) kcon_printf("Mounted DOSDriver %s\n", tok);
+                    if (!quiet) {
+                        kcon_printf("Mounted DOSDriver %s (%s%s%s)\n", tok,
+                                    hnd[0] ? hnd : (dev[0] ? dev : "builtin"),
+                                    unit[0] ? " unit=" : "", unit);
+                    }
                     k68_free(db);
+                    if (k68_strstr(hnd, "GDrive") || k68_strstr(hnd, "gdrive")) {
+                        (void)cmd_mountgdrive("--mount");
+                    }
                 } else if (vfs_stat("Devs:MountList", &(fs_stat_t){0}) == 0) {
                     uint8_t *mb = NULL; uint32_t msz = 0;
                     if (dos_read_file_dyn("Devs:MountList", &mb, &msz) == 0 && mb) {
                         char key[48];
                         k68_snprintf(key, sizeof(key), "%s:", tok);
-                        if (k68_strstr((const char *)mb, key) || k68_strstr((const char *)mb, tok)) {
+                        const char *hit = k68_strstr((const char *)mb, key);
+                        if (!hit) hit = k68_strstr((const char *)mb, tok);
+                        if (hit) {
                             drv_cnt++;
                             if (!quiet) kcon_printf("Mounted %s from Devs:MountList\n", tok);
                         }
@@ -1176,6 +1235,9 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "REQUESTCHOICE") == 0) return dcmd_requestchoice(args);
     if (k68_stricmp(cmd, "REQUESTFILE") == 0)   return dcmd_requestfile(args);
     if (k68_stricmp(cmd, "REQUESTSTRING") == 0) return dcmd_requeststring(args);
+    if (k68_stricmp(cmd, "OPEN") == 0)          return dcmd_open(args);
+    if (k68_stricmp(cmd, "WBRUN") == 0)         return dcmd_wbrun(args);
+    if (k68_stricmp(cmd, "FLUSH") == 0)         return dcmd_flush(args);
     if (k68_stricmp(cmd, "CPUCHECK") == 0)      return dcmd_cpucheck(args);
     if (k68_stricmp(cmd, "LOADMODULE") == 0)    return dcmd_loadmodule(args);
     if (k68_stricmp(cmd, "LOADRESOURCE") == 0)  return dcmd_loadresource(args);
@@ -1229,8 +1291,15 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "SCANNERPREFS") == 0) return cmd_scannerprefs(args);
     if (k68_stricmp(cmd, "SCAN") == 0)         return cmd_scan(args);
     if (k68_stricmp(cmd, "DOWNLOADSPREFS") == 0) return cmd_downloadsprefs(args);
+    if (k68_stricmp(cmd, "GDRIVEPREFS") == 0)    return cmd_gdriveprefs(args);
+    if (k68_stricmp(cmd, "MOUNTGDRIVE") == 0)    return cmd_mountgdrive(args);
     if (k68_stricmp(cmd, "DOWNLOADS") == 0)    return cmd_downloads(args);
     if (k68_stricmp(cmd, "AMIGAWEB") == 0)     return cmd_amigaweb(args);
+    if (k68_stricmp(cmd, "BP7IDE") == 0 || k68_stricmp(cmd, "BP") == 0) return cmd_bp7ide(args);
+    if (k68_stricmp(cmd, "FP") == 0)           return exec_any_binary("/usr/bin/fp", (args && args[0]) ? args : "");
+    if (k68_stricmp(cmd, "BPC") == 0)          return cmd_bpc(args);
+    if (k68_stricmp(cmd, "TPC") == 0)          return cmd_tpc(args);
+    if (k68_stricmp(cmd, "FPC") == 0)          return cmd_fpc(args);
     if (k68_stricmp(cmd, "MUI") == 0 || k68_stricmp(cmd, "MUIPREFS") == 0) { extern int cmd_mui(const char *); return cmd_mui(args); }
     if (k68_stricmp(cmd, "PSI") == 0)          { extern int cmd_psi(const char *); return cmd_psi(args); }
     if (k68_stricmp(cmd, "HIGHMEM") == 0)      return dcmd_highmem(args);
@@ -1441,9 +1510,25 @@ static int run_single_stage(const char *raw_stage) {
             rc = 20;
         }
     } else {
-        /* 1. Built-in C: commands */
-        int brc = dos_dispatch_builtin_cmd(cmd, args);
-        if (brc != -999) {
+        /* 1. Resident commands with loaded Hunk SegList */
+        for (int ri = 0; ri < g_dos_res_cnt; ri++) {
+            if (g_dos_res_segs[ri] && k68_stricmp(g_dos_residents[ri], cmd) == 0) {
+                char abuf[512];
+                uint32_t al = 0;
+                if (args && args[0]) {
+                    while (args[al] && al < sizeof(abuf) - 2U) { abuf[al] = args[al]; al++; }
+                }
+                abuf[al++] = '\n';
+                abuf[al] = '\0';
+                rc = (int)dos_RunCommand(g_dos_res_segs[ri], g_dos_stack_sz, abuf, (LONG)al);
+                break;
+            }
+        }
+        /* 2. Built-in C: commands */
+        int brc = (rc == -999) ? dos_dispatch_builtin_cmd(cmd, args) : rc;
+        if (rc != -999) {
+            /* already executed from resident SegList */
+        } else if (brc != -999) {
             rc = brc;
         } else {
             /* 2. AMPL OS Plugins */
@@ -1537,7 +1622,14 @@ int dos_run_command_line(const char *raw_line) {
         else if (*q == '`' && !in_sq) in_bt = !in_bt;
         else if (*q == '|' && !in_dq && !in_sq && !in_bt) { pipe_pos = q; break; }
     }
-    if (!pipe_pos) return run_single_stage(full);
+    if (!pipe_pos) {
+        int rc = run_single_stage(full);
+        if (k68_strnicmp(full, "MOUNTGDRIVE", 11) != 0 &&
+            k68_strnicmp(full, "GDRIVEPREFS", 11) != 0) {
+            gdrive_vfs_auto_sync_if_dirty();
+        }
+        return rc;
+    }
 
     /* Pipeline: stage1 | stage2 */
     *pipe_pos = '\0';
@@ -1555,6 +1647,7 @@ int dos_run_command_line(const char *raw_line) {
     kcon_input_pop();
     k68_free(pbuf);
     g_last_rc = (rc2 != 0) ? rc2 : rc1;
+    gdrive_vfs_auto_sync_if_dirty();
     return g_last_rc;
 }
 

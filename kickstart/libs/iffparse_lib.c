@@ -405,6 +405,12 @@ LONG CollectionChunks(struct IFFHandle *iff, const LONG *propArray, LONG numPair
     return 0;
 }
 
+LONG WriteChunkRecords(struct IFFHandle *iff, CONST_APTR buf, LONG bytesPerRec, LONG numRecs) {
+    if (!iff || !buf || bytesPerRec <= 0 || numRecs <= 0) return 0;
+    LONG wr = WriteChunkBytes(iff, buf, bytesPerRec * numRecs);
+    return (wr >= 0) ? (wr / bytesPerRec) : wr;
+}
+
 void InitIFF(struct IFFHandle *iff, LONG flags, APTR streamHook) {
     (void)streamHook;
     if (iff) iff->iff_Flags = (ULONG)flags;
@@ -415,12 +421,25 @@ void InitIFFasDOS(struct IFFHandle *iff) {
 }
 
 void InitIFFasClip(struct IFFHandle *iff) {
-    if (iff) iff->iff_Flags |= 0x02U;
+    if (!iff) return;
+    iff->iff_Flags |= 0x02U;
+#ifdef PFS3_FREESTANDING
+    extern ULONG sys_clip_read(int unit, ULONG offset, void *data, ULONG len);
+    UBYTE *cb = (UBYTE *)wb_zalloc(16384U);
+    if (cb) {
+        ULONG got = sys_clip_read(0, 0, cb, 16384U);
+        if (got > 0) InitIFFasBuf(iff, cb, got, FALSE);
+        else wb_free(cb);
+    }
+#endif
 }
 
 APTR OpenClipboard(LONG unitNumber) {
-    (void)unitNumber;
-    return (APTR)(uintptr_t)(unitNumber + 1);
+#ifdef PFS3_FREESTANDING
+    return (APTR)(uintptr_t)((unitNumber >= 0 ? unitNumber : 0) + 1);
+#else
+    return (APTR)(uintptr_t)((unitNumber >= 0 ? unitNumber : 0) + 1);
+#endif
 }
 
 void CloseClipboard(APTR clipHandle) {

@@ -287,3 +287,92 @@ void RemNamedObject(struct NamedObject *obj, struct Message *msg) {
 }
 STRPTR NamedObjectName(struct NamedObject *obj) { return obj ? obj->no_Node.ln_Name : NULL; }
 
+struct TagItem *AllocateTagItems(ULONG numTags) {
+    ULONG n = numTags ? numTags : 1U;
+    struct TagItem *t = (struct TagItem *)wb_zalloc((size_t)n * sizeof(struct TagItem));
+    return t;
+}
+
+void FreeTagItems(struct TagItem *tagList) {
+    if (tagList) wb_free(tagList);
+}
+
+struct TagItem *CloneTagItems(const struct TagItem *original) {
+    if (!original) return AllocateTagItems(1U);
+    ULONG cnt = 0;
+    struct TagItem *p = (struct TagItem *)original;
+    while (NextTagItem(&p) != NULL) cnt++;
+    struct TagItem *out = AllocateTagItems(cnt + 1U);
+    if (!out) return NULL;
+    RefreshTagItemClones(out, original);
+    return out;
+}
+
+LONG AttemptRemNamedObject(struct NamedObject *obj) {
+    if (!obj) return 0;
+    RemNamedObject(obj, NULL);
+    return 0;
+}
+
+/* Clean-room Amiga PackStructureTags / UnpackStructureTags interpreter */
+ULONG PackStructureTags(APTR pack, const ULONG *packTable, const struct TagItem *tagList) {
+    if (!pack || !packTable || !tagList) return 0;
+    UBYTE *dst = (UBYTE *)pack;
+    Tag base = 0;
+    ULONG count = 0;
+    for (int i = 0; i < 256 && packTable[i] != 0; i++) {
+        ULONG ent = packTable[i];
+        if ((ent & 0xF0000000U) == 0x80000000U) { base = ent; continue; } /* PACK_STARTTABLE */
+        if ((ent & 0xFFFF0000U) == 0xFFFF0000U) continue; /* PACK_NEWOFFSET */
+        if (base == 0) continue;
+        ULONG tag_off = (ent >> 16) & 0x0FFFU;
+        ULONG struct_off = ent & 0x1FFFU;
+        ULONG mode = (ent >> 28) & 0x0FU;
+        struct TagItem *ti = FindTagItem(base + tag_off, tagList);
+        if (!ti) continue;
+        if (mode == 0x04U || mode == 0x00U) { /* LONG */
+            ULONG *lp = (ULONG *)(dst + struct_off);
+            *lp = (ULONG)ti->ti_Data;
+            count++;
+        } else if (mode == 0x02U) { /* WORD */
+            UWORD *wp = (UWORD *)(dst + struct_off);
+            *wp = (UWORD)ti->ti_Data;
+            count++;
+        } else if (mode == 0x01U) { /* BYTE */
+            dst[struct_off] = (UBYTE)ti->ti_Data;
+            count++;
+        }
+    }
+    return count;
+}
+
+ULONG UnpackStructureTags(CONST_APTR pack, const ULONG *packTable, struct TagItem *tagList) {
+    if (!pack || !packTable || !tagList) return 0;
+    const UBYTE *src = (const UBYTE *)pack;
+    Tag base = 0;
+    ULONG count = 0;
+    for (int i = 0; i < 256 && packTable[i] != 0; i++) {
+        ULONG ent = packTable[i];
+        if ((ent & 0xF0000000U) == 0x80000000U) { base = ent; continue; }
+        if ((ent & 0xFFFF0000U) == 0xFFFF0000U) continue;
+        if (base == 0) continue;
+        ULONG tag_off = (ent >> 16) & 0x0FFFU;
+        ULONG struct_off = ent & 0x1FFFU;
+        ULONG mode = (ent >> 28) & 0x0FU;
+        struct TagItem *ti = FindTagItem(base + tag_off, tagList);
+        if (!ti || !ti->ti_Data) continue;
+        IPTR *out = (IPTR *)(uintptr_t)ti->ti_Data;
+        if (mode == 0x04U || mode == 0x00U) {
+            *out = (IPTR)(*(const ULONG *)(src + struct_off));
+            count++;
+        } else if (mode == 0x02U) {
+            *out = (IPTR)(*(const UWORD *)(src + struct_off));
+            count++;
+        } else if (mode == 0x01U) {
+            *out = (IPTR)src[struct_off];
+            count++;
+        }
+    }
+    return count;
+}
+

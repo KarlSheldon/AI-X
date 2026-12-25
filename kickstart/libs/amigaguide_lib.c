@@ -178,3 +178,14 @@ LONG GetAmigaGuideAttr(Tag tag, APTR handle, ULONG *storage) {
 }
 STRPTR GetAmigaGuideString(LONG id) { (void)id; return (STRPTR)""; }
 
+APTR OpenAmigaGuideAsyncA(APTR nag, const struct TagItem *attrs) {
+    return OpenAmigaGuideA(nag, attrs);
+}
+ULONG AmigaGuideSignal(APTR cl) { (void)cl; return 0U; }
+APTR  GetAmigaGuideMsg(APTR cl) { (void)cl; return NULL; }
+void  ReplyAmigaGuideMsg(APTR amsg) { (void)amsg; }
+LONG  SendAmigaGuideCmdA(APTR cl, const char *cmd, const struct TagItem *attrs) {
+    (void)cl; (void)cmd; (void)attrs;
+    return 0;
+}
+

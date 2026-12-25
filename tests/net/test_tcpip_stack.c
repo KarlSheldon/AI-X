@@ -364,6 +364,24 @@ int main(void) {
         uint8_t ov[4]; uint32_t ol = 4;
         CHECK(bsd_getsockopt(nb, 1, 4, ov, &ol) == 0 && rd32(ov) == 0, "NB connect SO_ERROR==0");
 
+        /* Duplicate SYN-ACK in ESTABLISHED (rcv_nxt == 50001) emits re-ACK */
+        {
+            uint32_t tx_before = g_tx_seen;
+            uint8_t sa_dup[54]; memset(sa_dup, 0, sizeof(sa_dup));
+            memcpy(sa_dup + 0, g_guest_mac, 6); memcpy(sa_dup + 6, g_gw_mac, 6);
+            wr16(sa_dup + 12, 0x0800);
+            sa_dup[14] = 0x45; wr16(sa_dup + 16, 40); sa_dup[22] = 64; sa_dup[23] = 6;
+            wr32(sa_dup + 26, 0x0A000202U); wr32(sa_dup + 30, 0x0A00020FU);
+            wr16(sa_dup + 24, ip_csum(sa_dup + 14, 20));
+            wr16(sa_dup + 34, 8088); wr16(sa_dup + 36, g_mock_cli_port);
+            wr32(sa_dup + 38, 50000U); wr32(sa_dup + 42, g_mock_syn_seq + 1U);
+            sa_dup[46] = 0x50; sa_dup[47] = 0x12; /* SYN|ACK */
+            wr16(sa_dup + 48, 8192);
+            push_rx(sa_dup, 54);
+            net_poll();
+            CHECK(g_tx_seen > tx_before, "dup SYN-ACK in ESTABLISHED emits ACK");
+        }
+
         /* Test RST socket state: connect to port 8089 (no mock SYN+ACK), check POLLOUT is FALSE during SYN_SENT */
         int nb2 = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, K68_IPPROTO_TCP);
         bsd_set_nonblock(nb2, true);
@@ -408,9 +426,56 @@ int main(void) {
             CHECK(ro == (int)(l1 + l2) && strcmp(rbuf, "FIRST-PART-SECOND-PART") == 0,
                   "TCP OOO reassembly delivers seg1+seg2 in order");
         }
-        /* Check SO_RCVBUF reports 32768 */
+        /* Check SO_RCVBUF reports 65536 */
         ol = 4;
-        CHECK(bsd_getsockopt(nb, 1, 8, ov, &ol) == 0 && rd32(ov) == 32768U, "SO_RCVBUF == 32768");
+        CHECK(bsd_getsockopt(nb, 1, 8, ov, &ol) == 0 && rd32(ov) == 65536U, "SO_RCVBUF == 65536");
+
+        /* Repeat bsd_connect on established socket returns EISCONN (106) without clobbering remote_port */
+        wr16(sa + 2, 8089);
+        CHECK(bsd_connect(nb, sa, 16) == -1 && bsd_errno() == 106, "repeat connect returns EISCONN (106)");
+
+        /* Out-of-order segment with TCP_FIN followed by missing first segment delivers payload + EOF */
+        {
+            uint32_t base_seq = 50001U + l1 + l2;
+            const char *f1p = "HEAD-";
+            const char *f2p = "TAIL";
+            uint32_t fl1 = (uint32_t)strlen(f1p), fl2 = (uint32_t)strlen(f2p);
+
+            uint8_t f2[128]; memset(f2, 0, sizeof(f2));
+            memcpy(f2 + 0, g_guest_mac, 6); memcpy(f2 + 6, g_gw_mac, 6);
+            wr16(f2 + 12, 0x0800);
+            f2[14] = 0x45; wr16(f2 + 16, (uint16_t)(40U + fl2)); f2[22] = 64; f2[23] = 6;
+            wr32(f2 + 26, 0x0A000202U); wr32(f2 + 30, 0x0A00020FU);
+            wr16(f2 + 24, ip_csum(f2 + 14, 20));
+            wr16(f2 + 34, 8088); wr16(f2 + 36, g_mock_cli_port);
+            wr32(f2 + 38, base_seq + fl1); wr32(f2 + 42, g_mock_syn_seq + 1U);
+            f2[46] = 0x50; f2[47] = 0x19; /* PSH|ACK|FIN */
+            wr16(f2 + 48, 8192);
+            memcpy(f2 + 54, f2p, fl2);
+            push_rx(f2, 54U + fl2);
+            net_poll();
+
+            uint8_t f1[128]; memset(f1, 0, sizeof(f1));
+            memcpy(f1 + 0, g_guest_mac, 6); memcpy(f1 + 6, g_gw_mac, 6);
+            wr16(f1 + 12, 0x0800);
+            f1[14] = 0x45; wr16(f1 + 16, (uint16_t)(40U + fl1)); f1[22] = 64; f1[23] = 6;
+            wr32(f1 + 26, 0x0A000202U); wr32(f1 + 30, 0x0A00020FU);
+            wr16(f1 + 24, ip_csum(f1 + 14, 20));
+            wr16(f1 + 34, 8088); wr16(f1 + 36, g_mock_cli_port);
+            wr32(f1 + 38, base_seq); wr32(f1 + 42, g_mock_syn_seq + 1U);
+            f1[46] = 0x50; f1[47] = 0x18; /* PSH|ACK */
+            wr16(f1 + 48, 8192);
+            memcpy(f1 + 54, f1p, fl1);
+            push_rx(f1, 54U + fl1);
+            net_poll();
+
+            memset(rbuf, 0, sizeof(rbuf));
+            int ro = bsd_recvfrom_nb(nb, rbuf, sizeof(rbuf) - 1, 0, NULL, NULL);
+            CHECK(ro == (int)(fl1 + fl2) && strcmp(rbuf, "HEAD-TAIL") == 0,
+                  "TCP OOO FIN delivers HEAD-TAIL in order");
+            CHECK(bsd_recvfrom_nb(nb, rbuf, sizeof(rbuf) - 1, 0, NULL, NULL) == 0,
+                  "TCP OOO FIN transitions to EOF");
+        }
         bsd_close_socket(nb);
     }
 
@@ -420,6 +485,27 @@ int main(void) {
         uint32_t ip2 = 0;
         CHECK(net_dns_resolve("example.com", &ip2) == 0 && ip2 == 0x5DB8D822U, "DNS cache hit");
         CHECK(g_tx_seen == tx_before, "DNS cache avoided extra UDP query");
+    }
+
+    /* 13. External-IP packets do not evict gateway ARP entry */
+    {
+        uint32_t tx_before = g_tx_seen;
+        for (uint32_t k = 1; k <= 20; k++) {
+            uint8_t ef[42]; memset(ef, 0, sizeof(ef));
+            memcpy(ef + 0, g_guest_mac, 6);
+            ef[6] = 0xDE; ef[7] = 0xAD; ef[8] = 0xBE; ef[9] = 0xEF; ef[10] = 0x00; ef[11] = (uint8_t)k;
+            wr16(ef + 12, 0x0800);
+            ef[14] = 0x45; wr16(ef + 16, 28); ef[22] = 64; ef[23] = 17;
+            wr32(ef + 26, 0x5DB8D800U + k); /* 93.184.216.1..20 (off-subnet) */
+            wr32(ef + 30, 0x0A00020FU);
+            wr16(ef + 24, ip_csum(ef + 14, 20));
+            wr16(ef + 34, 12345); wr16(ef + 36, 54321); wr16(ef + 38, 8);
+            push_rx(ef, 42);
+            net_poll();
+        }
+        /* Ping gateway: must NOT need to re-ARP (only 1 TX ICMP Echo Request) */
+        CHECK(net_ping(0x0A000202U, 2, 500, &rtt) == 0, "Gateway ping still works after external traffic");
+        CHECK(g_tx_seen == tx_before + 1U, "Gateway ARP entry was not evicted by external IPs");
     }
 
     printf("[TCPIP-TEST] %d checks, %d failed (tx_frames=%u)\n", g_checks, g_fails, g_tx_seen);
