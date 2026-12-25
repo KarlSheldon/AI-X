@@ -23,6 +23,16 @@
 #define AW_IMG_MAX_W       860
 #define AW_IMG_MAX_H       600
 
+#define AW_HTTP_CACHE_SLOTS     24
+#define AW_HTTP_CACHE_DEF      (2U * 1024U * 1024U)
+#define AW_HTTP_CACHE_LOW      (512U * 1024U)
+#define AW_HTTP_CACHE_MAX_ITEM (128U * 1024U)
+#define AW_HTTP_CACHE_TTL_SEC   300U
+
+#define AW_JS_ENGINE_QJS    0
+#define AW_JS_ENGINE_MUJS   1
+#define AW_JS_ENGINE_OFF    2
+
 #define AW_DEFAULT_W       900
 #define AW_DEFAULT_H       600
 #define AW_TABBAR_H         30
@@ -112,13 +122,21 @@ typedef struct aw_css_style {
     int16_t  pad_top, pad_bottom, pad_left, pad_right;
 } aw_css_style_t;
 
-/* Compact CSS rule (40 B on m68k vs previous 152 B) */
+/* Selector kind tags for fast hash-based matching */
+#define AW_SEL_TAG   0
+#define AW_SEL_ID    1
+#define AW_SEL_CLASS 2
+
+/* Compact CSS rule with precomputed selector hash */
 typedef struct aw_css_rule {
     const char    *selector; /* doc_arena */
+    uint32_t       sel_hash;
+    uint8_t        sel_kind;
+    uint8_t        pad[3];
     aw_css_style_t st;
 } aw_css_rule_t;
 
-/* Compact DOM node (84 B on m68k vs previous 1,096 B) */
+/* Compact DOM node with precomputed tag/id hashes */
 typedef struct aw_dom_node {
     int16_t  id_num;
     int16_t  parent;
@@ -127,6 +145,8 @@ typedef struct aw_dom_node {
     uint8_t  is_text;
     uint8_t  pad[3];
     uint32_t text_len;
+    uint32_t tag_hash;
+    uint32_t id_hash;
     const char *tag;         /* doc_arena */
     const char *id_attr;     /* doc_arena, nullable */
     const char *class_attr;  /* doc_arena, nullable */
@@ -169,6 +189,19 @@ typedef struct aw_img_entry {
     uint32_t  last_tick;
 } aw_img_entry_t;
 
+/* Shared bounded LRU HTTP response cache entry on aw_app_t */
+typedef struct aw_http_cache_entry {
+    char     *url;
+    char     *ctype;
+    char     *cenc;
+    uint8_t  *body;
+    size_t    body_len;
+    long      status;
+    uint32_t  last_tick;
+    uint32_t  created_sec;
+    bool      is_tls;
+} aw_http_cache_entry_t;
+
 /* Dynamic tab (< 1 KiB vs previous 1,039,704 B) */
 typedef struct aw_tab {
     bool     used;
@@ -206,6 +239,8 @@ typedef struct aw_mem_stats {
     size_t   arena_layout_bytes;
     size_t   array_bytes;
     size_t   img_cache_bytes;
+    size_t   http_cache_bytes;
+    size_t   glyph_cache_bytes;
     size_t   heap_used;
     size_t   heap_free;
     size_t   mmap_bytes;
@@ -213,8 +248,19 @@ typedef struct aw_mem_stats {
     int      total_rules;
     int      total_boxes;
     int      img_slots_used;
+    int      http_slots_used;
     uint32_t img_hits;
     uint32_t img_evictions;
+    uint32_t http_hits;
+    uint32_t http_misses;
+    uint32_t http_evictions;
+    uint32_t glyph_hits;
+    uint32_t glyph_misses;
+    uint32_t last_render_ms;
+    uint32_t exec_free_bytes;
+    uint32_t hmem_total_mib;
+    uint32_t hmem_free_mib;
+    uint32_t rad_count;
     int      inactive_shed;
 } aw_mem_stats_t;
 
@@ -234,6 +280,21 @@ typedef struct aw_app {
     uint32_t       img_cache_hits;
     uint32_t       img_cache_evictions;
 
+    aw_http_cache_entry_t http_cache[AW_HTTP_CACHE_SLOTS];
+    size_t                http_cache_bytes;
+    size_t                http_cache_budget;
+    uint32_t              http_cache_tick;
+    uint32_t              http_cache_hits;
+    uint32_t              http_cache_misses;
+    uint32_t              http_cache_evictions;
+
+    uint32_t  last_render_ms;
+    uint32_t  exec_free_bytes;
+    uint32_t  hmem_total_mib;
+    uint32_t  hmem_free_mib;
+    uint32_t  rad_count;
+    char      rad_cache_dir[48];
+
     bool url_focused;
     char url_edit[AW_MAX_URL];
     bool show_devtools;
@@ -242,6 +303,9 @@ typedef struct aw_app {
     bool insecure_tls;
     bool low_mem;
     bool mem_stats;
+    bool perf_stats;
+    bool no_cache;
+    int  js_engine; /* AW_JS_ENGINE_* */
     bool no_spawn;
     bool headless;
     bool running;
@@ -272,9 +336,10 @@ void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st);
 void aw_trim_memory(aw_app_t *app, bool clear_images);
 void aw_print_mem_stats(aw_app_t *app);
 
-/* Network (aw_net.c) */
+/* Network & Bounded HTTP Cache (aw_net.c) */
 int  aw_net_init(void);
 void aw_net_shutdown(void);
+void aw_http_cache_clear(aw_app_t *app);
 int  aw_net_fetch(aw_app_t *app, const char *url, const char *method,
                   const char *body_in, size_t body_in_len, aw_net_resp_t *out);
 void aw_net_resp_free(aw_net_resp_t *r);
@@ -302,14 +367,17 @@ char *aw_csv_to_html(const char *csv, size_t len, char delim, const char *title)
 char *aw_pdf_to_html(aw_app_t *app, const uint8_t *pdf, size_t len, const char *url);
 char *aw_ftp_listing_to_html(const char *base_url, const char *listing, size_t len);
 char *aw_dir_to_html(const char *display_url, const char *posix_dir);
+char *aw_dt_to_html(const char *display_url, const char *dt_name, const char *text);
 char *aw_about_page_html(aw_app_t *app, const char *page);
 
-/* Scripting: QuickJS-NG + Wasm3 + Lua 5.4 (aw_script.c) */
+/* Scripting: QuickJS-NG + AmiJS/MuJS + Wasm3 + Lua 5.4 (aw_script.c) */
 void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab);
 
-/* Rendering & Shared LRU Image Cache (aw_render.c) */
+/* Rendering, Glyph Cache & Shared LRU Image Cache (aw_render.c) */
 int  aw_render_init(void);
 void aw_render_shutdown(void);
+void aw_glyph_cache_clear(void);
+void aw_glyph_cache_stats(uint32_t *hits, uint32_t *misses, size_t *bytes);
 int  aw_img_cache_get(aw_app_t *app, const char *key);
 int  aw_img_cache_put(aw_app_t *app, const char *key, uint32_t *argb, int w, int h);
 void aw_img_cache_clear(aw_app_t *app);

@@ -146,9 +146,11 @@ fpc -Tposix /usr/share/bp7/examples/fpc_modern.pas -o /tmp/fpc_modern
 /tmp/fpc_modern
 bp /usr/share/bp7/examples/hello_bp7.pas
 
-# Launch AmigaWeb 1.1 browser (strict-TLS HTTPS), AmigaWork tools & scripting (see docs/WEB_BROWSER_AND_SCRIPTING.md / NDK:Docs/WebBrowser.guide)
+# Launch AmigaWeb 1.2 browser (strict-TLS HTTPS, glyph/HTTP/RAD caches, SYS_AMIGA_LVO ops 24-25, web_accel.plugin)
 AmigaWeb --url https://example.com/
-AmigaWeb --low-mem --mem-stats --devtools-memory --url about:memory
+AmigaWeb --low-mem --mem-stats --perf-stats --devtools-memory --url about:memory
+AmigaWeb --url about:plugins
+AmigaWeb --js-engine mujs --no-spawn --url SYS:Samples/Web/sample.sqlite
 AmigaWebIRC --no-tls irc://127.0.0.1:6667/#amiga
 AmiJS -e "print(21*2)"
 qjs -e "console.log(6*7)"

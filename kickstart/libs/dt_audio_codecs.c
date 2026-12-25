@@ -292,7 +292,7 @@ static int flac_decode_subframe(fbr_t *r, int32_t *dst, int bs, int bps) {
 
 int dt_decode_flac(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || len < 42 || wb_memcmp(d, "fLaC", 4) != 0) return -1;
-    ULONG p = 4, rate = 44100; UBYTE ch = 2, bps = 16;
+    ULONG p = 4, rate = 44100, max_bs = 4096U; UBYTE ch = 2, bps = 16;
     uint64_t total_samples = 0;
     BOOL last = FALSE;
     while (!last && p + 4 <= len) {
@@ -303,6 +303,9 @@ int dt_decode_flac(const UBYTE *d, ULONG len, dt_object_t *out) {
         p += 4;
         if (p + bsz > len) return -1;
         if (btype == 0 && bsz >= 18) {
+            ULONG hdr_max_bs = ((ULONG)d[p + 2] << 8) | d[p + 3];
+            if (hdr_max_bs > max_bs) max_bs = hdr_max_bs;
+            if (max_bs > 65536U) max_bs = 65536U;
             rate = ((ULONG)d[p + 10] << 12) | ((ULONG)d[p + 11] << 4) | (d[p + 12] >> 4);
             ch = (UBYTE)(((d[p + 12] >> 1) & 7U) + 1U);
             bps = (UBYTE)((((d[p + 12] & 1U) << 4) | (d[p + 13] >> 4)) + 1U);
@@ -316,9 +319,9 @@ int dt_decode_flac(const UBYTE *d, ULONG len, dt_object_t *out) {
     UBYTE och = (ch >= 2) ? 2 : 1;
     ULONG max_out = (total_samples > 0 && total_samples < DT_AUDIO_MAX_FRAMES) ? (ULONG)total_samples : DT_AUDIO_MAX_FRAMES;
     int16_t *pcm = (int16_t *)wb_malloc((size_t)max_out * (size_t)och * 2U);
-    int32_t *sub_buf = (int32_t *)wb_malloc(65536U * 2U * sizeof(int32_t));
+    int32_t *sub_buf = (int32_t *)wb_malloc((size_t)max_bs * 2U * sizeof(int32_t));
     if (!pcm || !sub_buf) { if (pcm) wb_free(pcm); if (sub_buf) wb_free(sub_buf); return -1; }
-    int32_t *sub0 = sub_buf, *sub1 = sub_buf + 65536U;
+    int32_t *sub0 = sub_buf, *sub1 = sub_buf + max_bs;
     fbr_t br = { d, len, p, 0, 0 };
     ULONG op = 0;
 
@@ -357,7 +360,7 @@ int dt_decode_flac(const UBYTE *d, ULONG len, dt_object_t *out) {
         int fbps = (bpsc == 0) ? (int)bps : bps_lut[bpsc];
         fbr_bits(&br, 8); /* CRC-8 */
         int fch = (chc < 8) ? (chc + 1) : 2;
-        if (bs <= 0 || bs > 65536 || fbps <= 0) break;
+        if (bs <= 0 || bs > (int)max_bs || fbps <= 0) break;
 
         for (int c = 0; c < fch; c++) {
             int cbps = fbps;
@@ -1034,12 +1037,42 @@ int dt_decode_mp3(const UBYTE *d, ULONG len, dt_object_t *out) {
     ULONG end = (len >= 128 && wb_memcmp(d + len - 128, "TAG", 3) == 0) ? (len - 128) : len;
     if (skip >= end) return -1;
 
+    ULONG max_pcm = 0;
+    UBYTE est_ch = 1;
+    {
+        ULONG sp = skip;
+        int seen = 0;
+        while (sp + 4 <= end && max_pcm < DT_AUDIO_MAX_FRAMES) {
+            if (d[sp] != 0xFF || (d[sp + 1] & 0xE0U) != 0xE0U) { sp++; continue; }
+            mpa_hdr_t sh;
+            if (parse_mpa_hdr(d + sp, &sh) != 0 || sh.layer != 1 || sp + (ULONG)sh.frame_sz > end) { sp++; continue; }
+            if (seen == 0) {
+                int xoff = (sh.ver == 3) ? ((sh.ch == 1) ? 21 : 36) : ((sh.ch == 1) ? 13 : 21);
+                if (xoff + 8 <= sh.frame_sz &&
+                    (wb_memcmp(d + sp + xoff, "Xing", 4) == 0 || wb_memcmp(d + sp + xoff, "Info", 4) == 0)) {
+                    sp += (ULONG)sh.frame_sz;
+                    continue;
+                }
+                if (36 + 16 <= sh.frame_sz && wb_memcmp(d + sp + 36, "VBRI", 4) == 0) {
+                    sp += (ULONG)sh.frame_sz;
+                    continue;
+                }
+                est_ch = (UBYTE)(sh.ch >= 2 ? 2 : 1);
+            }
+            if (max_pcm + (ULONG)sh.samples > DT_AUDIO_MAX_FRAMES) break;
+            max_pcm += (ULONG)sh.samples;
+            seen++;
+            sp += (ULONG)sh.frame_sz;
+        }
+    }
+    if (max_pcm == 0) return -1;
+
     mp3_ws_t *ws = (mp3_ws_t *)wb_zalloc(sizeof(mp3_ws_t));
-    int16_t *pcm = (int16_t *)wb_malloc((size_t)DT_AUDIO_MAX_FRAMES * 2U * 2U);
+    int16_t *pcm = (int16_t *)wb_malloc((size_t)max_pcm * (size_t)est_ch * 2U);
     if (!ws || !pcm) { if (ws) wb_free(ws); if (pcm) wb_free(pcm); return -1; }
     pqmf_init(&ws->pqmf);
 
-    ULONG p = skip, op = 0, rate = 44100; UBYTE och = 1;
+    ULONG p = skip, op = 0, rate = 44100; UBYTE och = est_ch;
     int decoded = 0;
     ULONG total_frames_est = 0;
     static const UBYTE slen1_tab[16] = {0,0,0,0,3,1,1,1,2,2,2,3,3,3,4,4};
@@ -1128,7 +1161,7 @@ int dt_decode_mp3(const UBYTE *d, ULONG len, dt_object_t *out) {
             ws->res_len += md_len;
         }
         int start_byte = ws->res_len - md_len - main_data_begin;
-        if (start_byte < 0 || op + (ULONG)hdr.samples > DT_AUDIO_MAX_FRAMES) {
+        if (start_byte < 0 || op + (ULONG)hdr.samples > max_pcm) {
             decoded++;
             p += (ULONG)hdr.frame_sz;
             continue;

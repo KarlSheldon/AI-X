@@ -295,7 +295,23 @@ int main(void) {
     assert(h4 && strstr(h4, "readme.txt"));
     free(h4);
 
-    puts("[AW-HOST] aw_doc_formats (MD/JSON/CSV/FTP) PASS");
+    char *h5 = aw_dt_to_html("SYS:Samples/Web/sample.sqlite", "sqlite", "CREATE TABLE t(x INT);");
+    assert(h5 && strstr(h5, "DataType: sqlite") && strstr(h5, "CREATE TABLE t(x INT);"));
+    free(h5);
+
+    aw_app_t app;
+    memset(&app, 0, sizeof(app));
+    app.img_cache_budget = AW_IMG_CACHE_DEF;
+    app.http_cache_budget = AW_HTTP_CACHE_DEF;
+    char *h6 = aw_about_page_html(&app, "plugins");
+    assert(h6 && strstr(h6, "Kickstart DataTypes v47.3") && strstr(h6, "SYS:Plugins/"));
+    free(h6);
+
+    char *h7 = aw_about_page_html(&app, "memory");
+    assert(h7 && strstr(h7, "Bounded HTTP cache") && strstr(h7, "FreeType glyph cache") && strstr(h7, "68060 / HighMem / RAD:"));
+    free(h7);
+
+    puts("[AW-HOST] aw_doc_formats (MD/JSON/CSV/FTP/DT/about:plugins/about:memory) PASS");
     return 0;
 }
 EOF

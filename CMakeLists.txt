@@ -566,7 +566,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
                     -lbrotlidec -lbrotlicommon
                     -llexbor_static -lqjs -lm3 -llua
-                    -lfreetype -lpng16 -ljpeg -lwebp -lsharpyuv -lz
+                    -lfreetype -lpng16 -ljpeg -lwebpdecoder -lz
                     -Wl,--end-group
                     -lm -lpthread -latomic -ldl
                     -o ${AMIGAWEB_BIN}.unstripped
@@ -579,17 +579,19 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         set(GDRIVED_BIN ${CMAKE_BINARY_DIR}/gdrived)
         add_custom_command(
             OUTPUT ${GDRIVED_BIN}
-            COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+            COMMAND ${M68K_GCC} -m68060 -Os -g0 -std=gnu11 -Wall
+                    -ffunction-sections -fdata-sections
                     -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
                     --sysroot=${AW_SYSROOT}
                     -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
                     -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -Wl,--gc-sections
                     -isystem ${AW_SYSROOT}/usr/include
                     -I${CMAKE_SOURCE_DIR}/m68k_kernel/include
                     ${CMAKE_SOURCE_DIR}/tools/gdrived/gdrived.c
                     -Wl,--start-group
                     -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
-                    -lbrotlidec -lbrotlienc -lbrotlicommon
+                    -lbrotlidec -lbrotlicommon
                     -lz
                     -Wl,--end-group
                     -lm -lpthread -latomic -ldl
@@ -640,10 +642,12 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         add_custom_command(
             OUTPUT ${BPC_BIN}
             COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -ffunction-sections -fdata-sections
                     -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
                     --sysroot=${AW_SYSROOT}
                     -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
                     -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -Wl,--gc-sections
                     -isystem ${AW_SYSROOT}/usr/include
                     -I${CMAKE_SOURCE_DIR}/pascal/compiler
                     ${BPC_SRCS}
@@ -658,11 +662,13 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         add_custom_command(
             OUTPUT ${BP_IDE_BIN}
             COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -ffunction-sections -fdata-sections
                     -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
                     -D__AMIGAOS68K_POSIX__
                     --sysroot=${AW_SYSROOT}
                     -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
                     -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -Wl,--gc-sections
                     -isystem ${AW_SYSROOT}/usr/include
                     -I${CMAKE_SOURCE_DIR}/ndk/include_ext
                     -I${CMAKE_SOURCE_DIR}/pascal/ide

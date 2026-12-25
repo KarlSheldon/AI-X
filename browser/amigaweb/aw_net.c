@@ -87,6 +87,147 @@ void aw_net_resp_free(aw_net_resp_t *r) {
     memset(r, 0, sizeof(*r));
 }
 
+static uint32_t aw_now_sec(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)ts.tv_sec;
+}
+
+static void aw_http_free_slot(aw_app_t *app, int i) {
+    aw_http_cache_entry_t *e = &app->http_cache[i];
+    if (e->body) {
+        if (app->http_cache_bytes >= e->body_len) app->http_cache_bytes -= e->body_len;
+        else app->http_cache_bytes = 0;
+        free(e->body);
+    }
+    free(e->url);
+    free(e->ctype);
+    free(e->cenc);
+    memset(e, 0, sizeof(*e));
+}
+
+void aw_http_cache_clear(aw_app_t *app) {
+    if (!app) return;
+    for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+        if (app->http_cache[i].url || app->http_cache[i].body) aw_http_free_slot(app, i);
+    }
+    app->http_cache_bytes = 0;
+}
+
+static uint32_t aw_url_hash32(const char *s) {
+    uint32_t h = 2166136261U;
+    if (!s) return 0;
+    while (*s) { h ^= (uint32_t)(unsigned char)*s++; h *= 16777619U; }
+    return h;
+}
+
+static bool aw_http_cache_lookup(aw_app_t *app, const char *url, aw_net_resp_t *out) {
+    if (!app || app->no_cache || !url) return false;
+    uint32_t now_s = aw_now_sec();
+    for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+        aw_http_cache_entry_t *e = &app->http_cache[i];
+        if (!e->url || !e->body) continue;
+        if (strcmp(e->url, url) != 0) continue;
+        if (now_s - e->created_sec > AW_HTTP_CACHE_TTL_SEC) {
+            aw_http_free_slot(app, i);
+            app->http_cache_evictions++;
+            return false;
+        }
+        uint8_t *cp = (uint8_t *)malloc(e->body_len + 1U);
+        if (!cp) return false;
+        memcpy(cp, e->body, e->body_len);
+        cp[e->body_len] = 0;
+        e->last_tick = ++app->http_cache_tick;
+        app->http_cache_hits++;
+        out->body = cp;
+        out->body_len = e->body_len;
+        out->status = e->status;
+        out->is_tls = e->is_tls;
+        strcpy(out->http_ver, "CACHE");
+        snprintf(out->content_type, sizeof(out->content_type), "%s", e->ctype ? e->ctype : "");
+        snprintf(out->content_enc, sizeof(out->content_enc), "%s", e->cenc ? e->cenc : "identity");
+        snprintf(out->final_url, sizeof(out->final_url), "%s", e->url);
+        out->elapsed_ms = 0;
+        aw_log_net(app, "GET", url, out->status, "CACHE", out->content_enc, out->body_len, 0);
+        return true;
+    }
+    return false;
+}
+
+static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_resp_t *r) {
+    if (!app || app->no_cache || !url || !r || !r->body) return;
+    if (r->status != 200 || r->body_len == 0 || r->body_len > AW_HTTP_CACHE_MAX_ITEM) return;
+    size_t budget = app->http_cache_budget ? app->http_cache_budget : AW_HTTP_CACHE_DEF;
+    if (r->body_len > budget) return;
+
+    for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+        if (app->http_cache[i].url && strcmp(app->http_cache[i].url, url) == 0) {
+            aw_http_free_slot(app, i);
+            break;
+        }
+    }
+    while (app->http_cache_bytes + r->body_len > budget) {
+        int victim = -1;
+        uint32_t oldest = UINT32_MAX;
+        for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+            if (app->http_cache[i].body && app->http_cache[i].last_tick < oldest) {
+                oldest = app->http_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        if (victim < 0) break;
+        aw_http_free_slot(app, victim);
+        app->http_cache_evictions++;
+    }
+    int slot = -1;
+    for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+        if (!app->http_cache[i].body) { slot = i; break; }
+    }
+    if (slot < 0) {
+        int victim = 0;
+        uint32_t oldest = app->http_cache[0].last_tick;
+        for (int i = 1; i < AW_HTTP_CACHE_SLOTS; i++) {
+            if (app->http_cache[i].last_tick < oldest) { oldest = app->http_cache[i].last_tick; victim = i; }
+        }
+        aw_http_free_slot(app, victim);
+        app->http_cache_evictions++;
+        slot = victim;
+    }
+    uint8_t *copy = (uint8_t *)malloc(r->body_len + 1U);
+    char *u = strdup(url);
+    char *ct = strdup(r->content_type);
+    char *ce = strdup(r->content_enc[0] ? r->content_enc : "identity");
+    if (!copy || !u || !ct || !ce) {
+        free(copy); free(u); free(ct); free(ce);
+        return;
+    }
+    memcpy(copy, r->body, r->body_len);
+    copy[r->body_len] = 0;
+    aw_http_cache_entry_t *e = &app->http_cache[slot];
+    e->url = u;
+    e->ctype = ct;
+    e->cenc = ce;
+    e->body = copy;
+    e->body_len = r->body_len;
+    e->status = r->status;
+    e->last_tick = ++app->http_cache_tick;
+    e->created_sec = aw_now_sec();
+    e->is_tls = r->is_tls;
+    app->http_cache_bytes += r->body_len;
+
+    /* Optional write-through spill to RAD: extended RAM drive */
+    if (app->rad_cache_dir[0]) {
+        mkdir(app->rad_cache_dir, 0755);
+        char sp[128];
+        snprintf(sp, sizeof(sp), "%s/%08x.cache", app->rad_cache_dir, (unsigned)aw_url_hash32(url));
+        FILE *fp = fopen(sp, "wb");
+        if (fp) {
+            (void)fwrite(r->body, 1, r->body_len, fp);
+            fclose(fp);
+        }
+    }
+}
+
 void aw_map_local_path(const char *url, char *out, size_t cap) {
     const char *p = url;
     if (strncasecmp(p, "file://", 7) == 0) p += 7;
@@ -94,6 +235,16 @@ void aw_map_local_path(const char *url, char *out, size_t cap) {
         snprintf(out, cap, "/mnt/gdrive%s%s", (p[9] && p[9] != '/') ? "/" : "", p + 9);
     } else if (strncasecmp(p, "GDRIVE:", 7) == 0) {
         snprintf(out, cap, "/mnt/gdrive%s%s", (p[7] && p[7] != '/') ? "/" : "", p + 7);
+    } else if (strncasecmp(p, "RAD0:", 5) == 0) {
+        snprintf(out, cap, "/mnt/rad0%s%s", (p[5] && p[5] != '/') ? "/" : "", p + 5);
+    } else if (strncasecmp(p, "RAD1:", 5) == 0) {
+        snprintf(out, cap, "/mnt/rad1%s%s", (p[5] && p[5] != '/') ? "/" : "", p + 5);
+    } else if (strncasecmp(p, "RAD2:", 5) == 0) {
+        snprintf(out, cap, "/mnt/rad2%s%s", (p[5] && p[5] != '/') ? "/" : "", p + 5);
+    } else if (strncasecmp(p, "RAD3:", 5) == 0) {
+        snprintf(out, cap, "/mnt/rad3%s%s", (p[5] && p[5] != '/') ? "/" : "", p + 5);
+    } else if (strncasecmp(p, "RAD:", 4) == 0) {
+        snprintf(out, cap, "/mnt/rad0%s%s", (p[4] && p[4] != '/') ? "/" : "", p + 4);
     } else if (strncasecmp(p, "SYS:", 4) == 0) {
         snprintf(out, cap, "/sys%s%s", (p[4] && p[4] != '/') ? "/" : "", p + 4);
     } else if (strncasecmp(p, "RAM:", 4) == 0) {
@@ -191,6 +342,11 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     if (strncasecmp(url, "file://", 7) == 0 ||
         strncasecmp(url, "gdrive://", 9) == 0 ||
         strncasecmp(url, "GDRIVE:", 7) == 0 ||
+        strncasecmp(url, "RAD:", 4) == 0 ||
+        strncasecmp(url, "RAD0:", 5) == 0 ||
+        strncasecmp(url, "RAD1:", 5) == 0 ||
+        strncasecmp(url, "RAD2:", 5) == 0 ||
+        strncasecmp(url, "RAD3:", 5) == 0 ||
         strncasecmp(url, "SYS:", 4) == 0 ||
         strncasecmp(url, "RAM:", 4) == 0 ||
         strncasecmp(url, "DH0:", 4) == 0 ||
@@ -199,6 +355,11 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     }
 
     bool is_ftp = (strncasecmp(url, "ftp://", 6) == 0);
+    bool is_get = (!is_ftp && (!method || strcasecmp(method, "GET") == 0));
+    if (is_get && aw_http_cache_lookup(app, url, out)) {
+        return 0;
+    }
+    if (is_get && app && !app->no_cache) app->http_cache_misses++;
     uint32_t t0 = aw_now_ms();
     CURL *c = g_aw_curl ? g_aw_curl : curl_easy_init();
     if (!c) {
@@ -219,7 +380,7 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 30L : 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 15L : 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.1 (AmigaOS68k MC68060) libcurl/8.11.1");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.2 (AmigaOS68k MC68060) libcurl/8.11.1");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
@@ -315,6 +476,7 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
         if (!out->err[0]) snprintf(out->err, sizeof(out->err), "%s", curl_easy_strerror(rc));
         return -1;
     }
+    if (is_get) aw_http_cache_store(app, url, out);
     return 0;
 }
 
@@ -359,7 +521,7 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.1 (AmigaOS68k MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.2 (AmigaOS68k MC68060)");
     if (strncasecmp(url, "ftp://", 6) == 0) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);

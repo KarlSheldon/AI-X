@@ -103,3 +103,12 @@ int amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t *
     return (int)amiga_sys5(15, (long)(uintptr_t)path, (long)(uintptr_t)out_info,
                            (long)(uintptr_t)out_argb, (long)max_bytes);
 }
+
+int amiga_mem_query(amiga_mem_info_t *out) {
+    return (int)amiga_sys5(24, (long)(uintptr_t)out, 0, 0, 0);
+}
+
+int amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes) {
+    return (int)amiga_sys5(25, (long)(uintptr_t)path, (long)(uintptr_t)out_info,
+                           (long)(uintptr_t)out_text, (long)max_bytes);
+}

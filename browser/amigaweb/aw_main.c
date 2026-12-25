@@ -93,7 +93,20 @@ void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st) {
         for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
             if (app->img_cache[i].argb) st->img_slots_used++;
         }
+        st->http_cache_bytes = app->http_cache_bytes;
+        st->http_hits = app->http_cache_hits;
+        st->http_misses = app->http_cache_misses;
+        st->http_evictions = app->http_cache_evictions;
+        for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+            if (app->http_cache[i].body) st->http_slots_used++;
+        }
+        st->last_render_ms = app->last_render_ms;
+        st->exec_free_bytes = app->exec_free_bytes;
+        st->hmem_total_mib = app->hmem_total_mib;
+        st->hmem_free_mib = app->hmem_free_mib;
+        st->rad_count = app->rad_count;
     }
+    aw_glyph_cache_stats(&st->glyph_hits, &st->glyph_misses, &st->glyph_cache_bytes);
     struct mallinfo2 mi = mallinfo2();
     st->heap_used = mi.uordblks;
     st->heap_free = mi.fordblks;
@@ -105,7 +118,11 @@ void aw_trim_memory(aw_app_t *app, bool clear_images) {
     for (int i = 0; i < app->tab_count; i++) {
         if (i != app->active_tab) aw_tab_shed_layout(&app->tabs[i]);
     }
-    if (clear_images) aw_img_cache_clear(app);
+    if (clear_images) {
+        aw_img_cache_clear(app);
+        aw_http_cache_clear(app);
+        aw_glyph_cache_clear();
+    }
     malloc_trim(0);
     app->dirty = true;
 }
@@ -113,11 +130,13 @@ void aw_trim_memory(aw_app_t *app, bool clear_images) {
 void aw_print_mem_stats(aw_app_t *app) {
     aw_mem_stats_t ms;
     aw_collect_mem_stats(app, &ms);
-    printf("[AMIGAWEB-MEM] struct=%lu arena=%lu nodes=%d boxes=%d img_cache=%lu heap_used=%lu mmap=%lu free_pool=%lu\n",
+    printf("[AMIGAWEB-MEM] struct=%lu arena=%lu nodes=%d boxes=%d img_cache=%lu http_cache=%lu glyph_cache=%lu heap_used=%lu mmap=%lu free_pool=%lu\n",
            (unsigned long)ms.app_struct_bytes,
            (unsigned long)(ms.arena_doc_bytes + ms.arena_layout_bytes),
            ms.total_nodes, ms.total_boxes,
            (unsigned long)ms.img_cache_bytes,
+           (unsigned long)ms.http_cache_bytes,
+           (unsigned long)ms.glyph_cache_bytes,
            (unsigned long)ms.heap_used,
            (unsigned long)ms.mmap_bytes,
            (unsigned long)ms.heap_free);
@@ -338,6 +357,37 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     } else if (strstr(resp.content_type, "tab-separated") || aw_ext_is(tab->url, ".tsv")) {
         char *html = aw_csv_to_html((const char *)resp.body, resp.body_len, '\t', tab->url);
         if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (aw_ext_is(tab->url, ".docx") || aw_ext_is(tab->url, ".xlsx") ||
+               aw_ext_is(tab->url, ".pptx") || aw_ext_is(tab->url, ".rtf") ||
+               aw_ext_is(tab->url, ".sqlite") || aw_ext_is(tab->url, ".sqlite3") ||
+               aw_ext_is(tab->url, ".db") || aw_ext_is(tab->url, ".yaml") ||
+               aw_ext_is(tab->url, ".yml") || aw_ext_is(tab->url, ".toml") ||
+               aw_ext_is(tab->url, ".woff") || aw_ext_is(tab->url, ".woff2") ||
+               aw_ext_is(tab->url, ".mht") || aw_ext_is(tab->url, ".mhtml") ||
+               aw_ext_is(tab->url, ".zip") || aw_ext_is(tab->url, ".lha") ||
+               aw_ext_is(tab->url, ".7z") || aw_ext_is(tab->url, ".tar") ||
+               aw_ext_is(tab->url, ".gz") || aw_ext_is(tab->url, ".bz2") ||
+               aw_ext_is(tab->url, ".xz") || aw_ext_is(tab->url, ".rar")) {
+        char lp[AW_MAX_URL];
+        bool is_local = (strcmp(resp.http_ver, "LOCAL") == 0);
+        if (is_local) {
+            aw_map_local_path(tab->url, lp, sizeof(lp));
+        } else {
+            snprintf(lp, sizeof(lp), "/ram/.aw_dt_tmp");
+            FILE *fp = fopen(lp, "wb");
+            if (fp) { (void)fwrite(resp.body, 1, resp.body_len, fp); fclose(fp); }
+        }
+        amiga_dt_info_t dti;
+        memset(&dti, 0, sizeof(dti));
+        char *dt_txt = (char *)malloc(65536U);
+        char *html = NULL;
+        if (dt_txt && amiga_dt_decode_text(lp, &dti, dt_txt, 65536U) >= 0 && dti.base_name[0]) {
+            html = aw_dt_to_html(tab->url, dti.base_name, dt_txt);
+        }
+        free(dt_txt);
+        if (!is_local) remove(lp);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+        else { aw_dom_parse_html(app, tab, (const char *)resp.body, resp.body_len); }
     } else if (strstr(resp.content_type, "svg")) {
         size_t wcap = resp.body_len + 256U;
         char *wrap = (char *)malloc(wcap);
@@ -480,12 +530,37 @@ int main(int argc, char **argv) {
     app->running = true;
     app->dirty = true;
     app->img_cache_budget = AW_IMG_CACHE_DEF;
+    app->http_cache_budget = AW_HTTP_CACHE_DEF;
+    app->js_engine = AW_JS_ENGINE_QJS;
+
+#ifdef __AMIGAOS68K_POSIX__
+    {
+        amiga_mem_info_t mi;
+        memset(&mi, 0, sizeof(mi));
+        if (amiga_mem_query(&mi) == 0) {
+            app->exec_free_bytes = mi.exec_free_bytes;
+            app->hmem_total_mib  = mi.hmem_total_mib;
+            app->hmem_free_mib   = mi.hmem_free_mib;
+            app->rad_count       = mi.rad_count;
+            if (mi.rad_count > 0 && mi.rad_path[0]) {
+                snprintf(app->rad_cache_dir, sizeof(app->rad_cache_dir), "%s/.aw_cache", mi.rad_path);
+            }
+            if (mi.exec_free_bytes > 0 && mi.exec_free_bytes < (4U * 1024U * 1024U)) {
+                app->low_mem = true;
+                app->img_cache_budget = AW_IMG_CACHE_LOW;
+                app->http_cache_budget = AW_HTTP_CACHE_LOW;
+            }
+        }
+    }
+#endif
 
     static const char *const def_bm[][2] = {
         { "Welcome",  "SYS:Samples/welcome_web.html" },
         { "SVG Demo", "SYS:Samples/Web/sample.svg" },
         { "Markdown", "SYS:Samples/Web/sample.md" },
+        { "SQLite",   "SYS:Samples/Web/sample.sqlite" },
         { "GDRIVE:",  "GDRIVE:" },
+        { "Plugins",  "about:plugins" },
         { "Apps",     "about:apps" },
         { "Memory",   "about:memory" },
     };
@@ -502,8 +577,17 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--low-mem") == 0) {
             app->low_mem = true;
             app->img_cache_budget = AW_IMG_CACHE_LOW;
+            app->http_cache_budget = AW_HTTP_CACHE_LOW;
+        }
+        else if (strcmp(argv[i], "--no-cache") == 0) app->no_cache = true;
+        else if (strcmp(argv[i], "--js-engine") == 0 && i + 1 < argc) {
+            const char *je = argv[++i];
+            if (strcasecmp(je, "mujs") == 0) app->js_engine = AW_JS_ENGINE_MUJS;
+            else if (strcasecmp(je, "off") == 0 || strcasecmp(je, "none") == 0) app->js_engine = AW_JS_ENGINE_OFF;
+            else app->js_engine = AW_JS_ENGINE_QJS;
         }
         else if (strcmp(argv[i], "--mem-stats") == 0) app->mem_stats = true;
+        else if (strcmp(argv[i], "--perf-stats") == 0) app->perf_stats = true;
         else if (strcmp(argv[i], "--no-spawn") == 0) app->no_spawn = true;
         else if (strcmp(argv[i], "--open-devtools") == 0) app->show_devtools = true;
         else if (strcmp(argv[i], "--devtools-network") == 0) { app->show_devtools = true; app->devtools_tab = 1; }
@@ -513,7 +597,7 @@ int main(int argc, char **argv) {
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
         else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) app->hold_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--version") == 0) {
-            printf("AmigaWeb 1.1 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
+            printf("AmigaWeb 1.2 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
                    (unsigned long)sizeof(aw_app_t), (unsigned long)sizeof(aw_tab_t));
             free(app);
             return 0;
@@ -533,6 +617,7 @@ int main(int argc, char **argv) {
         fflush(stdout);
         if (dump_dom || app->hold_ms <= 0) {
             if (app->mem_stats) aw_print_mem_stats(app);
+            aw_http_cache_clear(app);
             aw_img_cache_clear(app);
             aw_render_shutdown();
             aw_net_shutdown();
@@ -549,11 +634,12 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 1.1 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    app->wb_win = amiga_wb_win_open("AmigaWeb 1.2 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
     if (app->wb_win < 0) {
         fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
         fflush(stderr);
         for (int i = 0; i < app->tab_count; i++) aw_tab_free_all(&app->tabs[i]);
+        aw_http_cache_clear(app);
         aw_img_cache_clear(app);
         aw_render_shutdown();
         aw_net_shutdown();
@@ -571,12 +657,23 @@ int main(int argc, char **argv) {
 
     while (app->running && app->fb) {
         if (app->dirty) {
+            uint32_t t_r0 = g_monotonic_ms();
             aw_render_frame(app);
+            app->last_render_ms = g_monotonic_ms() - t_r0;
             amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
             app->dirty = false;
             if (!printed_ready) {
                 printed_ready = true;
                 aw_tab_t *at = &app->tabs[app->active_tab];
+                if (app->mem_stats || app->perf_stats) {
+                    uint32_t gh = 0, gm = 0; size_t gb = 0;
+                    aw_glyph_cache_stats(&gh, &gm, &gb);
+                    printf("[AMIGAWEB-PERF] render_ms=%u glyph_hits=%u glyph_misses=%u glyph_bytes=%lu http_hits=%u http_misses=%u hmem_free=%u rad=%u\n",
+                           (unsigned)app->last_render_ms, (unsigned)gh, (unsigned)gm, (unsigned long)gb,
+                           (unsigned)app->http_cache_hits, (unsigned)app->http_cache_misses,
+                           (unsigned)app->hmem_free_mib, (unsigned)app->rad_count);
+                    fflush(stdout);
+                }
                 printf("[AMIGAWEB-READY] tab='%s' url='%s' status=%ld http=%s tls=%d\n",
                        at->title, at->url, at->last_status,
                        at->http_ver[0] ? at->http_ver : "NONE",
@@ -621,6 +718,7 @@ int main(int argc, char **argv) {
     amiga_wb_win_close(app->wb_win);
     free(app->fb);
     for (int i = 0; i < app->tab_count; i++) aw_tab_free_all(&app->tabs[i]);
+    aw_http_cache_clear(app);
     aw_img_cache_clear(app);
     aw_render_shutdown();
     aw_net_shutdown();

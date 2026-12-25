@@ -35,14 +35,14 @@
 #include "bp_font_cp437.h"
 
 #define APP_NAME     "AmigaWebIRC 1.1"
-#define MAX_LINES    160
-#define LINE_SIZE    192
+#define MAX_LINES    128
+#define LINE_SIZE    160
 #define INPUT_SIZE   240
 #define SERVER_SIZE  128
 #define NICK_SIZE    32
 #define CHANNEL_SIZE 64
 #define INBUF_SIZE   4096
-#define OUTBUF_SIZE  8192
+#define OUTBUF_SIZE  4096
 
 static char g_server[SERVER_SIZE]   = "irc.libera.chat";
 static unsigned g_port              = 6697;
@@ -478,15 +478,23 @@ static void parse_irc_uri(const char *uri) {
 }
 
 static void draw_str(uint32_t *fb, int fw, int fh, int x, int y, const char *s, uint32_t fg) {
-    for (int i = 0; s[i] && x + i * 8 + 8 <= fw; i++) {
+    if (!s || x >= fw) return;
+    int r0 = y < 0 ? -y : 0;
+    int r1 = y + 16 > fh ? fh - y : 16;
+    if (r0 >= r1) return;
+    for (int i = 0; s[i]; i++) {
+        int gx = x + i * 8;
+        if (gx + 8 > fw) break;
+        if (gx < 0) continue;
         unsigned char ch = (unsigned char)s[i];
         if (ch < 32 || ch > 126) ch = ' ';
         const uint8_t *g = g_bp_ascii_8x16[ch - 32];
-        for (int r = 0; r < 16; r++) {
-            int py = y + r; if (py < 0 || py >= fh) continue;
+        for (int r = r0; r < r1; r++) {
+            uint8_t bits = g[r];
+            if (!bits) continue;
+            uint32_t *row = fb + (size_t)(y + r) * (size_t)fw + (size_t)gx;
             for (int c = 0; c < 8; c++) {
-                int px = x + i * 8 + c; if (px < 0 || px >= fw) continue;
-                if (g[r] & (0x80U >> c)) fb[py * fw + px] = fg;
+                if (bits & (0x80U >> c)) row[c] = fg;
             }
         }
     }

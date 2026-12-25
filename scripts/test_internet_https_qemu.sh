@@ -150,12 +150,12 @@ def main():
 
         # 2. Strict TLS curl https://example.com (NO -k!; HTTP/1.1 fallback if Cloudflare edge drops HTTP/2)
         ts = time.time()
-        send_line(p, "/usr/bin/curl -sS --max-time 180 -I https://example.com")
-        out_ex, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
-        if hit and not re.search(r"HTTP/(?:1\.1|2)\s+200", out_ex) and any(c in out_ex for c in ("curl: (16)", "curl: (35)", "curl: (55)", "curl: (56)")):
-            print("\n[RETRY] curl hit transient TLS/HTTP2 error; retrying once with strict TLS --http1.1...")
-            send_line(p, "/usr/bin/curl --http1.1 -sS --max-time 180 -I https://example.com")
-            out_ex, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
+        send_line(p, "/usr/bin/curl -sS --retry 2 --retry-all-errors --retry-delay 1 --max-time 180 -I https://example.com")
+        out_ex, hit = read_until(p, "1.SYS:>", 260, log_buf=full_log)
+        if hit and not re.search(r"HTTP/(?:1\.1|2)\s+200", out_ex) and any(c in out_ex for c in ("curl: (16)", "curl: (35)", "curl: (52)", "curl: (55)", "curl: (56)")):
+            print("\n[RETRY] curl hit transient TLS/HTTP2 error; retrying with strict TLS --http1.1...")
+            send_line(p, "/usr/bin/curl --http1.1 -sS --retry 2 --retry-all-errors --retry-delay 1 --max-time 180 -I https://example.com")
+            out_ex, hit = read_until(p, "1.SYS:>", 260, log_buf=full_log)
         print(f"\n[TIMING] curl https://example.com: {time.time() - ts:.1f}s")
         if not hit or not re.search(r"HTTP/(?:1\.1|2)\s+200", out_ex):
             print(f"FAIL: strict curl https://example.com did not return 200: {out_ex!r}")
@@ -187,12 +187,12 @@ def main():
 
         # 4. Strict TLS curl https://www.google.com (Google GTS root CA verification for Wave 4!)
         ts = time.time()
-        send_line(p, "/usr/bin/curl -sS --max-time 180 -I https://www.google.com")
-        out_gg, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
-        if hit and not re.search(r"HTTP/(?:1\.1|2)\s+200", out_gg) and any(c in out_gg for c in ("curl: (16)", "curl: (35)", "curl: (55)", "curl: (56)")):
-            print("\n[RETRY] curl hit transient TLS/HTTP2 error; retrying once with strict TLS --http1.1...")
-            send_line(p, "/usr/bin/curl --http1.1 -sS --max-time 180 -I https://www.google.com")
-            out_gg, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
+        send_line(p, "/usr/bin/curl -sS --retry 2 --retry-all-errors --retry-delay 1 --max-time 180 -I https://www.google.com")
+        out_gg, hit = read_until(p, "1.SYS:>", 260, log_buf=full_log)
+        if hit and not re.search(r"HTTP/(?:1\.1|2)\s+200", out_gg) and any(c in out_gg for c in ("curl: (16)", "curl: (35)", "curl: (52)", "curl: (55)", "curl: (56)")):
+            print("\n[RETRY] curl hit transient TLS/HTTP2 error; retrying with strict TLS --http1.1...")
+            send_line(p, "/usr/bin/curl --http1.1 -sS --retry 2 --retry-all-errors --retry-delay 1 --max-time 180 -I https://www.google.com")
+            out_gg, hit = read_until(p, "1.SYS:>", 260, log_buf=full_log)
         print(f"\n[TIMING] curl https://www.google.com: {time.time() - ts:.1f}s")
         if not hit or not re.search(r"HTTP/(?:1\.1|2)\s+200", out_gg):
             print(f"FAIL: strict curl https://www.google.com did not return 200: {out_gg!r}")

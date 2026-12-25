@@ -260,9 +260,37 @@ static void aw_apply_decl(aw_css_style_t *st, const char *prop, const char *val)
     }
 }
 
+/* ==================== Fast FNV-1a Hash Helpers ==================== */
+static uint32_t aw_hash_cs(const char *s) {
+    uint32_t h = 2166136261U;
+    if (!s) return 0;
+    while (*s) {
+        h ^= (uint32_t)(unsigned char)*s++;
+        h *= 16777619U;
+    }
+    return h;
+}
+
+static uint32_t aw_hash_ci(const char *s) {
+    uint32_t h = 2166136261U;
+    if (!s) return 0;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        h ^= (uint32_t)c;
+        h *= 16777619U;
+    }
+    return h;
+}
+
 static void aw_parse_decls(aw_css_style_t *st, const char *decls, size_t len) {
-    char *copy = aw_dup_tmp(decls, len);
+    char stack_buf[512];
+    char *copy = (len < sizeof(stack_buf)) ? stack_buf : aw_dup_tmp(decls, len);
     if (!copy) return;
+    if (copy == stack_buf) {
+        if (len && decls) memcpy(copy, decls, len);
+        copy[len] = 0;
+    }
     char *save = NULL;
     char *tok = strtok_r(copy, ";", &save);
     while (tok) {
@@ -277,7 +305,7 @@ static void aw_parse_decls(aw_css_style_t *st, const char *decls, size_t len) {
         }
         tok = strtok_r(NULL, ";", &save);
     }
-    free(copy);
+    if (copy != stack_buf) free(copy);
 }
 
 void aw_css_parse_sheet(aw_tab_t *tab, const char *css, size_t len) {
@@ -307,6 +335,16 @@ void aw_css_parse_sheet(aw_tab_t *tab, const char *css, size_t len) {
                     aw_css_rule_t *r = &tab->rules[tab->rule_count++];
                     memset(r, 0, sizeof(*r));
                     r->selector = aw_arena_strdup(&tab->doc_arena, sel);
+                    if (sel[0] == '#') {
+                        r->sel_kind = AW_SEL_ID;
+                        r->sel_hash = aw_hash_cs(sel + 1);
+                    } else if (sel[0] == '.') {
+                        r->sel_kind = AW_SEL_CLASS;
+                        r->sel_hash = aw_hash_cs(sel + 1);
+                    } else {
+                        r->sel_kind = AW_SEL_TAG;
+                        r->sel_hash = aw_hash_ci(sel);
+                    }
                     aw_parse_decls(&r->st, ob + 1, body_len);
                 }
                 sel = strtok_r(NULL, ",", &save);
@@ -349,6 +387,7 @@ static int aw_add_dom_node(aw_tab_t *tab, int parent, bool is_text, const char *
     n->next_sibling = -1;
     n->is_text = is_text ? 1U : 0U;
     n->tag = aw_arena_strdup(&tab->doc_arena, tag ? tag : "");
+    n->tag_hash = (!is_text && n->tag) ? aw_hash_ci(n->tag) : 0U;
     if (!is_text && tag && aw_is_block_tag(tag)) n->comp.flags |= AW_CSS_IS_BLOCK;
     if (parent >= 0) {
         aw_dom_node_t *p = &tab->nodes[parent];
@@ -410,6 +449,7 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
             if (idx < 0) continue;
             aw_dom_node_t *dn = &tab->nodes[idx];
             dn->id_attr     = aw_node_get_attr_arena(tab, el, "id");
+            dn->id_hash     = dn->id_attr ? aw_hash_cs(dn->id_attr) : 0U;
             dn->class_attr  = aw_node_get_attr_arena(tab, el, "class");
             dn->href        = aw_node_get_attr_arena(tab, el, "href");
             dn->src         = aw_node_get_attr_arena(tab, el, "src");
@@ -481,9 +521,10 @@ int aw_dom_parse_html(aw_app_t *app, aw_tab_t *tab, const char *html, size_t len
 
 int aw_dom_find_by_id(aw_tab_t *tab, const char *id) {
     if (!tab || !id || !id[0]) return -1;
+    uint32_t h = aw_hash_cs(id);
     for (int i = 0; i < tab->node_count; i++) {
-        if (!tab->nodes[i].is_text && tab->nodes[i].id_attr &&
-            strcmp(tab->nodes[i].id_attr, id) == 0) return i;
+        if (!tab->nodes[i].is_text && tab->nodes[i].id_hash == h &&
+            tab->nodes[i].id_attr && strcmp(tab->nodes[i].id_attr, id) == 0) return i;
     }
     return -1;
 }
@@ -491,12 +532,13 @@ int aw_dom_find_by_id(aw_tab_t *tab, const char *id) {
 int aw_dom_find_selector(aw_tab_t *tab, const char *sel) {
     if (!tab || !sel || !sel[0]) return -1;
     if (sel[0] == '#') return aw_dom_find_by_id(tab, sel + 1);
+    uint32_t th = (sel[0] != '.') ? aw_hash_ci(sel) : 0U;
     for (int i = 0; i < tab->node_count; i++) {
         aw_dom_node_t *n = &tab->nodes[i];
         if (n->is_text) continue;
         if (sel[0] == '.') {
             if (n->class_attr && strstr(n->class_attr, sel + 1)) return i;
-        } else if (n->tag && strcasecmp(n->tag, sel) == 0) {
+        } else if (n->tag_hash == th && n->tag && strcasecmp(n->tag, sel) == 0) {
             return i;
         }
     }
@@ -528,37 +570,47 @@ void aw_dom_set_text(aw_tab_t *tab, int node_idx, const char *text) {
     }
 }
 
+static void aw_dom_get_text_rec(aw_tab_t *tab, int node_idx, char *out, size_t *pos, size_t cap) {
+    if (node_idx < 0 || node_idx >= tab->node_count || *pos + 1U >= cap) return;
+    aw_dom_node_t *n = &tab->nodes[node_idx];
+    if (n->is_text && n->text) {
+        size_t avail = cap - 1U - *pos;
+        size_t tl = n->text_len ? (size_t)n->text_len : strlen(n->text);
+        if (tl > avail) tl = avail;
+        if (tl > 0) {
+            memcpy(out + *pos, n->text, tl);
+            *pos += tl;
+            out[*pos] = 0;
+        }
+        return;
+    }
+    for (int c = n->first_child; c >= 0 && *pos + 1U < cap; c = tab->nodes[c].next_sibling) {
+        aw_dom_get_text_rec(tab, c, out, pos, cap);
+    }
+}
+
 void aw_dom_get_text(aw_tab_t *tab, int node_idx, char *out, size_t cap) {
     if (!out || cap == 0) return;
     out[0] = 0;
     if (!tab || node_idx < 0 || node_idx >= tab->node_count) return;
-    aw_dom_node_t *n = &tab->nodes[node_idx];
-    if (n->is_text && n->text) {
-        size_t cur = strlen(out);
-        if (cur + 1 < cap) strncat(out, n->text, cap - 1 - cur);
-        return;
-    }
-    for (int c = n->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
-        size_t cur = strlen(out);
-        if (cur + 1 >= cap) break;
-        char tmp[1024];
-        aw_dom_get_text(tab, c, tmp, sizeof(tmp));
-        if (tmp[0]) strncat(out, tmp, cap - 1 - cur);
-    }
+    size_t pos = 0;
+    aw_dom_get_text_rec(tab, node_idx, out, &pos, cap);
 }
 
-static bool aw_sel_matches(const aw_dom_node_t *n, const char *sel) {
-    if (n->is_text || !sel || !sel[0]) return false;
-    if (sel[0] == '#') return n->id_attr && strcmp(n->id_attr, sel + 1) == 0;
-    if (sel[0] == '.') {
+static bool aw_rule_matches(const aw_dom_node_t *n, const aw_css_rule_t *r) {
+    if (n->is_text || !r || !r->selector || !r->selector[0]) return false;
+    if (r->sel_kind == AW_SEL_ID) {
+        return n->id_hash == r->sel_hash && n->id_attr && strcmp(n->id_attr, r->selector + 1) == 0;
+    }
+    if (r->sel_kind == AW_SEL_CLASS) {
         if (!n->class_attr) return false;
-        const char *p = strstr(n->class_attr, sel + 1);
+        const char *p = strstr(n->class_attr, r->selector + 1);
         if (!p) return false;
-        size_t sl = strlen(sel + 1);
+        size_t sl = strlen(r->selector + 1);
         return (p == n->class_attr || isspace((unsigned char)p[-1])) &&
                (p[sl] == 0 || isspace((unsigned char)p[sl]));
     }
-    return n->tag && strcasecmp(n->tag, sel) == 0;
+    return n->tag_hash == r->sel_hash && n->tag && strcasecmp(n->tag, r->selector) == 0;
 }
 
 static void aw_merge_style(aw_css_style_t *dst, const aw_css_style_t *src) {
@@ -652,7 +704,7 @@ static void aw_layout_node(aw_lay_ctx_t *lc, int nidx, int x, int w,
     }
 
     for (int r = 0; r < t->rule_count; r++) {
-        if (aw_sel_matches(n, t->rules[r].selector)) aw_merge_style(&st, &t->rules[r].st);
+        if (aw_rule_matches(n, &t->rules[r])) aw_merge_style(&st, &t->rules[r].st);
     }
     if (n->style_attr && n->style_attr[0]) aw_parse_decls(&st, n->style_attr, strlen(n->style_attr));
     n->comp = st;

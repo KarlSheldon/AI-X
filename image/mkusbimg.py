@@ -204,6 +204,8 @@ def main():
             f.write("AMPL\nNAME=IFFMeta\nVERSION=1.0\nKIND=DATATYPE\nCMD=IFFInfo\nEXEC=Echo \"[Plugin IFFMeta] EA IFF-85 ILBM/8SVX DataType ready!\"\n")
         with open(os.path.join(sys_dir, "Plugins", "rexx_math.plugin"), "w") as f:
             f.write("AMPL\nNAME=RexxMath\nVERSION=1.0\nKIND=AREXX\nCMD=RxSquare\nEXEC=SAY 'ARexx Plugin OK! 12*12=' || 12*12\n")
+        with open(os.path.join(sys_dir, "Plugins", "web_accel.plugin"), "w") as f:
+            f.write("AMPL\nNAME=WebAccel\nVERSION=1.2\nKIND=WEB\nCMD=WebCacheInfo\nEXEC=Echo \"[Plugin WebAccel] AmigaWeb 1.2 DataTypes+GlyphCache+RAD active!\"\n")
 
         # Sample ARexx scripts
         with open(os.path.join(sys_dir, "REXX", "test_ipc.rexx"), "w") as f:

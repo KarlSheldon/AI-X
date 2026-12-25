@@ -441,45 +441,102 @@ static void aw_run_lua(aw_app_t *app, aw_tab_t *tab, const char *code) {
     g_lua_tab = NULL;
 }
 
+static void aw_run_mujs(aw_app_t *app, const char *code, size_t len) {
+    if (!app || !code || len == 0) return;
+    const char *tp = "/ram/.aw_js.tmp";
+    FILE *fp = fopen(tp, "wb");
+    if (!fp) {
+        tp = "/tmp/.aw_js.tmp";
+        fp = fopen(tp, "wb");
+    }
+    if (!fp) {
+        aw_log_console(app, 'E', "MuJS: cannot write temp script");
+        return;
+    }
+    (void)fwrite(code, 1, len, fp);
+    fclose(fp);
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "/usr/bin/amijs %s 2>&1", tp);
+    FILE *pp = popen(cmd, "r");
+    if (pp) {
+        char line[220];
+        while (fgets(line, sizeof(line), pp)) {
+            size_t ll = strlen(line);
+            while (ll > 0 && (line[ll - 1] == '\n' || line[ll - 1] == '\r')) line[--ll] = 0;
+            if (line[0]) aw_log_console(app, 'I', line);
+        }
+        pclose(pp);
+    } else {
+        aw_log_console(app, 'E', "MuJS: failed to spawn /usr/bin/amijs");
+    }
+    remove(tp);
+}
+
+static size_t aw_dom_text_len(aw_tab_t *tab, int node_idx) {
+    if (!tab || node_idx < 0 || node_idx >= tab->node_count) return 0;
+    aw_dom_node_t *n = &tab->nodes[node_idx];
+    if (n->is_text) return n->text_len ? (size_t)n->text_len : (n->text ? strlen(n->text) : 0);
+    size_t total = 0;
+    for (int c = n->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+        total += aw_dom_text_len(tab, c);
+        if (total >= AW_MAX_SCRIPT_BYTES) return AW_MAX_SCRIPT_BYTES;
+    }
+    return total;
+}
+
 void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
     if (!app || !tab) return;
     JSRuntime *js_rt = NULL;
     JSContext *js_ctx = NULL;
     aw_js_ctx_t sc = { app, tab };
-    char *code = NULL;
+    bool ran_any = false;
 
     for (int i = 0; i < tab->node_count; i++) {
         aw_dom_node_t *n = &tab->nodes[i];
         if (n->is_text || !n->tag || strcasecmp(n->tag, "script") != 0) continue;
-        if (!code) {
-            code = (char *)malloc(AW_MAX_SCRIPT_BYTES);
-            if (!code) break;
-        }
-        code[0] = 0;
+        const char *st = n->script_type ? n->script_type : "";
+        bool is_lua = (strcasecmp(st, "text/lua") == 0 || strcasecmp(st, "application/lua") == 0);
+        if (!is_lua && app->js_engine == AW_JS_ENGINE_OFF) continue;
+
+        char *code = NULL;
+        size_t code_len = 0;
         if (n->src && n->src[0]) {
             char full[AW_MAX_URL];
             aw_resolve_url(tab->url, n->src, full, sizeof(full));
             aw_net_resp_t resp;
-            if (aw_net_fetch(app, full, "GET", NULL, 0, &resp) == 0 && resp.body) {
-                size_t cl = resp.body_len < AW_MAX_SCRIPT_BYTES - 1 ? resp.body_len : AW_MAX_SCRIPT_BYTES - 1;
-                memcpy(code, resp.body, cl);
-                code[cl] = 0;
+            if (aw_net_fetch(app, full, "GET", NULL, 0, &resp) == 0 && resp.body && resp.body_len > 0) {
+                code_len = resp.body_len < AW_MAX_SCRIPT_BYTES - 1 ? resp.body_len : AW_MAX_SCRIPT_BYTES - 1;
+                code = (char *)malloc(code_len + 1U);
+                if (code) {
+                    memcpy(code, resp.body, code_len);
+                    code[code_len] = 0;
+                }
             }
             aw_net_resp_free(&resp);
         } else {
-            aw_dom_get_text(tab, i, code, AW_MAX_SCRIPT_BYTES);
+            size_t est = aw_dom_text_len(tab, i);
+            if (est == 0) continue;
+            size_t cap = est + 1U;
+            if (cap > AW_MAX_SCRIPT_BYTES) cap = AW_MAX_SCRIPT_BYTES;
+            code = (char *)malloc(cap);
+            if (code) {
+                aw_dom_get_text(tab, i, code, cap);
+                code_len = strlen(code);
+            }
         }
-        if (!code[0]) continue;
-        const char *st = n->script_type ? n->script_type : "";
-        if (strcasecmp(st, "text/lua") == 0 || strcasecmp(st, "application/lua") == 0) {
+        if (!code || code_len == 0) { free(code); continue; }
+        ran_any = true;
+        if (is_lua) {
             aw_run_lua(app, tab, code);
+        } else if (app->js_engine == AW_JS_ENGINE_MUJS) {
+            aw_run_mujs(app, code, code_len);
         } else {
             if (!js_rt) js_rt = aw_js_create_env(app, tab, &sc, &js_ctx);
-            if (js_rt && js_ctx) aw_eval_js(js_rt, js_ctx, app, code, strlen(code));
+            if (js_rt && js_ctx) aw_eval_js(js_rt, js_ctx, app, code, code_len);
         }
+        free(code);
     }
-    free(code);
     if (js_ctx) JS_FreeContext(js_ctx);
     if (js_rt) JS_FreeRuntime(js_rt);
-    malloc_trim(0);
+    if (ran_any) malloc_trim(0);
 }

@@ -25,10 +25,10 @@ void plugins_init(void) {
 
 int plugins_load(const char *path) {
     if (g_plugin_count >= MAX_PLUGINS) return -1;
-    char *buf = (char *)k68_malloc(4096);
+    char *buf = (char *)k68_malloc(1024);
     if (!buf) return -1;
     uint32_t sz = 0;
-    if (vfs_read_all(path, buf, 4095, &sz) != 0 || sz < 8) { k68_free(buf); return -1; }
+    if (vfs_read_all(path, buf, 1023, &sz) != 0 || sz < 8) { k68_free(buf); return -1; }
     buf[sz] = '\0';
     if (k68_strncmp(buf, "AMPL", 4) != 0) { k68_free(buf); return -1; }
 
@@ -48,15 +48,25 @@ int plugins_load(const char *path) {
         else if (k68_strnicmp(line, "KIND=", 5) == 0) k68_strncpy(pl->kind, line + 5, 15);
         else if (k68_strnicmp(line, "CMD=", 4) == 0) k68_strncpy(pl->cmd_name, line + 4, 23);
         else if (k68_strnicmp(line, "EXEC=", 5) == 0) {
-            pl->code_buf = (uint8_t *)k68_malloc(256);
-            k68_strncpy((char *)pl->code_buf, line + 5, 255);
+            size_t elen = k68_strlen(line + 5);
+            if (elen > 255) elen = 255;
+            if (pl->code_buf) { k68_free(pl->code_buf); pl->code_buf = NULL; }
+            pl->code_buf = (uint8_t *)k68_malloc(elen + 1);
+            if (pl->code_buf) {
+                k68_memcpy(pl->code_buf, line + 5, elen);
+                pl->code_buf[elen] = '\0';
+            }
         }
     }
     k68_free(buf);
-    if (!pl->name[0]) return -1;
+    if (!pl->name[0]) {
+        if (pl->code_buf) { k68_free(pl->code_buf); pl->code_buf = NULL; }
+        return -1;
+    }
     /* Check if already loaded */
     for (int i = 0; i < g_plugin_count; i++) {
         if (k68_stricmp(g_plugins[i].name, pl->name) == 0) {
+            if (pl->code_buf) { k68_free(pl->code_buf); pl->code_buf = NULL; }
             g_plugins[i].loaded = true;
             return 0;
         }

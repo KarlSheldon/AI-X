@@ -188,6 +188,10 @@ static int http_req(const gd_cfg_t *cfg, const char *method, const char *url,
     }
 
     curl_easy_setopt(ch, CURLOPT_URL, url);
+    curl_easy_setopt(ch, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(ch, CURLOPT_BUFFERSIZE, 16384L);
+    curl_easy_setopt(ch, CURLOPT_MAXCONNECTS, 2L);
+    curl_easy_setopt(ch, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
     curl_easy_setopt(ch, CURLOPT_CUSTOMREQUEST, method);
     curl_easy_setopt(ch, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(ch, CURLOPT_FOLLOWLOCATION, 1L);

@@ -623,7 +623,22 @@ char *aw_dir_to_html(const char *display_url, const char *posix_dir) {
     return sb_finish(&sb);
 }
 
-/* ==================== 7. about:memory & about:apps ==================== */
+/* ==================== 7. Kickstart DataTypes v47.3 HTML Wrapper ==================== */
+char *aw_dt_to_html(const char *display_url, const char *dt_name, const char *text) {
+    aw_sb_t sb;
+    if (!sb_init(&sb, 4096U)) return NULL;
+    sb_doc_head(&sb, display_url ? display_url : "DataType");
+    sb_puts(&sb, "<h1>DataType: ");
+    sb_put_esc_str(&sb, dt_name && dt_name[0] ? dt_name : "unknown");
+    sb_puts(&sb, "</h1><div class=\"card\"><p>");
+    sb_put_esc_str(&sb, display_url ? display_url : "");
+    sb_puts(&sb, "</p></div><pre>");
+    sb_put_esc_str(&sb, text && text[0] ? text : "(no text content)");
+    sb_puts(&sb, "</pre></body></html>");
+    return sb_finish(&sb);
+}
+
+/* ==================== 8. about:memory, about:plugins & about:apps ==================== */
 char *aw_about_page_html(aw_app_t *app, const char *page) {
     aw_sb_t sb;
     if (!sb_init(&sb, 4096U)) return NULL;
@@ -631,11 +646,11 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         aw_mem_stats_t ms;
         aw_collect_mem_stats(app, &ms);
         sb_doc_head(&sb, "about:memory");
-        sb_puts(&sb, "<h1>AmigaWeb Memory Inspector</h1><div class=\"card\"><table>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.2 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
         sb_puts(&sb, "<tr><th>Metric</th><th>Current</th><th>Notes</th></tr>");
-        char row[256];
-        snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Previous baseline: 8,353,032 B</td></tr>",
-                 (unsigned long)ms.app_struct_bytes);
+        char row[288];
+        snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums</td></tr>",
+                 (unsigned long)ms.app_struct_bytes, (unsigned)ms.last_render_ms);
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>Doc slab arenas</td><td>%lu B</td><td>%d nodes, %d CSS rules</td></tr>",
                  (unsigned long)ms.arena_doc_bytes, ms.total_nodes, ms.total_rules);
@@ -643,37 +658,97 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         snprintf(row, sizeof(row), "<tr><td>Layout slab arenas</td><td>%lu B</td><td>%d boxes, %d inactive shed</td></tr>",
                  (unsigned long)ms.arena_layout_bytes, ms.total_boxes, ms.inactive_shed);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>Dynamic arrays</td><td>%lu B</td><td>Growable nodes/rules/boxes/history</td></tr>",
-                 (unsigned long)ms.array_bytes);
-        sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>Shared LRU image cache</td><td>%lu / %lu B</td><td>%d/%d slots (hits=%u, evict=%u)</td></tr>",
                  (unsigned long)ms.img_cache_bytes, (unsigned long)(app ? app->img_cache_budget : AW_IMG_CACHE_DEF),
                  ms.img_slots_used, AW_IMG_CACHE_SLOTS, ms.img_hits, ms.img_evictions);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>glibc heap / mmap</td><td>%lu B used / %lu B free / %lu B mmap</td><td>malloc_trim(0) returns pages to kernel</td></tr>",
+        snprintf(row, sizeof(row), "<tr><td>Bounded HTTP cache</td><td>%lu / %lu B</td><td>%d/%d slots (hits=%u, miss=%u, ev=%u)</td></tr>",
+                 (unsigned long)ms.http_cache_bytes, (unsigned long)(app ? app->http_cache_budget : AW_HTTP_CACHE_DEF),
+                 ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.http_misses, ms.http_evictions);
+        sb_puts(&sb, row);
+        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 65536 B</td><td>hits=%u, misses=%u (zero per-glyph malloc)</td></tr>",
+                 (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses);
+        sb_puts(&sb, row);
+        snprintf(row, sizeof(row), "<tr><td>glibc heap / mmap</td><td>%lu B / %lu B free / %lu B mmap</td><td>malloc_trim(0) returns pages to kernel</td></tr>",
                  (unsigned long)ms.heap_used, (unsigned long)ms.heap_free, (unsigned long)ms.mmap_bytes);
         sb_puts(&sb, row);
-        sb_puts(&sb, "</table></div><p><a href=\"about:apps\">Open about:apps</a></p></body></html>");
+        snprintf(row, sizeof(row), "<tr><td>68060 / HighMem / RAD:</td><td>Exec %lu KiB | HMEM %u/%u MiB</td><td>RAD drives=%u | cache=%s</td></tr>",
+                 (unsigned long)(ms.exec_free_bytes / 1024U),
+                 (unsigned)ms.hmem_free_mib, (unsigned)ms.hmem_total_mib,
+                 (unsigned)ms.rad_count, (app && app->rad_cache_dir[0]) ? app->rad_cache_dir : "RAM-only");
+        sb_puts(&sb, row);
+        sb_puts(&sb, "</table></div><p><a href=\"about:plugins\">about:plugins</a> | <a href=\"about:apps\">about:apps</a></p></body></html>");
+        return sb_finish(&sb);
+    }
+
+    if (page && strcasecmp(page, "plugins") == 0) {
+        sb_doc_head(&sb, "about:plugins");
+        sb_puts(&sb, "<h1>AmigaWeb 1.2 Plugins, DataTypes &amp; Volumes</h1>");
+        sb_puts(&sb, "<h2>AMPL OS Plugins (SYS:Plugins/)</h2><table><tr><th>Plugin</th><th>Kind</th><th>Command</th><th>Version</th></tr>");
+        DIR *dp = opendir("/sys/Plugins");
+        int pcnt = 0;
+        if (dp) {
+            struct dirent *de;
+            while ((de = readdir(dp)) != NULL && pcnt < 32) {
+                if (!strstr(de->d_name, ".plugin")) continue;
+                char pp[300];
+                snprintf(pp, sizeof(pp), "/sys/Plugins/%s", de->d_name);
+                FILE *fp = fopen(pp, "r");
+                if (!fp) continue;
+                char name[48] = "", kind[24] = "", cmd[32] = "", ver[16] = "";
+                char ln[160];
+                while (fgets(ln, sizeof(ln), fp)) {
+                    size_t ll = strlen(ln);
+                    while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = 0;
+                    if (strncmp(ln, "NAME=", 5) == 0) snprintf(name, sizeof(name), "%.*s", (int)sizeof(name) - 1, ln + 5);
+                    else if (strncmp(ln, "KIND=", 5) == 0) snprintf(kind, sizeof(kind), "%.*s", (int)sizeof(kind) - 1, ln + 5);
+                    else if (strncmp(ln, "CMD=", 4) == 0) snprintf(cmd, sizeof(cmd), "%.*s", (int)sizeof(cmd) - 1, ln + 4);
+                    else if (strncmp(ln, "VERSION=", 8) == 0) snprintf(ver, sizeof(ver), "%.*s", (int)sizeof(ver) - 1, ln + 8);
+                }
+                fclose(fp);
+                char row[512];
+                snprintf(row, sizeof(row), "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>",
+                         name[0] ? name : de->d_name, kind[0] ? kind : "DOS", cmd[0] ? cmd : "-", ver[0] ? ver : "1.0");
+                sb_puts(&sb, row);
+                pcnt++;
+            }
+            closedir(dp);
+        }
+        if (pcnt == 0) sb_puts(&sb, "<tr><td colspan=\"4\">No .plugin manifests found</td></tr>");
+        sb_puts(&sb, "</table><h2>Kickstart DataTypes v47.3 (58 Types)</h2><div class=\"card\">");
+        sb_puts(&sb, "<p>Web + Document formats decoded natively via SYS_AMIGA_LVO op 25: DOCX/XLSX/PPTX/RTF, SQLite 3, YAML/TOML, WOFF/WOFF2, MHTML, ZIP/LHA/7z/TAR/GZ/BZ2/XZ/RAR.</p>");
+        sb_puts(&sb, "<p>Audio codecs (MP3/MP2/FLAC) pre-size PCM and subframe buffers to cut peak kernel heap up to 45x.</p></div>");
+        sb_puts(&sb, "<h2>System Accelerators &amp; Cloud Mounts</h2><div class=\"card\">");
+        char sysrow[256];
+        snprintf(sysrow, sizeof(sysrow), "<p>HighMem: %u/%u MiB free | RAD: %u mounted | GDRIVE: /mnt/gdrive | Downloads: %s</p>",
+                 app ? (unsigned)app->hmem_free_mib : 0U,
+                 app ? (unsigned)app->hmem_total_mib : 0U,
+                 app ? (unsigned)app->rad_count : 0U,
+                 (app && app->downloads_dir_amiga[0]) ? app->downloads_dir_amiga : "SYS:Downloads");
+        sb_puts(&sb, sysrow);
+        sb_puts(&sb, "<p><a href=\"about:memory\">about:memory</a> | <a href=\"about:apps\">about:apps</a> | <a href=\"SYS:Samples/Web/sample.sqlite\">sample.sqlite</a></p></div></body></html>");
         return sb_finish(&sb);
     }
 
     sb_doc_head(&sb, "about:apps");
     sb_puts(&sb, "<h1>AmigaWork Suite &amp; Web Apps</h1>");
     sb_puts(&sb, "<table><tr><th>Application</th><th>Binary / Scheme</th><th>Role</th></tr>");
-    sb_puts(&sb, "<tr><td>AmigaWeb</td><td>/usr/bin/amigaweb</td><td>Memory-optimized HTTP/2, TLS 1.3, FTP, MD/JSON/CSV/PDF browser</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaWeb 1.2</td><td>/usr/bin/amigaweb</td><td>Glyph-cached, HTTP-cached, DataTypes-bridged HTTP/2 + TLS 1.3 browser</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaWebIRC</td><td>irc:// / ircs://</td><td>IRC client with mbedTLS 3.6.2 &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmiTelnet</td><td>telnet://</td><td>Telnet client with IAC, NAWS &amp; ANSI terminal type</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaFTP60</td><td>ftp://</td><td>C++17 FTP client &amp; server with Amiga volume mapping</td></tr>");
-    sb_puts(&sb, "<tr><td>AmiJS</td><td>/usr/bin/amijs</td><td>MuJS 1.3.12 standalone JavaScript shell</td></tr>");
+    sb_puts(&sb, "<tr><td>AmiJS</td><td>/usr/bin/amijs</td><td>MuJS 1.3.12 low-RAM JS engine (--js-engine mujs)</td></tr>");
     sb_puts(&sb, "<tr><td>AmiWork</td><td>github://owner/repo</td><td>GitHub snapshot fetcher, safe ZIP extractor &amp; build tool</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaMarkdown</td><td>/usr/bin/amigamarkdown</td><td>Markdown viewer &amp; HTML/text converter</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaJSON</td><td>/usr/bin/amigajson</td><td>JSON validator, formatter &amp; path query tool</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaPDF</td><td>/usr/bin/amigapdf</td><td>PDF info, text extractor &amp; page previewer</td></tr>");
     sb_puts(&sb, "</table><h2>Sample Web &amp; Document Files</h2><div class=\"card\">");
-    sb_puts(&sb, "<p><a href=\"SYS:Samples/Web/sample.md\">sample.md (Markdown)</a> | ");
+    sb_puts(&sb, "<p><a href=\"SYS:Samples/Web/sample.md\">sample.md</a> | ");
     sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.json\">sample.json</a> | ");
-    sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.csv\">sample.csv</a> | ");
-    sb_puts(&sb, "<a href=\"GDRIVE:\">GDRIVE: Cloud Disk</a> | ");
+    sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.sqlite\">sample.sqlite</a> | ");
+    sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.docx\">sample.docx</a> | ");
+    sb_puts(&sb, "<a href=\"GDRIVE:\">GDRIVE:</a> | ");
+    sb_puts(&sb, "<a href=\"about:plugins\">about:plugins</a> | ");
     sb_puts(&sb, "<a href=\"about:memory\">about:memory</a></p></div></body></html>");
     return sb_finish(&sb);
 }

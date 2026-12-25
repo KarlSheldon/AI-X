@@ -56,9 +56,34 @@ static void dw_sb_putc(char **buf, ULONG *len, ULONG *cap, char c) {
     (*buf)[*len] = 0;
 }
 
+static void dw_sb_write(char **buf, ULONG *len, ULONG *cap, const char *s, ULONG slen) {
+    if (!*buf || !s || slen == 0) return;
+    if (*len + slen + 1U > *cap) {
+        if (*len + 1U >= 262144U) return;
+        ULONG nc = *cap ? *cap : 256U;
+        while (nc < *len + slen + 1U && nc < 262144U) nc *= 2U;
+        if (nc > 262144U) nc = 262144U;
+        if (nc > *cap) {
+            char *nb = (char *)wb_malloc(nc);
+            if (!nb) return;
+            wb_memcpy(nb, *buf, *len);
+            wb_free(*buf);
+            *buf = nb;
+            *cap = nc;
+        }
+    }
+    ULONG avail = (*cap > *len + 1U) ? (*cap - *len - 1U) : 0U;
+    ULONG cp = (slen < avail) ? slen : avail;
+    if (cp > 0) {
+        wb_memcpy(*buf + *len, s, (size_t)cp);
+        *len += cp;
+        (*buf)[*len] = 0;
+    }
+}
+
 static void dw_sb_puts(char **buf, ULONG *len, ULONG *cap, const char *s) {
     if (!s) return;
-    while (*s) dw_sb_putc(buf, len, cap, *s++);
+    dw_sb_write(buf, len, cap, s, (ULONG)wb_strlen(s));
 }
 
 static ULONG dw_read_leb128(const UBYTE *d, ULONG len, ULONG *pos) {

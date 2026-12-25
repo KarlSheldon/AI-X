@@ -386,19 +386,24 @@ def main():
         if not ok:
             raise RuntimeError("Did not reach AmigaDOS prompt")
 
-        # 1. AmigaWeb Memory DevTools screenshot + [AMIGAWEB-MEM] stats
-        send_line(p, "AmigaWeb --mem-stats --open-devtools --devtools-memory --hold-ms 2500 --url SYS:Samples/Web/sample.md")
+        # 1. AmigaWeb 1.2 Memory DevTools screenshot + [AMIGAWEB-MEM] + [AMIGAWEB-PERF] stats
+        send_line(p, "AmigaWeb --mem-stats --perf-stats --open-devtools --devtools-memory --hold-ms 2500 --url SYS:Samples/Web/sample.md")
         out_aw, hit_ready = read_until(p, "[AMIGAWEB-READY]", 75, log_buf=full_log)
         if not hit_ready:
             raise RuntimeError("AmigaWeb sample.md did not print [AMIGAWEB-READY]")
         time.sleep(0.8)
         capture_png(args.png_dir, "amigaweb_mem_devtools")
         out_aw2, hit_prompt = read_until(p, "1.SYS:>", 45, log_buf=full_log)
-        if not hit_prompt or "[AMIGAWEB-MEM]" not in (out_aw + out_aw2):
-            raise RuntimeError("AmigaWeb missing [AMIGAWEB-MEM] output")
+        combined_aw = out_aw + out_aw2
+        if not hit_prompt or "[AMIGAWEB-MEM]" not in combined_aw or "[AMIGAWEB-PERF]" not in combined_aw:
+            raise RuntimeError("AmigaWeb missing [AMIGAWEB-MEM] or [AMIGAWEB-PERF] output")
 
-        # 2. about:memory + --low-mem + FTP listing + JSON + CSV + local dir
+        # 2. about:memory + about:plugins + --low-mem + DataTypes v47.3 native viewers + --js-engine mujs + FTP + JSON + CSV + dir
         run_cmd(p, full_log, "AmigaWeb --low-mem --mem-stats --hold-ms 150 --url about:memory", ["[AMIGAWEB-MEM]", "[AMIGAWEB-READY]"], 90)
+        run_cmd(p, full_log, "AmigaWeb --no-spawn --dump-dom --hold-ms 150 --url about:plugins", ["WebAccel", "SYS_AMIGA_LVO op 25", "[AMIGAWEB-READY]"], 90)
+        run_cmd(p, full_log, "AmigaWeb --no-spawn --dump-dom --hold-ms 150 --url SYS:Samples/Web/sample.sqlite", ["sqlite", "[AMIGAWEB-READY]"], 90)
+        run_cmd(p, full_log, "AmigaWeb --no-spawn --dump-dom --hold-ms 150 --url SYS:Samples/Web/sample.docx", ["office", "[AMIGAWEB-READY]"], 90)
+        run_cmd(p, full_log, f"AmigaWeb --no-spawn --js-engine mujs --mem-stats --hold-ms 150 --url http://10.0.2.2:{http_port}/sample.html", ["[AMIGAWEB-READY]"], 90)
         run_cmd(p, full_log, f"AmigaWeb --mem-stats --hold-ms 150 --url ftp://anonymous:pass@10.0.2.2:{ftp_srv.port}/", ["[AMIGAWEB-READY]", "http=FTP", "status=221"], 90)
         run_cmd(p, full_log, "AmigaWeb --hold-ms 150 --url SYS:Samples/Web/sample.json", ["[AMIGAWEB-READY]"], 90)
         run_cmd(p, full_log, "AmigaWeb --hold-ms 150 --url SYS:Samples/Web/sample.csv", ["[AMIGAWEB-READY]"], 90)

@@ -140,12 +140,25 @@ void dt_scale_argb_fit(const ULONG *src, ULONG sw, ULONG sh, ULONG max_w, ULONG 
     if (dh == 0) dh = 1;
     ULONG *dst = (ULONG *)wb_malloc((size_t)dw * (size_t)dh * 4U);
     if (!dst) { *out_px = NULL; *out_w = 0; *out_h = 0; return; }
-    for (ULONG y = 0; y < dh; y++) {
-        ULONG sy = (y * sh) / dh;
-        const ULONG *sr = src + sy * sw;
-        ULONG *dr = dst + y * dw;
-        for (ULONG x = 0; x < dw; x++) {
-            dr[x] = sr[(x * sw) / dw];
+    if (sw < 32768U) {
+        ULONG step_x = (sw << 16) / dw;
+        for (ULONG y = 0; y < dh; y++) {
+            ULONG sy = (y * sh) / dh;
+            const ULONG *sr = src + sy * sw;
+            ULONG *dr = dst + y * dw;
+            ULONG sx_fp = 0;
+            for (ULONG x = 0; x < dw; x++, sx_fp += step_x) {
+                dr[x] = sr[sx_fp >> 16];
+            }
+        }
+    } else {
+        for (ULONG y = 0; y < dh; y++) {
+            ULONG sy = (y * sh) / dh;
+            const ULONG *sr = src + sy * sw;
+            ULONG *dr = dst + y * dw;
+            for (ULONG x = 0; x < dw; x++) {
+                dr[x] = sr[(x * sw) / dw];
+            }
         }
     }
     *out_px = dst;
@@ -164,6 +177,7 @@ void dt_ycbcr_to_argb_fit(const UBYTE *y_plane, ULONG y_stride,
     if (!dh) dh = 1;
     ULONG *dst = (ULONG *)wb_malloc((size_t)dw * (size_t)dh * 4U);
     if (!dst) { *out_px = NULL; *out_w = 0; *out_h = 0; return; }
+    ULONG step_x = (w < 32768U) ? ((w << 16) / dw) : 0U;
     for (ULONG dy = 0; dy < dh; dy++) {
         ULONG sy = (dy * h) / dh;
         ULONG cy = is_420 ? (sy >> 1) : sy;
@@ -171,8 +185,9 @@ void dt_ycbcr_to_argb_fit(const UBYTE *y_plane, ULONG y_stride,
         const UBYTE *ur = u_plane + cy * uv_stride;
         const UBYTE *vr = v_plane + cy * uv_stride;
         ULONG *dr = dst + dy * dw;
-        for (ULONG dx = 0; dx < dw; dx++) {
-            ULONG sx = (dx * w) / dw;
+        ULONG sx_fp = 0;
+        for (ULONG dx = 0; dx < dw; dx++, sx_fp += step_x) {
+            ULONG sx = step_x ? (sx_fp >> 16) : ((dx * w) / dw);
             ULONG cx = sx >> 1;
             int yy = (int)yr[sx] - 16;
             int cb = (int)ur[cx] - 128;
@@ -2586,17 +2601,28 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (len >= 48 && wb_memcmp(buf, "wOF2", 4) == 0) {
         if (dt_decode_woff2(buf, len, o) == 0) { dt_finish(o, "woff2", MAKE_ID('W','O','F','2')); return o; }
     }
-    if (ext_is(name, ".mht") || ext_is(name, ".mhtml") ||
-        (len >= 20 && (wb_strstr((const char *)buf, "MIME-Version:") != NULL && wb_strstr((const char *)buf, "multipart/related") != NULL))) {
-        if (dt_decode_mhtml(buf, len, o) == 0) { dt_finish(o, "mhtml", MAKE_ID('M','H','T','M')); return o; }
-    }
-    if (ext_is(name, ".html") || ext_is(name, ".htm") ||
-        (len >= 10 && (wb_strnicmp((const char *)buf, "<!doctype html", 14) == 0 || wb_strnicmp((const char *)buf, "<html", 5) == 0))) {
-        if (dt_decode_html(buf, len, o) == 0) { dt_finish(o, "html", MAKE_ID('H','T','M','L')); return o; }
-    }
-    if (ext_is(name, ".svgz") || ext_is(name, ".svg") ||
-        (len >= 8 && (wb_strstr((const char *)buf, "<svg") != NULL || wb_strstr((const char *)buf, "<SVG") != NULL))) {
-        if (dt_decode_svg(buf, len, o) == 0) { dt_finish(o, "svg", MAKE_ID('S','V','G',' ')); return o; }
+    {
+        ULONG scan = (len < 2048U) ? len : 2048U;
+        BOOL has_mime = FALSE, has_mp = FALSE, has_svg = FALSE;
+        for (ULONG i = 0; i + 4U <= scan; i++) {
+            if (!has_svg && buf[i] == '<' && (buf[i + 1] == 's' || buf[i + 1] == 'S') &&
+                (buf[i + 2] == 'v' || buf[i + 2] == 'V') && (buf[i + 3] == 'g' || buf[i + 3] == 'G'))
+                has_svg = TRUE;
+            if (!has_mime && i + 13U <= scan && wb_strnicmp((const char *)buf + i, "MIME-Version:", 13) == 0)
+                has_mime = TRUE;
+            if (!has_mp && i + 17U <= scan && wb_strnicmp((const char *)buf + i, "multipart/related", 17) == 0)
+                has_mp = TRUE;
+        }
+        if (ext_is(name, ".mht") || ext_is(name, ".mhtml") || (len >= 20 && has_mime && has_mp)) {
+            if (dt_decode_mhtml(buf, len, o) == 0) { dt_finish(o, "mhtml", MAKE_ID('M','H','T','M')); return o; }
+        }
+        if (ext_is(name, ".html") || ext_is(name, ".htm") ||
+            (len >= 10 && (wb_strnicmp((const char *)buf, "<!doctype html", 14) == 0 || wb_strnicmp((const char *)buf, "<html", 5) == 0))) {
+            if (dt_decode_html(buf, len, o) == 0) { dt_finish(o, "html", MAKE_ID('H','T','M','L')); return o; }
+        }
+        if (ext_is(name, ".svgz") || ext_is(name, ".svg") || (len >= 8 && has_svg)) {
+            if (dt_decode_svg(buf, len, o) == 0) { dt_finish(o, "svg", MAKE_ID('S','V','G',' ')); return o; }
+        }
     }
     if (ext_is(name, ".xml") || ext_is(name, ".xhtml") || ext_is(name, ".rss") || ext_is(name, ".atom") ||
         (len >= 6 && wb_strnicmp((const char *)buf, "<?xml", 5) == 0)) {

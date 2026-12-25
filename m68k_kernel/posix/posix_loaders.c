@@ -5,6 +5,7 @@
 #include "graphics/rastport.h"
 #include "workbench_apps.h"
 #include "gdrive_ipc.h"
+#include "k68_hmem.h"
 
 /* Clean-room Multi-Process MC68060 User-Mode POSIX Runtime, Streaming ELF32 +
  * PT_INTERP (/lib/ld.so.1) + #! Loader, Complete Linux/m68k unistd_32.h Syscall
@@ -8682,14 +8683,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     if (ew->buf) exec_free_vec(ew->buf);
                     ew->buf = nb; ew->w = bw; ew->h = bh;
                 }
-                ULONG row_bytes = bw * 4U;
-                int copy_err = 0;
-                for (ULONG y = 0; y < bh; y++) {
-                    if (u_copy_from(p, (uint8_t *)ew->buf + (size_t)y * row_bytes, d3 + y * row_bytes, row_bytes) != 0) {
-                        copy_err = -EFAULT; break;
-                    }
-                }
-                if (copy_err) { res = copy_err; break; }
+                ULONG total_bytes = bw * bh * 4U;
+                if (u_copy_from(p, ew->buf, d3, (size_t)total_bytes) != 0) { res = -EFAULT; break; }
                 intuition_redraw_window(ew->win);
                 gfx_present();
                 res = 0;
@@ -8769,14 +8764,69 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (rrc == 0 && d4 && dto->pic_argb && dto->pic_w && dto->pic_h) {
                     ULONG need = dto->pic_w * dto->pic_h * 4U;
                     if (need <= d5) {
-                        ULONG rowb = dto->pic_w * 4U;
-                        for (ULONG y = 0; y < dto->pic_h; y++) {
-                            if (u_copy_to(p, d4 + y * rowb, (const uint8_t *)dto->pic_argb + (size_t)y * rowb, rowb) != 0) {
-                                rrc = -EFAULT; break;
-                            }
-                        }
+                        if (u_copy_to(p, d4, dto->pic_argb, (size_t)need) != 0) rrc = -EFAULT;
                     } else {
                         rrc = -ENOSPC;
+                    }
+                }
+                DisposeDTObject(dto);
+                res = rrc;
+            } else if (d1 == 24) {
+                if (!d2) { res = -EINVAL; break; }
+                struct {
+                    uint32_t exec_free_bytes;
+                    uint32_t exec_fast_bytes;
+                    uint32_t hmem_total_mib;
+                    uint32_t hmem_free_mib;
+                    uint32_t hmem_bank_count;
+                    uint32_t rad_count;
+                    char     rad_path[32];
+                } mi;
+                k68_memset(&mi, 0, sizeof(mi));
+                mi.exec_free_bytes = exec_avail_mem(MEMF_ANY);
+                mi.exec_fast_bytes = exec_avail_mem(MEMF_FAST);
+                k68_hmem_info_t hi;
+                k68_hmem_get_info(&hi);
+                mi.hmem_total_mib  = (uint32_t)(hi.total_bytes >> 20);
+                mi.hmem_free_mib   = (uint32_t)(hi.free_bytes >> 20);
+                mi.hmem_bank_count = hi.bank_count;
+                mi.rad_count       = (uint32_t)hmem_rad_count();
+                if (mi.rad_count > 0) k68_strcpy(mi.rad_path, "/mnt/rad0");
+                res = (u_copy_to(p, d2, &mi, sizeof(mi)) == 0) ? 0 : -EFAULT;
+            } else if (d1 == 25) {
+                char path[256]; path[0] = '\0';
+                if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+                dt_object_t *dto = NewDTObjectA(path, NULL);
+                if (!dto) { res = -ENOENT; break; }
+                struct {
+                    uint32_t group_id, w, h, frames, pcm_rate, pcm_len, arc_count;
+                    char base_name[36];
+                } info;
+                k68_memset(&info, 0, sizeof(info));
+                info.group_id  = dto->dt_GroupID;
+                info.w         = dto->pic_w;
+                info.h         = dto->pic_h;
+                info.frames    = (uint32_t)(dto->anim_count > 0 ? dto->anim_count : 0);
+                info.pcm_rate  = dto->pcm_rate;
+                info.pcm_len   = dto->pcm_len;
+                info.arc_count = (uint32_t)(dto->arc_count > 0 ? dto->arc_count : 0);
+                k68_strncpy(info.base_name, dto->dt_Type.dtn_Header.dth_BaseName, sizeof(info.base_name) - 1);
+                int rrc = 0;
+                if (d3 && u_copy_to(p, d3, &info, sizeof(info)) != 0) rrc = -EFAULT;
+                if (rrc == 0 && d4 && d5 > 0) {
+                    if (dto->text_buf && dto->text_len > 0) {
+                        ULONG cp = dto->text_len;
+                        if (cp >= d5) cp = d5 - 1U;
+                        char z = '\0';
+                        if (u_copy_to(p, d4, dto->text_buf, (size_t)cp) != 0 ||
+                            u_copy_to(p, d4 + cp, &z, 1) != 0) {
+                            rrc = -EFAULT;
+                        } else {
+                            rrc = (int)cp;
+                        }
+                    } else {
+                        char z = '\0';
+                        if (u_copy_to(p, d4, &z, 1) != 0) rrc = -EFAULT;
                     }
                 }
                 DisposeDTObject(dto);

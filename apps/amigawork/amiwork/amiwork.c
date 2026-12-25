@@ -10,6 +10,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -393,6 +394,9 @@ done:
     free(cd);
     free(tail);
     if (fp) fclose(fp);
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
     if (ok && error && error_size) error[0] = '\0';
     return ok;
 }
@@ -455,6 +459,9 @@ static int fetch_url_to_file(const char *url, const char *out_path, int send_gh_
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 16384L);
+    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 2L);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, dl_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
