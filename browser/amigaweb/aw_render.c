@@ -308,8 +308,9 @@ static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
     }
 }
 
-static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, unsigned char ch) {
-    uint32_t key = ((uint32_t)(mono ? 1U : 0U) << 16) | ((uint32_t)(px & 0xFF) << 8) | (uint32_t)ch;
+static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uint32_t ch) {
+    uint32_t key = ((uint32_t)(mono ? 1U : 0U) << 24) | ((uint32_t)(px & 0xFF) << 16) | (ch & 0xFFFFU);
+    if (key == 0U) key = 1U;
     uint32_t set = ((key * 2654435761U) >> 24) & (AW_GLYPH_SETS - 1U);
     if (g_glyph_slab) {
         if (g_glyph_tab[set][0].key == key) {
@@ -329,7 +330,7 @@ static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uns
         FT_Set_Pixel_Sizes(face, 0, (FT_UInt)px);
         *last_px = px;
     }
-    if (FT_Load_Char(face, ch, FT_LOAD_RENDER | FT_LOAD_NO_HINTING) != 0) return NULL;
+    if (FT_Load_Char(face, (FT_ULong)ch, FT_LOAD_RENDER | FT_LOAD_NO_HINTING) != 0) return NULL;
     FT_GlyphSlot g = face->glyph;
     size_t gw = g->bitmap.width;
     size_t gh = g->bitmap.rows;
@@ -355,6 +356,29 @@ static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uns
     return e;
 }
 
+static uint32_t aw_utf8_next(const char **pp) {
+    const unsigned char *s = (const unsigned char *)*pp;
+    unsigned char c = *s;
+    if (c == 0) return 0;
+    if (c < 0x80U) { *pp = (const char *)(s + 1); return c; }
+    if ((c & 0xE0U) == 0xC0U && (s[1] & 0xC0U) == 0x80U) {
+        uint32_t cp = ((uint32_t)(c & 0x1FU) << 6) | (uint32_t)(s[1] & 0x3FU);
+        *pp = (const char *)(s + 2);
+        return cp;
+    }
+    if ((c & 0xF0U) == 0xE0U && (s[1] & 0xC0U) == 0x80U && (s[2] & 0xC0U) == 0x80U) {
+        uint32_t cp = ((uint32_t)(c & 0x0FU) << 12) | ((uint32_t)(s[1] & 0x3FU) << 6) | (uint32_t)(s[2] & 0x3FU);
+        *pp = (const char *)(s + 3);
+        return cp;
+    }
+    if ((c & 0xF8U) == 0xF0U && s[1] && s[2] && s[3]) {
+        *pp = (const char *)(s + 4);
+        return '?';
+    }
+    *pp = (const char *)(s + 1);
+    return (uint32_t)c;
+}
+
 static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
                         int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
@@ -377,10 +401,11 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
     int cy0 = clip_y0 < 0 ? 0 : clip_y0;
     int cy1 = clip_y1 > fh ? fh : clip_y1;
     int cx = x;
-    for (const char *p = s; *p; p++) {
+    const char *p = s;
+    while (*p) {
         if (*p == '\n') break;
-        unsigned char ch = (unsigned char)*p;
-        if (ch < 32) continue;
+        uint32_t ch = aw_utf8_next(&p);
+        if (ch < 32U) continue;
         if (max_w > 0 && cx - x + px / 2 > max_w) break;
         const aw_glyph_entry_t *ge = aw_glyph_get(face, use_mono, px, ch);
         if (!ge) {
@@ -635,16 +660,22 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
     return rc;
 }
 
-const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy) {
-    if (!tab) return NULL;
+int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
+    if (!tab) return -1;
     int sy = vy + tab->scroll_y;
     for (int i = tab->box_count - 1; i >= 0; i--) {
         aw_layout_box_t *b = &tab->boxes[i];
-        if ((b->flags & AW_BOX_IS_LINK) && b->href &&
+        if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
             vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
-            return b->href;
+            return i;
         }
     }
+    return -1;
+}
+
+const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy) {
+    int bi = aw_hit_test_box(tab, vx, vy);
+    if (bi >= 0 && (tab->boxes[bi].flags & AW_BOX_IS_LINK)) return tab->boxes[bi].href;
     return NULL;
 }
 
@@ -702,12 +733,13 @@ void aw_render_frame(aw_app_t *app) {
         aw_draw_text(fb, W, H, bx + 12, AW_TABBAR_H + 23, rb[i], 11, 0xFFFFFFFFU, true, 44, AW_TABBAR_H, AW_CHROME_TOP);
     }
 
-    /* 3. Viewport */
+    /* 3. Viewport (respects page's body background color!) */
     int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
     int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
     int vy0 = AW_CHROME_TOP;
     int vy1 = H - dt_h - sh_h;
-    aw_fill_rect(fb, W, H, 0, vy0, W, vy1 - vy0, 0xFF101C2EU);
+    uint32_t vbg = tab->page_bg ? tab->page_bg : 0xFF101C2EU;
+    aw_fill_rect(fb, W, H, 0, vy0, W, vy1 - vy0, vbg);
 
     for (int i = 0; i < tab->box_count; i++) {
         aw_layout_box_t *b = &tab->boxes[i];
@@ -719,14 +751,37 @@ void aw_render_frame(aw_app_t *app) {
             aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, b->bg);
         }
         if (b->flags & AW_BOX_HAS_BORDER) {
-            aw_draw_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_w > 0 ? b->border_w : 1, b->border_color);
+            uint32_t bc = b->border_color;
+            if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF3182CEU;
+            aw_draw_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_w > 0 ? b->border_w : 1, bc);
         }
-        if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
+        if (b->flags & AW_BOX_IS_INPUT) {
+            const char *val = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
+                              ? tab->forms[b->img_idx].value : "";
+            int tw_px = aw_draw_text(fb, W, H, b->x + 8, dy + 19, val, 13, b->fg, false, b->w - 16, vy0, vy1);
+            if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + 22 < vy1) {
+                aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 6, 2, 16, 0xFF1A202CU);
+            }
+        } else if (b->flags & AW_BOX_IS_BUTTON) {
+            const char *lbl = b->text ? b->text : "Submit";
+            int est = (int)strlen(lbl) * 7;
+            int lx = b->x + (b->w > est ? (b->w - est) / 2 : 6);
+            aw_draw_text(fb, W, H, lx, dy + 17, lbl, 12, b->fg, false, b->w - 8, vy0, vy1);
+        } else if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
             aw_img_entry_t *im = &app->img_cache[b->img_idx];
             if (im->argb) aw_blit_img(fb, W, H, b->x, dy, im->argb, im->w, im->h, vy0, vy1);
         } else if (b->text && b->text[0]) {
-            aw_draw_text_wrap(fb, W, H, b->x, dy, b->text, b->font_size ? b->font_size : 13,
-                              b->fg, (b->flags & AW_BOX_MONO) != 0, b->w, vy0, vy1);
+            int fs = b->font_size ? b->font_size : 13;
+            int tx_draw = b->x;
+            if (b->flags & (AW_BOX_CENTER | AW_BOX_RIGHT)) {
+                int est = (int)strlen(b->text) * ((fs * 56) / 100);
+                if (est < b->w) {
+                    if (b->flags & AW_BOX_CENTER) tx_draw = b->x + (b->w - est) / 2;
+                    else tx_draw = b->x + b->w - est - 2;
+                }
+            }
+            aw_draw_text_wrap(fb, W, H, tx_draw, dy, b->text, fs,
+                              b->fg, (b->flags & AW_BOX_MONO) != 0, b->w - (tx_draw - b->x), vy0, vy1);
         }
     }
 
@@ -773,7 +828,7 @@ void aw_render_frame(aw_app_t *app) {
         aw_fill_rect(fb, W, H, W - 70, dy + 2, 62, 20, 0xFF2F855AU);
         aw_draw_text(fb, W, H, W - 56, dy + 16, "Trim", 11, 0xFFFFFFFFU, true, 50, dy, dy + 24);
         char info[192];
-        snprintf(info, sizeof(info), "AmigaWeb | DL: %s", app->downloads_dir_amiga);
+        snprintf(info, sizeof(info), "AmigaWeb 1.4 | DL: %s", app->downloads_dir_amiga);
         aw_draw_text(fb, W, H, 248, dy + 16, info, 11, 0xFFA0AEC0U, true, W - 328, dy, dy + 24);
 
         int ry = dy + 40;
@@ -812,26 +867,27 @@ void aw_render_frame(aw_app_t *app) {
                      (unsigned long)ms.app_struct_bytes,
                      ms.app_struct_bytes ? (8353032.0 / (double)ms.app_struct_bytes) : 0.0,
                      (unsigned)frame_ms, (unsigned)ms.last_blit_ms);
-            snprintf(lines[1], sizeof(lines[1]), "DOM/CSS    : %d nodes, %d rules, %d boxes | arenas=%lu B arrays=%lu B",
-                     ms.total_nodes, ms.total_rules, ms.total_boxes,
-                     (unsigned long)(ms.arena_doc_bytes + ms.arena_layout_bytes), (unsigned long)ms.array_bytes);
+            snprintf(lines[1], sizeof(lines[1]), "DOM/CSS    : %d/%d nodes, %d rules, %d/%d boxes | arenas=%lu B",
+                     ms.total_nodes, app->max_nodes, ms.total_rules, ms.total_boxes, app->max_boxes,
+                     (unsigned long)(ms.arena_doc_bytes + ms.arena_layout_bytes));
             snprintf(lines[2], sizeof(lines[2]), "Image cache: %lu/%lu B (%d/%d, hits=%u, ev=%u) | Shed=%d",
                      (unsigned long)ms.img_cache_bytes, (unsigned long)app->img_cache_budget,
                      ms.img_slots_used, AW_IMG_CACHE_SLOTS, ms.img_hits, ms.img_evictions, ms.inactive_shed);
             snprintf(lines[3], sizeof(lines[3]), "HTTP cache : %lu/%lu B (%d/%d, hits=%u, rad=%u, miss=%u, ev=%u)",
                      (unsigned long)ms.http_cache_bytes, (unsigned long)app->http_cache_budget,
                      ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.rad_hits, ms.http_misses, ms.http_evictions);
-            snprintf(lines[4], sizeof(lines[4]), "Glyph cache: %lu/98304 B (2-way, hits=%u, miss=%u) | heap=%lu free=%lu",
+            snprintf(lines[4], sizeof(lines[4]), "Glyph cache: %lu/98304 B (2-way UTF8, hits=%u, miss=%u) | heap=%lu free=%lu",
                      (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses,
                      (unsigned long)ms.heap_used, (unsigned long)ms.heap_free);
             snprintf(lines[5], sizeof(lines[5]), "68060/HMEM : Exec=%lu KiB | HighMem=%u/%u MiB | RAD=%u | Tabs=%d/%d",
                      (unsigned long)(ms.exec_free_bytes / 1024U),
                      (unsigned)ms.hmem_free_mib, (unsigned)ms.hmem_total_mib,
                      (unsigned)ms.rad_count, app->tab_count, AW_MAX_TABS);
-            snprintf(lines[6], sizeof(lines[6]), "Profile    : %s | JS=%s | CA=%s | [Trim] flushes all caches",
-                     app->low_mem ? "LOW-MEM" : "STANDARD",
+            snprintf(lines[6], sizeof(lines[6]), "Profile    : %s | JS=%s (%luMiB) | CA=%s | [Trim] flushes caches",
+                     app->low_mem ? "LOW-MEM" : (app->high_mem ? "HIGH-MEM" : "STANDARD"),
                      app->js_engine == AW_JS_ENGINE_MUJS ? "MuJS" :
                      (app->js_engine == AW_JS_ENGINE_OFF ? "OFF" : "QuickJS"),
+                     (unsigned long)(app->js_mem_limit >> 20),
                      app->use_full_ca ? "full" : "fast");
             for (int i = 0; i < 7 && ry < H - 4; i++) {
                 aw_draw_text(fb, W, H, 10, ry, lines[i], 11,

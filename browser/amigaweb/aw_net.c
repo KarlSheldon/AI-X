@@ -177,6 +177,7 @@ static bool aw_http_cache_lookup(aw_app_t *app, const char *url, aw_net_resp_t *
         return true;
     }
 
+    size_t item_cap = (app && app->http_item_cap) ? app->http_item_cap : AW_HTTP_CACHE_ITEM_DEF;
     /* Cross-process RAD: persistent RAM drive cache read-back */
     if (app->rad_cache_dir[0]) {
         char sp[128];
@@ -186,7 +187,7 @@ static bool aw_http_cache_lookup(aw_app_t *app, const char *url, aw_net_resp_t *
             aw_rad_hdr_t hdr;
             bool ok = (fread(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr) &&
                        memcmp(hdr.magic, "AWC1", 4) == 0 &&
-                       hdr.body_len > 0 && hdr.body_len <= AW_HTTP_CACHE_MAX_ITEM &&
+                       hdr.body_len > 0 && hdr.body_len <= item_cap &&
                        hdr.url_len > 0 && hdr.url_len < AW_MAX_URL &&
                        hdr.ctype_len < sizeof(out->content_type) &&
                        hdr.cenc_len < sizeof(out->content_enc));
@@ -238,7 +239,8 @@ static bool aw_http_cache_lookup(aw_app_t *app, const char *url, aw_net_resp_t *
 
 static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_resp_t *r, bool write_rad) {
     if (!app || app->no_cache || !url || !r || !r->body) return;
-    if (r->status != 200 || r->body_len == 0 || r->body_len > AW_HTTP_CACHE_MAX_ITEM) return;
+    size_t item_cap = app->http_item_cap ? app->http_item_cap : AW_HTTP_CACHE_ITEM_DEF;
+    if (r->status != 200 || r->body_len == 0 || r->body_len > item_cap) return;
     size_t budget = app->http_cache_budget ? app->http_cache_budget : AW_HTTP_CACHE_DEF;
     if (r->body_len > budget) return;
 
@@ -481,7 +483,7 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 30L : 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 15L : 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.3 (AmigaOS68k MC68060) libcurl/8.11.1");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.4 (AmigaOS68k MC68060) libcurl/8.11.1");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);

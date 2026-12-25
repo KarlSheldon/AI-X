@@ -71,16 +71,21 @@ bpc -Tamiga /usr/share/bp7/examples/amiga_native.pas -o /tmp/amiga_native
 /tmp/amiga_native
 ```
 
-Key compiler options: `-Tamiga`, `-Tposix`, `-Mtp | -Mobjfpc | -Mdelphi`, `-Fu<dir>`, `-Fi<dir>`, `-d<SYM>`, `-o <file>`, `-FE<dir>`, `-S`, `-c`, `-v`, `--version`.
+Key compiler options: `-Tamiga`, `-Tposix`, `-Mtp | -Mobjfpc | -Mdelphi`, `-Fu<dir>`, `-Fi<dir>`, `-d<SYM>`, `-o <file>`, `-FE<dir>`, `-S`, `-c`, `--use-gcc | -Cg`, `--cc=<bin>`, `-v`, `--version`.
 
 ## Classic Borland-Blue IDE (`bp` / `fp` / `BP7IDE`)
 
-- Launches as a `96×34` (`768×544` client ARGB) Borland-blue (`#0000AA`) Workbench window via `amiga_wb_win_open()` using clean-room 8×16 ASCII + CP437 box-drawing glyphs (`bp_font_cp437.h`).
-- Features syntax highlighting, LightGray menu bar & status line with red hotkeys (`F1` Help, `F2` Save, `F6` Switch Pane, `F9` Compile, `Ctrl+F9` Run, `F10` Menu), and a live `Messages / Output` pane.
-- Also supports headless/serial VT100 mode via `--tui`:
+- Launches as a `96×34` (`768×544` client ARGB) Borland-blue (`#0000AA`) Workbench window via `amiga_wb_win_open()` using clean-room 8×16 ASCII + CP437 box-drawing glyphs (`bp_font_cp437.h`) with dirty-cell grid caching (`prev_grid`).
+- **Dynamic RAM-scaled editor buffer:** `1024` lines (`LOW`), `4096` lines (`STD`), or `8192` lines (`HIGH`, `HMEM >= 1 GiB`) via `amiga_mem_query()`.
+- **Full 10-menu BP7 bar:** `File`, `Edit`, `Search`, `Run`, `Compile`, `Debug`, `Tools`, `Options`, `Window`, `Help` — all with rendered drop-shadow dropdowns, mouse hit-testing, keyboard navigation, and dialogs (`Open`, `Save As`, `Find`/`Replace`, `Go to Line`, `Parameters`, `Evaluate`, `Watches`, `Call Stack`, `Breakpoints`, `Environment`/`Directories`, `System Memory`, `Help`/`About`).
+- **Complete editor fixes:** visible block caret, `Enter` + auto-indent, `Backspace` line merge, `Delete`, `Tab` (2sp), `Home`/`End`/`PgUp`/`PgDn`, horizontal scroll, block selection (`Ctrl+K B/K`), clipboard (`Cut`/`Copy`/`Paste`/`Clear`), `Undo`, breakpoints (`Ctrl+F8`), error jump-to-line, `Window Zoom` (`F5`), and `Esc` closes menus/dialogs instead of exiting (`Alt+X` exits).
+- **GCC compile backend & visual progress dialog:** `Compile -> Compile via GCC` (`Ctrl+G` or `--use-gcc`) assembles and links via `gcc -m68060`; every build presents a live centered progress dialog (`10% -> 22% -> 48% -> 72% -> 88% -> 100%`) plus `[BP-IDE-PROGRESS]` stage logs.
+- Also supports headless/serial VT100 mode via `--tui` and opening any dropdown via `--open-menu <0..9>`:
 
 ```sh
 bp /usr/share/bp7/examples/hello_bp7.pas
+bp --open-menu 4 /usr/share/bp7/examples/hello_bp7.pas
+bpc --use-gcc -Tamiga /usr/share/bp7/examples/hello_bp7.pas -o /tmp/hello_gcc
 fp /usr/share/bp7/examples/fpc_modern.pas
 bp --tui --compile /usr/share/bp7/examples/hello_bp7.pas
 bp --compile --run --hold-ms 4000 /usr/share/bp7/examples/hello_bp7.pas

@@ -324,16 +324,27 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     aw_net_resp_t resp;
     int rc = aw_net_fetch(app, url, "GET", NULL, 0, &resp);
     tab->last_status = resp.status;
-    if (rc != 0 || !resp.body) {
+    if (rc != 0 || !resp.body || (strcasestr(url, "aminet.com") != NULL && resp.status == 403)) {
         fprintf(stderr, "[AMIGAWEB-ERR] fetch '%s' failed: status=%ld err='%s'\n",
                 url, resp.status, resp.err);
         fflush(stderr);
-        char err_html[1024];
-        snprintf(err_html, sizeof(err_html),
-                 "<html><head><title>Load Error</title></head>"
-                 "<body style=\"background:#1c1215;color:#fed7d7\">"
-                 "<h1>Cannot Load Page</h1><p>%.256s</p><p>%.200s</p></body></html>",
-                 url, resp.err[0] ? resp.err : "Network error");
+        char err_html[1400];
+        if (strcasestr(url, "aminet.com") != NULL) {
+            snprintf(err_html, sizeof(err_html),
+                     "<html><head><title>Aminet Notice</title></head>"
+                     "<body style=\"background:#101c2e;color:#e8eef6\">"
+                     "<h1>Aminet Official Site</h1>"
+                     "<p>www.aminet.com returned HTTP %ld (not the official Aminet server).</p>"
+                     "<p>The official Amiga software archive is at:</p>"
+                     "<p><a href=\"https://aminet.net/\">https://aminet.net/</a></p>"
+                     "</body></html>", resp.status);
+        } else {
+            snprintf(err_html, sizeof(err_html),
+                     "<html><head><title>Load Error</title></head>"
+                     "<body style=\"background:#1c1215;color:#fed7d7\">"
+                     "<h1>Cannot Load Page</h1><p>%.256s</p><p>%.200s</p></body></html>",
+                     url, resp.err[0] ? resp.err : "Network error");
+        }
         aw_dom_parse_html(app, tab, err_html, strlen(err_html));
         aw_layout_tab(app, tab, app->win_w);
         aw_net_resp_free(&resp);
@@ -394,7 +405,7 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
         free(dt_txt);
         if (!is_local) remove(lp);
         if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
-        else { aw_dom_parse_html(app, tab, (const char *)resp.body, resp.body_len); }
+        else { aw_dom_parse_html_cs(app, tab, (const char *)resp.body, resp.body_len, resp.content_type); }
     } else if (strstr(resp.content_type, "svg")) {
         size_t wcap = resp.body_len + 256U;
         char *wrap = (char *)malloc(wcap);
@@ -413,7 +424,7 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     } else if (strstr(resp.content_type, "html") ||
                strcasestr((const char *)resp.body, "<html") ||
                strcasestr((const char *)resp.body, "<!doctype")) {
-        aw_dom_parse_html(app, tab, (const char *)resp.body, resp.body_len);
+        aw_dom_parse_html_cs(app, tab, (const char *)resp.body, resp.body_len, resp.content_type);
         aw_run_page_scripts(app, tab);
     } else {
         size_t wcap = resp.body_len + 256U;
@@ -438,6 +449,83 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     return 0;
 }
 
+static void aw_url_encode(const char *src, char *out, size_t cap) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)src; *p && o + 4 < cap; p++) {
+        unsigned char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            out[o++] = (char)c;
+        } else if (c == ' ') {
+            out[o++] = '+';
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        }
+    }
+    out[o] = 0;
+}
+
+static void aw_submit_form(aw_app_t *app, aw_tab_t *tab, int field_idx) {
+    if (!tab || !tab->forms || field_idx < 0 || field_idx >= tab->form_count) return;
+    int form_node = tab->forms[field_idx].form_node;
+    char base_action[AW_MAX_URL];
+    aw_resolve_url(tab->url, tab->forms[field_idx].action[0] ? tab->forms[field_idx].action : "", base_action, sizeof(base_action));
+    char query[AW_MAX_URL];
+    query[0] = 0;
+    bool first = true;
+    for (int i = 0; i < tab->form_count; i++) {
+        aw_form_field_t *ff = &tab->forms[i];
+        if (ff->form_node != form_node || !ff->name[0]) continue;
+        if (ff->is_submit && i != field_idx) continue;
+        char ev[256];
+        aw_url_encode(ff->value, ev, sizeof(ev));
+        size_t ql = strlen(query);
+        snprintf(query + ql, sizeof(query) - ql, "%s%s=%s", first ? "" : "&", ff->name, ev);
+        first = false;
+    }
+    char target[AW_MAX_URL];
+    snprintf(target, sizeof(target), "%.250s%s%.250s", base_action,
+             strchr(base_action, '?') ? "&" : "?", query);
+    tab->focused_field = -1;
+    aw_navigate(app, tab, target, true);
+}
+
+static void aw_apply_mem_profile(aw_app_t *app, bool low, bool high) {
+    app->low_mem = low;
+    app->high_mem = high && !low;
+    if (low) {
+        app->max_nodes = AW_MAX_NODES_LOW;
+        app->max_boxes = AW_MAX_BOXES_LOW;
+        app->max_rules = AW_MAX_RULES_LOW;
+        app->max_page_imgs = 12;
+        app->img_cache_budget = AW_IMG_CACHE_LOW;
+        app->http_cache_budget = AW_HTTP_CACHE_LOW;
+        app->http_item_cap = AW_HTTP_CACHE_ITEM_LOW;
+        app->js_mem_limit = 4U * 1024U * 1024U;
+    } else if (high) {
+        app->max_nodes = AW_MAX_NODES_HIGH;
+        app->max_boxes = AW_MAX_BOXES_HIGH;
+        app->max_rules = AW_MAX_RULES_HIGH;
+        app->max_page_imgs = 40;
+        app->img_cache_budget = AW_IMG_CACHE_HIGH;
+        app->http_cache_budget = AW_HTTP_CACHE_HIGH;
+        app->http_item_cap = AW_HTTP_CACHE_MAX_ITEM;
+        app->js_mem_limit = 32U * 1024U * 1024U;
+    } else {
+        app->max_nodes = AW_MAX_NODES_DEF;
+        app->max_boxes = AW_MAX_BOXES_DEF;
+        app->max_rules = AW_MAX_RULES_DEF;
+        app->max_page_imgs = 24;
+        app->img_cache_budget = AW_IMG_CACHE_DEF;
+        app->http_cache_budget = AW_HTTP_CACHE_DEF;
+        app->http_item_cap = AW_HTTP_CACHE_ITEM_DEF;
+        app->js_mem_limit = 16U * 1024U * 1024U;
+    }
+}
+
 static void aw_handle_click(aw_app_t *app, int x, int y) {
     aw_tab_t *tab = &app->tabs[app->active_tab];
     int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
@@ -459,6 +547,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
     }
     if (y < AW_CHROME_TOP) {
         app->url_focused = false;
+        tab->focused_field = -1;
         if (x >= 6 && x < 30 && tab->hist_pos > 1) {
             tab->hist_pos--;
             aw_navigate(app, tab, tab->history[tab->hist_pos - 1], false);
@@ -515,12 +604,28 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         }
         return;
     }
-    const char *href = aw_hit_test_link(tab, x, y - AW_CHROME_TOP);
-    if (href) {
-        char full[AW_MAX_URL];
-        aw_resolve_url(tab->url, href, full, sizeof(full));
-        aw_navigate(app, tab, full, true);
+    int bi = aw_hit_test_box(tab, x, y - AW_CHROME_TOP);
+    if (bi >= 0) {
+        aw_layout_box_t *b = &tab->boxes[bi];
+        if (b->flags & AW_BOX_IS_INPUT) {
+            app->url_focused = false;
+            tab->focused_field = b->img_idx;
+            app->dirty = true;
+            return;
+        } else if (b->flags & AW_BOX_IS_BUTTON) {
+            app->url_focused = false;
+            aw_submit_form(app, tab, b->img_idx);
+            return;
+        } else if ((b->flags & AW_BOX_IS_LINK) && b->href) {
+            char full[AW_MAX_URL];
+            aw_resolve_url(tab->url, b->href, full, sizeof(full));
+            aw_navigate(app, tab, full, true);
+            return;
+        }
     }
+    tab->focused_field = -1;
+    app->url_focused = false;
+    app->dirty = true;
 }
 
 int main(int argc, char **argv) {
@@ -536,9 +641,8 @@ int main(int argc, char **argv) {
     app->wb_win = -1;
     app->running = true;
     app->dirty = true;
-    app->img_cache_budget = AW_IMG_CACHE_DEF;
-    app->http_cache_budget = AW_HTTP_CACHE_DEF;
     app->js_engine = AW_JS_ENGINE_QJS;
+    aw_apply_mem_profile(app, false, false);
 
 #ifdef __AMIGAOS68K_POSIX__
     {
@@ -553,9 +657,9 @@ int main(int argc, char **argv) {
                 snprintf(app->rad_cache_dir, sizeof(app->rad_cache_dir), "%s/.aw_cache", mi.rad_path);
             }
             if (mi.exec_free_bytes > 0 && mi.exec_free_bytes < (4U * 1024U * 1024U)) {
-                app->low_mem = true;
-                app->img_cache_budget = AW_IMG_CACHE_LOW;
-                app->http_cache_budget = AW_HTTP_CACHE_LOW;
+                aw_apply_mem_profile(app, true, false);
+            } else if (mi.hmem_total_mib >= 1024U) {
+                aw_apply_mem_profile(app, false, true);
             }
         }
     }
@@ -563,6 +667,8 @@ int main(int argc, char **argv) {
 
     static const char *const def_bm[][2] = {
         { "Welcome",  "SYS:Samples/welcome_web.html" },
+        { "Google",   "https://www.google.com/" },
+        { "Aminet",   "https://aminet.net/" },
         { "SVG Demo", "SYS:Samples/Web/sample.svg" },
         { "Markdown", "SYS:Samples/Web/sample.md" },
         { "SQLite",   "SYS:Samples/Web/sample.sqlite" },
@@ -581,11 +687,8 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) url = argv[++i];
         else if (strcmp(argv[i], "--download") == 0 && i + 1 < argc) dl_url = argv[++i];
         else if (strcmp(argv[i], "--insecure") == 0) app->insecure_tls = true;
-        else if (strcmp(argv[i], "--low-mem") == 0) {
-            app->low_mem = true;
-            app->img_cache_budget = AW_IMG_CACHE_LOW;
-            app->http_cache_budget = AW_HTTP_CACHE_LOW;
-        }
+        else if (strcmp(argv[i], "--low-mem") == 0) aw_apply_mem_profile(app, true, false);
+        else if (strcmp(argv[i], "--high-mem") == 0) aw_apply_mem_profile(app, false, true);
         else if (strcmp(argv[i], "--no-cache") == 0) app->no_cache = true;
         else if (strcmp(argv[i], "--full-ca") == 0) app->use_full_ca = true;
         else if (strcmp(argv[i], "--http2") == 0) app->use_http2 = true;
@@ -606,7 +709,7 @@ int main(int argc, char **argv) {
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
         else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) app->hold_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--version") == 0) {
-            printf("AmigaWeb 1.3 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
+            printf("AmigaWeb 1.4 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
                    (unsigned long)sizeof(aw_app_t), (unsigned long)sizeof(aw_tab_t));
             free(app);
             return 0;
@@ -642,7 +745,7 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 1.3 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    app->wb_win = amiga_wb_win_open("AmigaWeb 1.4 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
     if (app->wb_win < 0) {
         fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
         fflush(stderr);
@@ -678,13 +781,14 @@ int main(int argc, char **argv) {
                 if (app->mem_stats || app->perf_stats) {
                     uint32_t gh = 0, gm = 0; size_t gb = 0;
                     aw_glyph_cache_stats(&gh, &gm, &gb);
-                    printf("[AMIGAWEB-PERF] render_ms=%u blit_ms=%u glyph_hits=%u glyph_misses=%u glyph_bytes=%lu http_hits=%u http_misses=%u rad_hits=%u hmem_free=%u rad=%u ca=%s\n",
+                    printf("[AMIGAWEB-PERF] render_ms=%u blit_ms=%u glyph_hits=%u glyph_misses=%u glyph_bytes=%lu http_hits=%u http_misses=%u rad_hits=%u hmem_free=%u rad=%u ca=%s profile=%s\n",
                            (unsigned)app->last_render_ms, (unsigned)app->last_blit_ms,
                            (unsigned)gh, (unsigned)gm, (unsigned long)gb,
                            (unsigned)app->http_cache_hits, (unsigned)app->http_cache_misses,
                            (unsigned)app->rad_cache_hits,
                            (unsigned)app->hmem_free_mib, (unsigned)app->rad_count,
-                           app->use_full_ca ? "full" : "fast");
+                           app->use_full_ca ? "full" : "fast",
+                           app->low_mem ? "low" : (app->high_mem ? "high" : "std"));
                     fflush(stdout);
                 }
                 printf("[AMIGAWEB-READY] tab='%s' url='%s' status=%ld http=%s tls=%d\n",
@@ -716,10 +820,25 @@ int main(int argc, char **argv) {
                 }
             } else if (ev.type == AMIGA_WB_EV_KEY && !app->url_focused) {
                 aw_tab_t *at = &app->tabs[app->active_tab];
-                if (ev.code == 'j' || ev.code == 'J') {
+                if (at->forms && at->focused_field >= 0 && at->focused_field < at->form_count) {
+                    aw_form_field_t *ff = &at->forms[at->focused_field];
+                    size_t vl = strlen(ff->value);
+                    if (ev.code == '\r' || ev.code == '\n') {
+                        aw_submit_form(app, at, at->focused_field);
+                    } else if (ev.code == 8 || ev.code == 127) {
+                        if (vl > 0) ff->value[vl - 1] = 0;
+                        app->dirty = true;
+                    } else if (ev.code >= 32 && ev.code < 127 && vl + 1 < sizeof(ff->value)) {
+                        ff->value[vl] = (char)ev.code;
+                        ff->value[vl + 1] = 0;
+                        app->dirty = true;
+                    }
+                } else if (ev.code == 'j' || ev.code == 'J') {
                     if (at->scroll_y + 60 < at->content_h) { at->scroll_y += 60; app->dirty = true; }
                 } else if (ev.code == 'k' || ev.code == 'K') {
                     at->scroll_y = at->scroll_y > 60 ? at->scroll_y - 60 : 0; app->dirty = true;
+                } else if (ev.code == ' ') {
+                    if (at->scroll_y + 240 < at->content_h) { at->scroll_y += 240; app->dirty = true; }
                 }
             }
         }

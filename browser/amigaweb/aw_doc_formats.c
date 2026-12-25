@@ -646,11 +646,18 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         aw_mem_stats_t ms;
         aw_collect_mem_stats(app, &ms);
         sb_doc_head(&sb, "about:memory");
-        sb_puts(&sb, "<h1>AmigaWeb 1.3 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.4 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
         sb_puts(&sb, "<tr><th>Metric</th><th>Current</th><th>Notes</th></tr>");
         char row[320];
         snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums | Blit: %ums</td></tr>",
                  (unsigned long)ms.app_struct_bytes, (unsigned)ms.last_render_ms, (unsigned)ms.last_blit_ms);
+        sb_puts(&sb, row);
+        snprintf(row, sizeof(row), "<tr><td>Dynamic profile</td><td>%s</td><td>nodes=%d boxes=%d rules=%d js=%lu MiB</td></tr>",
+                 (app && app->low_mem) ? "LOW-MEM" : ((app && app->high_mem) ? "HIGH-MEM" : "STANDARD"),
+                 app ? app->max_nodes : AW_MAX_NODES_DEF,
+                 app ? app->max_boxes : AW_MAX_BOXES_DEF,
+                 app ? app->max_rules : AW_MAX_RULES_DEF,
+                 app ? (unsigned long)(app->js_mem_limit >> 20) : 16UL);
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>Doc slab arenas</td><td>%lu B</td><td>%d nodes, %d CSS rules</td></tr>",
                  (unsigned long)ms.arena_doc_bytes, ms.total_nodes, ms.total_rules);
@@ -666,7 +673,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
                  (unsigned long)ms.http_cache_bytes, (unsigned long)(app ? app->http_cache_budget : AW_HTTP_CACHE_DEF),
                  ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.rad_hits, ms.http_misses, ms.http_evictions);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 98304 B</td><td>2-way 512 slots | hits=%u, misses=%u (no hinting)</td></tr>",
+        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 98304 B</td><td>2-way 512 slots UTF-8 | hits=%u, misses=%u (no hinting)</td></tr>",
                  (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses);
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>TLS CA bundle</td><td>%s</td><td>22-root ca-fast.crt (~31 KiB) w/ full 121-root fallback</td></tr>",
@@ -686,7 +693,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
 
     if (page && strcasecmp(page, "plugins") == 0) {
         sb_doc_head(&sb, "about:plugins");
-        sb_puts(&sb, "<h1>AmigaWeb 1.3 Plugins, DataTypes &amp; Volumes</h1>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.4 Plugins, DataTypes &amp; Volumes</h1>");
         sb_puts(&sb, "<h2>AMPL OS Plugins (SYS:Plugins/)</h2><table><tr><th>Plugin</th><th>Kind</th><th>Command</th><th>Version</th></tr>");
         DIR *dp = opendir("/sys/Plugins");
         int pcnt = 0;
@@ -737,17 +744,19 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
     sb_doc_head(&sb, "about:apps");
     sb_puts(&sb, "<h1>AmigaWork Suite &amp; Web Apps</h1>");
     sb_puts(&sb, "<table><tr><th>Application</th><th>Binary / Scheme</th><th>Role</th></tr>");
-    sb_puts(&sb, "<tr><td>AmigaWeb 1.2</td><td>/usr/bin/amigaweb</td><td>Glyph-cached, HTTP-cached, DataTypes-bridged HTTP/2 + TLS 1.3 browser</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaWeb 1.4</td><td>/usr/bin/amigaweb</td><td>Dynamic-RAM, UTF-8, forms/tables, HTTP/2 + TLS 1.3 browser</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaWebIRC</td><td>irc:// / ircs://</td><td>IRC client with mbedTLS 3.6.2 &amp; Workbench GUI</td></tr>");
-    sb_puts(&sb, "<tr><td>AmiTelnet</td><td>telnet://</td><td>Telnet client with IAC, NAWS &amp; ANSI terminal type</td></tr>");
-    sb_puts(&sb, "<tr><td>AmigaFTP60</td><td>ftp://</td><td>C++17 FTP client &amp; server with Amiga volume mapping</td></tr>");
+    sb_puts(&sb, "<tr><td>AmiTelnet</td><td>telnet://</td><td>Telnet client with IAC, NAWS, ANSI &amp; Workbench GUI</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaFTP60</td><td>ftp://</td><td>C++17 FTP client/server with dual-pane Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmiJS</td><td>/usr/bin/amijs</td><td>MuJS 1.3.12 low-RAM JS engine (--js-engine mujs)</td></tr>");
-    sb_puts(&sb, "<tr><td>AmiWork</td><td>github://owner/repo</td><td>GitHub snapshot fetcher, safe ZIP extractor &amp; build tool</td></tr>");
-    sb_puts(&sb, "<tr><td>AmigaMarkdown</td><td>/usr/bin/amigamarkdown</td><td>Markdown viewer &amp; HTML/text converter</td></tr>");
-    sb_puts(&sb, "<tr><td>AmigaJSON</td><td>/usr/bin/amigajson</td><td>JSON validator, formatter &amp; path query tool</td></tr>");
-    sb_puts(&sb, "<tr><td>AmigaPDF</td><td>/usr/bin/amigapdf</td><td>PDF info, text extractor &amp; page previewer</td></tr>");
+    sb_puts(&sb, "<tr><td>AmiWork</td><td>github://owner/repo</td><td>GitHub snapshot fetcher, safe ZIP extractor &amp; Workbench GUI</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaMarkdown</td><td>/usr/bin/amigamarkdown</td><td>Markdown viewer, HTML converter &amp; Workbench GUI</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaJSON</td><td>/usr/bin/amigajson</td><td>JSON validator, formatter &amp; Workbench GUI</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaPDF</td><td>/usr/bin/amigapdf</td><td>PDF info, text extractor &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "</table><h2>Sample Web &amp; Document Files</h2><div class=\"card\">");
-    sb_puts(&sb, "<p><a href=\"SYS:Samples/Web/sample.md\">sample.md</a> | ");
+    sb_puts(&sb, "<p><a href=\"https://www.google.com/\">Google</a> | ");
+    sb_puts(&sb, "<a href=\"https://aminet.net/\">Aminet</a> | ");
+    sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.md\">sample.md</a> | ");
     sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.json\">sample.json</a> | ");
     sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.sqlite\">sample.sqlite</a> | ");
     sb_puts(&sb, "<a href=\"SYS:Samples/Web/sample.docx\">sample.docx</a> | ");

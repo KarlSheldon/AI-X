@@ -62,7 +62,7 @@ AmigaOS68k natively executes two binary formats via `exec_any_binary()`:
 | `0x01000000`–`0xBFFFFFFF` | POSIX user VA space (stack top `0xBFF00000`, `mmap` at `0x40000000`) |
 | `0x80000000`–`0xFEFFFFFF` | Bank-switched extended PC RAM window (2032 MiB per bank; bank-0 prefix optionally pinned as Exec Fast RAM) |
 | `0xD0000000`–`0xD0FFFFFF` | Shared Exec window (`PA 0x01000000..0x01FFFFFF`) |
-| `0xE0000000`+ | Supervisor linear physical RAM window (`PA >= 0x02000000`) |
+| `0xD1000000`–`0xF0FFFFFF` | Supervisor linear physical RAM window (`K68_PHYS_WIN_VA` `0xCF000000` + PA `0x02000000..0x21FFFFFF`, `512 MiB` POSIX pool max) |
 | `0xF2000000`–`0xF2FFFFFF` | Sliding 16 MiB supervisor `PV_HMEM` aperture |
 | `0xFF000000`–`0xFF00CFFF` | Paravirtualized hardware bridge MMIO (`PV_MIDI` at `0xFF00A000`, `PV_SCAN` at `0xFF00B000`, `PV_HMEM` at `0xFF00C000`) |
 

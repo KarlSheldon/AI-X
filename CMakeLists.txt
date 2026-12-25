@@ -714,10 +714,11 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -I${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/main.c
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.c
+                    ${NDK_LIBAMIGA_ELF}
                     -o ${AMITELNET_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMITELNET_BIN} ${AMITELNET_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMITELNET_BIN}.unstripped
-            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/main.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.h
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/main.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amitelnet_m68k ALL DEPENDS ${AMITELNET_BIN})
 
@@ -726,6 +727,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/client.cpp
             ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/common.cpp
             ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/files.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/ftp_gui.cpp
             ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/main.cpp
             ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/net.cpp
             ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/server.cpp
@@ -735,6 +737,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             OUTPUT ${AMIGAFTP60_BIN}
             COMMAND ${M68K_CXX} -m68060 -Os -g0 -std=c++17 -Wall -ffunction-sections -fdata-sections
                     -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    -D__AMIGAOS68K_POSIX__
                     --sysroot=${AW_SYSROOT}
                     -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
                     -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
@@ -742,12 +745,14 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -isystem ${AW_SYSROOT}/usr/include/c++/13
                     -isystem ${AW_SYSROOT}/usr/include/c++/13/m68k-linux-gnu
                     -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
                     -I${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src
-                    ${AMIGAFTP60_SRCS}
+                    ${AMIGAFTP60_SRCS} ${NDK_LIBAMIGA_ELF}
                     -o ${AMIGAFTP60_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAFTP60_BIN} ${AMIGAFTP60_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAFTP60_BIN}.unstripped
-            DEPENDS ${AMIGAFTP60_SRCS}
+            DEPENDS ${AMIGAFTP60_SRCS} ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/ftp_gui.hpp ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amigaftp60_m68k ALL DEPENDS ${AMIGAFTP60_BIN})
 
@@ -774,12 +779,13 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/amiwork.c
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/github.c
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/editor.c
+                    ${NDK_LIBAMIGA_ELF}
                     -Wl,--start-group -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -Wl,--end-group
                     -lm -lpthread -latomic -ldl
                     -o ${AMIWORK_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIWORK_BIN} ${AMIWORK_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIWORK_BIN}.unstripped
-            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/amiwork.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/github.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/editor.c
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/amiwork.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/github.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/editor.c ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amiwork_m68k ALL DEPENDS ${AMIWORK_BIN})
 

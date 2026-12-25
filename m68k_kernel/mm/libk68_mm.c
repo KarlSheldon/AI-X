@@ -365,7 +365,7 @@ extern void k68_enable_mmu_asm(uint32_t srp, uint32_t urp, uint32_t dtt0);
 extern void k68_set_urp_asm(uint32_t urp);
 extern void k68_pflusha_asm(void);
 
-#define POSIX_MAX_FRAMES 65536U
+#define POSIX_MAX_FRAMES 131072U
 #define PTE_VALID        0x01U
 #define PTE_WP           (1U << 2)
 #define PTE_SUPER        (1U << 7)

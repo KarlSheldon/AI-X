@@ -329,12 +329,19 @@ int run_interactive() {
 
 } // namespace
 
+#include "ftp_gui.hpp"
+
 int main(int argc, char **argv) {
+    int hold_ms = 0;
+    for (int i = 1; i + 1 < argc; i++) {
+        if (std::string(argv[i]) == "--hold-ms") hold_ms = std::atoi(argv[i + 1]);
+    }
     if (argc < 2) {
-        print_usage();
-        return 2;
+        return ftp::run_gui("", hold_ms);
     }
     const std::string mode = ftp::lower(argv[1]);
+    if (mode == "gui" || mode == "--gui") return ftp::run_gui("", hold_ms);
+    if (mode.find("ftp://") == 0) return ftp::run_gui(argv[1], hold_ms);
     if (mode == "help" || mode == "--help" || mode == "-h" || mode == "version" || mode == "--version") {
         print_usage();
         return 0;

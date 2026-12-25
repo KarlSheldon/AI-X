@@ -638,7 +638,13 @@ void m68060_boot_and_run(const BootInfo *bi) {
     kmemset(&g_pv, 0, sizeof(g_pv));
     uint64_t avail = pmm_free_bytes();
     uint64_t target = 64ULL * 1024ULL * 1024ULL;
-    if (avail > (96ULL * 1024ULL * 1024ULL)) {
+    if (avail > (768ULL * 1024ULL * 1024ULL)) {
+        /* On high-RAM systems (>768 MiB free), give the 68060 guest up to 512 MiB direct RAM
+         * while leaving >=75% of the host pool for PV_HMEM bank switching and RAD: drives. */
+        target = (avail / 4ULL) & ~0xFFFFFFULL;
+        if (target > (512ULL * 1024ULL * 1024ULL)) target = 512ULL * 1024ULL * 1024ULL;
+        if (target < (256ULL * 1024ULL * 1024ULL)) target = 256ULL * 1024ULL * 1024ULL;
+    } else if (avail > (96ULL * 1024ULL * 1024ULL)) {
         target = (avail - (64ULL * 1024ULL * 1024ULL)) & ~0xFFFFFFULL;
         if (target > (256ULL * 1024ULL * 1024ULL)) target = 256ULL * 1024ULL * 1024ULL;
         if (target < (64ULL * 1024ULL * 1024ULL)) target = 64ULL * 1024ULL * 1024ULL;
@@ -648,24 +654,29 @@ void m68060_boot_and_run(const BootInfo *bi) {
     uint64_t rom_phys = pmm_alloc_pages(ROM_SIZE / 4096ULL);
     uint64_t ext_phys = pmm_alloc_pages(EXT_SIZE / 4096ULL);
     if (!ram_phys || !rom_phys || !ext_phys) kpanic("Cannot allocate 68060 guest RAM/ROM");
-    kprintf("[68060] Allocated %u MiB guest RAM\n", g_pv.ram_size / (1024U * 1024U));
+    kprintf("[68060] Allocated %u MiB guest RAM (from %lu MiB free PMM)\n",
+            g_pv.ram_size / (1024U * 1024U), (unsigned long)(avail >> 20));
     g_pv.ram = (uint8_t *)(uintptr_t)ram_phys;
     g_pv.rom = (uint8_t *)(uintptr_t)rom_phys;
     g_pv.ext = (uint8_t *)(uintptr_t)ext_phys;
 
-    if (pmm_free_bytes() > (64ULL * 1024ULL * 1024ULL)) {
-        uint64_t data_phys = pmm_alloc_pages(PV_BLK_CACHE_SLOTS);
-        uint32_t tag_pages = (uint32_t)((PV_BLK_CACHE_SLOTS * sizeof(pv_blk_tag_t) + 4095U) / 4096U);
+    uint64_t post_free = pmm_free_bytes();
+    if (post_free > (64ULL * 1024ULL * 1024ULL)) {
+        uint32_t slots = PV_BLK_CACHE_SLOTS; /* 16 MiB default */
+        if (post_free >= (4096ULL * 1024ULL * 1024ULL)) slots = 16384U;     /* 64 MiB on 4+ GiB */
+        else if (post_free >= (1536ULL * 1024ULL * 1024ULL)) slots = 8192U; /* 32 MiB on 2+ GiB */
+        uint64_t data_phys = pmm_alloc_pages(slots);
+        uint32_t tag_pages = (uint32_t)((slots * sizeof(pv_blk_tag_t) + 4095U) / 4096U);
         uint64_t tag_phys  = pmm_alloc_pages(tag_pages);
         uint64_t ra_phys   = pmm_alloc_pages(4U);
         if (data_phys && tag_phys && ra_phys) {
             g_pv.blk_cache_data  = (uint8_t *)(uintptr_t)data_phys;
             g_pv.blk_cache_tags  = (pv_blk_tag_t *)(uintptr_t)tag_phys;
             g_pv.blk_ra_buf      = (uint8_t *)(uintptr_t)ra_phys;
-            kmemset(g_pv.blk_cache_tags, 0, PV_BLK_CACHE_SLOTS * sizeof(pv_blk_tag_t));
-            g_pv.blk_cache_slots = PV_BLK_CACHE_SLOTS;
+            kmemset(g_pv.blk_cache_tags, 0, slots * sizeof(pv_blk_tag_t));
+            g_pv.blk_cache_slots = slots;
             kprintf("[68060-BLK] Write-through block cache online (%u MiB, 4 KiB blocks + 16 KiB RA)\n",
-                    (PV_BLK_CACHE_SLOTS * 4U) / 1024U);
+                    (slots * 4U) / 1024U);
         }
     }
 

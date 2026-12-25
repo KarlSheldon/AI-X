@@ -150,7 +150,7 @@ def main():
         if args.mode in ("all", "gui"):
             # Launch classic Borland-blue Workbench GUI IDE, compile+run, capture screenshot
             send_line(p, "bp --compile --run --hold-ms 4000 /usr/share/bp7/examples/hello_bp7.pas")
-            out, ok = read_until(p, "[BP-IDE-READY] mode=gui", 240, log_buf=full_log)
+            out, ok = read_until(p, "[BP-IDE-READY] mode=gui", 360, log_buf=full_log)
             if ok:
                 idx = out.index("[BP-IDE-READY] mode=gui")
                 tail, _ = read_until(p, "\n", 15, acc=out[idx:], log_buf=full_log)

@@ -251,7 +251,26 @@ int aw_url_resolve(const char *base, const char *rel, char *out, size_t cap) {
         return 1;
     }
     if (!base || !base[0]) {
+        if (rel[0] == '/' && rel[1] == '/') {
+            snprintf(out, cap, "https:%s", rel);
+            return 1;
+        }
         snprintf(out, cap, "%s", rel);
+        return 1;
+    }
+    /* Protocol-relative URL (e.g. //wiki.aminet.net/...) */
+    if (rel[0] == '/' && rel[1] == '/') {
+        const char *cs = strstr(base, "://");
+        if (cs) {
+            size_t sl = (size_t)(cs - base);
+            if (sl + 1U + strlen(rel) < cap) {
+                memcpy(out, base, sl);
+                out[sl] = ':';
+                snprintf(out + sl + 1U, cap - sl - 1U, "%s", rel);
+                return 1;
+            }
+        }
+        snprintf(out, cap, "https:%s", rel);
         return 1;
     }
     /* Pure fragment */

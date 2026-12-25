@@ -532,10 +532,134 @@ static int run_build(const char *lang_name, const char *src_arg)
     return rc == 0 ? 0 : 1;
 }
 
+#include <time.h>
+#include "amigaos68k/amiga_lvo.h"
+#include "bp_font_cp437.h"
+
+static uint32_t aw_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
+static void awg_rect(uint32_t *fb, int fw, int fh, int x, int y, int w, int h, uint32_t col)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > fw) w = fw - x;
+    if (y + h > fh) h = fh - y;
+    for (int j = y; j < y + h; j++)
+        for (int i = x; i < x + w; i++) fb[j * fw + i] = col;
+}
+
+static void awg_border(uint32_t *fb, int fw, int fh, int x, int y, int w, int h, uint32_t col)
+{
+    awg_rect(fb, fw, fh, x, y, w, 1, col);
+    awg_rect(fb, fw, fh, x, y + h - 1, w, 1, col);
+    awg_rect(fb, fw, fh, x, y, 1, h, col);
+    awg_rect(fb, fw, fh, x + w - 1, y, 1, h, col);
+}
+
+static void awg_text(uint32_t *fb, int fw, int x, int y, const char *s, uint32_t fg)
+{
+    for (int i = 0; s && s[i]; i++) {
+        uint8_t rows[16];
+        bp_glyph_rows((uint8_t)s[i], rows);
+        int px = x + i * 8;
+        if (px + 8 > fw) break;
+        for (int r = 0; r < 16; r++) {
+            uint8_t b = rows[r];
+            uint32_t *dst = fb + (y + r) * fw + px;
+            for (int c = 0; c < 8; c++)
+                if (b & (0x80U >> c)) dst[c] = fg;
+        }
+    }
+}
+
+static int run_amiwork_gui(int hold_ms)
+{
+    const int W = 680, H = 400;
+    static const struct { const char *name; const char *bin; const char *desc; } apps[] = {
+        { "AmigaWeb 1.4",   "/usr/bin/amigaweb",      "Web Browser (HTTPS/Forms/Tables)" },
+        { "AmiTelnet 1.1",  "/usr/bin/amitelnet",     "Graphical Telnet Terminal" },
+        { "AmigaFTP60 1.1", "/usr/bin/amigaftp60",    "Dual-Pane FTP Client" },
+        { "AmigaWebIRC",    "/usr/bin/amigawebirc",   "TLS IRC Chat Client" },
+        { "AmigaMarkdown",  "/usr/bin/amigamarkdown", "Markdown Viewer & Converter" },
+        { "AmigaJSON",      "/usr/bin/amigajson",     "JSON Validator & Inspector" },
+        { "AmigaPDF",       "/usr/bin/amigapdf",      "PDF Info & Previewer" },
+        { "BP7 / FPC IDE",  "/usr/bin/bp",            "Borland Pascal 7.0 IDE" }
+    };
+    uint32_t *fb = (uint32_t *)calloc((size_t)(W * H), sizeof(uint32_t));
+    if (!fb) return 1;
+    char mem_txt[96] = "System memory: dynamic profile ready";
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_mem_info_t mi;
+    memset(&mi, 0, sizeof(mi));
+    if (amiga_mem_query(&mi) == 0) {
+        snprintf(mem_txt, sizeof(mem_txt), "Exec Free: %lu KiB | HighMem: %u/%u MiB | RAD: %u",
+                 (unsigned long)(mi.exec_free_bytes / 1024U),
+                 (unsigned)mi.hmem_free_mib, (unsigned)mi.hmem_total_mib, (unsigned)mi.rad_count);
+    }
+#endif
+    int win = amiga_wb_win_open("AmiWork 1.1 Suite Hub (MC68060)", W, H, 0);
+    if (win < 0) { free(fb); return 1; }
+    char status[96] = "Click any app card to launch, or close window.";
+    int dirty = 1, running = 1, printed = 0;
+    uint32_t t0 = aw_now_ms();
+    while (running) {
+        if (dirty) {
+            awg_rect(fb, W, H, 0, 0, W, H, 0xFF151E2DU);
+            awg_rect(fb, W, H, 0, 0, W, 52, 0xFF23324AU);
+            awg_text(fb, W, 16, 10, "AmiWork 1.1 - AmigaOS68k Internet & Dev Suite", 0xFFFFFFFFU);
+            awg_text(fb, W, 16, 30, mem_txt, 0xFF9AE6B4U);
+            for (int i = 0; i < 8; i++) {
+                int col = i & 1, row = i >> 1;
+                int bx = 18 + col * 328, by = 68 + row * 72;
+                awg_rect(fb, W, H, bx, by, 316, 60, 0xFF1F2B3EU);
+                awg_border(fb, W, H, bx, by, 316, 60, 0xFF63B3EDU);
+                awg_text(fb, W, bx + 14, by + 12, apps[i].name, 0xFFFFFFFFU);
+                awg_text(fb, W, bx + 14, by + 34, apps[i].desc, 0xFF90CDF4U);
+            }
+            awg_rect(fb, W, H, 0, H - 28, W, 28, 0xFF111827U);
+            awg_text(fb, W, 14, H - 22, status, 0xFFE2E8F0U);
+            amiga_wb_win_blit(win, fb, W, H);
+            dirty = 0;
+            if (!printed) {
+                printed = 1;
+                printf("[AMIWORK-GUI-READY] apps=8\n");
+                fflush(stdout);
+            }
+        }
+        amiga_wb_event_t ev;
+        if (amiga_wb_win_poll_event(win, &ev, 50) > 0) {
+            if (ev.type == AMIGA_WB_EV_CLOSE) running = 0;
+            else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
+                for (int i = 0; i < 8; i++) {
+                    int col = i & 1, row = i >> 1;
+                    int bx = 18 + col * 328, by = 68 + row * 72;
+                    if (ev.x >= bx && ev.x < bx + 316 && ev.y >= by && ev.y < by + 60) {
+                        pid_t pid = fork();
+                        if (pid == 0) { execl(apps[i].bin, apps[i].bin, (char *)NULL); _exit(127); }
+                        snprintf(status, sizeof(status), "Launched %s (%s)", apps[i].name, apps[i].bin);
+                        dirty = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (hold_ms > 0 && (int)(aw_now_ms() - t0) >= hold_ms) running = 0;
+    }
+    amiga_wb_win_close(win);
+    free(fb);
+    return 0;
+}
+
 static void usage(void)
 {
-    printf("AmiWork %s - GitHub checkout, safe ZIP extractor & build tool\n"
+    printf("AmiWork %s - GitHub checkout, safe ZIP extractor, build tool & Workbench Hub\n"
            "Usage:\n"
+           "  amiwork [--gui]       (open Workbench suite launcher GUI)\n"
            "  amiwork --version\n"
            "  amiwork --info OWNER/REPO\n"
            "  amiwork --checkout OWNER/REPO DEST\n"
@@ -548,9 +672,16 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2 || strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
+    int hold_ms = 0;
+    for (int i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--hold-ms") == 0) hold_ms = atoi(argv[i + 1]);
+    }
+    if (argc < 2 || strcmp(argv[1], "--gui") == 0) {
+        return run_amiwork_gui(hold_ms);
+    }
+    if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
         usage();
-        return argc < 2 ? 0 : 0;
+        return 0;
     }
     if (strcmp(argv[1], "--version") == 0) {
         printf("AmiWork %s\n", AMIWORK_VERSION);

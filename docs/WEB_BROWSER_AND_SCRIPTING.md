@@ -1,4 +1,4 @@
-# AmigaWeb 1.3 Browser, AmigaWork Suite & Web DataTypes
+# AmigaWeb 1.4 Browser, AmigaWork Suite & Web DataTypes
 
 > **Scope note:** `AmigaWeb` is a **native MC68060 Chromium-style tabbed Workbench web browser** built specifically for AmigaOS68k and powered by **real upstream C libraries cross-compiled from source** into `build/m68k-sysroot` (`/usr/lib`, `/usr/bin`). It is **not** a port of upstream Google Chrome / Chromium (upstream Chromium has no MC68060 / 32-bit big-endian target, requires ≥100 GB disk, Clang/`libc++`/Rust, Linux X11/GTK/seccomp, and >400 MiB RSS).
 
@@ -10,7 +10,7 @@ All heavy third-party libraries live on the PFS3 system disk (`/usr/lib/*.a`, `/
 
 | Layer | Component | Location |
 |---|---|---|
-| Browser UI & Tabs | `AmigaWeb 1.3` (8-tab strip, Back/Forward/Reload/Home, HTTPS `TLS` badge, URL omnibox, Bookmarks incl. `SQLite`/`Plugins`, Downloads shelf, DevTools `Console`/`Network`/`Memory` drawer + `[Trim]`) | `/usr/bin/amigaweb` (launched by `SYS:Tools/AmigaWeb`, desktop icon, Tools menu, or `AmigaWeb` CLI) |
+| Browser UI & Tabs | `AmigaWeb 1.4` (8-tab strip, Back/Forward/Reload/Home, HTTPS `TLS` badge, URL omnibox, Bookmarks incl. `Google`/`Aminet`/`SQLite`/`Plugins`, Downloads shelf, DevTools `Console`/`Network`/`Memory` drawer + `[Trim]`, dynamic `LOW`/`STD`/`HIGH` RAM scaling, UTF-8/ISO-8859-1, HTML `<form>`/`<table>`/`<center>`, protocol-relative `//` URLs) | `/usr/bin/amigaweb` (launched by `SYS:Tools/AmigaWeb`, desktop icon, Tools menu, or `AmigaWeb` CLI) |
 | Workbench Bridge | `SYS_AMIGA_LVO` ops `7..15` + ops `24` (`amiga_mem_query`) & `25` (`amiga_dt_decode_text`); contiguous copies in ops `8`/`15`; `ext_win_on_redraw()` uses fast `ClipRect`-span `wb_memcpy` **`gfx_blit_argb_opaque()`**; external surface `ew->buf` allocated in the 16 MiB shared ExecPool | `ndk/include_ext/amigaos68k/amiga_lvo.h`, `ndk/libamiga/amiga_elf_bridge.c`, `m68k_kernel/posix/posix_loaders.c`, `kickstart/libs/graphics_layers.c` |
 | Fast Strict-TLS CA | Curated 22-root **`/etc/ssl/certs/ca-fast.crt`** (`30 KiB` vs `178 KiB` / 121 roots) generated at image build; full bundle remains intact for automatic one-shot strict-TLS fallback on `CURLE_PEER_FAILED_VERIFICATION` | `image/mkusbimg.py`, `browser/amigaweb/aw_net.c`, `tools/gdrived/gdrived.c`, `apps/amigawork/amiwork/amiwork.c` |
 | AMPL Plugins | 4 staged manifests (`IFFMeta`, `HelloCmd`, **`WebAccel` v1.2**, `RexxMath`); `plugins.c` shrunk manifest temp buffer (`4096 → 1024 B`), exact `EXEC=` allocation, and fixed `code_buf` leaks | `plugins/manager/plugins.c`, `SYS:Plugins/web_accel.plugin` |
@@ -21,29 +21,40 @@ All heavy third-party libraries live on the PFS3 system disk (`/usr/lib/*.a`, `/
 
 ---
 
-## 2. AmigaWeb 1.3 Speed & Memory Optimization
+## 2. AmigaWeb 1.4 Dynamic Memory Profiles & Speed Optimization
 
-`AmigaWeb 1.3` builds on 1.1/1.2's compact arenas with fast strict-TLS CA verification, default HTTP/1.1 (`--http2` opt-in), `ClipRect`-span opaque Kickstart blitting, 2-way `96 KiB` glyph caching without bytecode hinting, SWAR 2-channel text blending, and true cross-process `RAD:` cache read-back:
+`AmigaWeb 1.4` auto-selects a **`LOW`**, **`STD`**, or **`HIGH`** memory profile at startup via `amiga_mem_query()` (overridable with `--low-mem` / `--high-mem`), scaling DOM/layout/CSS caps, image/HTTP/`RAD:` caches, and QuickJS memory limits to the actual RAM available on the host PC. It also adds UTF-8 + `ISO-8859-1` decoding, protocol-relative `//` URLs, HTML presentational attributes (`bgcolor`/`text`/`link`/`align`/`colspan`/`<center>`), interactive `<form>`/`<input>`/`<button>` controls with GET query submission, multi-line `<table>` layout, spacer-GIF filtering, and `www.aminet.com` → `https://aminet.net/` guidance.
 
-| Metric / Component | Before (`1.0` / `1.2`) | After (`AmigaWeb 1.3`, MC68060) | Notes |
+| Resource / Cap | `LOW` (`--low-mem`) | `STD` (default) | `HIGH` (`--high-mem` / `PV_HMEM >= 1 GiB`) |
+|---|---:|---:|---:|
+| DOM nodes / layout boxes (`AW_MAX_NODES_*` / `AW_MAX_BOXES_*`) | `1,024` / `1,024` | `4,096` / `4,096` | `8,192` / `8,192` |
+| CSS rules (`AW_MAX_RULES_*`) | `512` | `1,024` | `2,048` |
+| Shared image cache (`48` slots max) | `1 MiB` | `6 MiB` | `16 MiB` |
+| HTTP/`RAD:` LRU cache (`32` slots) | `512 KiB` | `3 MiB` | `8 MiB` |
+| Per-item HTTP/`RAD:` cache cap | `128 KiB` | `512 KiB` | `1 MiB` |
+| QuickJS runtime heap limit | `4 MiB` | `16 MiB` | `32 MiB` |
+
+Core architecture & optimization metrics carried from `1.2` → `1.3` → `1.4`:
+
+| Metric / Component | Before (`1.0` / `1.2`) | After (`AmigaWeb 1.4`, MC68060) | Notes |
 |---|---:|---:|---|
-| `sizeof(aw_app_t)` | `8,353,032 B` (1.0) / `44,384 B` (1.2) | **`44,394 B`** (`188.2×` smaller) | Includes HTTP/`RAD:` LRU metadata, HMEM telemetry, CA/HTTP2 flags (`46,944 B` on x86_64 host) |
-| `sizeof(aw_tab_t)` | `1,039,704 B` (1.0) | **`912 B`** | Dynamic node/box/string slab arenas (`AW_MAX_TABS=8`) |
+| `sizeof(aw_app_t)` | `8,353,032 B` (1.0) / `44,384 B` (1.2) | **`46,548 B`** *(MC68060)* / `49,664 B` *(host)* | `179.5×` smaller than 1.0; adds dynamic profile fields, `32`-slot HTTP/`RAD:` LRU, `48`-slot image cache |
+| `sizeof(aw_tab_t)` | `1,039,704 B` (1.0) | **`944 B`** *(x86_64 host)* | Dynamic node/box/string slab arenas (`AW_MAX_TABS=8`) + `aw_form_field_t` table |
 | `raw_html` retention | Kept per tab | **`0 B`** | Parsed into compact DOM slab; raw response buffer freed immediately |
-| FreeType glyph cache | 256-slot direct `64 KiB` + hinting (1.2) | **2-way 512-slot, `96 KiB` slab, `FT_LOAD_NO_HINTING`** | Zero per-glyph `malloc`, pre-opened mono face, SWAR 2-channel blend, 4×-unrolled `aw_fill_rect()` |
+| FreeType glyph cache | 256-slot direct `64 KiB` + hinting (1.2) | **2-way 512-slot, `96 KiB` slab, `FT_LOAD_NO_HINTING`** | Unicode BMP cache key (UTF-8 multi-byte decoding), zero per-glyph `malloc`, SWAR blend |
 | Workbench window blit | Per-pixel `Layer_PointVisible` alpha (1.2) | **`gfx_blit_argb_opaque()` `ClipRect`-span `wb_memcpy`** | Optimized `gfx_blit_argb_alpha()` too (`a==255` fast path); **`blit_ms = 190–280ms`** on `900×600` surface |
-| Image cache & scaling | Per-tab / float scaling | Shared bounded LRU: `4 MiB` (`1 MiB` `--low-mem`), `32` slots | In-place RGBA→ARGB, libjpeg DCT downscale, 16.16 fixed-point `aw_downscale_argb_inplace()` |
-| HTTP/HTTPS & `RAD:` cache | RAM-only / write-only spill (1.2) | Bounded LRU (`24` slots, `2 MiB`/`512 KiB`) + **binary `AWC1` `.awc` `RAD:` read-back** | Cross-process `RAD-CACHE` (`0ms` hit, `req_count=1` across separate processes); `RAD:`/`RAD0:`..`RAD3:` browsable |
+| Image cache & scaling | Per-tab / float scaling | Shared bounded LRU: `1 / 6 / 16 MiB`, `48` slots | In-place RGBA→ARGB, libjpeg DCT downscale, 16.16 fixed-point scaler, spacer `pix.gif`/`blank.gif` filter |
+| HTTP/HTTPS & `RAD:` cache | RAM-only / write-only spill (1.2) | Bounded LRU (`32` slots, `512K / 3M / 8M`) + **binary `AWC1` `.awc` `RAD:` read-back** | Cross-process `RAD-CACHE` (`0ms` hit, `req_count=1` across separate processes); `RAD:`/`RAD0:`..`RAD3:` browsable |
 | Strict-TLS CA bundle | `121` roots / `178 KiB` (1.2) | **22-root `ca-fast.crt` (`30 KiB`, `5.9×` smaller)** | Auto-upgrades to full `ca-certificates.crt` on `CURLE_PEER_FAILED_VERIFICATION`; also wired into `gdrived` & `amiwork` |
 | HTTP protocol default | `CURL_HTTP_VERSION_2TLS` (1.2) | **`CURL_HTTP_VERSION_1_1` (`--http2` opt-in)** | Eliminates Cloudflare/edge HTTP/2 framing retries; keeps `br, gzip, deflate` |
-| DOM/CSS matching | Linear `strcasecmp` + $O(L^2)$ `strncat` | FNV-1a `aw_hash_cs`/`aw_hash_ci` + `512 B` stack buffer + $O(L)$ `aw_dom_get_text_rec()` | Cuts layout/selector CPU time and small-block churn |
-| JavaScript runtime | QuickJS always allocated | `--js-engine qjs\|mujs\|off` + dynamic script buffer | `mujs`: invokes `/usr/bin/amijs` with **zero QuickJS heap** |
+| DOM/CSS matching | Linear `strcasecmp` + $O(L^2)$ `strncat` | FNV-1a `aw_hash_cs`/`aw_hash_ci` + `512 B` stack buffer + $O(L)$ `aw_dom_get_text_rec()` | Skips `<script>`/`<style>`/`<meta>`/`<noscript>` text bloat; inserts sibling element spaces |
+| JavaScript runtime | QuickJS always allocated | `--js-engine qjs\|mujs\|off` + dynamic limit (`4/16/32 MiB`) | `mujs`: invokes `/usr/bin/amijs` with **zero QuickJS heap**; skips oversized remote inline `<script>` (>16 KiB) |
 | DataTypes v47.3 codecs | `512 KiB` FLAC / `2.3 MB` MP2-MP3 `pcm` | FLAC `max_bs` (**`32 KiB`, `16×` smaller**), pre-scanned exact MP2/MP3 `pcm` (**`~45×` smaller**) | 16.16 fixed-point scalers, `2 KiB` MIME/SVG probe, bulk `dw_sb_write()` |
-| `amigaweb` / `gdrived` / `amigawebirc` | `4,436 KiB` / `1,534,816 B` / `bss=56,668 B` | **`4,452 KiB`** (`-lwebpdecoder`) / **`1,531,961 B`** (`-Os`, `--gc-sections`, no `-lbrotlienc`) / **`bss=42,204 B` (`-14.5 KiB`)** | `amiwork` curl tuning + `malloc_trim(0)`; `bpc` `106 KiB`, `bp` `25 KiB` (`--gc-sections`) |
+| `amigaweb` / `gdrived` / `amigawebirc` | `4,436 KiB` / `1,534,816 B` / `bss=56,668 B` | **`4,461 KiB`** / **`1,531,961 B`** / **`bss=42,204 B`** | `bp` `49 KiB` (10 BP7 menus + dirty-cell blit), `bpc` `114 KiB` (`--use-gcc`) |
 
-Measured live QEMU **Before (`1.2`) vs. After (`1.3`)** speed & heap readings (0 MMU faults):
+Measured live QEMU **Before (`1.2`) vs. After (`1.3` / `1.4`)** speed & heap readings (0 MMU faults):
 
-| Benchmark (QEMU TCG) | `AmigaWeb 1.2` | `AmigaWeb 1.3` | Speedup / Savings |
+| Benchmark (QEMU TCG) | `AmigaWeb 1.2` | `AmigaWeb 1.3` / `1.4` | Speedup / Savings |
 |---|---:|---:|---|
 | `SYS:Samples/Web/sample.md` `render_ms` | `5,980 ms` | **`2,760 ms`** (`blit_ms=240ms`, glyph `77.9%` hit) | **`2.17×` faster** |
 | `--low-mem about:memory` `render_ms` | `6,480 ms` | **`3,190 ms`** (`blit_ms=570ms`, glyph `83.8%` hit) | **`2.03×` faster** |
@@ -51,11 +62,15 @@ Measured live QEMU **Before (`1.2`) vs. After (`1.3`)** speed & heap readings (0
 | `ftp://` listing `render_ms` / `heap_used` | `4,460 ms` / `415,496 B` | **`1,750 ms` / `232,744 B`** (`blit_ms=190ms`) | **`2.55×` faster**, **`-44.0%` heap** |
 | `https://example.com` wall time (strict TLS) | `88.0 s` | **`64.6 s`** *(incl. 1 transient `rc=52` retry)* | **`-23.4 s` (`-26.6%`)** |
 | `GET https://example.com` primary / `/s.js` | `43,070 ms` / `2,920 ms` | **`30,830 ms` / `1,270 ms`** (`ca-fast.crt`, 0 fallback) | **`1.40×` / `2.30×` faster** |
+| Live `https://www.google.com/` (`1.4`, `-m 2G`) | *(n/a)* | **`200 HTTP/1.1 tls=1`**, `render_ms=2020`, `blit_ms=250`, `heap_used=639,104 B`, `img_cache=101,120 B` | Color logo, search box, submit buttons, `profile=high` |
+| Live `https://aminet.net/` (`1.4`, `-m 2G`) | *(n/a)* | **`200 HTTP/1.1 tls=1`**, `render_ms=2280`, `blit_ms=260`, `nodes=8192`, `boxes=2094`, `http_cache=286,248 B` | Search box, `86,253` packages, multi-column table |
 | HighMem `RAD:` cross-process reload (`-m 8G`) | *(cold re-fetch)* | **`http=RAD-CACHE` (`0 ms`, `rad_hits=1`, `req_count=1`)** | **Zero network I/O** |
+
+> **Real-world site note (`aminet.net` vs `www.aminet.com`):** The official Amiga software archive is **`https://aminet.net/`** (verified live over TLS, `286 KiB`, `86,253` packages, rendered as a multi-column table in `AmigaWeb 1.4`). `www.aminet.com` is an unrelated domain (TLS reset on HTTPS; `403 openresty` / `AM Private Enterprises, Inc.` on HTTP). `AmigaWeb 1.4` automatically offers a clickable `https://aminet.net/` link whenever `aminet.com` returns an HTTP error.
 
 *(Note: `[AMIGAWEB-MEM]` prints immediately before the first frame draw, so `glyph_cache` reads `0` there while `[AMIGAWEB-PERF]` and the DevTools `Memory` tab show live slab bytes/hits/misses and real elapsed `Frame:`/`Blit:` milliseconds.)*
 
-DevTools includes a **`Memory`** tab displaying `aw_app_t` size, live `Frame:` & `Blit:` ms, arena/node/box counts, image/HTTP/`RAD:`/glyph (`96 KiB` 2-way) cache stats, Exec/HighMem/RAD telemetry, active JS engine & TLS CA profile (`fast`/`full`), and a green **`[Trim]`** button that flushes all caches, sheds inactive-tab layout boxes, and calls `malloc_trim(0)`.
+DevTools includes a **`Memory`** tab displaying `AmigaWeb 1.4`, active dynamic profile (`low`/`std`/`high`), `aw_app_t` size, live `Frame:` & `Blit:` ms, node/box/JS caps, image/HTTP/`RAD:`/glyph (`96 KiB` 2-way) cache stats, Exec/HighMem/RAD telemetry, active JS engine & TLS CA profile (`fast`/`full`), and a green **`[Trim]`** button that flushes all caches, sheds inactive-tab layout boxes, and calls `malloc_trim(0)`.
 
 ---
 
@@ -97,11 +112,11 @@ Staged to `/usr/bin/`, `SYS:Tools/` icons, Workbench launchers, and AmigaDOS CLI
 
 | Binary | Source Provenance | Size (stripped) | Notes & Adaptations |
 |---|---|---:|---|
-| `amigawebirc` | **Drive port** (`AmigaWork/AmigaWebIRC`, MIT) | `577 KiB` | Ported to POSIX sockets + mbedTLS 3.6.2 + WB surface GUI; trimmed static BSS (`-14.5 KiB`) and pre-clipped row-pointer `draw_str()` |
-| `amitelnet` | **Drive port** (`AmigaWork/AmiTelnet`, MIT) | `9 KiB` | `telnet.c`/`telnet.h` retained verbatim; `main.c` ported to POSIX sockets & `telnet://` URI CLI |
-| `amigaftp60` | **Drive port** (`AmigaWork/AmigaFTP60`, MIT) | `81 KiB` | C++17 (dynamic `libstdc++.so.6`); `SYS:`/`RAM:` (`/ram`)/`GDRIVE:` path mapping, `SIGPIPE` ignore, `SO_REUSEADDR` |
+| `amigawebirc` | **Drive port** (`AmigaWork/AmigaWebIRC`, MIT) | `578 KiB` | Ported to POSIX sockets + mbedTLS 3.6.2 + WB surface GUI; trimmed static BSS (`-14.5 KiB`) and pre-clipped row-pointer `draw_str()` |
+| `amitelnet` | **Drive port** (`AmigaWork/AmiTelnet`, MIT) | `17 KiB` | `AmiTelnet 1.1`: `telnet.c`/`telnet.h` retained verbatim; **native `720×480` ARGB Workbench terminal GUI** (`Host`/`Port`/`Connect`/`Disconnect`/`Echo`, `86×21` canvas + caret, command bar, `--gui`/`--cli`/`--hold-ms`) |
+| `amigaftp60` | **Drive port** (`AmigaWork/AmigaFTP60`, MIT) | `98 KiB` | `AmigaFTP60 1.1`: C++17 (dynamic `libstdc++.so.6`); **native `768×512` dual-pane Workbench FTP GUI** (`SYS:`/`RAM:`/`GDRIVE:`/`DL:`, Local vs Remote panes, `Get`/`Put`/`PASV`/`BIN/ASC`, live log, `--gui`/`gui`/`ftp://`/`--hold-ms`) |
 | `amijs` | **Drive port** (MuJS 1.3.12, ISC) | `161 KiB` | Lightweight JS CLI & `--js-engine mujs` backend (`COPYING` preserved in `apps/amigawork/amijs/`) |
-| `amiwork` | **Drive port** (`AmigaWork/AmiWork`, MIT) | `1,483 KiB` | `github.c` & `archive_safe_name()` retained; `ca-fast.crt` + auto fallback, curl tuning, `malloc_trim(0)` after `extract_zip()` |
+| `amiwork` | **Drive port** (`AmigaWork/AmiWork`, MIT) | `1,491 KiB` | `AmiWork 1.1`: `github.c` & `archive_safe_name()` retained; `ca-fast.crt` + auto fallback, `malloc_trim(0)`, **native `680×400` Workbench Suite Hub GUI** (live `amiga_mem_query()` readout + 8 clickable app launchers, `--gui`/`--hold-ms`) |
 | `amiruntime` | **Drive port** (`AmigaWork/AmiRuntime/url.c`, MIT) | *(library)* | Sources retained in `apps/amigawork/amiruntime/`; extended in `browser/amigaweb/aw_url.c` for Amiga volumes & extra schemes |
 | `amigamarkdown` | **Clean-room companion** | `9 KiB` | `--to-html` Markdown converter matching `AmigaWork` suite scope |
 | `amigajson` | **Clean-room companion** | `17 KiB` | `--validate` and pretty-print JSON CLI |
@@ -120,21 +135,23 @@ Staged to `/usr/bin/`, `SYS:Tools/` icons, Workbench launchers, and AmigaDOS CLI
 ## 7. CLI Usage
 
 ```text
-AmigaWeb [--url <url>] [--insecure] [--full-ca] [--http2] [--low-mem] [--no-cache]
-         [--js-engine qjs|mujs|off] [--mem-stats] [--perf-stats] [--no-spawn]
-         [--open-devtools] [--devtools-network] [--devtools-memory]
+AmigaWeb [--url <url>] [--insecure] [--full-ca] [--http2] [--low-mem|--high-mem]
+         [--no-cache] [--js-engine qjs|mujs|off] [--mem-stats] [--perf-stats]
+         [--no-spawn] [--open-devtools] [--devtools-network] [--devtools-memory]
          [--download <url>] [--dump-dom] [--ready-marker <str>]
          [--hold-ms <ms>] [--version]
 AmigaWeb --url about:plugins
 AmigaWeb --url about:memory --low-mem --mem-stats --perf-stats
 AmigaWeb --js-engine mujs --url http://example.com/
+AmigaWeb --url https://www.google.com/
+AmigaWeb --url https://aminet.net/
 AmigaWeb --url RAD:.aw_cache
 AmigaWeb --url SYS:Samples/Web/sample.sqlite
 AmigaWebIRC [--no-tls] [irc://host[:port]/#channel]
-AmiTelnet [-p <port>] <host> | telnet://host[:port]
-AmigaFTP60 <cmds...>
+AmiTelnet [--gui | --cli] [--hold-ms <ms>] [-p <port>] <host> | telnet://host[:port]
+AmigaFTP60 [--gui | gui | ftp://host[:port]/path | <cmds...>] [--hold-ms <ms>]
 AmiJS -e "print(21*2)"
-AmiWork <subcommand>
+AmiWork [--gui [--hold-ms <ms>] | <subcommand>]
 AmigaMarkdown --to-html <file.md>
 AmigaJSON --validate <file.json>
 AmigaPDF --info <file.pdf>

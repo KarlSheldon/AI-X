@@ -1,10 +1,12 @@
-/* AmiTelnet 1.0.0 — POSIX MC68060 adaptation for AmigaOS68k.
+/* AmiTelnet 1.1.0 — POSIX MC68060 Telnet client with native Workbench ARGB GUI & CLI modes.
  * Protocol state machine in telnet.c / telnet.h is retained verbatim from AmigaWork/AmiTelnet. */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,15 +17,46 @@
 #include <unistd.h>
 
 #include "telnet.h"
+#include "amigaos68k/amiga_lvo.h"
+#include "bp_font_cp437.h"
 
-#define AMI_TELNET_VERSION "1.0.0-amigaos68k"
+#define AMI_TELNET_VERSION "1.1.0-amigaos68k"
 #define NETWORK_BUFFER_SIZE 4096
 #define INPUT_BUFFER_SIZE 512
+
+#define TN_COLS 90
+#define TN_ROWS 30
+#define TN_CW 8
+#define TN_CH 16
+#define TN_W (TN_COLS * TN_CW) /* 720 */
+#define TN_H (TN_ROWS * TN_CH) /* 480 */
+
+#define TERM_COLS 86
+#define TERM_ROWS 21
 
 typedef struct {
     int sock;
     int failed;
 } client_context;
+
+typedef struct {
+    uint32_t fb[TN_W * TN_H];
+    char host[192];
+    char port_str[12];
+    char input[256];
+    char term[TERM_ROWS][TERM_COLS + 1];
+    int term_row;
+    int term_col;
+    int focus; /* 0=input, 1=host, 2=port */
+    int fd;
+    int force_echo;
+    bool connected;
+    bool running;
+    bool dirty;
+    char status[128];
+    tn_state tn;
+    client_context ctx;
+} tn_gui_t;
 
 static volatile sig_atomic_t g_stop = 0;
 static void on_sigint(int s) { (void)s; g_stop = 1; }
@@ -36,11 +69,14 @@ static uint32_t now_ms(void) {
 
 static void usage(FILE *stream) {
     fprintf(stream,
-            "Usage: AmiTelnet [-p port] [-e] [--send CMD] [--timeout MS] [telnet://]host[:port]\n"
+            "Usage: AmiTelnet [--gui|--cli] [-p port] [-e] [--send CMD] [--timeout MS] [telnet://]host[:port]\n"
+            "  --gui         open native Workbench graphical terminal (default when no --send/--timeout)\n"
+            "  --cli         run headless/shell CLI client\n"
             "  -p port       TCP port (default: 23)\n"
             "  -e            always echo typed input locally\n"
-            "  --send CMD    send initial line after connecting\n"
+            "  --send CMD    send initial line after connecting (implies CLI)\n"
             "  --timeout MS  auto-exit after MS milliseconds (0 = wait)\n"
+            "  --hold-ms MS  GUI auto-exit hold timer\n"
             "  --help        show this help\n"
             "  --version     show version\n");
 }
@@ -110,12 +146,291 @@ static int parse_telnet_uri(const char *arg, char *host, size_t hcap, unsigned l
     return 1;
 }
 
+/* ==================== Workbench ARGB GUI Renderer ==================== */
+static void g_rect(uint32_t *fb, int x, int y, int w, int h, uint32_t col) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > TN_W) w = TN_W - x;
+    if (y + h > TN_H) h = TN_H - y;
+    for (int j = y; j < y + h; j++) {
+        uint32_t *row = fb + j * TN_W;
+        for (int i = x; i < x + w; i++) row[i] = col;
+    }
+}
+
+static void g_border(uint32_t *fb, int x, int y, int w, int h, uint32_t col) {
+    g_rect(fb, x, y, w, 1, col);
+    g_rect(fb, x, y + h - 1, w, 1, col);
+    g_rect(fb, x, y, 1, h, col);
+    g_rect(fb, x + w - 1, y, 1, h, col);
+}
+
+static void g_text(uint32_t *fb, int x, int y, const char *s, uint32_t fg, uint32_t bg, int max_chars) {
+    int i = 0;
+    while (s && s[i] && (max_chars <= 0 || i < max_chars)) {
+        uint8_t rows[16];
+        bp_glyph_rows((uint8_t)s[i], rows);
+        int px = x + i * TN_CW;
+        if (px + TN_CW > TN_W) break;
+        for (int r = 0; r < 16; r++) {
+            uint8_t b = rows[r];
+            uint32_t *dst = fb + (y + r) * TN_W + px;
+            for (int c = 0; c < 8; c++) {
+                if (b & (0x80U >> c)) dst[c] = fg;
+                else if (bg != 0) dst[c] = bg;
+            }
+        }
+        i++;
+    }
+}
+
+static void gui_term_scroll(tn_gui_t *g) {
+    for (int r = 0; r < TERM_ROWS - 1; r++) memcpy(g->term[r], g->term[r + 1], TERM_COLS + 1);
+    memset(g->term[TERM_ROWS - 1], 0, TERM_COLS + 1);
+    g->term_row = TERM_ROWS - 1;
+    g->term_col = 0;
+}
+
+static void gui_term_putc(tn_gui_t *g, unsigned char ch) {
+    if (ch == '\r') { g->term_col = 0; return; }
+    if (ch == '\n') {
+        if (g->term_row + 1 < TERM_ROWS) { g->term_row++; g->term_col = 0; }
+        else gui_term_scroll(g);
+        return;
+    }
+    if (ch == '\b' || ch == 127) {
+        if (g->term_col > 0) g->term[g->term_row][--g->term_col] = 0;
+        return;
+    }
+    if (ch < 32) return;
+    if (g->term_col >= TERM_COLS) {
+        if (g->term_row + 1 < TERM_ROWS) { g->term_row++; g->term_col = 0; }
+        else gui_term_scroll(g);
+    }
+    g->term[g->term_row][g->term_col++] = (char)ch;
+    g->term[g->term_row][g->term_col] = 0;
+}
+
+static void gui_term_puts(tn_gui_t *g, const char *s) {
+    while (s && *s) gui_term_putc(g, (unsigned char)*s++);
+    g->dirty = true;
+}
+
+static tn_gui_t *g_active_gui = NULL;
+static int gui_display_sink(const unsigned char *data, size_t len, void *ctx) {
+    (void)ctx;
+    if (!g_active_gui) return 0;
+    for (size_t i = 0; i < len; i++) gui_term_putc(g_active_gui, data[i]);
+    g_active_gui->dirty = true;
+    return 0;
+}
+
+static void gui_disconnect(tn_gui_t *g) {
+    if (g->fd >= 0) { close(g->fd); g->fd = -1; }
+    g->connected = false;
+    snprintf(g->status, sizeof(g->status), "Disconnected");
+    gui_term_puts(g, "\n[Disconnected]\n");
+    g->dirty = true;
+}
+
+static void gui_connect(tn_gui_t *g) {
+    if (g->fd >= 0) gui_disconnect(g);
+    if (!g->host[0]) {
+        snprintf(g->status, sizeof(g->status), "Enter a host name or IP address.");
+        g->dirty = true;
+        return;
+    }
+    unsigned long p = strtoul(g->port_str[0] ? g->port_str : "23", NULL, 10);
+    if (p == 0 || p > 65535) p = 23;
+    snprintf(g->status, sizeof(g->status), "Connecting to %s:%lu ...", g->host, p);
+    g->dirty = true;
+    int fd = connect_tcp(g->host, (unsigned short)p);
+    if (fd < 0) {
+        snprintf(g->status, sizeof(g->status), "Failed to connect to %s:%lu", g->host, p);
+        gui_term_puts(g, "[Connect failed]\n");
+        return;
+    }
+    g->fd = fd;
+    g->ctx.sock = fd;
+    g->ctx.failed = 0;
+    tn_init(&g->tn, TERM_COLS, TERM_ROWS);
+    g->connected = true;
+    snprintf(g->status, sizeof(g->status), "Connected: telnet://%s:%lu", g->host, p);
+    gui_term_puts(g, "[Connected!]\n");
+    g->focus = 0;
+    g->dirty = true;
+}
+
+static void gui_send_line(tn_gui_t *g) {
+    if (!g->connected || g->fd < 0) { gui_connect(g); return; }
+    size_t l = strlen(g->input);
+    char line[300];
+    snprintf(line, sizeof(line), "%s\r\n", g->input);
+    unsigned char enc[640];
+    size_t el = tn_encode_input((const unsigned char *)line, l + 2, enc, sizeof(enc));
+    if (g->force_echo || !g->tn.remote_echo) {
+        gui_term_puts(g, g->input);
+        gui_term_putc(g, '\n');
+    }
+    if (el > 0 && send_all(&g->ctx, enc, el) != 0) gui_disconnect(g);
+    g->input[0] = 0;
+    g->dirty = true;
+}
+
+static void gui_render(tn_gui_t *g) {
+    uint32_t *fb = g->fb;
+    g_rect(fb, 0, 0, TN_W, TN_H, 0xFF1A2230U);
+    /* Top Connect Toolbar */
+    g_rect(fb, 0, 0, TN_W, 44, 0xFF253145U);
+    g_rect(fb, 0, 44, TN_W, 1, 0xFF4A5568U);
+    g_text(fb, 10, 14, "Host:", 0xFFE2E8F0U, 0, 5);
+    g_rect(fb, 54, 10, 236, 24, 0xFF0F172AU);
+    g_border(fb, 54, 10, 236, 24, g->focus == 1 ? 0xFF63B3EDU : 0xFF4A5568U);
+    g_text(fb, 60, 14, g->host, 0xFFFFFFFFU, 0, 28);
+
+    g_text(fb, 300, 14, "Port:", 0xFFE2E8F0U, 0, 5);
+    g_rect(fb, 344, 10, 62, 24, 0xFF0F172AU);
+    g_border(fb, 344, 10, 62, 24, g->focus == 2 ? 0xFF63B3EDU : 0xFF4A5568U);
+    g_text(fb, 350, 14, g->port_str, 0xFFFFFFFFU, 0, 6);
+
+    g_rect(fb, 418, 10, 86, 24, g->connected ? 0xFF2F855AU : 0xFF2B6CB0U);
+    g_border(fb, 418, 10, 86, 24, 0xFF90CDF4U);
+    g_text(fb, 434, 14, "Connect", 0xFFFFFFFFU, 0, 8);
+
+    g_rect(fb, 512, 10, 96, 24, 0xFF4A5568U);
+    g_border(fb, 512, 10, 96, 24, 0xFF718096U);
+    g_text(fb, 520, 14, "Disconnect", 0xFFFFFFFFU, 0, 10);
+
+    g_rect(fb, 616, 10, 92, 24, g->force_echo ? 0xFF2B6CB0U : 0xFF334155U);
+    g_border(fb, 616, 10, 92, 24, 0xFF718096U);
+    g_text(fb, 624, 14, g->force_echo ? "Echo: ON " : "Echo: OFF", 0xFFFFFFFFU, 0, 9);
+
+    /* Terminal Canvas */
+    g_rect(fb, 10, 54, TN_W - 20, 356, 0xFF0B1218U);
+    g_border(fb, 10, 54, TN_W - 20, 356, 0xFF334155U);
+    for (int r = 0; r < TERM_ROWS; r++) {
+        uint32_t fg = (strncmp(g->term[r], "[", 1) == 0) ? 0xFF63B3EDU : 0xFF9AE6B4U;
+        g_text(fb, 16, 62 + r * 16, g->term[r], fg, 0, TERM_COLS);
+    }
+    /* Caret */
+    if (g->term_row >= 0 && g->term_row < TERM_ROWS && g->term_col < TERM_COLS) {
+        g_rect(fb, 16 + g->term_col * TN_CW, 62 + g->term_row * 16 + 13, 8, 2, 0xFF9AE6B4U);
+    }
+
+    /* Command Input Bar */
+    g_rect(fb, 10, 420, 614, 28, 0xFF0F172AU);
+    g_border(fb, 10, 420, 614, 28, g->focus == 0 ? 0xFF63B3EDU : 0xFF4A5568U);
+    g_text(fb, 16, 426, ">", 0xFF63B3EDU, 0, 1);
+    g_text(fb, 28, 426, g->input, 0xFFFFFFFFU, 0, 72);
+
+    g_rect(fb, 634, 420, 76, 28, 0xFF2B6CB0U);
+    g_border(fb, 634, 420, 76, 28, 0xFF90CDF4U);
+    g_text(fb, 656, 426, "Send", 0xFFFFFFFFU, 0, 4);
+
+    /* Status Bar */
+    g_rect(fb, 0, 456, TN_W, 24, 0xFF111827U);
+    g_text(fb, 10, 460, g->status, 0xFF90CDF4U, 0, 64);
+    g_text(fb, TN_W - 144, 460, "AmiTelnet 1.1 GUI", 0xFFA0AEC0U, 0, 17);
+}
+
+static int run_gui(const char *init_host, unsigned long init_port, int force_echo, int hold_ms) {
+    tn_gui_t *g = (tn_gui_t *)calloc(1, sizeof(tn_gui_t));
+    if (!g) return 1;
+    g->fd = -1;
+    g->force_echo = force_echo;
+    g->running = true;
+    g->dirty = true;
+    snprintf(g->host, sizeof(g->host), "%s", init_host && init_host[0] ? init_host : "bbs.example.org");
+    snprintf(g->port_str, sizeof(g->port_str), "%lu", init_port ? init_port : 23UL);
+    snprintf(g->status, sizeof(g->status), "Ready. Click Connect or press Enter in Host/Port.");
+    gui_term_puts(g, "=== AmiTelnet 1.1 Graphical Terminal (MC68060) ===\n");
+    gui_term_puts(g, "Supports Telnet IAC negotiation, NAWS 86x21, ANSI & local echo.\n");
+    gui_term_puts(g, "Tip: Click Host / Port to edit, then click Connect.\n\n");
+
+    int win = amiga_wb_win_open("AmiTelnet 1.1 (MC68060)", TN_W, TN_H, 0);
+    if (win < 0) {
+        fprintf(stderr, "AmiTelnet: Workbench GUI unavailable (%d)\n", win);
+        free(g);
+        return 1;
+    }
+    g_active_gui = g;
+    if (init_host && init_host[0]) gui_connect(g);
+
+    uint32_t t0 = now_ms();
+    bool printed = false;
+    while (g->running && !g_stop) {
+        if (g->connected && g->fd >= 0) {
+            struct pollfd pfd = { g->fd, POLLIN, 0 };
+            if (poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR))) {
+                unsigned char nb[NETWORK_BUFFER_SIZE];
+                ssize_t r = recv(g->fd, nb, sizeof(nb), 0);
+                if (r <= 0) gui_disconnect(g);
+                else tn_receive(&g->tn, nb, (size_t)r, gui_display_sink, reply_sink, &g->ctx);
+            }
+        }
+        if (g->dirty) {
+            gui_render(g);
+            amiga_wb_win_blit(win, g->fb, TN_W, TN_H);
+            g->dirty = false;
+            if (!printed) {
+                printed = true;
+                printf("[AMITELNET-GUI-READY] host='%s' port=%s connected=%d\n",
+                       g->host, g->port_str, g->connected ? 1 : 0);
+                fflush(stdout);
+            }
+        }
+        amiga_wb_event_t ev;
+        if (amiga_wb_win_poll_event(win, &ev, 40) > 0) {
+            if (ev.type == AMIGA_WB_EV_CLOSE) g->running = false;
+            else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
+                int x = ev.x, y = ev.y;
+                if (y >= 10 && y <= 34) {
+                    if (x >= 54 && x <= 290) g->focus = 1;
+                    else if (x >= 344 && x <= 406) g->focus = 2;
+                    else if (x >= 418 && x <= 504) gui_connect(g);
+                    else if (x >= 512 && x <= 608) gui_disconnect(g);
+                    else if (x >= 616 && x <= 708) g->force_echo = !g->force_echo;
+                } else if (y >= 420 && y <= 448) {
+                    if (x >= 634) gui_send_line(g);
+                    else g->focus = 0;
+                }
+                g->dirty = true;
+            } else if (ev.type == AMIGA_WB_EV_KEY) {
+                char *dst = (g->focus == 1) ? g->host : ((g->focus == 2) ? g->port_str : g->input);
+                size_t cap = (g->focus == 1) ? sizeof(g->host) : ((g->focus == 2) ? sizeof(g->port_str) : sizeof(g->input));
+                size_t l = strlen(dst);
+                if (ev.code == '\r' || ev.code == '\n') {
+                    if (g->focus == 0) gui_send_line(g);
+                    else gui_connect(g);
+                } else if (ev.code == 8 || ev.code == 127) {
+                    if (l > 0) dst[l - 1] = 0;
+                } else if (ev.code == '\t') {
+                    g->focus = (g->focus + 1) % 3;
+                } else if (ev.code >= 32 && ev.code < 127 && l + 1 < cap) {
+                    dst[l] = (char)ev.code;
+                    dst[l + 1] = 0;
+                }
+                g->dirty = true;
+            }
+        }
+        if (hold_ms > 0 && (int)(now_ms() - t0) >= hold_ms) g->running = false;
+    }
+
+    if (g->fd >= 0) close(g->fd);
+    amiga_wb_win_close(win);
+    g_active_gui = NULL;
+    free(g);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     char host_buf[192] = "";
     unsigned long port = 23;
     int force_echo = 0;
     const char *send_cmd = NULL;
     unsigned long timeout_ms = 0;
+    int hold_ms = 0;
+    int mode_gui = -1; /* -1=auto, 0=cli, 1=gui */
 
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, on_sigint);
@@ -129,6 +444,9 @@ int main(int argc, char **argv) {
             usage(stdout);
             return 0;
         }
+        if (strcmp(argv[i], "--gui") == 0) { mode_gui = 1; continue; }
+        if (strcmp(argv[i], "--cli") == 0) { mode_gui = 0; continue; }
+        if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) { hold_ms = atoi(argv[++i]); continue; }
         if (strcmp(argv[i], "-e") == 0) { force_echo = 1; continue; }
         if (strcmp(argv[i], "-p") == 0 && i + 1 < argc) {
             char *end = NULL;
@@ -139,9 +457,10 @@ int main(int argc, char **argv) {
             }
             continue;
         }
-        if (strcmp(argv[i], "--send") == 0 && i + 1 < argc) { send_cmd = argv[++i]; continue; }
+        if (strcmp(argv[i], "--send") == 0 && i + 1 < argc) { send_cmd = argv[++i]; mode_gui = 0; continue; }
         if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
             timeout_ms = strtoul(argv[++i], NULL, 10);
+            mode_gui = 0;
             continue;
         }
         if (argv[i][0] == '-') {
@@ -162,6 +481,11 @@ int main(int argc, char **argv) {
             }
         }
     }
+
+    if (mode_gui == 1 || (mode_gui == -1 && !send_cmd && timeout_ms == 0)) {
+        return run_gui(host_buf, port, force_echo, hold_ms);
+    }
+
     if (!host_buf[0]) {
         fprintf(stderr, "AmiTelnet: a host is required.\n");
         usage(stderr);
@@ -231,7 +555,6 @@ int main(int argc, char **argv) {
             if (el > 0 && send_all(&client, enc, el) != 0) break;
         }
         if (timeout_ms > 0 && (now_ms() - t0) >= timeout_ms) {
-            /* Ensure initial send happened even with short timeout */
             if (send_cmd && !sent_initial) {
                 unsigned char enc[INPUT_BUFFER_SIZE * 2];
                 size_t cl = strlen(send_cmd);

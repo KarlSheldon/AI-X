@@ -11,7 +11,8 @@ The Motorola 68060 has a 32-bit physical address space (4 GiB max), while modern
    - **Extents (16 concurrent handles, 64-bit offsets)**: Committed byte arrays exceeding 4 GiB accessed via synchronous DMA-like `READ`/`WRITE`/`ZERO` commands using a low guest-RAM bounce buffer (`<= 16 MiB` per device command; 64 KiB kernel bounce buffer).
 3. **68060 Kernel Driver, `RAD:` & `highmem.library` (`m68k_kernel/mm/k68_hmem.c`, `m68k_kernel/vfs/hmem_rad.c`)**:
    - Maps a sliding 16 MiB supervisor aperture (`$F2000000`) over the currently selected 2032 MiB bank.
-   - Attaches pinned bank-0 Fast RAM (up to 512 MiB) into Exec's `AllocMem`/`AvailMem` pool (Amiga-side callers only, keeping POSIX user-space pointers isolated).
+   - Dynamically scales guest RAM in `cpu_m68060/paravirt/paravirt_bridge.c` (`up to 512 MiB` direct RAM / `496 MiB` usable POSIX pool on `>= 2 GiB` PCs via `K68_PHYS_WIN_VA = $CF000000` → `$D1000000..$F0FFFFFF`, `POSIX_MAX_FRAMES = 131072`; `<= 256 MiB` on `<= 1 GiB` systems) while reserving ≥75% for `PV_HMEM`.
+   - Attaches pinned bank-0 Fast RAM (up to **`1024 MiB`**, `KHM_FASTRAM_MAX_MIB`) into Exec's `AllocMem`/`AvailMem` pool (Amiga-side callers only, keeping POSIX user-space pointers isolated).
    - Backs up to 4 extended RAM drives (`RAD:`, `RAD1:`..`RAD3:`) of user-defined size (e.g., 3072 MiB / 3 GiB on an 8 GiB PC) formatted with compact PFS3 (`-FS_TYPE_PFS3`, 2048 inodes), FFS, or FAT32. Drives survive `vfs_rescan_and_mount()`.
    - When `RAD:` unit 0 is active, `ramdrive.device` `CMD_READ`/`CMD_WRITE`/`TD_READ64`/`TD_WRITE64` automatically route through it.
 

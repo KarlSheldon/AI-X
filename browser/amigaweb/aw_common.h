@@ -12,21 +12,32 @@
 #define AW_MAX_CONSOLE      64
 #define AW_MAX_NETLOG       48
 #define AW_MAX_DOWNLOADS    16
-#define AW_MAX_BOOKMARKS    12
-#define AW_MAX_BOXES       512
-#define AW_MAX_LINKS       128
-#define AW_MAX_RULES       256
-#define AW_MAX_DOM_NODES   512
-#define AW_IMG_CACHE_SLOTS  32
-#define AW_IMG_CACHE_DEF   (4U * 1024U * 1024U)
+#define AW_MAX_BOOKMARKS    16
+#define AW_MAX_BOXES_HIGH 8192
+#define AW_MAX_BOXES_DEF  4096
+#define AW_MAX_BOXES_LOW  1024
+#define AW_MAX_LINKS       512
+#define AW_MAX_RULES_HIGH 2048
+#define AW_MAX_RULES_DEF  1024
+#define AW_MAX_RULES_LOW   512
+#define AW_MAX_NODES_HIGH 8192
+#define AW_MAX_NODES_DEF  4096
+#define AW_MAX_NODES_LOW  1024
+#define AW_MAX_FORM_FIELDS  32
+#define AW_IMG_CACHE_SLOTS  48
+#define AW_IMG_CACHE_HIGH  (16U * 1024U * 1024U)
+#define AW_IMG_CACHE_DEF   (6U * 1024U * 1024U)
 #define AW_IMG_CACHE_LOW   (1U * 1024U * 1024U)
 #define AW_IMG_MAX_W       860
 #define AW_IMG_MAX_H       600
 
-#define AW_HTTP_CACHE_SLOTS     24
-#define AW_HTTP_CACHE_DEF      (2U * 1024U * 1024U)
+#define AW_HTTP_CACHE_SLOTS     32
+#define AW_HTTP_CACHE_HIGH     (8U * 1024U * 1024U)
+#define AW_HTTP_CACHE_DEF      (3U * 1024U * 1024U)
 #define AW_HTTP_CACHE_LOW      (512U * 1024U)
-#define AW_HTTP_CACHE_MAX_ITEM (128U * 1024U)
+#define AW_HTTP_CACHE_MAX_ITEM (1024U * 1024U)
+#define AW_HTTP_CACHE_ITEM_DEF (512U * 1024U)
+#define AW_HTTP_CACHE_ITEM_LOW (128U * 1024U)
 #define AW_HTTP_CACHE_TTL_SEC   300U
 
 #define AW_JS_ENGINE_QJS    0
@@ -101,7 +112,7 @@ typedef struct aw_download_entry {
     char status[48];
 } aw_download_entry_t;
 
-/* Compact CSS style (36 B vs previous 72 B) */
+/* Compact CSS style */
 #define AW_CSS_HAS_BG       (1U << 0)
 #define AW_CSS_HAS_FG       (1U << 1)
 #define AW_CSS_HAS_BORDER   (1U << 2)
@@ -110,6 +121,8 @@ typedef struct aw_download_entry {
 #define AW_CSS_DISPLAY_NONE (1U << 5)
 #define AW_CSS_IS_BLOCK     (1U << 6)
 #define AW_CSS_MONO         (1U << 7)
+#define AW_CSS_ALIGN_CENTER (1U << 8)
+#define AW_CSS_ALIGN_RIGHT  (1U << 9)
 
 typedef struct aw_css_style {
     uint32_t bg;
@@ -136,14 +149,15 @@ typedef struct aw_css_rule {
     aw_css_style_t st;
 } aw_css_rule_t;
 
-/* Compact DOM node with precomputed tag/id hashes */
+/* Compact DOM node with precomputed tag/id hashes and HTML form/table attrs */
 typedef struct aw_dom_node {
     int16_t  id_num;
     int16_t  parent;
     int16_t  first_child;
     int16_t  next_sibling;
     uint8_t  is_text;
-    uint8_t  pad[3];
+    uint8_t  colspan;
+    uint16_t pad;
     uint32_t text_len;
     uint32_t tag_hash;
     uint32_t id_hash;
@@ -152,24 +166,45 @@ typedef struct aw_dom_node {
     const char *class_attr;  /* doc_arena, nullable */
     const char *href;        /* doc_arena, nullable */
     const char *src;         /* doc_arena, nullable */
+    const char *alt;         /* doc_arena, nullable */
     const char *style_attr;  /* doc_arena, nullable */
     const char *script_type; /* doc_arena, nullable */
+    const char *bgcolor;     /* doc_arena, nullable */
+    const char *align_attr;  /* doc_arena, nullable */
+    const char *name_attr;   /* doc_arena, nullable */
+    const char *value_attr;  /* doc_arena, nullable */
+    const char *action_attr; /* doc_arena, nullable */
     const char *text;        /* doc_arena, nullable */
     aw_css_style_t comp;
 } aw_dom_node_t;
 
-/* Compact layout box (44 B on m68k vs previous 824 B) */
+/* Interactive HTML form field bound to a tab */
+typedef struct aw_form_field {
+    int16_t form_node;
+    int16_t field_node;
+    char    action[AW_MAX_URL];
+    char    name[48];
+    char    value[192];
+    char    input_type[24];
+    bool    is_submit;
+} aw_form_field_t;
+
+/* Compact layout box */
 #define AW_BOX_HAS_BG     (1U << 0)
 #define AW_BOX_HAS_BORDER (1U << 1)
 #define AW_BOX_BOLD       (1U << 2)
 #define AW_BOX_IS_LINK    (1U << 3)
 #define AW_BOX_IS_IMAGE   (1U << 4)
 #define AW_BOX_MONO       (1U << 5)
+#define AW_BOX_IS_INPUT   (1U << 6)
+#define AW_BOX_IS_BUTTON  (1U << 7)
+#define AW_BOX_CENTER     (1U << 8)
+#define AW_BOX_RIGHT      (1U << 9)
 
 typedef struct aw_layout_box {
     int32_t  x, y, w, h;
     int16_t  node_idx;
-    int16_t  img_idx; /* index into app->img_cache[] */
+    int16_t  img_idx; /* index into app->img_cache[] OR form field idx */
     uint16_t flags;
     uint8_t  border_w;
     uint8_t  font_size;
@@ -202,7 +237,7 @@ typedef struct aw_http_cache_entry {
     bool      is_tls;
 } aw_http_cache_entry_t;
 
-/* Dynamic tab (< 1 KiB vs previous 1,039,704 B) */
+/* Dynamic tab */
 typedef struct aw_tab {
     bool     used;
     bool     is_tls;
@@ -218,6 +253,12 @@ typedef struct aw_tab {
     long     last_status;
     char     http_ver[16];
     char     status_msg[128];
+    uint32_t page_bg;
+    uint32_t page_fg;
+    uint32_t page_link;
+    int      focused_field;
+    int      form_count;
+    aw_form_field_t *forms;
 
     aw_arena_t doc_arena;
     aw_arena_t layout_arena;
@@ -285,10 +326,19 @@ typedef struct aw_app {
     aw_http_cache_entry_t http_cache[AW_HTTP_CACHE_SLOTS];
     size_t                http_cache_bytes;
     size_t                http_cache_budget;
+    size_t                http_item_cap;
     uint32_t              http_cache_tick;
     uint32_t              http_cache_hits;
     uint32_t              http_cache_misses;
     uint32_t              http_cache_evictions;
+
+    /* Dynamically scaled caps from system memory */
+    int      max_nodes;
+    int      max_boxes;
+    int      max_rules;
+    int      max_page_imgs;
+    size_t   js_mem_limit;
+    bool     high_mem;
 
     uint32_t  last_render_ms;
     uint32_t  last_blit_ms;
@@ -358,12 +408,13 @@ void aw_tab_clear_doc(aw_tab_t *tab);
 void aw_tab_shed_layout(aw_tab_t *tab);
 void aw_tab_free_all(aw_tab_t *tab);
 int  aw_dom_parse_html(aw_app_t *app, aw_tab_t *tab, const char *html, size_t len);
+int  aw_dom_parse_html_cs(aw_app_t *app, aw_tab_t *tab, const char *html, size_t len, const char *content_type);
 int  aw_dom_find_by_id(aw_tab_t *tab, const char *id);
 int  aw_dom_find_selector(aw_tab_t *tab, const char *sel);
 void aw_dom_set_text(aw_tab_t *tab, int node_idx, const char *text);
 void aw_dom_get_text(aw_tab_t *tab, int node_idx, char *out, size_t cap);
 void aw_dom_dump(aw_tab_t *tab);
-void aw_css_parse_sheet(aw_tab_t *tab, const char *css, size_t len);
+void aw_css_parse_sheet(aw_app_t *app, aw_tab_t *tab, const char *css, size_t len);
 void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w);
 
 /* Document & Protocol Formatters (aw_doc_formats.c) */
@@ -392,6 +443,7 @@ int  aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
 int  aw_decode_svg_bytes(const char *svg_text, uint32_t **out_argb, int *out_w, int *out_h);
 void aw_render_frame(aw_app_t *app);
 const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy);
+int  aw_hit_test_box(aw_tab_t *tab, int vx, int vy);
 
 /* Tab management (aw_main.c) */
 int  aw_tab_new(aw_app_t *app, const char *url);

@@ -219,8 +219,8 @@ int k68_hmem_fastram_attach(uint32_t mib) {
     if (!g_hm_present) return -19;
     if (mib == 0) return k68_hmem_fastram_detach();
     if (exec_fast_total() != 0) return -16; /* detach first */
-    /* Align to 2 MiB granule; cap at 512 MiB to keep KHeap page-table overhead <= 1 MiB */
-    uint32_t cap = 512U;
+    /* Align to 2 MiB granule; cap at KHM_FASTRAM_MAX_MIB (1024 MiB, <= 2 MiB KHeap PT overhead) */
+    uint32_t cap = KHM_FASTRAM_MAX_MIB;
     if (mib > cap) mib = cap;
     mib = (mib + 1U) & ~1U;
     if (mib == 0) mib = 2U;

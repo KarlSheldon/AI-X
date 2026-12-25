@@ -308,8 +308,9 @@ static JSValue js_wasm_run_i32(JSContext *ctx, JSValueConst this_val, int argc, 
 static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc, JSContext **out_ctx) {
     JSRuntime *rt = JS_NewRuntime();
     if (!rt) return NULL;
-    JS_SetMemoryLimit(rt, (app && app->low_mem) ? (2U * 1024U * 1024U) : (4U * 1024U * 1024U));
-    JS_SetGCThreshold(rt, 256U * 1024U);
+    size_t jlim = (app && app->js_mem_limit) ? app->js_mem_limit : (app && app->low_mem ? 4U * 1024U * 1024U : 16U * 1024U * 1024U);
+    JS_SetMemoryLimit(rt, jlim);
+    JS_SetGCThreshold(rt, jlim >= (16U * 1024U * 1024U) ? (1024U * 1024U) : (256U * 1024U));
     JS_SetMaxStackSize(rt, 256U * 1024U);
     JSContext *ctx = JS_NewContext(rt);
     if (!ctx) { JS_FreeRuntime(rt); return NULL; }
@@ -516,6 +517,14 @@ void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
         } else {
             size_t est = aw_dom_text_len(tab, i);
             if (est == 0) continue;
+            bool is_remote = (strncasecmp(tab->url, "http://", 7) == 0 ||
+                              strncasecmp(tab->url, "https://", 8) == 0);
+            if (!is_lua && is_remote && est > 16384U) {
+                char msg[96];
+                snprintf(msg, sizeof(msg), "Skipped large remote inline script (%lu B) for speed", (unsigned long)est);
+                aw_log_console(app, 'W', msg);
+                continue;
+            }
             size_t cap = est + 1U;
             if (cap > AW_MAX_SCRIPT_BYTES) cap = AW_MAX_SCRIPT_BYTES;
             code = (char *)malloc(cap);

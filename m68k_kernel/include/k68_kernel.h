@@ -26,14 +26,14 @@
 static inline uint32_t pv_r32(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t *)addr = val; }
 
-/* Fixed 68060 Memory Map (up to 256 MiB guest RAM dynamically queried via PV_SYS_RAM_SIZE) */
+/* Dynamic 68060 Memory Map (up to 544 MiB guest RAM queried via PV_SYS_RAM_SIZE, plus PV_HMEM >4 GiB) */
 #define K68_SHARED_EXEC_VA   0xD0000000U  /* 16 MiB mapped to PA $01000000..$01FFFFFF (frees $01000000..$BFFFFFFF for POSIX!) */
 #define K68_SHARED_EXEC_PA   0x01000000U
 #define K68_SHARED_EXEC_SZ   (16U * 1024U * 1024U)
 
-#define K68_PHYS_WIN_VA      0xE0000000U  /* Supervisor-only linear window for PA $02000000..ram_size */
+#define K68_PHYS_WIN_VA      0xCF000000U  /* Supervisor-only linear window: +PA -> $D1000000..$F0FFFFFF (512 MiB max) */
 #define K68_POSIX_POOL_PA    0x02000000U
-#define K68_POSIX_POOL_MAX   (240U * 1024U * 1024U)
+#define K68_POSIX_POOL_MAX   (512U * 1024U * 1024U)
 #define K68_POSIX_VA_BASE    0x01000000U
 #define K68_POSIX_VA_END     0xC0000000U
 #define K68_USER_STACK_TOP   0xBFF00000U
