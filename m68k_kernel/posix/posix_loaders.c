@@ -5251,7 +5251,7 @@ static void ext_win_push_ev(wb_ext_win_t *ew, const ext_wb_ev_t *ev) {
 static void ext_win_on_redraw(struct Window *w, struct RastPort *rp) {
     wb_ext_win_t *ew = w ? (wb_ext_win_t *)w->UserData : NULL;
     if (!ew || !ew->used || !ew->buf || !ew->w || !ew->h) return;
-    gfx_blit_argb_alpha(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+    gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
 }
 
 static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {

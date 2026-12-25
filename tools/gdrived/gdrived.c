@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <curl/curl.h>
 
@@ -20,6 +21,7 @@
 #define GD_CFG_DIR  "/sys/Prefs/Env-Archive/GDrive"
 #define GD_CFG_PATH "/sys/Prefs/Env-Archive/GDrive/config.ini"
 #define GD_DEFAULT_CA "/etc/ssl/certs/ca-certificates.crt"
+#define GD_FAST_CA    "/etc/ssl/certs/ca-fast.crt"
 #define GD_DEFAULT_API "https://www.googleapis.com/drive/v3"
 #define GD_DEFAULT_UPLOAD "https://www.googleapis.com/upload/drive/v3"
 #define GD_DEFAULT_TOKEN "https://oauth2.googleapis.com/token"
@@ -68,7 +70,8 @@ static void cfg_defaults(gd_cfg_t *c) {
     snprintf(c->token_url, sizeof(c->token_url), "%s", GD_DEFAULT_TOKEN);
     snprintf(c->device_url, sizeof(c->device_url), "%s", GD_DEFAULT_DEVICE);
     snprintf(c->label, sizeof(c->label), "%s", "GoogleDrive");
-    snprintf(c->cacert, sizeof(c->cacert), "%s", GD_DEFAULT_CA);
+    snprintf(c->cacert, sizeof(c->cacert), "%s",
+             access(GD_FAST_CA, R_OK) == 0 ? GD_FAST_CA : GD_DEFAULT_CA);
     c->auto_sync = 1;
     c->insecure = 0;
 }
@@ -220,6 +223,14 @@ static int http_req(const gd_cfg_t *cfg, const char *method, const char *url,
     }
 
     CURLcode rc = curl_easy_perform(ch);
+    if (!cfg->insecure && rc == CURLE_PEER_FAILED_VERIFICATION && strcmp(cfg->cacert, GD_FAST_CA) == 0 &&
+        access(GD_DEFAULT_CA, R_OK) == 0) {
+        curl_easy_setopt(ch, CURLOPT_CAINFO, GD_DEFAULT_CA);
+        curl_easy_setopt(ch, CURLOPT_FRESH_CONNECT, 1L);
+        out->len = 0;
+        if (out->data) out->data[0] = '\0';
+        rc = curl_easy_perform(ch);
+    }
     long code = 0;
     curl_easy_getinfo(ch, CURLINFO_RESPONSE_CODE, &code);
     if (out_status) *out_status = code;

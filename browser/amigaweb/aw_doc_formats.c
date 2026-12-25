@@ -646,11 +646,11 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         aw_mem_stats_t ms;
         aw_collect_mem_stats(app, &ms);
         sb_doc_head(&sb, "about:memory");
-        sb_puts(&sb, "<h1>AmigaWeb 1.2 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.3 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
         sb_puts(&sb, "<tr><th>Metric</th><th>Current</th><th>Notes</th></tr>");
-        char row[288];
-        snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums</td></tr>",
-                 (unsigned long)ms.app_struct_bytes, (unsigned)ms.last_render_ms);
+        char row[320];
+        snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums | Blit: %ums</td></tr>",
+                 (unsigned long)ms.app_struct_bytes, (unsigned)ms.last_render_ms, (unsigned)ms.last_blit_ms);
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>Doc slab arenas</td><td>%lu B</td><td>%d nodes, %d CSS rules</td></tr>",
                  (unsigned long)ms.arena_doc_bytes, ms.total_nodes, ms.total_rules);
@@ -662,12 +662,15 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
                  (unsigned long)ms.img_cache_bytes, (unsigned long)(app ? app->img_cache_budget : AW_IMG_CACHE_DEF),
                  ms.img_slots_used, AW_IMG_CACHE_SLOTS, ms.img_hits, ms.img_evictions);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>Bounded HTTP cache</td><td>%lu / %lu B</td><td>%d/%d slots (hits=%u, miss=%u, ev=%u)</td></tr>",
+        snprintf(row, sizeof(row), "<tr><td>Bounded HTTP / RAD cache</td><td>%lu / %lu B</td><td>%d/%d slots (hits=%u, rad_hits=%u, miss=%u, ev=%u)</td></tr>",
                  (unsigned long)ms.http_cache_bytes, (unsigned long)(app ? app->http_cache_budget : AW_HTTP_CACHE_DEF),
-                 ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.http_misses, ms.http_evictions);
+                 ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.rad_hits, ms.http_misses, ms.http_evictions);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 65536 B</td><td>hits=%u, misses=%u (zero per-glyph malloc)</td></tr>",
+        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 98304 B</td><td>2-way 512 slots | hits=%u, misses=%u (no hinting)</td></tr>",
                  (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses);
+        sb_puts(&sb, row);
+        snprintf(row, sizeof(row), "<tr><td>TLS CA bundle</td><td>%s</td><td>22-root ca-fast.crt (~31 KiB) w/ full 121-root fallback</td></tr>",
+                 (app && app->use_full_ca) ? "full ca-certificates.crt" : "ca-fast.crt");
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>glibc heap / mmap</td><td>%lu B / %lu B free / %lu B mmap</td><td>malloc_trim(0) returns pages to kernel</td></tr>",
                  (unsigned long)ms.heap_used, (unsigned long)ms.heap_free, (unsigned long)ms.mmap_bytes);
@@ -683,7 +686,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
 
     if (page && strcasecmp(page, "plugins") == 0) {
         sb_doc_head(&sb, "about:plugins");
-        sb_puts(&sb, "<h1>AmigaWeb 1.2 Plugins, DataTypes &amp; Volumes</h1>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.3 Plugins, DataTypes &amp; Volumes</h1>");
         sb_puts(&sb, "<h2>AMPL OS Plugins (SYS:Plugins/)</h2><table><tr><th>Plugin</th><th>Kind</th><th>Command</th><th>Version</th></tr>");
         DIR *dp = opendir("/sys/Plugins");
         int pcnt = 0;
@@ -719,11 +722,12 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         sb_puts(&sb, "<p>Web + Document formats decoded natively via SYS_AMIGA_LVO op 25: DOCX/XLSX/PPTX/RTF, SQLite 3, YAML/TOML, WOFF/WOFF2, MHTML, ZIP/LHA/7z/TAR/GZ/BZ2/XZ/RAR.</p>");
         sb_puts(&sb, "<p>Audio codecs (MP3/MP2/FLAC) pre-size PCM and subframe buffers to cut peak kernel heap up to 45x.</p></div>");
         sb_puts(&sb, "<h2>System Accelerators &amp; Cloud Mounts</h2><div class=\"card\">");
-        char sysrow[256];
-        snprintf(sysrow, sizeof(sysrow), "<p>HighMem: %u/%u MiB free | RAD: %u mounted | GDRIVE: /mnt/gdrive | Downloads: %s</p>",
+        char sysrow[288];
+        snprintf(sysrow, sizeof(sysrow), "<p>HighMem: %u/%u MiB free | RAD: %u mounted | TLS CA: %s | GDRIVE: /mnt/gdrive | Downloads: %s</p>",
                  app ? (unsigned)app->hmem_free_mib : 0U,
                  app ? (unsigned)app->hmem_total_mib : 0U,
                  app ? (unsigned)app->rad_count : 0U,
+                 (app && app->use_full_ca) ? "full" : "fast",
                  (app && app->downloads_dir_amiga[0]) ? app->downloads_dir_amiga : "SYS:Downloads");
         sb_puts(&sb, sysrow);
         sb_puts(&sb, "<p><a href=\"about:memory\">about:memory</a> | <a href=\"about:apps\">about:apps</a> | <a href=\"SYS:Samples/Web/sample.sqlite\">sample.sqlite</a></p></div></body></html>");

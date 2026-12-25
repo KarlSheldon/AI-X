@@ -470,9 +470,19 @@ static int fetch_url_to_file(const char *url, const char *out_path, int send_gh_
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-    if (access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0)
-        curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+    const char *ca_used = NULL;
+    if (access("/etc/ssl/certs/ca-fast.crt", R_OK) == 0) ca_used = "/etc/ssl/certs/ca-fast.crt";
+    else if (access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0) ca_used = "/etc/ssl/certs/ca-certificates.crt";
+    if (ca_used) curl_easy_setopt(curl, CURLOPT_CAINFO, ca_used);
     res = curl_easy_perform(curl);
+    if (res == CURLE_PEER_FAILED_VERIFICATION && ca_used && strcmp(ca_used, "/etc/ssl/certs/ca-fast.crt") == 0 &&
+        access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0) {
+        fseek(ctx.fp, 0, SEEK_SET);
+        if (ftruncate(fileno(ctx.fp), 0) != 0) { /* ignore */ }
+        curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+        curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
+        res = curl_easy_perform(curl);
+    }
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);

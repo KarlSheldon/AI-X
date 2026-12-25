@@ -1004,28 +1004,148 @@ void ClipBlit(struct RastPort *srcRP, LONG xs, LONG ys, struct RastPort *dstRP, 
     BltBitMapRastPort(srcRP->BitMap, xs + srcRP->OriginX, ys + srcRP->OriginY, dstRP, xd, yd, w, h, mt);
 }
 
-void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride) {
+void gfx_blit_argb_opaque(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride) {
+    LONG ox, oy, dx0, dy0, dx1, dy1, bm_w, bm_h;
+    ULONG dst_stride;
     if (!rp || !src || !rp->BitMap || !rp->BitMap->bm_ARGB || w <= 0 || h <= 0) return;
     if (!src_stride) src_stride = w;
-    LONG ox = x + rp->OriginX, oy = y + rp->OriginY;
-    for (LONG r = 0; r < h; r++) {
-        LONG dy = oy + r;
-        if (dy < 0 || dy >= (LONG)rp->BitMap->bm_Height) continue;
-        if (rp->HasClip && (dy < rp->ClipBounds.MinY || dy > rp->ClipBounds.MaxY)) continue;
-        const ULONG *srow = src + (ULONG)r * (ULONG)src_stride;
-        ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * rp->BitMap->bm_Stride;
-        for (LONG c = 0; c < w; c++) {
-            LONG dx = ox + c;
-            if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
-            if (rp->HasClip && (dx < rp->ClipBounds.MinX || dx > rp->ClipBounds.MaxX)) continue;
-            if (rp->Layer && !Layer_PointVisible(rp->Layer, dx, dy)) continue;
-            ULONG px = srow[c];
-            UBYTE a = (UBYTE)(px >> 24);
-            if (a == 0) continue;
-            drow[dx] = blend_argb(drow[dx], px, a);
+    ox = x + rp->OriginX;
+    oy = y + rp->OriginY;
+    bm_w = (LONG)rp->BitMap->bm_Width;
+    bm_h = (LONG)rp->BitMap->bm_Height;
+    dst_stride = rp->BitMap->bm_Stride;
+    dx0 = ox; dy0 = oy; dx1 = ox + w; dy1 = oy + h;
+    if (dx0 < 0) dx0 = 0;
+    if (dy0 < 0) dy0 = 0;
+    if (dx1 > bm_w) dx1 = bm_w;
+    if (dy1 > bm_h) dy1 = bm_h;
+    if (rp->HasClip) {
+        if (dx0 < rp->ClipBounds.MinX) dx0 = rp->ClipBounds.MinX;
+        if (dy0 < rp->ClipBounds.MinY) dy0 = rp->ClipBounds.MinY;
+        if (dx1 > rp->ClipBounds.MaxX + 1) dx1 = rp->ClipBounds.MaxX + 1;
+        if (dy1 > rp->ClipBounds.MaxY + 1) dy1 = rp->ClipBounds.MaxY + 1;
+    }
+    if (dx0 >= dx1 || dy0 >= dy1) return;
+
+    if (!rp->Layer) {
+        size_t span_bytes = (size_t)(dx1 - dx0) * 4U;
+        LONG sx0 = dx0 - ox;
+        for (LONG dy = dy0; dy < dy1; dy++) {
+            const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride + (ULONG)sx0;
+            ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride + (ULONG)dx0;
+            wb_memcpy(drow, srow, span_bytes);
+        }
+    } else if (!rp->Layer->ClipRegion) {
+        const struct Layer *lay = rp->Layer;
+        LONG lx0 = dx0, ly0 = dy0, lx1 = dx1, ly1 = dy1;
+        if (lx0 < lay->bounds.MinX) lx0 = lay->bounds.MinX;
+        if (ly0 < lay->bounds.MinY) ly0 = lay->bounds.MinY;
+        if (lx1 > lay->bounds.MaxX + 1) lx1 = lay->bounds.MaxX + 1;
+        if (ly1 > lay->bounds.MaxY + 1) ly1 = lay->bounds.MaxY + 1;
+        for (const struct ClipRect *cr = lay->ClipRect; cr; cr = cr->Next) {
+            if (cr->lobs) continue;
+            LONG rx0 = lx0, ry0 = ly0, rx1 = lx1, ry1 = ly1;
+            if (rx0 < cr->bounds.MinX) rx0 = cr->bounds.MinX;
+            if (ry0 < cr->bounds.MinY) ry0 = cr->bounds.MinY;
+            if (rx1 > cr->bounds.MaxX + 1) rx1 = cr->bounds.MaxX + 1;
+            if (ry1 > cr->bounds.MaxY + 1) ry1 = cr->bounds.MaxY + 1;
+            if (rx0 >= rx1 || ry0 >= ry1) continue;
+            size_t span_bytes = (size_t)(rx1 - rx0) * 4U;
+            LONG sx0 = rx0 - ox;
+            for (LONG dy = ry0; dy < ry1; dy++) {
+                const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride + (ULONG)sx0;
+                ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride + (ULONG)rx0;
+                wb_memcpy(drow, srow, span_bytes);
+            }
+        }
+    } else {
+        for (LONG dy = dy0; dy < dy1; dy++) {
+            const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride;
+            ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride;
+            for (LONG dx = dx0; dx < dx1; dx++) {
+                if (Layer_PointVisible(rp->Layer, dx, dy)) {
+                    drow[dx] = srow[dx - ox];
+                }
+            }
         }
     }
-    gfx_invalidate_rect(ox, oy, w, h);
+    gfx_invalidate_rect(dx0, dy0, dx1 - dx0, dy1 - dy0);
+}
+
+void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride) {
+    LONG ox, oy, dx0, dy0, dx1, dy1, bm_w, bm_h;
+    ULONG dst_stride;
+    if (!rp || !src || !rp->BitMap || !rp->BitMap->bm_ARGB || w <= 0 || h <= 0) return;
+    if (!src_stride) src_stride = w;
+    ox = x + rp->OriginX;
+    oy = y + rp->OriginY;
+    bm_w = (LONG)rp->BitMap->bm_Width;
+    bm_h = (LONG)rp->BitMap->bm_Height;
+    dst_stride = rp->BitMap->bm_Stride;
+    dx0 = ox; dy0 = oy; dx1 = ox + w; dy1 = oy + h;
+    if (dx0 < 0) dx0 = 0;
+    if (dy0 < 0) dy0 = 0;
+    if (dx1 > bm_w) dx1 = bm_w;
+    if (dy1 > bm_h) dy1 = bm_h;
+    if (rp->HasClip) {
+        if (dx0 < rp->ClipBounds.MinX) dx0 = rp->ClipBounds.MinX;
+        if (dy0 < rp->ClipBounds.MinY) dy0 = rp->ClipBounds.MinY;
+        if (dx1 > rp->ClipBounds.MaxX + 1) dx1 = rp->ClipBounds.MaxX + 1;
+        if (dy1 > rp->ClipBounds.MaxY + 1) dy1 = rp->ClipBounds.MaxY + 1;
+    }
+    if (dx0 >= dx1 || dy0 >= dy1) return;
+
+    if (!rp->Layer) {
+        for (LONG dy = dy0; dy < dy1; dy++) {
+            const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride;
+            ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride;
+            for (LONG dx = dx0; dx < dx1; dx++) {
+                ULONG px = srow[dx - ox];
+                UBYTE a = (UBYTE)(px >> 24);
+                if (a == 255U) drow[dx] = px;
+                else if (a != 0U) drow[dx] = blend_argb(drow[dx], px, a);
+            }
+        }
+    } else if (!rp->Layer->ClipRegion) {
+        const struct Layer *lay = rp->Layer;
+        LONG lx0 = dx0, ly0 = dy0, lx1 = dx1, ly1 = dy1;
+        if (lx0 < lay->bounds.MinX) lx0 = lay->bounds.MinX;
+        if (ly0 < lay->bounds.MinY) ly0 = lay->bounds.MinY;
+        if (lx1 > lay->bounds.MaxX + 1) lx1 = lay->bounds.MaxX + 1;
+        if (ly1 > lay->bounds.MaxY + 1) ly1 = lay->bounds.MaxY + 1;
+        for (const struct ClipRect *cr = lay->ClipRect; cr; cr = cr->Next) {
+            if (cr->lobs) continue;
+            LONG rx0 = lx0, ry0 = ly0, rx1 = lx1, ry1 = ly1;
+            if (rx0 < cr->bounds.MinX) rx0 = cr->bounds.MinX;
+            if (ry0 < cr->bounds.MinY) ry0 = cr->bounds.MinY;
+            if (rx1 > cr->bounds.MaxX + 1) rx1 = cr->bounds.MaxX + 1;
+            if (ry1 > cr->bounds.MaxY + 1) ry1 = cr->bounds.MaxY + 1;
+            if (rx0 >= rx1 || ry0 >= ry1) continue;
+            for (LONG dy = ry0; dy < ry1; dy++) {
+                const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride;
+                ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride;
+                for (LONG dx = rx0; dx < rx1; dx++) {
+                    ULONG px = srow[dx - ox];
+                    UBYTE a = (UBYTE)(px >> 24);
+                    if (a == 255U) drow[dx] = px;
+                    else if (a != 0U) drow[dx] = blend_argb(drow[dx], px, a);
+                }
+            }
+        }
+    } else {
+        for (LONG dy = dy0; dy < dy1; dy++) {
+            const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride;
+            ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride;
+            for (LONG dx = dx0; dx < dx1; dx++) {
+                if (!Layer_PointVisible(rp->Layer, dx, dy)) continue;
+                ULONG px = srow[dx - ox];
+                UBYTE a = (UBYTE)(px >> 24);
+                if (a == 255U) drow[dx] = px;
+                else if (a != 0U) drow[dx] = blend_argb(drow[dx], px, a);
+            }
+        }
+    }
+    gfx_invalidate_rect(dx0, dy0, dx1 - dx0, dy1 - dy0);
 }
 
 void gfx_blit_argb_scaled(struct RastPort *rp, LONG dx, LONG dy, LONG dw, LONG dh, const ULONG *src, LONG sw, LONG sh) {

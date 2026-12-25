@@ -28,6 +28,11 @@ static int aw_is_amiga_volume(const char *url) {
     if (!url) return 0;
     return (strncasecmp(url, "SYS:", 4) == 0 ||
             strncasecmp(url, "RAM:", 4) == 0 ||
+            strncasecmp(url, "RAD:", 4) == 0 ||
+            strncasecmp(url, "RAD0:", 5) == 0 ||
+            strncasecmp(url, "RAD1:", 5) == 0 ||
+            strncasecmp(url, "RAD2:", 5) == 0 ||
+            strncasecmp(url, "RAD3:", 5) == 0 ||
             strncasecmp(url, "GDRIVE:", 7) == 0 ||
             strncasecmp(url, "DH0:", 4) == 0);
 }

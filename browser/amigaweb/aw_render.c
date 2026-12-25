@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <time.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <png.h>
@@ -17,6 +18,12 @@
 #include <nanosvg/nanosvgrast.h>
 #include <amigaos68k/amiga_lvo.h>
 
+static uint32_t aw_ren_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
 static FT_Library g_ft = NULL;
 static FT_Face    g_face_sans = NULL;
 static FT_Face    g_face_mono = NULL;
@@ -24,9 +31,10 @@ static bool       g_mono_tried = false;
 static int        g_last_sans_px = 0;
 static int        g_last_mono_px = 0;
 
-/* 256-slot FreeType Glyph Cache backed by a single 64 KiB slab (zero per-glyph malloc) */
-#define AW_GLYPH_CACHE_SLOTS 256
-#define AW_GLYPH_SLAB_BYTES  (64U * 1024U)
+/* 2-way set-associative 512-slot FreeType Glyph Cache backed by a single 96 KiB slab */
+#define AW_GLYPH_SETS        256
+#define AW_GLYPH_WAYS        2
+#define AW_GLYPH_SLAB_BYTES  (96U * 1024U)
 
 typedef struct aw_glyph_entry {
     uint32_t key; /* (mono<<16) | (px<<8) | ch, 0 = empty */
@@ -39,7 +47,8 @@ typedef struct aw_glyph_entry {
     uint32_t slab_off;
 } aw_glyph_entry_t;
 
-static aw_glyph_entry_t g_glyph_tab[AW_GLYPH_CACHE_SLOTS];
+static aw_glyph_entry_t g_glyph_tab[AW_GLYPH_SETS][AW_GLYPH_WAYS];
+static uint8_t          g_glyph_lru[AW_GLYPH_SETS];
 static uint8_t         *g_glyph_slab = NULL;
 static size_t           g_glyph_used = 0;
 static uint32_t         g_glyph_hits = 0;
@@ -47,6 +56,7 @@ static uint32_t         g_glyph_misses = 0;
 
 void aw_glyph_cache_clear(void) {
     memset(g_glyph_tab, 0, sizeof(g_glyph_tab));
+    memset(g_glyph_lru, 0, sizeof(g_glyph_lru));
     g_glyph_used = 0;
 }
 
@@ -56,11 +66,14 @@ void aw_glyph_cache_stats(uint32_t *hits, uint32_t *misses, size_t *bytes) {
     if (bytes) *bytes = g_glyph_used;
 }
 
+static FT_Face aw_get_mono_face(void);
+
 int aw_render_init(void) {
     if (FT_Init_FreeType(&g_ft) == 0) {
         if (FT_New_Face(g_ft, "/sys/Fonts/_TrueType/DejaVuSans.ttf", 0, &g_face_sans) != 0) {
             (void)FT_New_Face(g_ft, "/sys/Fonts/_TrueType/LiberationSans-Regular.ttf", 0, &g_face_sans);
         }
+        (void)aw_get_mono_face();
     }
     g_last_sans_px = 0;
     g_last_mono_px = 0;
@@ -249,9 +262,17 @@ static void aw_fill_rect(uint32_t *fb, int fw, int fh, int x, int y, int w, int 
     if (x + w > fw) w = fw - x;
     if (y + h > fh) h = fh - y;
     if (w <= 0 || h <= 0) return;
+    int end = x + w;
     for (int j = y; j < y + h; j++) {
         uint32_t *row = fb + j * fw;
-        for (int i = x; i < x + w; i++) row[i] = c;
+        int i = x;
+        for (; i + 4 <= end; i += 4) {
+            row[i]     = c;
+            row[i + 1] = c;
+            row[i + 2] = c;
+            row[i + 3] = c;
+        }
+        for (; i < end; i++) row[i] = c;
     }
 }
 
@@ -289,10 +310,18 @@ static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
 
 static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, unsigned char ch) {
     uint32_t key = ((uint32_t)(mono ? 1U : 0U) << 16) | ((uint32_t)(px & 0xFF) << 8) | (uint32_t)ch;
-    uint32_t slot = ((key * 2654435761U) >> 24) & (AW_GLYPH_CACHE_SLOTS - 1U);
-    if (g_glyph_slab && g_glyph_tab[slot].key == key) {
-        g_glyph_hits++;
-        return &g_glyph_tab[slot];
+    uint32_t set = ((key * 2654435761U) >> 24) & (AW_GLYPH_SETS - 1U);
+    if (g_glyph_slab) {
+        if (g_glyph_tab[set][0].key == key) {
+            g_glyph_hits++;
+            g_glyph_lru[set] = 1U;
+            return &g_glyph_tab[set][0];
+        }
+        if (g_glyph_tab[set][1].key == key) {
+            g_glyph_hits++;
+            g_glyph_lru[set] = 0U;
+            return &g_glyph_tab[set][1];
+        }
     }
     g_glyph_misses++;
     int *last_px = (face == g_face_mono) ? &g_last_mono_px : &g_last_sans_px;
@@ -300,7 +329,7 @@ static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uns
         FT_Set_Pixel_Sizes(face, 0, (FT_UInt)px);
         *last_px = px;
     }
-    if (FT_Load_Char(face, ch, FT_LOAD_RENDER) != 0) return NULL;
+    if (FT_Load_Char(face, ch, FT_LOAD_RENDER | FT_LOAD_NO_HINTING) != 0) return NULL;
     FT_GlyphSlot g = face->glyph;
     size_t gw = g->bitmap.width;
     size_t gh = g->bitmap.rows;
@@ -312,7 +341,10 @@ static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uns
         memcpy(g_glyph_slab + off + r * gw, g->bitmap.buffer + r * (size_t)g->bitmap.pitch, gw);
     }
     g_glyph_used += need;
-    aw_glyph_entry_t *e = &g_glyph_tab[slot];
+    uint8_t way = (g_glyph_tab[set][0].key == 0U) ? 0U :
+                  ((g_glyph_tab[set][1].key == 0U) ? 1U : g_glyph_lru[set]);
+    g_glyph_lru[set] = (uint8_t)(way ^ 1U);
+    aw_glyph_entry_t *e = &g_glyph_tab[set][way];
     e->key = key;
     e->bmp_left = (int16_t)g->bitmap_left;
     e->bmp_top = (int16_t)g->bitmap_top;
@@ -339,9 +371,9 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
     int px = px_size > 8 ? px_size : 12;
     if (px > 48) px = 48;
     bool use_mono = (face == g_face_mono);
-    uint32_t cr = (color >> 16) & 255U;
-    uint32_t cg = (color >> 8) & 255U;
-    uint32_t cb = color & 255U;
+    uint32_t opaque_c = 0xFF000000U | (color & 0x00FFFFFFU);
+    uint32_t fg_rb = color & 0x00FF00FFU;
+    uint32_t fg_g  = color & 0x0000FF00U;
     int cy0 = clip_y0 < 0 ? 0 : clip_y0;
     int cy1 = clip_y1 > fh ? fh : clip_y1;
     int cx = x;
@@ -369,14 +401,13 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
                 uint32_t a = srow[c];
                 if (a > 8U) {
                     if (a == 255U) {
-                        drow[c] = 0xFF000000U | (color & 0x00FFFFFFU);
+                        drow[c] = opaque_c;
                     } else {
                         uint32_t dst = drow[c];
                         uint32_t ia = 255U - a;
-                        uint32_t dr = aw_div255(cr * a + ((dst >> 16) & 255U) * ia);
-                        uint32_t dg = aw_div255(cg * a + ((dst >> 8) & 255U) * ia);
-                        uint32_t db = aw_div255(cb * a + (dst & 255U) * ia);
-                        drow[c] = 0xFF000000U | (dr << 16) | (dg << 8) | db;
+                        uint32_t rb = ((fg_rb * a + (dst & 0x00FF00FFU) * ia + 0x00800080U) >> 8) & 0x00FF00FFU;
+                        uint32_t gg = ((fg_g  * a + (dst & 0x0000FF00U) * ia + 0x00008000U) >> 8) & 0x0000FF00U;
+                        drow[c] = 0xFF000000U | rb | gg;
                     }
                 }
             }
@@ -619,6 +650,7 @@ const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy) {
 
 void aw_render_frame(aw_app_t *app) {
     if (!app || !app->fb) return;
+    uint32_t t_r0 = aw_ren_now_ms();
     uint32_t *fb = app->fb;
     int W = app->win_w, H = app->win_h;
     aw_tab_t *tab = &app->tabs[app->active_tab];
@@ -774,31 +806,33 @@ void aw_render_frame(aw_app_t *app) {
         } else {
             aw_mem_stats_t ms;
             aw_collect_mem_stats(app, &ms);
+            uint32_t frame_ms = ms.last_render_ms ? ms.last_render_ms : (aw_ren_now_ms() - t_r0);
             char lines[7][160];
-            snprintf(lines[0], sizeof(lines[0]), "App struct : %lu B (was 8,353,032 B | %.1fx smaller) | Frame: %ums",
+            snprintf(lines[0], sizeof(lines[0]), "App struct : %lu B (was 8,353,032 B | %.1fx smaller) | Frame: %ums Blit: %ums",
                      (unsigned long)ms.app_struct_bytes,
                      ms.app_struct_bytes ? (8353032.0 / (double)ms.app_struct_bytes) : 0.0,
-                     (unsigned)ms.last_render_ms);
+                     (unsigned)frame_ms, (unsigned)ms.last_blit_ms);
             snprintf(lines[1], sizeof(lines[1]), "DOM/CSS    : %d nodes, %d rules, %d boxes | arenas=%lu B arrays=%lu B",
                      ms.total_nodes, ms.total_rules, ms.total_boxes,
                      (unsigned long)(ms.arena_doc_bytes + ms.arena_layout_bytes), (unsigned long)ms.array_bytes);
             snprintf(lines[2], sizeof(lines[2]), "Image cache: %lu/%lu B (%d/%d, hits=%u, ev=%u) | Shed=%d",
                      (unsigned long)ms.img_cache_bytes, (unsigned long)app->img_cache_budget,
                      ms.img_slots_used, AW_IMG_CACHE_SLOTS, ms.img_hits, ms.img_evictions, ms.inactive_shed);
-            snprintf(lines[3], sizeof(lines[3]), "HTTP cache : %lu/%lu B (%d/%d, hits=%u, miss=%u, ev=%u)",
+            snprintf(lines[3], sizeof(lines[3]), "HTTP cache : %lu/%lu B (%d/%d, hits=%u, rad=%u, miss=%u, ev=%u)",
                      (unsigned long)ms.http_cache_bytes, (unsigned long)app->http_cache_budget,
-                     ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.http_misses, ms.http_evictions);
-            snprintf(lines[4], sizeof(lines[4]), "Glyph cache: %lu/65536 B (hits=%u, miss=%u) | heap=%lu free=%lu",
+                     ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.rad_hits, ms.http_misses, ms.http_evictions);
+            snprintf(lines[4], sizeof(lines[4]), "Glyph cache: %lu/98304 B (2-way, hits=%u, miss=%u) | heap=%lu free=%lu",
                      (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses,
                      (unsigned long)ms.heap_used, (unsigned long)ms.heap_free);
             snprintf(lines[5], sizeof(lines[5]), "68060/HMEM : Exec=%lu KiB | HighMem=%u/%u MiB | RAD=%u | Tabs=%d/%d",
                      (unsigned long)(ms.exec_free_bytes / 1024U),
                      (unsigned)ms.hmem_free_mib, (unsigned)ms.hmem_total_mib,
                      (unsigned)ms.rad_count, app->tab_count, AW_MAX_TABS);
-            snprintf(lines[6], sizeof(lines[6]), "Profile    : %s | JS=%s | [Trim] flushes all caches",
+            snprintf(lines[6], sizeof(lines[6]), "Profile    : %s | JS=%s | CA=%s | [Trim] flushes all caches",
                      app->low_mem ? "LOW-MEM" : "STANDARD",
                      app->js_engine == AW_JS_ENGINE_MUJS ? "MuJS" :
-                     (app->js_engine == AW_JS_ENGINE_OFF ? "OFF" : "QuickJS"));
+                     (app->js_engine == AW_JS_ENGINE_OFF ? "OFF" : "QuickJS"),
+                     app->use_full_ca ? "full" : "fast");
             for (int i = 0; i < 7 && ry < H - 4; i++) {
                 aw_draw_text(fb, W, H, 10, ry, lines[i], 11,
                              i == 0 ? 0xFF9AE6B4U : (i == 4 || i == 5 ? 0xFF63B3EDU : 0xFFE2E8F0U),

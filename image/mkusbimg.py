@@ -103,6 +103,37 @@ def main():
 
         if sysroot and os.path.isdir(sysroot):
             copy_tree_symlinks(sysroot, sys_dir)
+            ca_full = os.path.join(sys_dir, "etc", "ssl", "certs", "ca-certificates.crt")
+            ca_fast = os.path.join(sys_dir, "etc", "ssl", "certs", "ca-fast.crt")
+            if os.path.isfile(ca_full):
+                import re as _re
+                pem = open(ca_full, "r", encoding="utf-8", errors="replace").read()
+                certs = _re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, _re.S)
+                wanted_kw = (
+                    "ISRG Root X1", "ISRG Root X2",
+                    "GTS Root R1", "GTS Root R2", "GTS Root R3", "GTS Root R4",
+                    "GlobalSign Root CA", "GlobalSign Root R46", "GlobalSign Root E46",
+                    "DigiCert Global Root CA", "DigiCert Global Root G2", "DigiCert Global Root G3",
+                    "AAA Certificate Services",
+                    "SSL.com TLS ECC Root CA 2022", "SSL.com TLS RSA Root CA 2022", "SSL.com Root Certification Authority",
+                    "USERTrust RSA", "USERTrust ECC",
+                    "Amazon Root CA 1", "Amazon Root CA 2",
+                    "Starfield Services Root", "Go Daddy Root Certificate Authority - G2",
+                    "Baltimore CyberTrust Root",
+                    "Microsoft RSA Root Certificate Authority 2017",
+                )
+                fast_certs = []
+                for cert_pem in certs:
+                    pr = subprocess.run(["openssl", "x509", "-noout", "-subject"],
+                                        input=cert_pem.encode("utf-8"), capture_output=True)
+                    subj = pr.stdout.decode("utf-8", errors="replace")
+                    if any(k in subj for k in wanted_kw):
+                        fast_certs.append(cert_pem)
+                if len(fast_certs) >= 10:
+                    payload = "\n".join(fast_certs) + "\n"
+                    with open(ca_fast, "w", encoding="utf-8") as cf:
+                        cf.write(payload)
+                    print(f"[mkusbimg] Generated /etc/ssl/certs/ca-fast.crt ({len(fast_certs)} roots, {len(payload) // 1024} KiB)")
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(

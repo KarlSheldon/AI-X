@@ -101,10 +101,12 @@ void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st) {
             if (app->http_cache[i].body) st->http_slots_used++;
         }
         st->last_render_ms = app->last_render_ms;
+        st->last_blit_ms = app->last_blit_ms;
         st->exec_free_bytes = app->exec_free_bytes;
         st->hmem_total_mib = app->hmem_total_mib;
         st->hmem_free_mib = app->hmem_free_mib;
         st->rad_count = app->rad_count;
+        st->rad_hits = app->rad_cache_hits;
     }
     aw_glyph_cache_stats(&st->glyph_hits, &st->glyph_misses, &st->glyph_cache_bytes);
     struct mallinfo2 mi = mallinfo2();
@@ -231,6 +233,11 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     if (!strstr(url, "://") &&
         strncasecmp(url, "SYS:", 4) != 0 &&
         strncasecmp(url, "RAM:", 4) != 0 &&
+        strncasecmp(url, "RAD:", 4) != 0 &&
+        strncasecmp(url, "RAD0:", 5) != 0 &&
+        strncasecmp(url, "RAD1:", 5) != 0 &&
+        strncasecmp(url, "RAD2:", 5) != 0 &&
+        strncasecmp(url, "RAD3:", 5) != 0 &&
         strncasecmp(url, "GDRIVE:", 7) != 0 &&
         strncasecmp(url, "DH0:", 4) != 0 &&
         strncasecmp(url, "about:", 6) != 0 &&
@@ -580,6 +587,8 @@ int main(int argc, char **argv) {
             app->http_cache_budget = AW_HTTP_CACHE_LOW;
         }
         else if (strcmp(argv[i], "--no-cache") == 0) app->no_cache = true;
+        else if (strcmp(argv[i], "--full-ca") == 0) app->use_full_ca = true;
+        else if (strcmp(argv[i], "--http2") == 0) app->use_http2 = true;
         else if (strcmp(argv[i], "--js-engine") == 0 && i + 1 < argc) {
             const char *je = argv[++i];
             if (strcasecmp(je, "mujs") == 0) app->js_engine = AW_JS_ENGINE_MUJS;
@@ -597,7 +606,7 @@ int main(int argc, char **argv) {
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
         else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) app->hold_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--version") == 0) {
-            printf("AmigaWeb 1.2 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
+            printf("AmigaWeb 1.3 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
                    (unsigned long)sizeof(aw_app_t), (unsigned long)sizeof(aw_tab_t));
             free(app);
             return 0;
@@ -606,7 +615,6 @@ int main(int argc, char **argv) {
     }
 
     aw_net_init();
-    aw_render_init();
     aw_refresh_downloads_dir(app);
 
     if (dl_url) {
@@ -619,13 +627,13 @@ int main(int argc, char **argv) {
             if (app->mem_stats) aw_print_mem_stats(app);
             aw_http_cache_clear(app);
             aw_img_cache_clear(app);
-            aw_render_shutdown();
             aw_net_shutdown();
             free(app);
             return (rc == 0) ? 0 : 1;
         }
     }
 
+    aw_render_init();
     aw_tab_new(app, url);
     if (dump_dom) aw_dom_dump(&app->tabs[app->active_tab]);
     if (app->mem_stats) aw_print_mem_stats(app);
@@ -634,7 +642,7 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 1.2 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    app->wb_win = amiga_wb_win_open("AmigaWeb 1.3 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
     if (app->wb_win < 0) {
         fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
         fflush(stderr);
@@ -659,8 +667,10 @@ int main(int argc, char **argv) {
         if (app->dirty) {
             uint32_t t_r0 = g_monotonic_ms();
             aw_render_frame(app);
-            app->last_render_ms = g_monotonic_ms() - t_r0;
+            uint32_t t_r1 = g_monotonic_ms();
+            app->last_render_ms = t_r1 - t_r0;
             amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
+            app->last_blit_ms = g_monotonic_ms() - t_r1;
             app->dirty = false;
             if (!printed_ready) {
                 printed_ready = true;
@@ -668,10 +678,13 @@ int main(int argc, char **argv) {
                 if (app->mem_stats || app->perf_stats) {
                     uint32_t gh = 0, gm = 0; size_t gb = 0;
                     aw_glyph_cache_stats(&gh, &gm, &gb);
-                    printf("[AMIGAWEB-PERF] render_ms=%u glyph_hits=%u glyph_misses=%u glyph_bytes=%lu http_hits=%u http_misses=%u hmem_free=%u rad=%u\n",
-                           (unsigned)app->last_render_ms, (unsigned)gh, (unsigned)gm, (unsigned long)gb,
+                    printf("[AMIGAWEB-PERF] render_ms=%u blit_ms=%u glyph_hits=%u glyph_misses=%u glyph_bytes=%lu http_hits=%u http_misses=%u rad_hits=%u hmem_free=%u rad=%u ca=%s\n",
+                           (unsigned)app->last_render_ms, (unsigned)app->last_blit_ms,
+                           (unsigned)gh, (unsigned)gm, (unsigned long)gb,
                            (unsigned)app->http_cache_hits, (unsigned)app->http_cache_misses,
-                           (unsigned)app->hmem_free_mib, (unsigned)app->rad_count);
+                           (unsigned)app->rad_cache_hits,
+                           (unsigned)app->hmem_free_mib, (unsigned)app->rad_count,
+                           app->use_full_ca ? "full" : "fast");
                     fflush(stdout);
                 }
                 printf("[AMIGAWEB-READY] tab='%s' url='%s' status=%ld http=%s tls=%d\n",

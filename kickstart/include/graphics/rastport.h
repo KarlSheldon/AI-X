@@ -88,6 +88,7 @@ void BltBitMap(const struct BitMap *srcBM, LONG xSrc, LONG ySrc, struct BitMap *
 void BltBitMapRastPort(const struct BitMap *srcBM, LONG xSrc, LONG ySrc, struct RastPort *dstRP, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm);
 void ClipBlit(struct RastPort *srcRP, LONG xSrc, LONG ySrc, struct RastPort *dstRP, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm);
 void ScrollRaster(struct RastPort *rp, LONG dx, LONG dy, LONG xMin, LONG yMin, LONG xMax, LONG yMax);
+void gfx_blit_argb_opaque(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride);
 void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride);
 void gfx_blit_argb_scaled(struct RastPort *rp, LONG dx, LONG dy, LONG dw, LONG dh, const ULONG *src, LONG sw, LONG sh);
 void gfx_draw_bevel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, BOOL recessed, ULONG shine, ULONG shadow);

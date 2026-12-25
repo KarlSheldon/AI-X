@@ -6,9 +6,32 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <curl/curl.h>
 #include <amigaos68k/amiga_lvo.h>
+
+#define AW_CA_FAST "/etc/ssl/certs/ca-fast.crt"
+#define AW_CA_FULL "/etc/ssl/certs/ca-certificates.crt"
+
+static const char *aw_select_ca_bundle(aw_app_t *app) {
+    if (app && !app->use_full_ca && access(AW_CA_FAST, R_OK) == 0) {
+        return AW_CA_FAST;
+    }
+    return AW_CA_FULL;
+}
+
+typedef struct aw_rad_hdr {
+    char     magic[4]; /* "AWC1" */
+    uint32_t status;
+    uint32_t is_tls;
+    uint32_t created_epoch;
+    uint16_t url_len;
+    uint16_t ctype_len;
+    uint16_t cenc_len;
+    uint16_t pad;
+    uint32_t body_len;
+} aw_rad_hdr_t;
 
 static uint32_t aw_now_ms(void) {
     struct timespec ts;
@@ -121,6 +144,8 @@ static uint32_t aw_url_hash32(const char *s) {
     return h;
 }
 
+static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_resp_t *r, bool write_rad);
+
 static bool aw_http_cache_lookup(aw_app_t *app, const char *url, aw_net_resp_t *out) {
     if (!app || app->no_cache || !url) return false;
     uint32_t now_s = aw_now_sec();
@@ -151,10 +176,67 @@ static bool aw_http_cache_lookup(aw_app_t *app, const char *url, aw_net_resp_t *
         aw_log_net(app, "GET", url, out->status, "CACHE", out->content_enc, out->body_len, 0);
         return true;
     }
+
+    /* Cross-process RAD: persistent RAM drive cache read-back */
+    if (app->rad_cache_dir[0]) {
+        char sp[128];
+        snprintf(sp, sizeof(sp), "%s/%08x.awc", app->rad_cache_dir, (unsigned)aw_url_hash32(url));
+        FILE *fp = fopen(sp, "rb");
+        if (fp) {
+            aw_rad_hdr_t hdr;
+            bool ok = (fread(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr) &&
+                       memcmp(hdr.magic, "AWC1", 4) == 0 &&
+                       hdr.body_len > 0 && hdr.body_len <= AW_HTTP_CACHE_MAX_ITEM &&
+                       hdr.url_len > 0 && hdr.url_len < AW_MAX_URL &&
+                       hdr.ctype_len < sizeof(out->content_type) &&
+                       hdr.cenc_len < sizeof(out->content_enc));
+            if (ok) {
+                uint32_t now_epoch = (uint32_t)time(NULL);
+                if (now_epoch >= hdr.created_epoch && (now_epoch - hdr.created_epoch) > AW_HTTP_CACHE_TTL_SEC) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                char ubuf[AW_MAX_URL];
+                char ctbuf[sizeof(out->content_type)];
+                char cebuf[sizeof(out->content_enc)];
+                memset(ctbuf, 0, sizeof(ctbuf));
+                memset(cebuf, 0, sizeof(cebuf));
+                if (fread(ubuf, 1, hdr.url_len, fp) == hdr.url_len) {
+                    ubuf[hdr.url_len] = 0;
+                    if (strcmp(ubuf, url) == 0 &&
+                        (hdr.ctype_len == 0 || fread(ctbuf, 1, hdr.ctype_len, fp) == hdr.ctype_len) &&
+                        (hdr.cenc_len == 0 || fread(cebuf, 1, hdr.cenc_len, fp) == hdr.cenc_len)) {
+                        uint8_t *body = (uint8_t *)malloc((size_t)hdr.body_len + 1U);
+                        if (body && fread(body, 1, hdr.body_len, fp) == hdr.body_len) {
+                            body[hdr.body_len] = 0;
+                            fclose(fp);
+                            out->body = body;
+                            out->body_len = hdr.body_len;
+                            out->status = (long)hdr.status;
+                            out->is_tls = (hdr.is_tls != 0);
+                            strcpy(out->http_ver, "RAD-CACHE");
+                            snprintf(out->content_type, sizeof(out->content_type), "%s", ctbuf);
+                            snprintf(out->content_enc, sizeof(out->content_enc), "%s", cebuf[0] ? cebuf : "identity");
+                            snprintf(out->final_url, sizeof(out->final_url), "%s", url);
+                            out->elapsed_ms = 0;
+                            app->http_cache_hits++;
+                            app->rad_cache_hits++;
+                            aw_log_net(app, "GET", url, out->status, "RAD-CACHE", out->content_enc, out->body_len, 0);
+                            aw_http_cache_store(app, url, out, false);
+                            return true;
+                        }
+                        free(body);
+                    }
+                }
+            }
+            fclose(fp);
+        }
+    }
     return false;
 }
 
-static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_resp_t *r) {
+static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_resp_t *r, bool write_rad) {
     if (!app || app->no_cache || !url || !r || !r->body) return;
     if (r->status != 200 || r->body_len == 0 || r->body_len > AW_HTTP_CACHE_MAX_ITEM) return;
     size_t budget = app->http_cache_budget ? app->http_cache_budget : AW_HTTP_CACHE_DEF;
@@ -215,15 +297,34 @@ static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_res
     e->is_tls = r->is_tls;
     app->http_cache_bytes += r->body_len;
 
-    /* Optional write-through spill to RAD: extended RAM drive */
-    if (app->rad_cache_dir[0]) {
-        mkdir(app->rad_cache_dir, 0755);
-        char sp[128];
-        snprintf(sp, sizeof(sp), "%s/%08x.cache", app->rad_cache_dir, (unsigned)aw_url_hash32(url));
-        FILE *fp = fopen(sp, "wb");
-        if (fp) {
-            (void)fwrite(r->body, 1, r->body_len, fp);
-            fclose(fp);
+    /* Optional write-through binary .awc spill to RAD: extended RAM drive */
+    if (write_rad && app->rad_cache_dir[0]) {
+        size_t ul = strlen(url);
+        size_t cl = strlen(ct);
+        size_t el = strlen(ce);
+        if (ul < AW_MAX_URL && cl < 96U && el < 32U) {
+            mkdir(app->rad_cache_dir, 0755);
+            char sp[128];
+            snprintf(sp, sizeof(sp), "%s/%08x.awc", app->rad_cache_dir, (unsigned)aw_url_hash32(url));
+            FILE *fp = fopen(sp, "wb");
+            if (fp) {
+                aw_rad_hdr_t hdr;
+                memset(&hdr, 0, sizeof(hdr));
+                memcpy(hdr.magic, "AWC1", 4);
+                hdr.status = (uint32_t)r->status;
+                hdr.is_tls = r->is_tls ? 1U : 0U;
+                hdr.created_epoch = (uint32_t)time(NULL);
+                hdr.url_len = (uint16_t)ul;
+                hdr.ctype_len = (uint16_t)cl;
+                hdr.cenc_len = (uint16_t)el;
+                hdr.body_len = (uint32_t)r->body_len;
+                (void)fwrite(&hdr, 1, sizeof(hdr), fp);
+                (void)fwrite(url, 1, ul, fp);
+                if (cl > 0) (void)fwrite(ct, 1, cl, fp);
+                if (el > 0) (void)fwrite(ce, 1, el, fp);
+                (void)fwrite(r->body, 1, r->body_len, fp);
+                fclose(fp);
+            }
         }
     }
 }
@@ -380,21 +481,22 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 30L : 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 15L : 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.2 (AmigaOS68k MC68060) libcurl/8.11.1");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.3 (AmigaOS68k MC68060) libcurl/8.11.1");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
         curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
     } else {
         curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
-        curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
+        curl_easy_setopt(c, CURLOPT_HTTP_VERSION,
+                         (app && app->use_http2) ? CURL_HTTP_VERSION_2TLS : CURL_HTTP_VERSION_1_1);
     }
     if (app && app->insecure_tls) {
         curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
     } else {
-        curl_easy_setopt(c, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+        curl_easy_setopt(c, CURLOPT_CAINFO, aw_select_ca_bundle(app));
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
     }
@@ -410,10 +512,28 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     }
     CURLcode rc = CURLE_OK;
     bool can_retry = (!is_ftp && (!method || strcasecmp(method, "GET") == 0));
-    for (int attempt = 0; attempt < (can_retry ? 3 : 1); attempt++) {
+    bool upgraded_ca = false;
+    int max_attempts = can_retry ? 3 : 1;
+    for (int attempt = 0; attempt < max_attempts; attempt++) {
         rc = curl_easy_perform(c);
         if (rc == CURLE_OK) break;
-        if (!can_retry || attempt == 2 ||
+        if (app && !app->insecure_tls && !app->use_full_ca && !upgraded_ca &&
+            (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)) {
+            upgraded_ca = true;
+            app->use_full_ca = true;
+            fprintf(stderr, "[AMIGAWEB-CA] Upgrading from ca-fast.crt to full ca-certificates.crt\n");
+            fflush(stderr);
+            curl_easy_setopt(c, CURLOPT_CAINFO, AW_CA_FULL);
+            curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+            mem.len = 0;
+            if (mem.buf) mem.buf[0] = 0;
+            mem.content_type[0] = 0;
+            mem.content_enc[0] = 0;
+            out->err[0] = 0;
+            attempt--;
+            continue;
+        }
+        if (!can_retry || attempt >= max_attempts - 1 ||
             (rc != CURLE_COULDNT_CONNECT && rc != CURLE_RECV_ERROR &&
              rc != CURLE_SEND_ERROR && rc != CURLE_SSL_CONNECT_ERROR &&
              rc != CURLE_GOT_NOTHING && rc != CURLE_OPERATION_TIMEDOUT &&
@@ -476,7 +596,7 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
         if (!out->err[0]) snprintf(out->err, sizeof(out->err), "%s", curl_easy_strerror(rc));
         return -1;
     }
-    if (is_get) aw_http_cache_store(app, url, out);
+    if (is_get) aw_http_cache_store(app, url, out, true);
     return 0;
 }
 
@@ -521,18 +641,21 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.2 (AmigaOS68k MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.3 (AmigaOS68k MC68060)");
     if (strncasecmp(url, "ftp://", 6) == 0) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
         curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
+    } else {
+        curl_easy_setopt(c, CURLOPT_HTTP_VERSION,
+                         (app && app->use_http2) ? CURL_HTTP_VERSION_2TLS : CURL_HTTP_VERSION_1_1);
     }
     if (app && app->insecure_tls) {
         curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
     } else {
-        curl_easy_setopt(c, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+        curl_easy_setopt(c, CURLOPT_CAINFO, aw_select_ca_bundle(app));
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
     }
@@ -540,6 +663,18 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_WRITEDATA, fp);
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
     CURLcode rc = curl_easy_perform(c);
+    if (app && !app->insecure_tls && !app->use_full_ca &&
+        (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)) {
+        app->use_full_ca = true;
+        fprintf(stderr, "[AMIGAWEB-CA] Upgrading download from ca-fast.crt to full ca-certificates.crt\n");
+        fflush(stderr);
+        fseek(fp, 0, SEEK_SET);
+        if (ftruncate(fileno(fp), 0) != 0) { /* ignore */ }
+        curl_easy_setopt(c, CURLOPT_CAINFO, AW_CA_FULL);
+        curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+        errbuf[0] = 0;
+        rc = curl_easy_perform(c);
+    }
     long status = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
     if (c == g_aw_curl) curl_easy_reset(c);
@@ -586,11 +721,20 @@ int aw_net_ws_roundtrip(aw_app_t *app, const char *ws_url, const char *msg, char
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
     } else {
-        curl_easy_setopt(c, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+        curl_easy_setopt(c, CURLOPT_CAINFO, aw_select_ca_bundle(app));
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
     }
     CURLcode rc = curl_easy_perform(c);
+    if (app && !app->insecure_tls && !app->use_full_ca &&
+        (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)) {
+        app->use_full_ca = true;
+        fprintf(stderr, "[AMIGAWEB-CA] Upgrading WebSocket from ca-fast.crt to full ca-certificates.crt\n");
+        fflush(stderr);
+        curl_easy_setopt(c, CURLOPT_CAINFO, AW_CA_FULL);
+        curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+        rc = curl_easy_perform(c);
+    }
     if (rc != CURLE_OK) {
         char em[192];
         snprintf(em, sizeof(em), "WebSocket connect error: %s", curl_easy_strerror(rc));

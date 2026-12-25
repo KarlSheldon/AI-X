@@ -257,10 +257,12 @@ typedef struct aw_mem_stats {
     uint32_t glyph_hits;
     uint32_t glyph_misses;
     uint32_t last_render_ms;
+    uint32_t last_blit_ms;
     uint32_t exec_free_bytes;
     uint32_t hmem_total_mib;
     uint32_t hmem_free_mib;
     uint32_t rad_count;
+    uint32_t rad_hits;
     int      inactive_shed;
 } aw_mem_stats_t;
 
@@ -289,10 +291,12 @@ typedef struct aw_app {
     uint32_t              http_cache_evictions;
 
     uint32_t  last_render_ms;
+    uint32_t  last_blit_ms;
     uint32_t  exec_free_bytes;
     uint32_t  hmem_total_mib;
     uint32_t  hmem_free_mib;
     uint32_t  rad_count;
+    uint32_t  rad_cache_hits;
     char      rad_cache_dir[48];
 
     bool url_focused;
@@ -301,6 +305,8 @@ typedef struct aw_app {
     int  devtools_tab; /* 0 = Console, 1 = Network, 2 = Memory */
     bool show_bookmarks;
     bool insecure_tls;
+    bool use_full_ca;
+    bool use_http2;
     bool low_mem;
     bool mem_stats;
     bool perf_stats;
