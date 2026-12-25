@@ -679,6 +679,11 @@ static int dispatch_named_port(const char *pname, const char *cmd, int want_res,
     if (k68_stricmp(pname, "AMIGAGUIDE.1") == 0) return dispatch_amigaguide(cmd, res, rsz);
     if (k68_stricmp(pname, "TEXTEDIT.1") == 0)   return dispatch_textedit(cmd, res, rsz);
     if (k68_stricmp(pname, "CALCULATOR.1") == 0) return dispatch_calculator(cmd, res, rsz);
+    {
+        extern int mui_arexx_dispatch(const char *port_name, const char *cmd, int want_res, char *res, size_t rsz);
+        extern int mui_arexx_has_port(const char *port_name);
+        if (mui_arexx_has_port(pname)) return mui_arexx_dispatch(pname, cmd, want_res, res, rsz);
+    }
     return -1;
 }
 
@@ -686,6 +691,10 @@ static int is_resident_host_port(const struct MsgPort *mp) {
     if (!mp || !mp->mp_Node.ln_Name) return 0;
     for (int i = 0; i < 8; i++) {
         if (mp == g_host_ports[i] || k68_stricmp(mp->mp_Node.ln_Name, g_host_port_names[i]) == 0) return 1;
+    }
+    {
+        extern int mui_arexx_has_port(const char *port_name);
+        if (mui_arexx_has_port(mp->mp_Node.ln_Name)) return 1;
     }
     return 0;
 }

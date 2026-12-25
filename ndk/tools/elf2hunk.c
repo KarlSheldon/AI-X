@@ -252,6 +252,9 @@ int main(int argc, char **argv) {
         for (uint32_t r = 0; r < nrel; r++) {
             const uint8_t *re = elf + roff + (size_t)r * entsz;
             uint32_t r_offset = rbe32(re + 0);
+            if (sec_addr[tgt_si] != 0U && r_offset >= sec_addr[tgt_si]) {
+                r_offset -= sec_addr[tgt_si];
+            }
             uint32_t r_info   = rbe32(re + 4);
             int32_t  r_addend = (int32_t)rbe32(re + 8);
             uint32_t rtype = r_info & 0xFFU;

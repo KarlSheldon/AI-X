@@ -231,7 +231,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_SYS_ROM_BASE    0x08 /* RO: 0x00F80000 */
 #define PV_SYS_ROM_SIZE    0x0C /* RO: 512KB */
 #define PV_SYS_EXT_BASE    0x10 /* RO: 0x00E00000 */
-#define PV_SYS_EXT_SIZE    0x14 /* RO: 512KB */
+#define PV_SYS_EXT_SIZE    0x14 /* RO: 1MB */
 #define PV_SYS_KMOD_COUNT  0x18 /* RO */
 #define PV_SYS_CMD         0x20 /* WO: 1=poweroff, 2=reboot, 3=kmod_info, 4=kmod_unload, 5=cpu_info */
 #define PV_SYS_ARG0        0x24
@@ -358,6 +358,50 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 
 #define PV_TMR_PERIOD_MS   0x00 /* RW: 0 disables, else Level 6 IRQ period */
 #define PV_TMR_ACK         0x04 /* WO: acknowledge Level 6 timer IRQ */
+
+/* PV_HMEM: extended (host >4 GiB / PC pool) memory - RAM-disk extents + 2 GiB bank window.
+ * All registers 32-bit, supervisor access via DTT0 like every other PV page. */
+#define PV_HMEM_BASE       0xFF00C000U
+#define PV_HMEM_TOTAL_LO   0x00 /* RO: pool total bytes (low 32) */
+#define PV_HMEM_TOTAL_HI   0x04 /* RO: pool total bytes (high 32) */
+#define PV_HMEM_FREE_LO    0x08 /* RO: pool bytes still allocatable (low 32) */
+#define PV_HMEM_FREE_HI    0x0C /* RO: (high 32) */
+#define PV_HMEM_WIN_BASE   0x10 /* RO: 68k physical base of bank window (0x80000000) */
+#define PV_HMEM_WIN_SIZE   0x14 /* RO: window bytes (0x7F000000 = 2032 MiB) */
+#define PV_HMEM_BANK_SEL   0x18 /* RW: bank mapped into window; write = MAP_BANK */
+#define PV_HMEM_BANK_COUNT 0x1C /* RO: banks available (ceil(total / WIN_SIZE)) */
+#define PV_HMEM_HANDLE     0x20 /* RW: extent handle (1..PV_HMEM_MAX_HANDLES) */
+#define PV_HMEM_OFF_LO     0x24 /* RW: byte offset inside extent (low 32) */
+#define PV_HMEM_OFF_HI     0x28 /* RW: (high 32) */
+#define PV_HMEM_LEN        0x2C /* RW: ALLOC: MiB; READ/WRITE/ZERO: bytes */
+#define PV_HMEM_BUF_PA     0x30 /* RW: 68060 guest phys buffer (must be inside guest RAM) */
+#define PV_HMEM_CMD        0x34 /* WO: PV_HMEM_CMD_* (synchronous) */
+#define PV_HMEM_STATUS     0x38 /* RO: PV_HMEM_ST_* of last command */
+#define PV_HMEM_RESULT     0x3C /* RO: command result (handle / MiB / count) */
+#define PV_HMEM_PIN_BYTES  0x40 /* RW: window bytes [0, PIN) always show bank 0 (Exec Fast RAM), 2 MiB granular */
+
+#define PV_HMEM_CMD_ALLOC        1U /* LEN=MiB -> RESULT=HANDLE (committed, lazily backed, reads 0) */
+#define PV_HMEM_CMD_FREE         2U /* HANDLE */
+#define PV_HMEM_CMD_READ         3U /* extent[HANDLE]+OFF -> guest BUF_PA, LEN bytes */
+#define PV_HMEM_CMD_WRITE        4U /* guest BUF_PA -> extent[HANDLE]+OFF, LEN bytes */
+#define PV_HMEM_CMD_ZERO         5U /* zero extent[HANDLE] [OFF, OFF+LEN) */
+#define PV_HMEM_CMD_MAP_BANK     6U /* map bank OFF_LO (same as writing BANK_SEL) */
+#define PV_HMEM_CMD_INFO         7U /* refresh totals; RESULT = live handle count */
+#define PV_HMEM_CMD_QUERY_SIZE   8U /* HANDLE -> RESULT = size in MiB */
+#define PV_HMEM_CMD_BANK_RELEASE 9U /* drop backing of bank OFF_LO (contents lost, chunks returned) */
+
+#define PV_HMEM_ST_OK       0U
+#define PV_HMEM_ST_EINVAL   1U /* bad command / argument */
+#define PV_HMEM_ST_ENOMEM   2U /* pool exhausted / no free handle */
+#define PV_HMEM_ST_EBOUNDS  3U /* BUF_PA+LEN outside guest RAM or OFF+LEN outside extent */
+#define PV_HMEM_ST_EBADH    4U /* unknown handle */
+#define PV_HMEM_ST_ENODEV   5U /* no extended memory backend */
+
+#define PV_HMEM_WIN_BASE_ADDR 0x80000000U
+#define PV_HMEM_WIN_BYTES     0x7F000000U /* stops below PV_BASE */
+#define PV_HMEM_CHUNK         0x00200000U /* 2 MiB backing granule */
+#define PV_HMEM_MAX_HANDLES   16U
+#define PV_HMEM_MAX_XFER      0x01000000U /* max READ/WRITE/ZERO length per command: 16 MiB */
 
 #ifdef __cplusplus
 }

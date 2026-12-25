@@ -18,6 +18,10 @@ void k68_main(void) {
     /* 3. Bring up Exec v40+ SysBase ($00000004) & register ALL 30+ Kickstart 3.1 Libs/Devs/Resources */
     exec_init();
     kickstart_register_all_modules();
+    {
+        extern bool k68_hmem_init(void);
+        (void)k68_hmem_init();
+    }
     kcon_printf("[KICKSTART] SysBase=0x%08x  AttnFlags=0x%04x  ExecPool=%u MiB  MMU=ON\n",
                 (uint32_t)(uintptr_t)g_sysbase, g_sysbase->AttnFlags,
                 exec_avail_mem(MEMF_TOTAL) / (1024U * 1024U));
@@ -25,6 +29,10 @@ void k68_main(void) {
     /* 4. Bring up PV_BLK disks, Unified VFS (PFS3/OFS/FFS/FAT/exFAT/ext2-4/NTFS/HFS+/APFS), POSIX, ARexx, Plugins */
     k68_blk_init();
     vfs_init();
+    {
+        extern void k68_hmem_boot_apply(void);
+        k68_hmem_boot_apply();
+    }
     kcon_printf("[VFS] Discovered %d disk(s), mounted %d volume(s) (PFS3 primary SYS:)\n",
                 k68_blk_count(), vfs_mount_count());
     for (int i = 0; i < vfs_mount_count(); i++) {

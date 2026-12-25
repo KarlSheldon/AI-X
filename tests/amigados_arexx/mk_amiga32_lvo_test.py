@@ -619,12 +619,12 @@ _start:
     tst.l   %d0
     beq.s   2f                      /* OK if headless without WB screen */
     movea.l %a3, %a0
-    jsr     -702(%a6)               /* GetScreenDrawInfo */
+    jsr     -690(%a6)               /* GetScreenDrawInfo */
     tst.l   %d0
     beq.s   3f
     movea.l %a3, %a0
     movea.l %d0, %a1
-    jsr     -708(%a6)               /* FreeScreenDrawInfo */
+    jsr     -696(%a6)               /* FreeScreenDrawInfo */
 3:  suba.l  %a0, %a0
     movea.l %a3, %a1
     jsr     -516(%a6)               /* UnlockPubScreen */

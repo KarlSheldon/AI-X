@@ -248,11 +248,10 @@ static int pfs3_probe(fs_bdev_t *bd) {
 }
 
 static int pfs3_format(fs_bdev_t *bd, const char *label, int fs_type) {
-    (void)fs_type;
     if (bd->total_sectors < 128) return -1;
     uint32_t ino_count = PFS3_MAX_INODES;
     if (bd->total_sectors < 4096) ino_count = 512;
-    else if (bd->total_sectors >= 262144ULL) ino_count = 16384; /* >= 128 MiB: 16K inodes (4 MiB table) */
+    else if (fs_type != -FS_TYPE_PFS3 && bd->total_sectors >= 262144ULL) ino_count = 16384; /* >= 128 MiB: 16K inodes (4 MiB table) */
     uint32_t ino_lba  = 4;
     uint32_t ino_secs = (ino_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
     uint32_t bmp_lba  = ino_lba + ino_secs;

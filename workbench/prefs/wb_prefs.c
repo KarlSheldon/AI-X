@@ -3137,3 +3137,228 @@ int cmd_amigaweb(const char *args) {
     return exec_any_binary("/usr/bin/amigaweb", (args && args[0]) ? args : "");
 }
 #endif
+
+/* ==================== Memory Preferences (MemPrefs: High-Mem & RAD:) ==================== */
+#ifdef PFS3_FREESTANDING
+#include "k68_hmem.h"
+#endif
+
+static const uint32_t g_mp_fast_opts[] = { 0, 64, 128, 256, 512 };
+static const uint32_t g_mp_rad_opts[]  = { 0, 64, 256, 512, 1024, 2048, 3072 };
+static const char *const g_mp_fs_opts[] = { "PFS3", "FFS", "FAT32" };
+
+typedef struct memp_st {
+    struct Gadget *glist;
+    int  fast_idx;
+    int  rad_idx;
+    int  fs_idx;
+    char label[32];
+    char status[128];
+} memp_st_t;
+
+static int mp_pick_fast_idx(uint32_t mib) {
+    for (int i = 0; i < 5; i++) if (g_mp_fast_opts[i] == mib) return i;
+    return 0;
+}
+
+static int mp_pick_rad_idx(uint32_t mib) {
+    for (int i = 0; i < 7; i++) if (g_mp_rad_opts[i] == mib) return i;
+    return 0;
+}
+
+static int mp_pick_fs_idx(const char *fs) {
+    for (int i = 0; i < 3; i++) if (fs && wb_stricmp(g_mp_fs_opts[i], fs) == 0) return i;
+    return 0;
+}
+
+static void memp_draw(struct Window *w, struct RastPort *rp) {
+    memp_st_t *st = (memp_st_t *)w->UserData;
+    if (!st) return;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    ULONG bg = 0xFFAAAAAAU, fg = 0xFF000000U, hi = 0xFF1E3E6EU, sh = 0xFFFFFFFFU, dk = 0xFF444444U;
+    gfx_fill_rect_argb(rp, 8, 8, iw - 16, 66, 0xFFB8C0C8U);
+    gfx_draw_line_argb(rp, 8, 8, iw - 9, 8, sh);
+    gfx_draw_line_argb(rp, 8, 73, iw - 9, 73, dk);
+    char l1[96], l2[96], l3[96];
+#ifdef PFS3_FREESTANDING
+    k68_hmem_info_t inf;
+    k68_hmem_get_info(&inf);
+    if (inf.present) {
+        wb_snprintf(l1, sizeof(l1), "PC Pool: %lu MiB total / %lu MiB free",
+                    (unsigned long)(inf.total_bytes >> 20), (unsigned long)(inf.free_bytes >> 20));
+        wb_snprintf(l2, sizeof(l2), "Banks: %lu x 2032 MiB @ $%08lX (active=%lu)",
+                    (unsigned long)inf.bank_count, (unsigned long)inf.win_base, (unsigned long)inf.bank_sel);
+        wb_snprintf(l3, sizeof(l3), "Exec Fast RAM: %lu MiB | RAD drives: %lu | Extents: %lu",
+                    (unsigned long)(inf.fast_bytes >> 20), (unsigned long)inf.rad_count, (unsigned long)inf.handles);
+    } else {
+        wb_strcpy(l1, "PC Pool: PV_HMEM not detected");
+        l2[0] = '\0'; l3[0] = '\0';
+    }
+#else
+    wb_strcpy(l1, "PC Pool: host preview mode");
+    wb_strcpy(l2, "Banks: 4 x 2032 MiB @ $80000000");
+    wb_strcpy(l3, "Exec Fast RAM: 0 MiB | RAD drives: 0");
+#endif
+    gfx_draw_text_argb(rp, 16, 24, l1, (int)wb_strlen(l1), hi, bg, FALSE);
+    gfx_draw_text_argb(rp, 16, 42, l2, (int)wb_strlen(l2), fg, bg, FALSE);
+    gfx_draw_text_argb(rp, 16, 60, l3, (int)wb_strlen(l3), fg, bg, FALSE);
+
+    char b1[64], b2[64], b3[64];
+    wb_snprintf(b1, sizeof(b1), "Exec Fast RAM: %lu MiB", (unsigned long)g_mp_fast_opts[st->fast_idx]);
+    wb_snprintf(b2, sizeof(b2), "Auto-RAD Size: %lu MiB (%s)",
+                (unsigned long)g_mp_rad_opts[st->rad_idx], g_mp_fs_opts[st->fs_idx]);
+    wb_snprintf(b3, sizeof(b3), "RAD Label: %s", st->label);
+    gfx_draw_text_argb(rp, 16, 99, b1, (int)wb_strlen(b1), fg, bg, FALSE);
+    gfx_draw_text_argb(rp, 16, 127, b2, (int)wb_strlen(b2), fg, bg, FALSE);
+    gfx_draw_text_argb(rp, 16, 155, b3, (int)wb_strlen(b3), fg, bg, FALSE);
+    gfx_fill_rect_argb(rp, 8, ih - 24, iw - 16, 20, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 14, ih - 10, st->status, (int)wb_strlen(st->status), 0xFFFFFFFFU, 0, FALSE);
+}
+
+static void memp_close(struct Window *w) {
+    memp_st_t *st = (memp_st_t *)w->UserData;
+    CloseWindow(w);
+    if (st) { if (st->glist) FreeGadgets(st->glist); wb_free(st); }
+}
+
+static void memp_ev(struct Window *w, struct IntuiMessage *m) {
+    memp_st_t *st = (memp_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { memp_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        if (gid == 1) { st->fast_idx = (st->fast_idx + 1) % 5; }
+        else if (gid == 2) { st->rad_idx = (st->rad_idx + 1) % 7; }
+        else if (gid == 3) { st->fs_idx = (st->fs_idx + 1) % 3; }
+#ifdef PFS3_FREESTANDING
+        else if (gid == 10) { /* Apply Fast RAM */
+            uint32_t target = g_mp_fast_opts[st->fast_idx];
+            if (k68_hmem_fastram_mib() && target != k68_hmem_fastram_mib()) (void)k68_hmem_fastram_detach();
+            int rc = (target == 0) ? k68_hmem_fastram_detach() : k68_hmem_fastram_attach(target);
+            wb_snprintf(st->status, sizeof(st->status), "Fast RAM -> %lu MiB: %s",
+                        (unsigned long)target, k68_hmem_strerror(rc));
+        } else if (gid == 11) { /* Create RAD now */
+            uint32_t mib = g_mp_rad_opts[st->rad_idx];
+            if (mib == 0) wb_strcpy(st->status, "Select a non-zero RAD size first.");
+            else {
+                char dev[16];
+                int rc = hmem_rad_create(mib, g_mp_fs_opts[st->fs_idx], st->label, dev, sizeof(dev));
+                if (rc == 0) wb_snprintf(st->status, sizeof(st->status), "Mounted %s: (%lu MiB %s)", dev, (unsigned long)mib, g_mp_fs_opts[st->fs_idx]);
+                else wb_snprintf(st->status, sizeof(st->status), "RAD failed: %s", k68_hmem_strerror(rc));
+            }
+        } else if (gid == 12) { /* Remove RAD */
+            int rc = hmem_rad_remove("RAD");
+            wb_strcpy(st->status, rc == 0 ? "Removed RAD: and freed PC pool memory." : "No RAD: mounted.");
+        } else if (gid == 13) { /* Bank SelfTest */
+            (void)k68_hmem_bank_selftest(4, st->status, sizeof(st->status));
+        } else if (gid == 20) { /* Save */
+            k68_hmem_prefs_t p;
+            k68_hmem_prefs_defaults(&p);
+            p.fastram_mib = g_mp_fast_opts[st->fast_idx];
+            p.rad_mib = g_mp_rad_opts[st->rad_idx];
+            wb_strncpy(p.rad_fs, g_mp_fs_opts[st->fs_idx], sizeof(p.rad_fs) - 1);
+            wb_strncpy(p.rad_label, st->label, sizeof(p.rad_label) - 1);
+            (void)k68_hmem_prefs_save(&p, NULL);
+            memp_close(w);
+            return;
+        }
+#endif
+        else if (gid == 22) { memp_close(w); return; }
+        intuition_redraw_window(w);
+    }
+}
+
+void wb_app_prefs_memory(void) {
+    memp_st_t *st = (memp_st_t *)wb_zalloc(sizeof(memp_st_t));
+    if (!st) return;
+    wb_strcpy(st->label, "BigRAM");
+    wb_strcpy(st->status, "Extended PC Memory (>4 GiB) & RAD: manager ready.");
+#ifdef PFS3_FREESTANDING
+    k68_hmem_prefs_t p;
+    (void)k68_hmem_prefs_load(&p, NULL);
+    st->fast_idx = mp_pick_fast_idx(p.fastram_mib);
+    st->rad_idx  = mp_pick_rad_idx(p.rad_mib);
+    st->fs_idx   = mp_pick_fs_idx(p.rad_fs);
+    if (p.rad_label[0]) wb_strncpy(st->label, p.rad_label, sizeof(st->label) - 1);
+#endif
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1  = { 300, 102, 180, 22, (STRPTR)"Cycle FastRAM", NULL, 1, 0, NULL, NULL };
+    struct NewGadget n2  = { 300, 130, 180, 22, (STRPTR)"Cycle RAD Size", NULL, 2, 0, NULL, NULL };
+    struct NewGadget n3  = { 300, 158, 180, 22, (STRPTR)"Cycle RAD FS", NULL, 3, 0, NULL, NULL };
+    struct NewGadget n10 = { 14,  192, 110, 24, (STRPTR)"Apply Fast", NULL, 10, 0, NULL, NULL };
+    struct NewGadget n11 = { 130, 192, 110, 24, (STRPTR)"Create RAD", NULL, 11, 0, NULL, NULL };
+    struct NewGadget n12 = { 246, 192, 110, 24, (STRPTR)"Remove RAD", NULL, 12, 0, NULL, NULL };
+    struct NewGadget n13 = { 362, 192, 118, 24, (STRPTR)"Test Banks", NULL, 13, 0, NULL, NULL };
+    struct NewGadget n20 = { 14,  228, 110, 24, (STRPTR)"Save", NULL, 20, 0, NULL, NULL };
+    struct NewGadget n22 = { 370, 228, 110, 24, (STRPTR)"Close", NULL, 22, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n1, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n10, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n11, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n12, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n13, NULL);
+    g = CreateGadgetA(BUTTON_KIND, g, &n20, NULL);
+    CreateGadgetA(BUTTON_KIND, g, &n22, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 180 }, { WA_Top, 90 }, { WA_Width, 500 }, { WA_Height, 296 },
+        { WA_Title, (IPTR)"Memory Preferences (High-Mem & RAD:)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = memp_draw; w->OnEvent = memp_ev; w->OnClose = memp_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+#ifdef PFS3_FREESTANDING
+int cmd_memprefs(const char *args) {
+    k68_hmem_prefs_t p;
+    (void)k68_hmem_prefs_load(&p, NULL);
+    const char *s = args ? args : "";
+    char op[32], a1[32], a2[32], a3[32];
+    dl_tok(&s, op, sizeof(op));
+    if (!op[0]) {
+        if (wb_desktop_is_running()) { wb_app_prefs_memory(); return 0; }
+        wb_strcpy(op, "SHOW");
+    }
+    if (wb_stricmp(op, "SHOW") == 0) {
+        kcon_printf("MemPrefs (ENVARC:Sys/highmem.prefs): FASTRAM=%lu MiB, RAD=%lu MiB (%s '%s')\n",
+                    (unsigned long)p.fastram_mib, (unsigned long)p.rad_mib, p.rad_fs, p.rad_label);
+        return 0;
+    }
+    if (wb_stricmp(op, "FASTRAM") == 0) {
+        dl_tok(&s, a1, sizeof(a1));
+        p.fastram_mib = (uint32_t)wb_atoi(a1);
+        (void)k68_hmem_prefs_save(&p, NULL);
+        kcon_printf("MemPrefs: FASTRAM_MIB=%lu saved\n", (unsigned long)p.fastram_mib);
+        return 0;
+    }
+    if (wb_stricmp(op, "RAD") == 0) {
+        dl_tok(&s, a1, sizeof(a1)); dl_tok(&s, a2, sizeof(a2)); dl_tok(&s, a3, sizeof(a3));
+        p.rad_mib = (uint32_t)wb_atoi(a1);
+        if (a2[0]) wb_strncpy(p.rad_fs, a2, sizeof(p.rad_fs) - 1);
+        if (a3[0]) wb_strncpy(p.rad_label, a3, sizeof(p.rad_label) - 1);
+        (void)k68_hmem_prefs_save(&p, NULL);
+        kcon_printf("MemPrefs: RAD=%lu MiB %s '%s' saved\n", (unsigned long)p.rad_mib, p.rad_fs, p.rad_label);
+        return 0;
+    }
+    if (wb_stricmp(op, "RESET") == 0) {
+        k68_hmem_prefs_defaults(&p);
+        (void)k68_hmem_prefs_save(&p, NULL);
+        kcon_puts("MemPrefs: reset to defaults\n");
+        return 0;
+    }
+    if (wb_stricmp(op, "SAVE") == 0) {
+        (void)k68_hmem_prefs_save(&p, NULL);
+        kcon_puts("MemPrefs: saved ENVARC:Sys/highmem.prefs\n");
+        return 0;
+    }
+    kcon_puts("Usage: MemPrefs [SHOW | FASTRAM <MiB> | RAD <MiB> [FS] [LABEL] | SAVE | RESET]\n");
+    return 10;
+}
+#endif

@@ -8,7 +8,7 @@ POSIX_FLAGS ?=
 
 .PHONY: all clean
 
-all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo
+all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo DemoGauge.mcc 11_mui_showcase
 
 01_hello_hunk: 01_hello_hunk.c
 	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
@@ -40,6 +40,14 @@ all: 01_hello_hunk 02_datatypes_demo 03_flexcat 04_intuition_window 05_posix_ami
 10_wb_surface_demo: 10_wb_surface_demo.c
 	$(NDK_GCC) --posix --ndk=$(NDK) --cc=$(CC) $(POSIX_FLAGS) -o $@ $<
 
+DemoGauge.mcc: 12_mui_external_mcc.c
+	$(CC) -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector -nostdlib -I$(NDK)/Include_H -Wl,-q -T $(NDK)/Lib/amiga_hunk.ld $< -lgcc -o $@.elf.tmp
+	$(ELF2HUNK) $@.elf.tmp $@
+	rm -f $@.elf.tmp
+
+11_mui_showcase: 11_mui_showcase.c
+	$(NDK_GCC) --ndk=$(NDK) --cc=$(CC) --elf2hunk=$(ELF2HUNK) -o $@ $<
+
 clean:
-	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo
+	rm -f 01_hello_hunk 02_datatypes_demo 04_intuition_window 05_posix_amiga_hybrid 06_rtg_picasso96_demo 07_ahi_audio_demo 08_midi_camd_demo 09_scanner_demo 10_wb_surface_demo DemoGauge.mcc 11_mui_showcase
 	$(MAKE) -C 03_flexcat_locale clean

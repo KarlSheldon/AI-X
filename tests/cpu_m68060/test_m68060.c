@@ -5,6 +5,8 @@
 #include <math.h>
 #include <assert.h>
 #include "m68060.h"
+#include "pv_hmem.h"
+#include "../../host_ukernel/include/mem_map.h"
 
 #define RAM_SZ (4U * 1024U * 1024U)
 static uint8_t g_ram[RAM_SZ];
@@ -256,12 +258,221 @@ static void test_fmovem_and_split_atc(void) {
           "Multi-reg FMOVEM.L FPCR/FPSR -(SP)/(SP)+ round-trips cleanly");
 }
 
+/* ---------------- PV_HMEM (extended memory) + mm.c memory-map accounting ---------------- */
+typedef struct { uint64_t total; uint64_t used; } fake_pool_t;
+static fake_pool_t g_fpool;
+static void *fp_chunk_alloc(void *ctx) {
+    fake_pool_t *fp = (fake_pool_t *)ctx;
+    if ((fp->used + 1U) * (uint64_t)PV_HMEM_CHUNK > fp->total) return NULL;
+    void *c = malloc(PV_HMEM_CHUNK);
+    if (c) { memset(c, 0xA5, PV_HMEM_CHUNK); fp->used++; } /* garbage: device must lazily zero */
+    return c;
+}
+static void fp_chunk_free(void *ctx, void *c) { fake_pool_t *fp = (fake_pool_t *)ctx; free(c); fp->used--; }
+static uint64_t fp_total(void *ctx) { return ((fake_pool_t *)ctx)->total; }
+static uint64_t fp_free(void *ctx) { fake_pool_t *fp = (fake_pool_t *)ctx; return fp->total - fp->used * (uint64_t)PV_HMEM_CHUNK; }
+static void *fp_meta_alloc(void *ctx, size_t n) { (void)ctx; return calloc(1, n); }
+static void  fp_meta_free(void *ctx, void *p) { (void)ctx; free(p); }
+
+static pv_hmem_t g_hm;
+static uint8_t *hm_p2h(void *ctx, uint32_t pa, uint32_t sz, bool *ro) {
+    (void)ctx;
+    if (pv_hmem_in_window(pa)) { if (ro) *ro = false; return pv_hmem_translate(&g_hm, pa, sz); }
+    return host_p2h(NULL, pa, sz, ro);
+}
+static uint32_t hm_mmio_read(void *ctx, uint32_t pa, int sz) {
+    (void)ctx; (void)sz;
+    return ((pa & 0xFFFFF000U) == PV_HMEM_BASE) ? pv_hmem_mmio_read(&g_hm, pa & 0xFFFU) : 0U;
+}
+static void hm_mmio_write(void *ctx, uint32_t pa, int sz, uint32_t v) {
+    (void)ctx; (void)sz;
+    if ((pa & 0xFFFFF000U) == PV_HMEM_BASE) pv_hmem_mmio_write(&g_hm, pa & 0xFFFU, v);
+}
+static uint32_t hreg(uint32_t off) { return pv_hmem_mmio_read(&g_hm, off); }
+static void hset(uint32_t off, uint32_t v) { pv_hmem_mmio_write(&g_hm, off, v); }
+static uint32_t hcmd(uint32_t cmd) { hset(PV_HMEM_CMD, cmd); return hreg(PV_HMEM_STATUS); }
+
+static void test_pv_hmem_and_mm(void) {
+    /* Guest + CPU wired through the PV_HMEM window like paravirt_bridge.c */
+    memset(g_ram, 0, sizeof(g_ram));
+    w32(0x0000, 0x00010000); w32(0x0004, 0x1000);
+    m68k_host_ops_t ops = {0};
+    ops.phys_to_host = hm_p2h;
+    ops.mmio_read = hm_mmio_read;
+    ops.mmio_write = hm_mmio_write;
+    m68060_init(&g_cpu, &ops);
+
+    g_fpool.total = 6ULL << 30; /* simulated 6 GiB extended pool, only touched chunks are malloc'd */
+    g_fpool.used = 0;
+    pv_hmem_backend_t be = { fp_chunk_alloc, fp_chunk_free, fp_total, fp_free, fp_meta_alloc, fp_meta_free, &g_fpool };
+    pv_hmem_init(&g_hm, &be, &g_cpu, g_ram, RAM_SZ);
+
+    /* 1. Info registers */
+    CHECK(hreg(PV_HMEM_TOTAL_LO) == 0x80000000U && hreg(PV_HMEM_TOTAL_HI) == 1U, "HMEM TOTAL = 6 GiB (64-bit split)");
+    CHECK(hreg(PV_HMEM_FREE_LO) == 0x80000000U && hreg(PV_HMEM_FREE_HI) == 1U, "HMEM FREE = 6 GiB initially");
+    CHECK(hreg(PV_HMEM_WIN_BASE) == 0x80000000U && hreg(PV_HMEM_WIN_SIZE) == 0x7F000000U, "HMEM window $80000000 / 2032 MiB");
+    CHECK(hreg(PV_HMEM_BANK_COUNT) == 4U && hreg(PV_HMEM_BANK_SEL) == 0U, "HMEM 6 GiB -> 4 banks, bank 0 selected");
+
+    /* 2. Alloc / query / info */
+    hset(PV_HMEM_LEN, 64U);
+    CHECK(hcmd(PV_HMEM_CMD_ALLOC) == PV_HMEM_ST_OK && hreg(PV_HMEM_RESULT) == 1U, "HMEM ALLOC 64 MiB -> handle 1");
+    uint64_t fr = ((uint64_t)hreg(PV_HMEM_FREE_HI) << 32) | hreg(PV_HMEM_FREE_LO);
+    CHECK(fr == (6ULL << 30) - (64ULL << 20), "HMEM ALLOC commits 64 MiB against FREE");
+    CHECK(g_fpool.used == 0, "HMEM ALLOC is lazy (no host chunk touched)");
+    hset(PV_HMEM_HANDLE, 1U);
+    CHECK(hcmd(PV_HMEM_CMD_QUERY_SIZE) == PV_HMEM_ST_OK && hreg(PV_HMEM_RESULT) == 64U, "HMEM QUERY_SIZE = 64 MiB");
+    CHECK(hcmd(PV_HMEM_CMD_INFO) == PV_HMEM_ST_OK && hreg(PV_HMEM_RESULT) == 1U, "HMEM INFO reports 1 live handle");
+
+    /* 3. Write / read round-trip through guest RAM, crossing a 2 MiB chunk boundary */
+    for (uint32_t i = 0; i < 8192U; i++) g_ram[0x30000 + i] = (uint8_t)(i * 7U + 3U);
+    hset(PV_HMEM_HANDLE, 1U);
+    hset(PV_HMEM_OFF_LO, PV_HMEM_CHUNK - 4096U); hset(PV_HMEM_OFF_HI, 0);
+    hset(PV_HMEM_LEN, 8192U); hset(PV_HMEM_BUF_PA, 0x30000U);
+    CHECK(hcmd(PV_HMEM_CMD_WRITE) == PV_HMEM_ST_OK && g_fpool.used == 2U, "HMEM WRITE backs exactly the 2 touched chunks");
+    memset(g_ram + 0x38000, 0xEE, 16384U);
+    hset(PV_HMEM_OFF_LO, PV_HMEM_CHUNK - 8192U); hset(PV_HMEM_LEN, 16384U); hset(PV_HMEM_BUF_PA, 0x38000U);
+    CHECK(hcmd(PV_HMEM_CMD_READ) == PV_HMEM_ST_OK, "HMEM READ ok");
+    bool rt_ok = true;
+    for (uint32_t i = 0; i < 4096U; i++) if (g_ram[0x38000 + i] != 0) rt_ok = false;           /* lazily zeroed */
+    for (uint32_t i = 0; i < 8192U; i++) if (g_ram[0x39000 + i] != (uint8_t)(i * 7U + 3U)) rt_ok = false;
+    for (uint32_t i = 0; i < 4096U; i++) if (g_ram[0x3B000 + i] != 0) rt_ok = false;
+    CHECK(rt_ok, "HMEM WRITE/READ round-trip intact across chunk boundary, unwritten bytes read 0");
+    hset(PV_HMEM_OFF_LO, 32U << 20); hset(PV_HMEM_LEN, 4096U); hset(PV_HMEM_BUF_PA, 0x38000U);
+    memset(g_ram + 0x38000, 0xEE, 4096U);
+    CHECK(hcmd(PV_HMEM_CMD_READ) == PV_HMEM_ST_OK && g_ram[0x38000] == 0 && g_ram[0x38FFF] == 0 && g_fpool.used == 2U,
+          "HMEM READ of never-written chunk returns zeros without backing it");
+
+    /* 4. ZERO: partial range memset, whole chunk released back to pool (commit kept) */
+    hset(PV_HMEM_OFF_LO, 0); hset(PV_HMEM_LEN, PV_HMEM_CHUNK);
+    CHECK(hcmd(PV_HMEM_CMD_ZERO) == PV_HMEM_ST_OK && g_fpool.used == 1U, "HMEM ZERO of whole chunk releases host memory");
+    hset(PV_HMEM_OFF_LO, PV_HMEM_CHUNK); hset(PV_HMEM_LEN, 100U);
+    CHECK(hcmd(PV_HMEM_CMD_ZERO) == PV_HMEM_ST_OK, "HMEM ZERO partial ok");
+    hset(PV_HMEM_OFF_LO, PV_HMEM_CHUNK - 4096U); hset(PV_HMEM_LEN, 8192U); hset(PV_HMEM_BUF_PA, 0x38000U);
+    hcmd(PV_HMEM_CMD_READ);
+    bool z_ok = true;
+    for (uint32_t i = 0; i < 4096U + 100U; i++) if (g_ram[0x38000 + i] != 0) z_ok = false;
+    for (uint32_t i = 4196U; i < 8192U; i++) if (g_ram[0x38000 + i] != (uint8_t)(i * 7U + 3U)) z_ok = false;
+    CHECK(z_ok, "HMEM ZERO clears exactly the requested range");
+    fr = ((uint64_t)hreg(PV_HMEM_FREE_HI) << 32) | hreg(PV_HMEM_FREE_LO);
+    CHECK(fr == (6ULL << 30) - (64ULL << 20), "HMEM FREE unchanged by backing/zeroing (commit accounting)");
+
+    /* 5. Bounds / error rejection */
+    hset(PV_HMEM_OFF_LO, 0); hset(PV_HMEM_LEN, 8192U); hset(PV_HMEM_BUF_PA, RAM_SZ - 4096U);
+    CHECK(hcmd(PV_HMEM_CMD_READ) == PV_HMEM_ST_EBOUNDS, "HMEM READ rejects BUF_PA+LEN beyond guest RAM");
+    CHECK(hcmd(PV_HMEM_CMD_WRITE) == PV_HMEM_ST_EBOUNDS, "HMEM WRITE rejects BUF_PA+LEN beyond guest RAM");
+    hset(PV_HMEM_BUF_PA, 0xFFFFF000U);
+    CHECK(hcmd(PV_HMEM_CMD_READ) == PV_HMEM_ST_EBOUNDS, "HMEM READ rejects 32-bit wrapping BUF_PA");
+    hset(PV_HMEM_BUF_PA, 0x30000U); hset(PV_HMEM_OFF_LO, (64U << 20) - 4096U);
+    CHECK(hcmd(PV_HMEM_CMD_READ) == PV_HMEM_ST_EBOUNDS, "HMEM READ rejects OFF+LEN beyond extent");
+    hset(PV_HMEM_OFF_LO, 0); hset(PV_HMEM_OFF_HI, 1U);
+    CHECK(hcmd(PV_HMEM_CMD_WRITE) == PV_HMEM_ST_EBOUNDS, "HMEM WRITE rejects 64-bit offset beyond extent");
+    hset(PV_HMEM_OFF_HI, 0); hset(PV_HMEM_HANDLE, 7U);
+    CHECK(hcmd(PV_HMEM_CMD_READ) == PV_HMEM_ST_EBADH, "HMEM READ rejects unknown handle");
+    hset(PV_HMEM_LEN, 7U * 1024U);
+    CHECK(hcmd(PV_HMEM_CMD_ALLOC) == PV_HMEM_ST_ENOMEM, "HMEM ALLOC 7 GiB rejected on 6 GiB pool");
+    CHECK(hcmd(99U) == PV_HMEM_ST_EINVAL, "HMEM unknown command -> EINVAL");
+    hset(PV_HMEM_BANK_SEL, 4U);
+    CHECK(hreg(PV_HMEM_STATUS) == PV_HMEM_ST_EINVAL && hreg(PV_HMEM_BANK_SEL) == 0U, "HMEM BANK_SEL beyond BANK_COUNT rejected");
+
+    /* 6. Bank switch: same window address holds distinct data in bank 0 and bank 1.
+     *    Runs real 68060 code so the software ATC caching of window pages is exercised. */
+    uint32_t p = 0x1000;
+    w16(p, 0x23FC); p += 2; w32(p, 0xAAAA5555U); p += 4; w32(p, 0x80001000U); p += 4; /* MOVE.L #$AAAA5555,$80001000 */
+    w16(p, 0x23FC); p += 2; w32(p, 1U); p += 4; w32(p, PV_HMEM_BASE + PV_HMEM_BANK_SEL); p += 4; /* bank 1 */
+    w16(p, 0x2039); p += 2; w32(p, 0x80001000U); p += 4;                               /* MOVE.L $80001000,D0 (fresh bank) */
+    w16(p, 0x23FC); p += 2; w32(p, 0x12345678U); p += 4; w32(p, 0x80001000U); p += 4; /* MOVE.L #$12345678,$80001000 */
+    w16(p, 0x23FC); p += 2; w32(p, 0U); p += 4; w32(p, PV_HMEM_BASE + PV_HMEM_BANK_SEL); p += 4; /* bank 0 */
+    w16(p, 0x2239); p += 2; w32(p, 0x80001000U); p += 4;                               /* MOVE.L $80001000,D1 */
+    w16(p, 0x23FC); p += 2; w32(p, 1U); p += 4; w32(p, PV_HMEM_BASE + PV_HMEM_BANK_SEL); p += 4; /* bank 1 */
+    w16(p, 0x2439); p += 2; w32(p, 0x80001000U); p += 4;                               /* MOVE.L $80001000,D2 */
+    w16(p, 0x2639); p += 2; w32(p, 0xFEFFFFFCU); p += 4;                               /* MOVE.L $FEFFFFFC,D3 (last window long) */
+    w16(p, 0x4E72); p += 2; w16(p, 0x2700); p += 2;                                    /* STOP */
+    g_cpu.d[0] = g_cpu.d[1] = g_cpu.d[2] = g_cpu.d[3] = 0xDEADBEEFU;
+    m68060_run(&g_cpu, 9);
+    CHECK(g_cpu.d[0] == 0U, "HMEM new bank page reads zero (lazily zeroed backing)");
+    CHECK(g_cpu.d[1] == 0xAAAA5555U, "HMEM bank 0 keeps its pattern after switching away and back");
+    CHECK(g_cpu.d[2] == 0x12345678U, "HMEM bank 1 holds distinct pattern at same window address");
+    CHECK(g_cpu.d[3] == 0U && hreg(PV_HMEM_BANK_SEL) == 1U, "HMEM top of window accessible, BANK_SEL readback");
+    uint8_t *b1 = pv_hmem_translate(&g_hm, 0x80001000U, 4);
+    hset(PV_HMEM_BANK_SEL, 0U);
+    uint8_t *b0 = pv_hmem_translate(&g_hm, 0x80001000U, 4);
+    CHECK(b0 && b1 && b0 != b1 && b0[0] == 0xAA && b1[0] == 0x12, "HMEM translate maps distinct host memory per bank (big-endian bytes)");
+    CHECK(pv_hmem_translate(&g_hm, 0x801FFFFEU, 4) == NULL && !pv_hmem_in_window(0xFF000000U) &&
+          !pv_hmem_in_window(0x7FFFFFFFU), "HMEM window edges / chunk-crossing access rejected");
+    uint64_t before = g_fpool.used;
+    hset(PV_HMEM_OFF_LO, 1U);
+    CHECK(hcmd(PV_HMEM_CMD_BANK_RELEASE) == PV_HMEM_ST_OK && g_fpool.used < before, "HMEM BANK_RELEASE returns bank chunks");
+
+    /* Pinned prefix (Exec Fast RAM): window [0, PIN) always shows bank 0 */
+    hset(PV_HMEM_BANK_SEL, 0U);
+    hset(PV_HMEM_PIN_BYTES, PV_HMEM_CHUNK + 1U);
+    CHECK(hreg(PV_HMEM_PIN_BYTES) == 2U * PV_HMEM_CHUNK, "HMEM PIN_BYTES rounds up to 2 MiB granules");
+    uint8_t *pin0 = pv_hmem_translate(&g_hm, 0x80000100U, 4);
+    uint8_t *sw0  = pv_hmem_translate(&g_hm, 0x80400100U, 4);
+    if (pin0) pin0[0] = 0x5A;
+    if (sw0) sw0[0] = 0x0B;
+    hset(PV_HMEM_BANK_SEL, 2U);
+    uint8_t *pin2 = pv_hmem_translate(&g_hm, 0x80000100U, 4);
+    uint8_t *sw2  = pv_hmem_translate(&g_hm, 0x80400100U, 4);
+    CHECK(pin0 && pin2 == pin0 && pin2[0] == 0x5A, "HMEM pinned prefix unchanged by bank switch");
+    CHECK(sw0 && sw2 && sw2 != sw0 && sw2[0] == 0, "HMEM unpinned window still follows BANK_SEL");
+    hset(PV_HMEM_OFF_LO, 0U);
+    CHECK(hcmd(PV_HMEM_CMD_BANK_RELEASE) == PV_HMEM_ST_EINVAL, "HMEM bank 0 release refused while pinned");
+    hset(PV_HMEM_PIN_BYTES, 0U);
+    hset(PV_HMEM_BANK_SEL, 0U);
+    hset(PV_HMEM_OFF_LO, 2U);
+    hcmd(PV_HMEM_CMD_BANK_RELEASE);
+    hset(PV_HMEM_OFF_LO, 0U);
+    CHECK(hcmd(PV_HMEM_CMD_BANK_RELEASE) == PV_HMEM_ST_OK, "HMEM bank 0 release allowed once unpinned");
+    (void)pv_hmem_translate(&g_hm, 0x80001000U, 4); /* bank 0 holds exactly one chunk again */
+
+    /* Banks never eat into extent commits */
+    hset(PV_HMEM_HANDLE, 1U);
+    CHECK(hcmd(PV_HMEM_CMD_FREE) == PV_HMEM_ST_OK, "HMEM FREE handle 1");
+    hset(PV_HMEM_LEN, 6U * 1024U - 4U);  /* commit all but 2 chunks (one is held by bank 0) */
+    CHECK(hcmd(PV_HMEM_CMD_ALLOC) == PV_HMEM_ST_OK, "HMEM ALLOC near-total commit");
+    CHECK(pv_hmem_translate(&g_hm, 0x80400000U, 4) != NULL, "HMEM bank may use the last uncommitted chunk");
+    CHECK(pv_hmem_translate(&g_hm, 0x80600000U, 4) == NULL, "HMEM bank refused once only committed memory remains");
+    hset(PV_HMEM_HANDLE, hreg(PV_HMEM_RESULT));
+    CHECK(hcmd(PV_HMEM_CMD_FREE) == PV_HMEM_ST_OK && hcmd(PV_HMEM_CMD_INFO) == PV_HMEM_ST_OK &&
+          hreg(PV_HMEM_RESULT) == 0U, "HMEM FREE leaves no live handles");
+    pv_hmem_shutdown(&g_hm);
+    CHECK(g_fpool.used == 0, "HMEM shutdown returns every chunk to the backend");
+
+    /* No backend -> ENODEV, window unbacked */
+    pv_hmem_init(&g_hm, NULL, NULL, g_ram, RAM_SZ);
+    CHECK(hcmd(PV_HMEM_CMD_ALLOC) == PV_HMEM_ST_ENODEV && hreg(PV_HMEM_BANK_COUNT) == 0U &&
+          pv_hmem_translate(&g_hm, 0x80000000U, 4) == NULL, "HMEM without backend reports ENODEV");
+
+    /* 7. mm.c memory-map accounting (4 GiB straddle fix) */
+    BootMemEntry map[6];
+    memset(map, 0, sizeof(map));
+    map[0].type = BI_MEM_CONVENTIONAL; map[0].phys_start = 0x100000ULL;      map[0].num_pages = (0x7FF00000ULL) / 4096ULL;
+    map[1].type = BI_MEM_ACPI_NVS;     map[1].phys_start = 0x80000000ULL;    map[1].num_pages = 16;
+    map[2].type = BI_MEM_CONVENTIONAL; map[2].phys_start = 0xC0000000ULL;    map[2].num_pages = (2ULL << 30) / 4096ULL; /* straddles 4 GiB */
+    map[3].type = BI_MEM_BS_DATA;      map[3].phys_start = 0x140000000ULL;   map[3].num_pages = (3ULL << 30) / 4096ULL;
+    map[4].type = BI_MEM_MMIO;         map[4].phys_start = 0x8000000000ULL;  map[4].num_pages = 4096;
+    map[5].type = BI_MEM_CONVENTIONAL; map[5].phys_start = 0x200100000ULL;   map[5].num_pages = (5ULL << 20) / 4096ULL; /* unaligned */
+    mm_ram_summary_t sum;
+    mm_summarize_ram(map, 6, &sum);
+    CHECK(sum.low_bytes == 0x7FF00000ULL + (1ULL << 30), "MM straddling region contributes only its <4 GiB part to low total");
+    CHECK(sum.high_bytes == (1ULL << 30) + (3ULL << 30) + (5ULL << 20), "MM high total counts every byte >= 4 GiB");
+    CHECK(sum.high_chunks == 512ULL + 1536ULL + 2ULL, "MM high pool counts only whole 2 MiB chunks");
+    CHECK(sum.usable_end == 0x200100000ULL + (5ULL << 20) && sum.ram_end == sum.usable_end, "MM usable/RAM end ignore MMIO");
+    uint64_t lo = 0, hi = 0, first = 0;
+    mm_split_at_4g(0xFFFFF000ULL, 0x2000ULL, &lo, &hi);
+    CHECK(lo == 0x1000ULL && hi == 0x1000ULL, "MM split_at_4g splits a page-straddling range");
+    CHECK(mm_high_chunk_range(0x100100000ULL, 5ULL << 20, &first) == 2ULL && first == 1ULL, "MM high chunk range rounds inward");
+    CHECK(mm_high_chunk_range(0x1000ULL, 0x1000ULL, &first) == 0ULL, "MM high chunk range empty below 4 GiB");
+}
+
 int main(void) {
     test_integer_isa();
     test_fpu_soft80();
     test_mmu_and_cow_fault();
     test_trap_posix_abi();
     test_fmovem_and_split_atc();
+    test_pv_hmem_and_mm();
     printf("MC68060 test suite: %d/%d passed (%d failed)\n", g_tests - g_fails, g_tests, g_fails);
     return g_fails ? 1 : 0;
 }

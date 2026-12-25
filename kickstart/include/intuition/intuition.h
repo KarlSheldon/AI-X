@@ -176,6 +176,14 @@
 #define SYSIA_Check   10
 #define SYSIA_Amiga   11
 
+struct IBox {
+    WORD Left, Top, Width, Height;
+};
+
+struct LongRect {
+    LONG MinX, MinY, MaxX, MaxY;
+};
+
 struct IntuiText {
     UBYTE FrontPen, BackPen;
     UBYTE DrawMode;
@@ -505,5 +513,6 @@ ULONG intuition_idle_ms(void);
 void intuition_reset_idle(void);
 void intuition_run_modal_window(struct Window *win);
 void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id);
+BOOL intuition_has_userport_windows(void);
 
 #endif

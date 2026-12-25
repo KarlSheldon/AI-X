@@ -95,7 +95,8 @@ def main():
         for d in [
             "S", "C", "Libs", "Devs", "L", "Plugins", "REXX", "Rexxc", "Tests",
             "Classes", "Locale", "Storage", "Expansion", "System", "Tools",
-            "Utilities", "Prefs", "WBStartup", "Fonts", "NDK", "bin", "etc",
+            "Utilities", "Prefs", "WBStartup", "Fonts", "MUI", "MUI/Libs",
+            "MUI/Libs/mui", "MUI/Demos", "MUI/Docs", "NDK", "bin", "etc",
             "tmp", "root", "usr/local/bin"
         ]:
             os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
@@ -112,7 +113,9 @@ def main():
                 "If NOT EXISTS RAM:ENV\n  MakeDir RAM:ENV\nEndIf\n"
                 "If NOT EXISTS RAM:ENV/Sys\n  MakeDir RAM:ENV/Sys\nEndIf\n"
                 "Copy >NIL: ENVARC: RAM:ENV ALL NOREQ\n"
+                "Assign MUI: SYS:MUI\n"
                 "Assign LIBS: SYS:Classes ADD\n"
+                "Assign LIBS: MUI:Libs ADD\n"
                 "Assign NDK: SYS:NDK\n"
                 "Assign INCLUDE: NDK:Include_H\n"
                 "Assign AUTODOCS: NDK:Autodocs\n"
@@ -171,6 +174,22 @@ def main():
                         shutil.copy2(tp, dp)
                         os.chmod(dp, 0o755)
             print(f"[mkusbimg] Staged SYS:NDK ({dir_size_mb(ndk_stage):.1f} MiB)")
+            ex_dir = os.path.join(ndk_stage, "Examples", "AmigaOS68k")
+            for src_rel, dst_rel, mode in [
+                ("DemoGauge.mcc", "MUI/Libs/mui/DemoGauge.mcc", 0o644),
+                ("11_mui_showcase", "MUI/Demos/MUIShowcase", 0o755),
+            ]:
+                sp = os.path.join(ex_dir, src_rel)
+                if os.path.isfile(sp):
+                    dp = os.path.join(sys_dir, dst_rel)
+                    os.makedirs(os.path.dirname(dp), exist_ok=True)
+                    shutil.copy2(sp, dp)
+                    os.chmod(dp, mode)
+            mg = os.path.join(ndk_stage, "Docs", "MUI.guide")
+            if os.path.isfile(mg):
+                dp = os.path.join(sys_dir, "MUI", "Docs", "MUI.guide")
+                os.makedirs(os.path.dirname(dp), exist_ok=True)
+                shutil.copy2(mg, dp)
 
         # 3 Sample AMPL OS Plugins
         with open(os.path.join(sys_dir, "Plugins", "hello_cmd.plugin"), "w") as f:

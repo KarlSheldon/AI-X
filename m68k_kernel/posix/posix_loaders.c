@@ -7236,6 +7236,217 @@ int hunk_amiga_exec(const char *path, const char *args) {
     return rc;
 }
 
+extern void *k68_call_lib_init(void *fn, uint32_t d0_arg, void *a0_arg, void *a6_base);
+
+struct Library *hunk_load_library(const char *path) {
+    fs_stat_t st;
+    if (!path || vfs_stat(path, &st) != 0 || (st.mode & FS_MODE_IFDIR) || st.size < 32 || st.size > (2U * 1024U * 1024U)) {
+        return NULL;
+    }
+    uint32_t alloc_sz = (uint32_t)st.size;
+    uint8_t *buf = (uint8_t *)k68_malloc(alloc_sz);
+    if (!buf) return NULL;
+    uint32_t sz = 0;
+    if (vfs_read_all(path, buf, alloc_sz, &sz) != 0 || sz < 32 || fs_rd32be(buf) != HUNK_HEADER) {
+        k68_free(buf);
+        return NULL;
+    }
+    uint32_t off = 4;
+    while (off + 4 <= sz) {
+        uint32_t nl = fs_rd32be(buf + off); off += 4;
+        if (nl == 0) break;
+        if (off + nl * 4U > sz) { k68_free(buf); return NULL; }
+        off += nl * 4U;
+    }
+    if (off + 12U > sz) { k68_free(buf); return NULL; }
+    off += 4; /* tbl_sz */
+    uint32_t first_h = fs_rd32be(buf + off); off += 4;
+    uint32_t last_h  = fs_rd32be(buf + off); off += 4;
+    if (last_h < first_h) { k68_free(buf); return NULL; }
+    uint32_t nhunks = last_h - first_h + 1U;
+    if (nhunks == 0 || nhunks > 16U || off + nhunks * 4U > sz) { k68_free(buf); return NULL; }
+
+    uint8_t *segs[16]; uint32_t seg_sz[16];
+    k68_memset(segs, 0, sizeof(segs));
+    k68_memset(seg_sz, 0, sizeof(seg_sz));
+    for (uint32_t i = 0; i < nhunks; i++) {
+        uint32_t lw = fs_rd32be(buf + off) & 0x3FFFFFFFU; off += 4;
+        seg_sz[i] = lw * 4U;
+        segs[i] = (uint8_t *)exec_alloc_mem(seg_sz[i] ? seg_sz[i] : 64U, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!segs[i]) {
+            for (uint32_t j = 0; j < i; j++) if (segs[j]) exec_free_mem(segs[j], seg_sz[j] ? seg_sz[j] : 64U);
+            k68_free(buf);
+            return NULL;
+        }
+    }
+
+    int cur = -1;
+    while (off + 4U <= sz) {
+        uint32_t htype = fs_rd32be(buf + off) & 0x3FFFFFFFU; off += 4;
+        if (htype == HUNK_CODE || htype == HUNK_DATA) {
+            cur++;
+            if (off + 4U > sz) break;
+            uint32_t bytes = fs_rd32be(buf + off) * 4U; off += 4;
+            if (off + bytes > sz) break;
+            if (cur >= 0 && cur < (int)nhunks && segs[cur]) {
+                uint32_t cp = bytes <= seg_sz[cur] ? bytes : seg_sz[cur];
+                if (cp) k68_memcpy(segs[cur], buf + off, cp);
+            }
+            off += bytes;
+        } else if (htype == HUNK_BSS) {
+            cur++;
+            if (off + 4U <= sz) off += 4;
+        } else if (htype == HUNK_RELOC32) {
+            while (off + 4U <= sz) {
+                uint32_t cnt = fs_rd32be(buf + off); off += 4;
+                if (cnt == 0) break;
+                if (off + 4U > sz) break;
+                uint32_t target = fs_rd32be(buf + off); off += 4;
+                for (uint32_t r = 0; r < cnt && off + 4U <= sz; r++) {
+                    uint32_t roff = fs_rd32be(buf + off); off += 4;
+                    if (cur >= 0 && cur < (int)nhunks && target < nhunks && roff + 4U <= seg_sz[cur]) {
+                        uint32_t val = fs_rd32be(segs[cur] + roff) + (uint32_t)(uintptr_t)segs[target];
+                        fs_wr32be(segs[cur] + roff, val);
+                    }
+                }
+            }
+        } else if (htype == HUNK_RELOC32SHORT || htype == HUNK_DREL32) {
+            while (off + 2U <= sz) {
+                uint16_t cnt = fs_rd16be(buf + off); off += 2;
+                if (cnt == 0) break;
+                if (off + 2U > sz) break;
+                uint16_t target = fs_rd16be(buf + off); off += 2;
+                for (uint16_t r = 0; r < cnt && off + 2U <= sz; r++) {
+                    uint16_t roff = fs_rd16be(buf + off); off += 2;
+                    if (cur >= 0 && cur < (int)nhunks && target < nhunks && (uint32_t)roff + 4U <= seg_sz[cur]) {
+                        uint32_t val = fs_rd32be(segs[cur] + roff) + (uint32_t)(uintptr_t)segs[target];
+                        fs_wr32be(segs[cur] + roff, val);
+                    }
+                }
+            }
+            if (off & 2U) off += 2U;
+        } else if (htype == HUNK_SYMBOL) {
+            while (off + 4U <= sz) {
+                uint32_t nl = fs_rd32be(buf + off); off += 4;
+                if (nl == 0) break;
+                uint32_t skip = (nl + 1U) * 4U;
+                if (off + skip > sz) { off = sz; break; }
+                off += skip;
+            }
+        } else if (htype == HUNK_DEBUG || htype == HUNK_NAME) {
+            if (off + 4U > sz) break;
+            uint32_t skip = fs_rd32be(buf + off) * 4U; off += 4;
+            if (off + skip > sz) break;
+            off += skip;
+        } else if (htype == HUNK_EXT) {
+            while (off + 4U <= sz) {
+                uint32_t tl = fs_rd32be(buf + off); off += 4;
+                if (tl == 0) break;
+                uint32_t et = tl >> 24, nl = tl & 0x00FFFFFFU;
+                if (off + nl * 4U > sz) { off = sz; break; }
+                off += nl * 4U;
+                if (et <= 3U) { if (off + 4U > sz) break; off += 4U; }
+                else if (et == 130U || et == 137U) {
+                    if (off + 8U > sz) break;
+                    off += 4U;
+                    uint32_t cnt = fs_rd32be(buf + off); off += 4U;
+                    if (off + cnt * 4U > sz) break;
+                    off += cnt * 4U;
+                } else if (et >= 128U) {
+                    if (off + 4U > sz) break;
+                    uint32_t cnt = fs_rd32be(buf + off); off += 4U;
+                    if (off + cnt * 4U > sz) break;
+                    off += cnt * 4U;
+                }
+            }
+        } else if (htype == HUNK_END) {
+            if (cur + 1 >= (int)nhunks) break;
+        } else break;
+    }
+    k68_free(buf);
+    if (!segs[0] || seg_sz[0] < 26U) {
+        for (uint32_t i = 0; i < nhunks; i++) if (segs[i]) exec_free_mem(segs[i], seg_sz[i] ? seg_sz[i] : 64U);
+        return NULL;
+    }
+
+    /* Scan hunk 0 (word-aligned) for AmigaOS Resident (0x4AFC) with rt_Type == NT_LIBRARY */
+    struct Resident *rt = NULL;
+    for (uint32_t i = 0; i + sizeof(struct Resident) <= seg_sz[0]; i += 2) {
+        uint8_t *cand = segs[0] + i;
+        if (fs_rd16be(cand) == RTC_MATCHWORD) {
+            struct Resident *r = (struct Resident *)cand;
+            if (r->rt_MatchTag == r && r->rt_Type == NT_LIBRARY) {
+                rt = r;
+                break;
+            }
+        }
+    }
+    if (!rt) {
+        for (uint32_t i = 0; i < nhunks; i++) if (segs[i]) exec_free_mem(segs[i], seg_sz[i] ? seg_sz[i] : 64U);
+        return NULL;
+    }
+
+    k68_pflusha_asm();
+    struct Library *lib = NULL;
+    if ((rt->rt_Flags & RTF_AUTOINIT) && rt->rt_Init) {
+        uint32_t *ai = (uint32_t *)rt->rt_Init;
+        uint32_t pos_sz = ai[0];
+        uint32_t ft_ptr = ai[1];
+        uint32_t init_fn = ai[3];
+        if (pos_sz < sizeof(struct Library)) pos_sz = sizeof(struct Library);
+
+        void *fns[64];
+        uint32_t nfn = 0;
+        if (ft_ptr) {
+            uint16_t *wft = (uint16_t *)(uintptr_t)ft_ptr;
+            if (wft[0] == 0xFFFFU) {
+                for (uint32_t k = 1; nfn < 64 && wft[k] != 0xFFFFU; k++) {
+                    fns[nfn++] = (void *)((uint8_t *)(uintptr_t)ft_ptr + (int16_t)wft[k]);
+                }
+            } else {
+                uint32_t *lft = (uint32_t *)(uintptr_t)ft_ptr;
+                for (uint32_t k = 0; nfn < 64 && lft[k] != 0xFFFFFFFFU; k++) {
+                    fns[nfn++] = (void *)(uintptr_t)lft[k];
+                }
+            }
+        }
+        uint32_t neg_sz = (nfn * 6U + 3U) & ~3U;
+        if (neg_sz < 36U) neg_sz = 36U;
+        uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!raw) {
+            for (uint32_t i = 0; i < nhunks; i++) if (segs[i]) exec_free_mem(segs[i], seg_sz[i] ? seg_sz[i] : 64U);
+            return NULL;
+        }
+        lib = (struct Library *)(raw + neg_sz);
+        for (uint32_t k = 0; k < nfn; k++) {
+            uint8_t *slot = (uint8_t *)lib - (k + 1U) * 6U;
+            slot[0] = 0x4E; slot[1] = 0xF9; /* JMP abs.l */
+            fs_wr32be(slot + 2, (uint32_t)(uintptr_t)fns[k]);
+        }
+        lib->lib_Node.ln_Type = NT_LIBRARY;
+        lib->lib_Node.ln_Name = rt->rt_Name;
+        lib->lib_NegSize = (UWORD)neg_sz;
+        lib->lib_PosSize = (UWORD)pos_sz;
+        lib->lib_Version = rt->rt_Version;
+        lib->lib_IdString = rt->rt_IdString;
+        if (init_fn) {
+            lib = (struct Library *)k68_call_lib_init((void *)(uintptr_t)init_fn,
+                                                      (uint32_t)(uintptr_t)lib,
+                                                      (void *)(uintptr_t)segs[0],
+                                                      (void *)g_sysbase);
+        }
+        if (lib) exec_add_library(lib);
+    } else if (rt->rt_Init) {
+        lib = (struct Library *)k68_call_lib_init(rt->rt_Init, 0,
+                                                  (void *)(uintptr_t)segs[0],
+                                                  (void *)g_sysbase);
+        if (lib && rt->rt_Name && !exec_find_name(&g_sysbase->LibList, rt->rt_Name)) {
+            exec_add_library(lib);
+        }
+    }
+    return lib;
+}
+
 int exec_any_binary(const char *path, const char *args) {
     uint8_t magic[4]; uint32_t n = 0;
     if (vfs_read_all(path, magic, 4, &n) != 0 || n < 2) return -1;

@@ -1,5 +1,6 @@
 #include "ukernel.h"
 #include "m68060.h"
+#include "pv_hmem.h"
 
 /* Paravirtualized MC68060 -> x86_64 Microkernel Bridge ($FF000000 - $FFFFFFFF)
  * Allocates 68060 guest RAM + Kickstart 3.1 ROMs, wires all PV_* MMIO registers
@@ -10,7 +11,7 @@
 #define ROM_BASE       0x00F80000U
 #define ROM_SIZE       (512U * 1024U)
 #define EXT_BASE       0x00E00000U
-#define EXT_SIZE       (512U * 1024U)
+#define EXT_SIZE       (1024U * 1024U)
 
 typedef struct {
     uint8_t *ram;          /* 64 MiB physical RAM mapped at 0x00000000..0x03FFFFFF */
@@ -37,10 +38,15 @@ typedef struct {
 
 static pv_state_t g_pv;
 static m68060_cpu_t g_cpu;
+static pv_hmem_t g_hmem; /* PV_HMEM: extended PC memory (RAM-disk extents + 2 GiB bank window) */
 
 static uint8_t *pv_phys_to_host(void *ctx, uint32_t paddr, uint32_t size, bool *out_ro) {
     pv_state_t *s = (pv_state_t *)ctx;
     if (paddr >= PV_BASE) return NULL;
+    if (pv_hmem_in_window(paddr)) { /* $80000000..$FEFFFFFF: selected high-memory bank */
+        if (out_ro) *out_ro = false;
+        return pv_hmem_translate(&g_hmem, paddr, size);
+    }
     if (paddr >= ROM_BASE && (paddr + size) <= (ROM_BASE + ROM_SIZE)) {
         if (out_ro) *out_ro = true;
         return s->rom + (paddr - ROM_BASE);
@@ -184,6 +190,8 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
         if (off == PV_SCAN_LEN)     return s->scan_len;
         if (off == PV_SCAN_RES)     return s->scan_res;
         if (off == PV_SCAN_VID_PID) return (sc && sc->get_vid_pid) ? sc->get_vid_pid() : 0U;
+    } else if (page == PV_HMEM_BASE) {
+        return pv_hmem_mmio_read(&g_hmem, off);
     }
     return 0;
 }
@@ -520,6 +528,8 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 s->scan_res = 0xFFFFFFFFU;
             }
         }
+    } else if (page == PV_HMEM_BASE) {
+        pv_hmem_mmio_write(&g_hmem, off, val);
     }
 }
 
@@ -537,6 +547,14 @@ static bool pv_is_qemu_tcg(void) {
     __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
     return (ebx == 0x54474354U && ecx == 0x43544743U && edx == 0x47435447U);
 }
+
+/* PV_HMEM backend: 2 MiB chunks from the ukernel high-memory pool (identity mapped) */
+static void *pv_hm_chunk_alloc(void *ctx) { (void)ctx; return (void *)(uintptr_t)hmem_alloc_chunk(); }
+static void  pv_hm_chunk_free(void *ctx, void *c) { (void)ctx; hmem_free_chunk((uint64_t)(uintptr_t)c); }
+static uint64_t pv_hm_total(void *ctx) { (void)ctx; return hmem_total_bytes(); }
+static uint64_t pv_hm_free(void *ctx)  { (void)ctx; return hmem_free_bytes(); }
+static void *pv_hm_meta_alloc(void *ctx, size_t n) { (void)ctx; return kzalloc(n); }
+static void  pv_hm_meta_free(void *ctx, void *p) { (void)ctx; kfree(p); }
 
 static void *pv_alloc_exec(void *ctx, size_t size) {
     (void)ctx;
@@ -596,6 +614,20 @@ void m68060_boot_and_run(const BootInfo *bi) {
     ops.alloc_exec   = pv_alloc_exec;
 
     m68060_init(&g_cpu, &ops);
+
+    pv_hmem_backend_t hbe;
+    kmemset(&hbe, 0, sizeof(hbe));
+    hbe.chunk_alloc = pv_hm_chunk_alloc;
+    hbe.chunk_free  = pv_hm_chunk_free;
+    hbe.total_bytes = pv_hm_total;
+    hbe.free_bytes  = pv_hm_free;
+    hbe.meta_alloc  = pv_hm_meta_alloc;
+    hbe.meta_free   = pv_hm_meta_free;
+    pv_hmem_init(&g_hmem, &hbe, &g_cpu, g_pv.ram, g_pv.ram_size);
+    kprintf("[68060] PV_HMEM @ $%08x: pool %lu MiB (%lu MiB free), %u bank(s) x %u MiB window @ $%08x\n",
+            PV_HMEM_BASE, (unsigned long)(hmem_total_bytes() >> 20),
+            (unsigned long)(pv_hmem_free_bytes(&g_hmem) >> 20), pv_hmem_bank_count(&g_hmem),
+            PV_HMEM_WIN_BYTES >> 20, PV_HMEM_WIN_BASE_ADDR);
     if (m68060_jit_init(&g_cpu)) {
         uint32_t thresh = pv_is_qemu_tcg() ? 64U : 8U;
         m68060_jit_set_threshold(&g_cpu, thresh);

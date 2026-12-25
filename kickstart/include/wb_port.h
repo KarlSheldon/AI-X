@@ -74,7 +74,7 @@ static inline uint32_t wb_unix_time(void) { return pv_r32(KPV_RTC_BASE + 0x00); 
 #define wb_strnicmp strncasecmp
 #endif
 #define wb_malloc(n)          malloc(n)
-#define wb_zalloc(n)          calloc(1, (n) ? (n) : 1)
+#define wb_zalloc(n)          calloc(1, ((n) != 0) ? (n) : 1)
 #define wb_free(p)            free(p)
 #define wb_memset(d,c,n)      memset(d,c,n)
 #define wb_memcpy(d,s,n)      memcpy(d,s,n)

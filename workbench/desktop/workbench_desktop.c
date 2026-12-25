@@ -739,6 +739,9 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
     if (wb_stricmp(base, "AmigaWeb") == 0) { wb_app_amigaweb(NULL); return; }
     if (wb_stricmp(base, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
+    if (wb_stricmp(base, "MUI") == 0 || wb_stricmp(base, "MUIPrefs") == 0) { wb_app_prefs_mui(); return; }
+    if (wb_stricmp(base, "PSI") == 0) { wb_app_mui_psi(); return; }
+    if (wb_stricmp(base, "Memory") == 0 || wb_stricmp(base, "MemPrefs") == 0) { wb_app_prefs_memory(); return; }
     if (wb_stricmp(base, "Picasso96Mode") == 0 || wb_stricmp(base, "Picasso96") == 0) { wb_app_prefs_picasso96mode(); return; }
     if (wb_stricmp(base, "Serial") == 0) { wb_app_prefs_serial(); return; }
 
@@ -848,6 +851,9 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
+    if (wb_stricmp(app_name, "MUI") == 0 || wb_stricmp(app_name, "MUIPrefs") == 0) { wb_app_prefs_mui(); return; }
+    if (wb_stricmp(app_name, "PSI") == 0) { wb_app_mui_psi(); return; }
+    if (wb_stricmp(app_name, "Memory") == 0 || wb_stricmp(app_name, "MemPrefs") == 0) { wb_app_prefs_memory(); return; }
     if (wb_stricmp(app_name, "AmigaWeb") == 0) { wb_app_amigaweb(arg); return; }
     wb_desktop_open_file(app_name);
 }
@@ -1213,6 +1219,9 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"Scanner Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Downloads Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"MUI Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"MUI PSI", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Memory Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ShowConfig", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ScreenMode Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Overscan Prefs", NULL, 0, 0, NULL },
@@ -1356,13 +1365,16 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 14) wb_app_prefs_scanner();
         else if (it == 15) wb_app_amigaweb(NULL);
         else if (it == 16) wb_app_prefs_downloads();
-        else if (it == 17) wb_app_showconfig();
-        else if (it == 18) wb_app_prefs_screenmode();
-        else if (it == 19) wb_app_prefs_overscan();
-        else if (it == 20) wb_app_keyshow();
-        else if (it == 21) wb_app_colors();
-        else if (it == 22) wb_app_find();
-        else if (it == 23) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 17) wb_app_prefs_mui();
+        else if (it == 18) wb_app_mui_psi();
+        else if (it == 19) wb_app_prefs_memory();
+        else if (it == 20) wb_app_showconfig();
+        else if (it == 21) wb_app_prefs_screenmode();
+        else if (it == 22) wb_app_prefs_overscan();
+        else if (it == 23) wb_app_keyshow();
+        else if (it == 24) wb_app_colors();
+        else if (it == 25) wb_app_find();
+        else if (it == 26) { populate_desktop_icons(); intuition_redraw_all(); }
     }
 }
 

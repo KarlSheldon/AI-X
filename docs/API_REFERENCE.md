@@ -27,6 +27,8 @@ All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-
 | `ahi.device` v6.6 / `DEVS:AHI/intelhda.audio` | Device-level (`CMD_WRITE` M8S/M8U/S8S/M16S/S16S/M32S/S32S) & all 20 Low-level LVOs (32-ch fixed-point mixer, pan/vol, master volume/echo DSP, `FORM AHIM` `AHI_LoadModeFile`), plus 15 AHIsub driver LVOs & `ENV:/ENVARC:Sys/ahi.prefs` (`AHIU`/`AHIG`) |
 | `camd.library` v40.1 / `midi.device` v40.1 | All 34 CAMD LVOs (`-30..-228`), USB-MIDI 1.0 clusters (`usbmidi.in.0`/`out.0`/`thru.0`, `in.0`/`out.0`), `PutMidi`/`GetMidi`/`PutSysEx`/`GetSysEx`, IN→THRU→OUT routing, `MidiCtl`/`MidiPlay`/`MidiPrefs` |
 | `scanner.device` v40.1 | 8 LVOs (`-42..-84`), Canon/HP/Epson USB & WiFi (eSCL/BJNP-Scan) drivers, 10 `GID_PICTURE` encoders, crop/scale, direct Scan-to-PDF, Copy-to-Printer |
+| `muimaster.library` v20.68060 | MUI 3.8 / MUI 5 (29 LVOs `-30..-234`), BOOPSI ABI, standard classes, 16 built-in MCCs (`BetterString`, `Textinput`, `NList`, `NListview`, `NFloattext`, `NBalance`, `TextEditor`, `Textinputscroll`, `Busy`, `Lamp`, `Urltext`, `Hyperlink`, `TheButton`, `TheBar`, `TheBarVirt`, `Aboutbox`), disk `.mcc` loader (`MCC_Query`), `MUIPrefs`, `PSI` |
+| `highmem.library` v1.0 | Extended PC High-Memory (`PV_HMEM` @ `0xFF00C000`, 12 LVOs `-30..-96`), >4 GiB PC RAM pool, 2032 MiB bank switching (`$80000000`), 16 MiB supervisor aperture (`$F2000000`), pinned Exec Fast RAM, 64-bit extents, user-sized `RAD:` RAM drives (`PFS3`/`FFS`/`FAT32`) |
 | `mathieeedoub*` / `mathffp` | IEEE 754 & Motorola FFP math |
 
 ## DataTypes v47.2 Extensions (`<amigaos68k/datatypes_ext.h>`)
@@ -82,6 +84,11 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 - `plugin.h` — AMPL `.plugin` manifest constants
 - `kmod.h` — Host x86_64 `.kmod` module descriptor ABI
 - `vesa.h` — VESA (`0x5001xxxx`), RTG (`0x5000xxxx`), PAL/NTSC/Multiscan/A2024 ModeIDs
+- `highmem.h` — `PV_HMEM` (`0xFF00C000`), `highmem.library` v1.0 bank switching, 64-bit extents, Exec Fast RAM, and `RAD:` RAM drive API
 - `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes (`0..15`)
 
 See `docs/WEB_BROWSER_AND_SCRIPTING.md` for `AmigaWeb`, the 13 upstream C web/scripting library ports (`mbedTLS`, `Brotli`, `nghttp2`, `libcurl`, `Lexbor`, `libpng`, `libjpeg-turbo`, `libwebp`, `FreeType 2`, `QuickJS-NG`, `Wasm3`, `Lua 5.4`, `NanoSVG`), the 13 Web Format DataTypes, and `DownloadsPrefs`.
+
+See `docs/MUI_GUIDE.md` for clean-room MUI 3.8 / MUI 5 (`muimaster.library` v20.68060), built-in & disk `.mcc` custom classes, `MUIPrefs`, `PSI`, and NDK Examples 11–12.
+
+See `docs/HIGH_MEMORY.md` for >4 GiB PC RAM discovery, 2032 MiB bank switching, pinned Exec Fast RAM, `highmem.library` v1.0, `HIGHMEM`/`RAD`/`REMRAD`, and `MemPrefs`.

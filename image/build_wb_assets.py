@@ -1897,11 +1897,14 @@ def main():
         ("Storage/DOSDrivers", (110,125,150)), ("Storage/Keymaps", (125,100,155)), ("Storage/Printers", (130,135,145)),
         ("Locale", (60,145,100)), ("Classes", (125,95,150)), ("Expansion", (115,115,125)),
         ("C", (75,110,150)), ("S", (130,120,80)), ("L", (90,110,140)), ("Libs", (100,105,165)), ("Rexxc", (145,95,155)),
-        ("NDK", (200,160,50)),
+        ("NDK", (200,160,50)), ("MUI", (105,75,180)), ("MUI/Libs", (100,105,165)),
+        ("MUI/Libs/mui", (120,85,185)), ("MUI/Demos", (75,145,195)), ("MUI/Docs", (205,165,65)),
     ]
     for d, col in drawer_defs:
         wt = 5 if d == "Trashcan" else 2
-        with open(os.path.join(sys_dir, f"{d}.info"), "wb") as f:
+        info_p = os.path.join(sys_dir, f"{d}.info")
+        os.makedirs(os.path.dirname(info_p), exist_ok=True)
+        with open(info_p, "wb") as f:
             f.write(build_info_bytes(wt, col, drawer_pos=(110, 80, 520, 320)))
 
     apps = {
@@ -1930,16 +1933,27 @@ def main():
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
-            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
+            ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("MUI",(105,75,180)), ("Memory",(60,150,155)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)),
+        ],
+        "MUI": [
+            ("MUI",(105,75,180)), ("PSI",(85,125,195)),
         ],
     }
     for sub, items in apps.items():
+        os.makedirs(os.path.join(sys_dir, sub), exist_ok=True)
         for nm, col in items:
             p = os.path.join(sys_dir, sub, nm)
-            wbapp = "ScannerPrefs" if (sub == "Prefs" and nm == "Scanner") else ("DownloadsPrefs" if (sub == "Prefs" and nm == "Downloads") else nm)
+            if sub == "Prefs" and nm == "Scanner": wbapp = "ScannerPrefs"
+            elif sub == "Prefs" and nm == "Downloads": wbapp = "DownloadsPrefs"
+            elif nm == "MUI": wbapp = "MUIPrefs"
+            elif sub == "Prefs" and nm == "Memory": wbapp = "MemPrefs"
+            else: wbapp = nm
             with open(p, "w") as f: f.write(f"WBAPP={wbapp}\n")
             with open(p + ".info", "wb") as f: f.write(build_info_bytes(3, col))
+    os.makedirs(os.path.join(sys_dir, "MUI", "Demos"), exist_ok=True)
+    with open(os.path.join(sys_dir, "MUI", "Demos", "MUIShowcase.info"), "wb") as f:
+        f.write(build_info_bytes(3, (75, 145, 195)))
 
     # Populate WBStartup commodities with authentic DONOTWAIT / STARTPRI / CX_POPUP ToolTypes
     wbstartup_items = [

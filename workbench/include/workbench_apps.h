@@ -91,6 +91,9 @@ void wb_app_prefs_midi(void);
 void wb_app_prefs_scanner(void);
 void wb_app_prefs_downloads(void);
 void wb_app_prefs_picasso96mode(void);
+void wb_app_prefs_mui(void);
+void wb_app_mui_psi(void);
+void wb_app_prefs_memory(void);
 void wb_app_amigaweb(const char *url);
 
 typedef struct wb_downloads_prefs {

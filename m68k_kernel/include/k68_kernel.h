@@ -21,6 +21,7 @@
 #define KPV_NET_BASE    0xFF009000U
 #define KPV_MIDI_BASE   0xFF00A000U
 #define KPV_SCAN_BASE   0xFF00B000U
+#define KPV_HMEM_BASE   0xFF00C000U
 
 static inline uint32_t pv_r32(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t *)addr = val; }
@@ -43,6 +44,7 @@ static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t
 #define K68_KHEAP_SZ         (11U * 1024U * 1024U)
 
 static inline void *k68_phys_to_kva(uint32_t pa) {
+    if (pa >= 0x80000000U) return (void *)(uintptr_t)pa;
     if (pa >= K68_POSIX_POOL_PA) return (void *)(K68_PHYS_WIN_VA + pa);
     if (pa >= K68_SHARED_EXEC_PA) return (void *)(K68_SHARED_EXEC_VA + (pa - K68_SHARED_EXEC_PA));
     return (void *)(uintptr_t)pa;
@@ -78,6 +80,7 @@ APTR   exec_alloc_mem(ULONG size, ULONG flags);
 void   exec_free_mem(APTR ptr, ULONG size);
 APTR   exec_alloc_vec(ULONG size, ULONG flags);
 void   exec_free_vec(APTR ptr);
+void   exec_add_library(struct Library *lib);
 ULONG  exec_avail_mem(ULONG flags);
 
 /* Console (GOP Framebuffer + ANSI/CSI + Serial Mirror + USB HID + Serial RX) */
@@ -191,6 +194,15 @@ int      copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max);
 int      mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc);
 void     mmu68_switch_urp(uint32_t urp);
 uint32_t mmu68_current_urp(void);
+int      mmu68_map_super_range(uint32_t va, uint32_t pa, uint32_t len);
+void     mmu68_unmap_super_range(uint32_t va, uint32_t len);
+int      exec_mem_add_fast_region(void *base, uint32_t size);
+int      exec_mem_remove_fast_region(void);
+uint32_t exec_fast_total(void);
+uint32_t exec_fast_free(void);
+uint32_t exec_fast_base(void);
+uint32_t exec_shared_total(void);
+uint32_t exec_shared_free(void);
 
 /* Block Device Layer (backed by PV_BLK: NVMe, AHCI, USB MSC) */
 #define K68_MAX_BLKDEVS 16
@@ -434,6 +446,12 @@ int  cmd_scan(const char *args);
 int  cmd_downloadsprefs(const char *args);
 int  cmd_downloads(const char *args);
 int  cmd_amigaweb(const char *args);
+int  cmd_mui(const char *args);
+int  cmd_psi(const char *args);
+struct Library *hunk_load_library(const char *path);
+void mui_init(void);
+int  mui_has_active_apps(void);
+void mui_tick_all(void);
 
 /* Kickstart 3.1 ROM Builder Table Initializer */
 void kickstart_register_all_modules(void);

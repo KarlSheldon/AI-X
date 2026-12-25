@@ -120,6 +120,19 @@ uint64_t pmm_alloc_pages(size_t count);
 void     pmm_free_pages(uint64_t phys, size_t count);
 uint64_t pmm_total_bytes(void);
 uint64_t pmm_free_bytes(void);
+uint64_t mm_total_ram_bytes(void);   /* all usable RAM (low PMM + high pool), no 4 GiB cap */
+
+/* Extended (high) memory pool: all usable RAM >= 4 GiB, managed in 2 MiB chunks.
+ * Chunks are identity mapped by vmm_init (1 GiB / 2 MiB pages) and are NOT zeroed.
+ * When the high pool is empty, chunks are donated from low PMM memory while more
+ * than HMEM_LOW_RESERVE bytes remain free there (keeps DMA/trampolines safe). */
+#define HMEM_CHUNK_SIZE   (2ULL << 20)
+#define HMEM_LOW_RESERVE  (64ULL << 20)
+void     hmem_init(const BootInfo *bi);   /* call after vmm_init(); prints [HMEM] banner */
+uint64_t hmem_alloc_chunk(void);          /* returns phys (== virt) of a 2 MiB chunk, or 0 */
+void     hmem_free_chunk(uint64_t phys);
+uint64_t hmem_total_bytes(void);
+uint64_t hmem_free_bytes(void);
 
 #define VMM_PRESENT  (1ULL << 0)
 #define VMM_WRITABLE (1ULL << 1)

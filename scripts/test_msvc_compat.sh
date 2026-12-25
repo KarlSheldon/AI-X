@@ -70,6 +70,12 @@ WB_SRCS=(
   kickstart/libs/commodities_lib.c
   kickstart/libs/amigaguide_lib.c
   kickstart/libs/math_libs.c
+  kickstart/libs/boopsi_core.c
+  kickstart/libs/mui_core.c
+  kickstart/libs/mui_layout_draw.c
+  kickstart/libs/mui_widgets.c
+  kickstart/libs/mui_lists.c
+  kickstart/libs/mui_mcc.c
   tests/workbench/test_workbench_subsystems.c
 )
 NET_SRCS=(
@@ -167,6 +173,12 @@ host_files = [
     "kickstart/libs/commodities_lib.c",
     "kickstart/libs/amigaguide_lib.c",
     "kickstart/libs/math_libs.c",
+    "kickstart/libs/boopsi_core.c",
+    "kickstart/libs/mui_core.c",
+    "kickstart/libs/mui_layout_draw.c",
+    "kickstart/libs/mui_widgets.c",
+    "kickstart/libs/mui_lists.c",
+    "kickstart/libs/mui_mcc.c",
     "tests/workbench/test_workbench_subsystems.c",
     "m68k_kernel/net/tcpip_stack.c",
     "tests/net/test_tcpip_stack.c",

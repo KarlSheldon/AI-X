@@ -190,6 +190,20 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     }
 
     if (k68_stricmp(devName, "ramdrive.device") == 0) {
+        extern int hmem_rad_unit0_rw(bool is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
+        if ((ior->io_Command == CMD_READ || ior->io_Command == CMD_WRITE ||
+             ior->io_Command == TD_READ64 || ior->io_Command == TD_WRITE64) && io->io_Data) {
+            bool wr = (ior->io_Command == CMD_WRITE || ior->io_Command == TD_WRITE64);
+            uint64_t off64 = io->io_Offset;
+            if (ior->io_Command == TD_READ64 || ior->io_Command == TD_WRITE64) {
+                off64 |= ((uint64_t)io->io_Actual << 32);
+            }
+            uint32_t done = 0;
+            if (hmem_rad_unit0_rw(wr, off64, io->io_Data, io->io_Length, &done) == 0) {
+                io->io_Actual = done;
+                return 0;
+            }
+        }
         if (ior->io_Command == CMD_READ && io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
             ULONG n = io->io_Length;
             if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
@@ -617,4 +631,7 @@ void sys_libs_register_all(void) {
         exec_register_library(g_reaction_names[i], 47, 10, g_reaction_names[i], NULL, 60);
         (void)reaction_get_class(i);
     }
+#ifdef PFS3_FREESTANDING
+    mui_init();
+#endif
 }

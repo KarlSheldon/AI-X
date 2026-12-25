@@ -533,6 +533,8 @@ void vfs_rescan_and_mount(void) {
             vfs_mount_partition(dn, mp, dk, e->start_lba, e->num_sectors);
         }
     }
+    extern void hmem_rad_remount_all(void);
+    hmem_rad_remount_all();
 }
 
 int vfs_mount_count(void) { return g_mount_count; }
@@ -786,6 +788,9 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
             else if (k68_stricmp(vol, "NDK") == 0)      fb = "/sys/NDK";
             else if (k68_stricmp(vol, "INCLUDE") == 0)  fb = "/sys/NDK/Include_H";
             else if (k68_stricmp(vol, "AUTODOCS") == 0) fb = "/sys/NDK/Autodocs";
+            else if (k68_stricmp(vol, "SYS") == 0)      fb = "/sys";
+            else if (k68_stricmp(vol, "ENV") == 0)      fb = "/ram/ENV";
+            else if (k68_stricmp(vol, "MUI") == 0)      fb = "/sys/MUI";
             if (fb) {
                 if (rest[0]) k68_snprintf(raw, sizeof(raw), "%s/%s", fb, rest);
                 else k68_strncpy(raw, fb, sizeof(raw));
@@ -795,7 +800,8 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
         }
     }
     char base[384];
-    vfs_translate_path(cwd ? cwd : "SYS:", NULL, base, sizeof(base));
+    if (cwd && cwd[0]) vfs_translate_path(cwd, NULL, base, sizeof(base));
+    else k68_strncpy(base, "/sys", sizeof(base));
     if (k68_strcmp(in_path, "/") == 0) {
         char *sl = NULL; for (char *p = base; *p; p++) if (*p == '/') sl = p;
         if (sl && sl != base) *sl = '\0';

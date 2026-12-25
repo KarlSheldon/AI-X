@@ -944,4 +944,85 @@ LVO3 lvo2_scan_savefmt,    Scan_SaveFormat,    %a0, %a1, %d0
 LVO2 lvo2_scan_savepdf,    Scan_SavePDF,       %a0, %a1
 LVO2 lvo2_scan_copyprn,    Scan_CopyToPrinter, %a0, %a1
 
+/* ==================== Additional intuition.library v47.20 LVOs ==================== */
+LVO1 lvo2_int_clrmenu,     ClearMenuStrip,     %a0
+LVO2 lvo2_int_curtime,     CurrentTime,        %a0, %a1
+LVO1 lvo2_int_beep,        DisplayBeep,        %a0
+LVO4 lvo2_int_dblclk,      DoubleClick,        %d0, %d1, %d2, %d3
+LVO2 lvo2_int_itemaddr,    ItemAddress,        %a0, %d0
+LVO2 lvo2_int_offmenu,     OffMenu,            %a0, %d0
+LVO3 lvo2_int_movewin,     MoveWindow,         %a0, %d0, %d1
+LVO2 lvo2_int_onmenu,      OnMenu,             %a0, %d0
+LVO1 lvo2_int_scrback,     ScreenToBack,       %a0
+LVO1 lvo2_int_scrfront,    ScreenToFront,      %a0
+LVO2 lvo2_int_setmenu,     SetMenuStrip,       %a0, %a1
+LVO3 lvo2_int_sizewin,     SizeWindow,         %a0, %d0, %d1
+LVO5 lvo2_int_winlim,      WindowLimits,       %a0, %d0, %d1, %d2, %d3
+LVO1 lvo2_int_begref,      BeginRefresh,       %a0
+LVO2 lvo2_int_endref,      EndRefresh,         %a0, %d0
+LVO1 lvo2_int_refwinf,     RefreshWindowFrame, %a0
+LVO5 lvo2_int_chgbox,      ChangeWindowBox,    %a0, %d0, %d1, %d2, %d3
+LVO4 lvo2_int_setgadattrs, SetGadgetAttrsA,    %a0, %a1, %a2, %a3
+LVO1 lvo2_int_nextobj,     NextObject,         %a0
+LVO1 lvo2_int_addclass,    AddClass,           %a0
+LVO2 lvo2_int_resetmenu,   ResetMenuStrip,     %a0, %a1
+LVO1 lvo2_int_remclass,    RemoveClass,        %a0
+
+/* Disk Hunk shared library init trampoline: fn(D0=lib_or_0, A0=seglist, A6=SysBase) */
+.global k68_call_lib_init
+k68_call_lib_init:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a1
+    move.l  52(%sp), %d0
+    move.l  56(%sp), %a0
+    move.l  60(%sp), %a6
+    jsr     (%a1)
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+/* ==================== muimaster.library v20.68060 (29 LVOs -30..-234) ==================== */
+LVO2 lvo2_mui_newobj,      MUI_NewObjectA,        %a0, %a1
+LVO1 lvo2_mui_dispobj,     MUI_DisposeObject,     %a0
+LVO7 lvo2_mui_req,         MUI_RequestA,          %d0, %d1, %d2, %a0, %a1, %a2, %a3
+LVO2 lvo2_mui_allocasl,    MUI_AllocAslRequest,   %d0, %a0
+LVO2 lvo2_mui_aslreq,      MUI_AslRequest,        %a0, %a1
+LVO1 lvo2_mui_freeasl,     MUI_FreeAslRequest,    %a0
+LVO0 lvo2_mui_err,         MUI_Error
+LVO1 lvo2_mui_seterr,      MUI_SetError,          %d0
+LVO1 lvo2_mui_getclass,    MUI_GetClass,          %a0
+LVO1 lvo2_mui_freeclass,   MUI_FreeClass,         %a0
+LVO2 lvo2_mui_reqidcmp,    MUI_RequestIDCMP,      %a0, %d0
+LVO2 lvo2_mui_rejidcmp,    MUI_RejectIDCMP,       %a0, %d0
+LVO2 lvo2_mui_redraw,      MUI_Redraw,            %a0, %d0
+LVO5 lvo2_mui_createmcc,   MUI_CreateCustomClass, %a0, %a1, %a2, %d0, %a3
+LVO1 lvo2_mui_deletemcc,   MUI_DeleteCustomClass, %a0
+LVO2 lvo2_mui_makeobj,     MUI_MakeObjectA,       %d0, %a0
+LVO6 lvo2_mui_layout,      MUI_Layout,            %a0, %d0, %d1, %d2, %d3, %d4
+LVO3 lvo2_mui_obtpen,      MUI_ObtainPen,         %a0, %a1, %d0
+LVO2 lvo2_mui_relpen,      MUI_ReleasePen,        %a0, %d0
+LVO5 lvo2_mui_addclip,     MUI_AddClipping,       %a0, %d0, %d1, %d2, %d3
+LVO2 lvo2_mui_remclip,     MUI_RemoveClipping,    %a0, %a1
+LVO2 lvo2_mui_addcliprgn,  MUI_AddClipRegion,     %a0, %a1
+LVO2 lvo2_mui_remcliprgn,  MUI_RemoveClipRegion,  %a0, %a1
+LVO2 lvo2_mui_begref,      MUI_BeginRefresh,      %a0, %d0
+LVO2 lvo2_mui_endref,      MUI_EndRefresh,        %a0, %d0
+LVO1 lvo2_mui_show,        MUI_Show,              %a0
+LVO1 lvo2_mui_hide,        MUI_Hide,              %a0
+LVO6 lvo2_mui_layoutobj,   MUI_LayoutObj,         %a0, %d0, %d1, %d2, %d3, %d4
+LVO3 lvo2_mui_offset,      MUI_Offset,            %a0, %d0, %d1
+
+/* ==================== highmem.library v1.0 (12 LVOs -30..-96) ==================== */
+LVO1 lvo2_hm_getinfo,      hm_lib_get_info,       %a0
+LVO1 lvo2_hm_alloc,        hm_lib_alloc,          %d0
+LVO1 lvo2_hm_free,         hm_lib_free,           %d0
+LVO5 lvo2_hm_read,         hm_lib_read,           %d0, %d1, %d2, %a0, %d3
+LVO5 lvo2_hm_write,        hm_lib_write,          %d0, %d1, %d2, %a0, %d3
+LVO4 lvo2_hm_zero,         hm_lib_zero,           %d0, %d1, %d2, %d3
+LVO1 lvo2_hm_selbank,      hm_lib_select_bank,    %d0
+LVO0 lvo2_hm_curbank,      hm_lib_current_bank
+LVO0 lvo2_hm_bankcnt,      hm_lib_bank_count
+LVO2 lvo2_hm_winptr,       hm_lib_window_ptr,     %d0, %d1
+LVO3 lvo2_hm_createrad,    hm_lib_create_rad,     %d0, %a0, %a1
+LVO1 lvo2_hm_removerad,    hm_lib_remove_rad,     %a0
+
 .section .note.GNU-stack,"",@progbits

@@ -28,6 +28,7 @@ void ukernel_main(BootInfo *bi) {
     pmm_init(bi);
     vmm_init(bi);
     heap_init();
+    hmem_init(bi);
     kprintf("[MM] PMM total=%lu MiB free=%lu MiB\n",
             pmm_total_bytes() / (1024ULL * 1024ULL), pmm_free_bytes() / (1024ULL * 1024ULL));
 
@@ -69,7 +70,7 @@ void ukernel_main(BootInfo *bi) {
 
     char line[128];
     ksnprintf(line, sizeof(line), "[UKERNEL] RAM=%lu MiB  PCI=%d  Disks=%d  KMods=%d  FB=%ux%u\n",
-              pmm_total_bytes() / (1024ULL * 1024ULL), pci_dev_count(),
+              mm_total_ram_bytes() / (1024ULL * 1024ULL), pci_dev_count(),
               uk_blk_count(), kmod_count(), bi->fb.width, bi->fb.height);
     fb_console_puts(line);
 

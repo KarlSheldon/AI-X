@@ -386,19 +386,19 @@ def gen_headers_for_sfd(stem, sfd_info, inline_dir, proto_dir, lvo_dir):
                 if rspec in REG_MAP:
                     hdr.append(f"    _r[{REG_MAP[rspec]}] = (unsigned long)(uintptr_t)({pname});")
             if is_tag_va:
-                hdr.append("    unsigned long _tv[66];")
+                hdr.append("    unsigned long _tv[258];")
                 hdr.append("    unsigned long _ti = 0;")
                 hdr.append("    va_list _va;")
                 hdr.append(f"    va_start(_va, {last_named});")
                 hdr.append(f"    unsigned long _t = (unsigned long)({last_named});")
-                hdr.append("    while (_ti < 64UL) {")
+                hdr.append("    while (_ti < 256UL) {")
                 hdr.append("        _tv[_ti++] = _t;")
                 hdr.append("        if (_t == 0UL) break;")
                 hdr.append("        _tv[_ti++] = va_arg(_va, unsigned long);")
                 hdr.append("        if (_t == 2UL) break;")
                 hdr.append("        _t = va_arg(_va, unsigned long);")
                 hdr.append("    }")
-                hdr.append("    _tv[64] = 0UL; _tv[65] = 0UL;")
+                hdr.append("    _tv[256] = 0UL; _tv[257] = 0UL;")
                 hdr.append("    va_end(_va);")
                 if last_reg in REG_MAP:
                     hdr.append(f"    _r[{REG_MAP[last_reg]}] = (unsigned long)(uintptr_t)_tv;")
@@ -406,6 +406,26 @@ def gen_headers_for_sfd(stem, sfd_info, inline_dir, proto_dir, lvo_dir):
                     hdr.append(f"    (void)__amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
                 else:
                     hdr.append(f"    unsigned long _rv = __amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    if "*" in ret or ret in ("APTR", "STRPTR", "CONST_STRPTR", "Object", "Class"):
+                        hdr.append(f"    return ({ret})(uintptr_t)_rv;")
+                    else:
+                        hdr.append(f"    return ({ret})_rv;")
+            elif len(regs) == len(parsed_params) and last_named != "dummy":
+                # Named params occupy regs[0..n-2]; the trailing '...' array/va_list goes in regs[-1]
+                # (e.g. MUI_MakeObject(type, ...) (d0,a0) and MUI_Request(..., format, ...) (...,a2,a3))
+                prev_pname = parsed_params[-2][1]
+                if regs[len(parsed_params) - 2] in REG_MAP:
+                    hdr.append(f"    _r[{REG_MAP[regs[len(parsed_params) - 2]]}] = (unsigned long)(uintptr_t)({prev_pname});")
+                hdr.append("    va_list _va;")
+                hdr.append(f"    va_start(_va, {last_named});")
+                if regs[-1] in REG_MAP:
+                    hdr.append(f"    _r[{REG_MAP[regs[-1]]}] = (unsigned long)(uintptr_t)_va;")
+                if is_void:
+                    hdr.append(f"    (void)__amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    hdr.append("    va_end(_va);")
+                else:
+                    hdr.append(f"    unsigned long _rv = __amiga_lvo_call((void *)({base_macro}), {lvo}L, _r);")
+                    hdr.append("    va_end(_va);")
                     if "*" in ret or ret in ("APTR", "STRPTR", "CONST_STRPTR", "Object", "Class"):
                         hdr.append(f"    return ({ret})(uintptr_t)_rv;")
                     else:
@@ -527,6 +547,10 @@ def patch_core_headers(inc_h):
                 "#ifndef FALSE\n#define FALSE 0\n#endif\n"
                 "#ifndef VOID\n#define VOID void\n#endif\n"
                 "#ifndef CONST\n#define CONST const\n#endif\n"
+                "#ifndef __stdargs\n#define __stdargs\n#endif\n"
+                "#ifndef __saveds\n#define __saveds\n#endif\n"
+                "#ifndef __regargs\n#define __regargs\n#endif\n"
+                "#ifndef IPTR\n#define IPTR ULONG\n#endif\n"
             )
             idx = txt.rfind("#endif")
             if idx != -1:
@@ -571,7 +595,8 @@ def run_header_selftest(stage_dir, m68k_gcc):
         "icon", "diskfont", "gadtools", "asl", "commodities", "amigaguide",
         "locale", "keymap", "iffparse", "layers", "workbench", "rexxsyslib",
         "bullet", "expansion", "timer", "mathieeedoubbas", "bsdsocket",
-        "cybergraphics", "Picasso96", "Picasso96API", "ahi", "ahi_sub", "camd", "scanner", "colorwheel", "arexx",
+        "cybergraphics", "Picasso96", "Picasso96API", "ahi", "ahi_sub", "camd",
+        "scanner", "colorwheel", "arexx", "muimaster", "highmem",
     ]
     inc_h = os.path.join(stage_dir, "Include_H")
     lines = ["#include <amiga_compiler.h>"]
@@ -583,6 +608,16 @@ def run_header_selftest(stage_dir, m68k_gcc):
         "#include <libraries/Picasso96.h>",
         "#include <devices/ahi.h>",
         "#include <libraries/ahi_sub.h>",
+        "#include <libraries/mui.h>",
+        "#include <mui/NList_mcc.h>",
+        "#include <mui/TextEditor_mcc.h>",
+        "#include <mui/TheBar_mcc.h>",
+        "#include <mui/BetterString_mcc.h>",
+        "#include <mui/Busy_mcc.h>",
+        "#include <mui/Lamp_mcc.h>",
+        "#include <mui/Urltext_mcc.h>",
+        "#include <mui/Aboutbox_mcc.h>",
+        "#include <amigaos68k/highmem.h>",
         "#include <amigaos68k/amiga_lvo.h>",
         "#include <amigaos68k/datatypes_ext.h>",
         "#include <amigaos68k/mount_container.h>",
@@ -648,6 +683,8 @@ def stage_docs(repo_root, stage_dir):
         ("PRINTER_DRIVERS.md",       "PrinterDrivers.guide",       "Epson/HP/Canon Printers & Preview"),
         ("MIDI_DRIVER.md",           "MidiDriver.guide",           "USB-MIDI 1.0, CAMD & MIDI DataType"),
         ("SCANNER_DRIVERS.md",       "ScannerDrivers.guide",       "Canon/HP/Epson USB & WiFi Scanners"),
+        ("MUI_GUIDE.md",             "MUI.guide",                  "MUI 3.8/5 Clean-Room Guide"),
+        ("HIGH_MEMORY.md",           "HighMemory.guide",           "Extended PC Memory, Banks & RAD"),
         ("TOOLCHAIN_AND_TESTING.md", "ToolchainAndTesting.guide",  "Toolchain, FlexCat & Testing"),
     ]
     present = []
@@ -681,7 +718,7 @@ def stage_docs(repo_root, stage_dir):
         "  NDK:Include_I/lvo/      MC68060 assembly _LVO equates",
         "  NDK:Autodocs/AG/        AmigaOS 3.2R4 Autodocs (AmigaGuide)",
         "  NDK:FlexCat/            35 FlexCat .sd source description templates",
-        "  NDK:Examples/AmigaOS68k/ 8 compilable Hunk & POSIX-hybrid examples",
+        "  NDK:Examples/AmigaOS68k/ 12 compilable Hunk & POSIX-hybrid examples",
         "  NDK:Docs/DevKits/       Warp3D, Installer & NSDPatch documentation",
         "@endnode",
     ]
@@ -791,6 +828,8 @@ def main():
         ("midi", "camdbase.h"),
         ("midi", "mididefs.h"),
         ("midi", "midiprefs.h"),
+        ("libraries", "mui.h"),
+        ("clib", "muimaster_protos.h"),
     ]:
         sp = os.path.join(asdk_inc, *rel_hdr)
         dp = os.path.join(stage, "Include_H", *rel_hdr)

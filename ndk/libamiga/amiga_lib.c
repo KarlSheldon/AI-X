@@ -183,13 +183,100 @@ void BeginIO(void *ioreq) {
     (void)__amiga_lvo_call(io->io_Device, -30, r); /* DEV_BEGINIO */
 }
 
+#ifdef __m68k__
+extern unsigned long __amiga_call_hook(void *hook, void *obj, void *msg);
+#endif
+
 unsigned long CallHookPkt(void *hook, void *obj, void *msg) {
     if (!hook) return 0;
     unsigned long *hp = (unsigned long *)hook;
+    if (!hp[2]) return 0; /* h_Entry */
+#ifdef __m68k__
+    return __amiga_call_hook(hook, obj, msg);
+#else
     typedef unsigned long (*hfn_t)(void *, void *, void *);
-    hfn_t fn = (hfn_t)(uintptr_t)hp[2]; /* h_Entry */
-    if (!fn) return 0;
-    return fn(hook, obj, msg);
+    return ((hfn_t)(uintptr_t)hp[2])(hook, obj, msg);
+#endif
+}
+
+unsigned long CallHook(void *hook, void *obj, ...) {
+    unsigned long msg[16];
+    va_list ap;
+    va_start(ap, obj);
+    for (int i = 0; i < 16; i++) msg[i] = va_arg(ap, unsigned long);
+    va_end(ap);
+    return CallHookPkt(hook, obj, msg);
+}
+
+unsigned long CoerceMethodA(void *cl, void *obj, void *msg) {
+    if (!cl || !msg) return 0;
+    return CallHookPkt(cl, obj, msg);
+}
+
+unsigned long CoerceMethod(void *cl, void *obj, unsigned long method_id, ...) {
+    unsigned long args[16];
+    args[0] = method_id;
+    va_list ap;
+    va_start(ap, method_id);
+    for (int i = 1; i < 16; i++) args[i] = va_arg(ap, unsigned long);
+    va_end(ap);
+    return CoerceMethodA(cl, obj, args);
+}
+
+unsigned long DoSuperMethodA(void *cl, void *obj, void *msg) {
+    if (!cl || !msg) return 0;
+    /* struct IClass: Hook(16) + Reserved(4) + cl_Super(4) => offset 24 (slot 6 on 32-bit m68k) */
+    void *sup = ((void **)cl)[6];
+    if (!sup) return 0;
+    return CallHookPkt(sup, obj, msg);
+}
+
+unsigned long DoSuperMethod(void *cl, void *obj, unsigned long method_id, ...) {
+    unsigned long args[16];
+    args[0] = method_id;
+    va_list ap;
+    va_start(ap, method_id);
+    for (int i = 1; i < 16; i++) args[i] = va_arg(ap, unsigned long);
+    va_end(ap);
+    return DoSuperMethodA(cl, obj, args);
+}
+
+unsigned long SetSuperAttrs(void *cl, void *obj, unsigned long tag1, ...) {
+    unsigned long tv[130];
+    unsigned long ti = 0;
+    va_list ap;
+    va_start(ap, tag1);
+    unsigned long t = tag1;
+    while (ti < 128UL) {
+        tv[ti++] = t;
+        if (t == 0UL) break;
+        tv[ti++] = va_arg(ap, unsigned long);
+        if (t == 2UL) break;
+        t = va_arg(ap, unsigned long);
+    }
+    tv[128] = 0; tv[129] = 0;
+    va_end(ap);
+    struct { unsigned long mid; void *attrs; void *ginfo; } op = { 0x103UL /* OM_SET */, tv, NULL };
+    return DoSuperMethodA(cl, obj, &op);
+}
+
+unsigned long DoSuperNew(void *cl, void *obj, unsigned long tag1, ...) {
+    unsigned long tv[130];
+    unsigned long ti = 0;
+    va_list ap;
+    va_start(ap, tag1);
+    unsigned long t = tag1;
+    while (ti < 128UL) {
+        tv[ti++] = t;
+        if (t == 0UL) break;
+        tv[ti++] = va_arg(ap, unsigned long);
+        if (t == 2UL) break;
+        t = va_arg(ap, unsigned long);
+    }
+    tv[128] = 0; tv[129] = 0;
+    va_end(ap);
+    struct { unsigned long mid; void *attrs; void *ginfo; } op = { 0x101UL /* OM_NEW */, tv, NULL };
+    return DoSuperMethodA(cl, obj, &op);
 }
 
 unsigned long DoMethodA(void *obj, void *msg) {

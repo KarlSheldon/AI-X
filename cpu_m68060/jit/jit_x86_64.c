@@ -2583,6 +2583,13 @@ uint64_t m68060_jit_exec_block(m68060_cpu_t *cpu, uint64_t max_insns) {
     }
 
     uint32_t pa = ent->pa_base | (va & 0xFFFU);
+    /* Code outside the tracked physical range (e.g. the PV_HMEM bank window at
+     * $80000000+) is interpreter-only: self-modifying writes there could not be
+     * detected through code_page_bitmap. */
+    if ((pa >> 12) >= JIT_MAX_PAGES) {
+        jit->last_slot_valid = 0;
+        return 0;
+    }
     uint32_t set = jit_hash(va, pa, sup);
     uint32_t slot_idx = 0;
     jit_slot_t *slot = NULL;

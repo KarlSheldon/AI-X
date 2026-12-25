@@ -1794,6 +1794,18 @@ int dcmd_avail(const char *args) {
             kcon_printf("fast  %9u %9u %9u %9u\n", f_fr, f_tot - f_fr, f_tot, f_lg);
             kcon_printf("total %9u %9u %9u %9u\n", f_fr ? f_fr : fr / 4, f_tot - f_fr, f_tot ? f_tot : tot / 4, f_lg ? f_lg : lg / 4);
         }
+        {
+            extern bool k68_hmem_present(void);
+            if (k68_hmem_present()) {
+                uint32_t htot_m = (uint32_t)((((uint64_t)pv_r32(KPV_HMEM_BASE + 0x04) << 32) | pv_r32(KPV_HMEM_BASE + 0x00)) >> 20);
+                uint32_t hfr_m  = (uint32_t)((((uint64_t)pv_r32(KPV_HMEM_BASE + 0x0C) << 32) | pv_r32(KPV_HMEM_BASE + 0x08)) >> 20);
+                uint32_t hused_m = (htot_m >= hfr_m) ? (htot_m - hfr_m) : 0U;
+                uint32_t hbanks  = pv_r32(KPV_HMEM_BASE + 0x1C);
+                uint32_t fast_m  = exec_fast_total() >> 20;
+                kcon_printf("hmem  %6u MiB %6u MiB %6u MiB  (%u bank(s), FastRAM=%u MiB)\n",
+                            hfr_m, hused_m, htot_m, hbanks, fast_m);
+            }
+        }
     }
     if (ra) dos_free_args(ra);
     return 0;
@@ -2380,9 +2392,148 @@ int dcmd_loadmondrvs(const char *args) {
 }
 
 int dcmd_remrad(const char *args) {
-    (void)args;
-    kcon_puts("RemRAD: RAD: recoverable ram drive is not resident.\n");
+    extern int hmem_rad_remove(const char *dev_or_label);
+    extern int hmem_rad_count(void);
+    extern int hmem_rad_get(int idx, void *out);
+    char tok[48]; const char *p = args ? args : "";
+    dos_tok(&p, tok, sizeof(tok));
+    if (k68_stricmp(tok, "ALL") == 0) {
+        int removed = 0;
+        for (int i = 0; i < 4; i++) {
+            char dn[8];
+            if (i == 0) k68_strcpy(dn, "RAD");
+            else k68_snprintf(dn, sizeof(dn), "RAD%d", i);
+            if (hmem_rad_remove(dn) == 0) { kcon_printf("RemRAD: removed %s:\n", dn); removed++; }
+        }
+        if (!removed) { kcon_puts("RemRAD: no extended RAD: drives mounted.\n"); return 5; }
+        return 0;
+    }
+    const char *target = tok[0] ? tok : "RAD";
+    int rc = hmem_rad_remove(target);
+    if (rc == 0) {
+        kcon_printf("RemRAD: removed %s and returned memory to PC high-memory pool.\n", target);
+        return 0;
+    }
+    kcon_printf("RemRAD: %s is not mounted.\n", target);
     return 5;
+}
+
+int dcmd_highmem(const char *args) {
+    extern bool k68_hmem_present(void);
+    extern int  k68_hmem_select_bank(uint32_t bank);
+    extern int  k68_hmem_bank_release(uint32_t bank);
+    extern int  k68_hmem_fastram_attach(uint32_t mib);
+    extern int  k68_hmem_fastram_detach(void);
+    extern uint32_t k68_hmem_fastram_mib(void);
+    extern int  k68_hmem_bank_selftest(uint32_t banks, char *report, uint32_t report_sz);
+    extern const char *k68_hmem_strerror(int err);
+    extern int  hmem_rad_count(void);
+    if (!k68_hmem_present()) { kcon_puts("HIGHMEM: PV_HMEM extended memory device not available.\n"); return 10; }
+    const char *p = args ? args : "";
+    char op[32], a1[32];
+    dos_tok(&p, op, sizeof(op));
+    if (!op[0] || k68_stricmp(op, "INFO") == 0) {
+        pv_w32(KPV_HMEM_BASE + 0x34, 7U); /* CMD_INFO */
+        uint32_t handles = pv_r32(KPV_HMEM_BASE + 0x3C);
+        uint64_t tot = ((uint64_t)pv_r32(KPV_HMEM_BASE + 0x04) << 32) | pv_r32(KPV_HMEM_BASE + 0x00);
+        uint64_t fr  = ((uint64_t)pv_r32(KPV_HMEM_BASE + 0x0C) << 32) | pv_r32(KPV_HMEM_BASE + 0x08);
+        uint32_t wb  = pv_r32(KPV_HMEM_BASE + 0x10);
+        uint32_t ws  = pv_r32(KPV_HMEM_BASE + 0x14);
+        uint32_t bs  = pv_r32(KPV_HMEM_BASE + 0x18);
+        uint32_t bc  = pv_r32(KPV_HMEM_BASE + 0x1C);
+        kcon_printf("HIGHMEM: PC Pool %lu MiB total, %lu MiB free (%lu MiB used)\n",
+                    (unsigned long)(tot >> 20), (unsigned long)(fr >> 20), (unsigned long)((tot - fr) >> 20));
+        kcon_printf("  Bank Window: $%08x (%u MiB) | Banks: %u | Active Bank: %u\n",
+                    wb, ws >> 20, bc, bs);
+        kcon_printf("  Exec Fast RAM: %u MiB | Live Extents: %u | RAD Drives: %d\n",
+                    k68_hmem_fastram_mib(), handles, hmem_rad_count());
+        return 0;
+    }
+    if (k68_stricmp(op, "BANK") == 0) {
+        dos_tok(&p, a1, sizeof(a1));
+        if (!a1[0]) { kcon_printf("Active bank: %u\n", pv_r32(KPV_HMEM_BASE + 0x18)); return 0; }
+        uint32_t b = (uint32_t)k68_atoi(a1);
+        int rc = k68_hmem_select_bank(b);
+        if (rc != 0) { kcon_printf("HIGHMEM BANK %u failed: %s\n", b, k68_hmem_strerror(rc)); return 10; }
+        kcon_printf("HIGHMEM: switched 2032 MiB window ($80000000) to bank %u\n", b);
+        return 0;
+    }
+    if (k68_stricmp(op, "SELFTEST") == 0) {
+        dos_tok(&p, a1, sizeof(a1));
+        uint32_t n = a1[0] ? (uint32_t)k68_atoi(a1) : 4U;
+        char rep[128]; rep[0] = '\0';
+        int rc = k68_hmem_bank_selftest(n, rep, sizeof(rep));
+        kcon_printf("HIGHMEM SELFTEST: %s\n", rep);
+        return (rc == 0) ? 0 : 10;
+    }
+    if (k68_stricmp(op, "FAST") == 0) {
+        dos_tok(&p, a1, sizeof(a1));
+        if (!a1[0]) { kcon_printf("Exec Fast RAM: %u MiB\n", k68_hmem_fastram_mib()); return 0; }
+        if (k68_stricmp(a1, "OFF") == 0 || k68_atoi(a1) == 0) {
+            int rc = k68_hmem_fastram_detach();
+            if (rc != 0) { kcon_printf("HIGHMEM FAST OFF failed: %s\n", k68_hmem_strerror(rc)); return 10; }
+            kcon_puts("HIGHMEM: detached Exec Fast RAM\n");
+            return 0;
+        }
+        uint32_t mib = (uint32_t)k68_atoi(a1);
+        int rc = k68_hmem_fastram_attach(mib);
+        if (rc != 0) { kcon_printf("HIGHMEM FAST %u failed: %s\n", mib, k68_hmem_strerror(rc)); return 10; }
+        kcon_printf("HIGHMEM: attached %u MiB Exec Fast RAM @ $80000000\n", k68_hmem_fastram_mib());
+        return 0;
+    }
+    if (k68_stricmp(op, "RELEASE") == 0) {
+        dos_tok(&p, a1, sizeof(a1));
+        uint32_t b = (uint32_t)k68_atoi(a1);
+        int rc = k68_hmem_bank_release(b);
+        if (rc != 0) { kcon_printf("HIGHMEM RELEASE %u failed: %s\n", b, k68_hmem_strerror(rc)); return 10; }
+        kcon_printf("HIGHMEM: released backing chunks for bank %u\n", b);
+        return 0;
+    }
+    kcon_puts("Usage: HIGHMEM [INFO | BANK <n> | SELFTEST [<n>] | FAST <MiB|OFF> | RELEASE <bank>]\n");
+    return 10;
+}
+
+int dcmd_rad(const char *args) {
+    extern int hmem_rad_create(uint32_t mib, const char *fs_name, const char *label, char *out_dev, uint32_t out_sz);
+    extern int hmem_rad_count(void);
+    extern int hmem_rad_get(int idx, void *out);
+    extern const char *k68_hmem_strerror(int err);
+    struct { bool used; char dev[8]; char label[32]; char fs[12]; uint32_t handle, mib, reads, writes; } ri;
+    const char *p = args ? args : "";
+    char tok[64], fs[16], label[32];
+    uint32_t mib = 0;
+    k68_strcpy(fs, "PFS3");
+    label[0] = '\0';
+    bool list_only = false;
+    while (1) {
+        dos_tok(&p, tok, sizeof(tok));
+        if (!tok[0]) break;
+        if (k68_stricmp(tok, "LIST") == 0) { list_only = true; break; }
+        if (k68_strnicmp(tok, "SIZE=", 5) == 0) mib = (uint32_t)k68_atoi(tok + 5);
+        else if (k68_strnicmp(tok, "FS=", 3) == 0) k68_strncpy(fs, tok + 3, sizeof(fs) - 1);
+        else if (k68_strnicmp(tok, "NAME=", 5) == 0) k68_strncpy(label, tok + 5, sizeof(label) - 1);
+        else if (k68_strnicmp(tok, "LABEL=", 6) == 0) k68_strncpy(label, tok + 6, sizeof(label) - 1);
+        else if (tok[0] >= '0' && tok[0] <= '9' && mib == 0) mib = (uint32_t)k68_atoi(tok);
+    }
+    if (list_only || mib == 0) {
+        int c = 0;
+        for (int i = 0; i < 4; i++) {
+            if (hmem_rad_get(i, &ri) == 0 && ri.used) {
+                kcon_printf("  %s:  %lu MiB  [%s]  '%s'  (handle=%lu r=%lu w=%lu)\n",
+                            ri.dev, (unsigned long)ri.mib, ri.fs, ri.label,
+                            (unsigned long)ri.handle, (unsigned long)ri.reads, (unsigned long)ri.writes);
+                c++;
+            }
+        }
+        if (!c) kcon_puts("RAD: no extended RAM drives mounted. Usage: RAD SIZE=<MiB> [FS=PFS3|FFS|FAT32] [NAME=<label>]\n");
+        return 0;
+    }
+    char dev[16]; dev[0] = '\0';
+    int rc = hmem_rad_create(mib, fs, label[0] ? label : "BigRAM", dev, sizeof(dev));
+    if (rc != 0) { kcon_printf("RAD failed (%lu MiB %s): %s\n", (unsigned long)mib, fs, k68_hmem_strerror(rc)); return 10; }
+    kcon_printf("RAD: mounted %s: (%lu MiB %s '%s') from PC high-memory pool\n",
+                dev, (unsigned long)mib, fs, label[0] ? label : "BigRAM");
+    return 0;
 }
 
 int dcmd_requestchoice(const char *args) {

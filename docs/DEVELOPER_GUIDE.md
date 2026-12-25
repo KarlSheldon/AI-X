@@ -19,7 +19,9 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 |   rexxsyslib, bsdsocket, cybergraphics v41, Picasso96API v2/PicassoIV, |
 |   rtg.library v40, ahi.device v6.6 (intelhda.audio), printer PDF 1.4,  |
 |   camd.library v40.1, midi.device v40.1 (USB-MIDI 1.0),                |
-|   scanner.device v40.1 (Canon/HP/Epson USB+WiFi, 10 encoders)          |
+|   scanner.device v40.1 (Canon/HP/Epson USB+WiFi, 10 encoders),         |
+|   muimaster.library v20.68060 (MUI 3.8/5, 16 built-in MCCs),           |
+|   highmem.library v1.0 (PV_HMEM >4 GiB, 2032 MiB bank switch, RAD:)    |
 +----------------------------------------------------------------------+
 |  Multi-FS & Container VFS (PFS3, OFS/FFS, ISO9660+Joliet/RR, FAT,    |
 |   exFAT, NTFS, ext2/3/4, HFS+, ArchiveFS, raw 2352B Mode1/2 BIN/CUE) |
@@ -51,12 +53,14 @@ AmigaOS68k natively executes two binary formats via `exec_any_binary()`:
 | `0x00000004` | `AbsExecBase` (`SysBase`) pointer |
 | `0x00100000`–`0x002FFFFF` | Kernel `.data` / `.bss` |
 | `0x00300000`–`0x00DFFFFF` | Kernel heap (`K68_KHEAP_BASE`, 11 MiB) |
-| `0x00E00000`–`0x00E7FFFF` | Extended ROM (`.extrom`, 512 KiB max) |
+| `0x00E00000`–`0x00EFFFFF` | Extended ROM (`.extrom`, 1 MiB max) |
 | `0x00F80000`–`0x00FFFFFF` | Kickstart 3.1 ROM (`.vectors` + `.text`, 512 KiB max) |
 | `0x01000000`–`0xBFFFFFFF` | POSIX user VA space (stack top `0xBFF00000`, `mmap` at `0x40000000`) |
+| `0x80000000`–`0xFEFFFFFF` | Bank-switched extended PC RAM window (2032 MiB per bank; bank-0 prefix optionally pinned as Exec Fast RAM) |
 | `0xD0000000`–`0xD0FFFFFF` | Shared Exec window (`PA 0x01000000..0x01FFFFFF`) |
 | `0xE0000000`+ | Supervisor linear physical RAM window (`PA >= 0x02000000`) |
-| `0xFF000000`–`0xFF00BFFF` | Paravirtualized hardware bridge MMIO (`PV_MIDI` at `0xFF00A000`, `PV_SCAN` at `0xFF00B000`) |
+| `0xF2000000`–`0xF2FFFFFF` | Sliding 16 MiB supervisor `PV_HMEM` aperture |
+| `0xFF000000`–`0xFF00CFFF` | Paravirtualized hardware bridge MMIO (`PV_MIDI` at `0xFF00A000`, `PV_SCAN` at `0xFF00B000`, `PV_HMEM` at `0xFF00C000`) |
 
 > **Important for hybrid apps:** Kernel `SYS_AMIGA_LVO` automatically translates user pointers in `[0x01000000, 0xC0000000)` through the process MMU table and `k68_phys_to_kva()`.
 
@@ -66,6 +70,7 @@ Boot `S:Startup-Sequence` sets:
 - `NDK:` → `SYS:NDK`
 - `INCLUDE:` → `NDK:Include_H`
 - `AUTODOCS:` → `NDK:Autodocs`
+- `MUI:` → `SYS:MUI` (and `LIBS: MUI:Libs ADD`)
 - `NDK:Tools` added to `Path` (and `FlexCat`, `elf2hunk`, `ndk-gcc` copied to `C:` and `/usr/local/bin`).
 
 | Directory | Contents |
@@ -73,12 +78,12 @@ Boot `S:Startup-Sequence` sets:
 | `NDK:Include_H/` | GNU GCC 13.3.0-adapted NDK 3.2R4 headers, regenerated `inline/*.h` & `proto/*.h`, `SDI_*.h`, Warp3D/CyberGraphX/MUI extras, and `amigaos68k/*.h` OS extension headers |
 | `NDK:Include_I/` | MC68060 assembly includes and regenerated `lvo/*_lib.i` equates |
 | `NDK:Autodocs/` | Text & AmigaGuide (`AG/`) Autodocs from NDK 3.2R4 |
-| `NDK:FD/`, `NDK:SFD/` | Library Function Descriptor & SFD tables (87 SFDs) |
+| `NDK:FD/`, `NDK:SFD/` | Library Function Descriptor & SFD tables (89 SFDs) |
 | `NDK:Lib/` | `crt0_amiga.o`, `libamiga.a`, `libamiga_elf.a`, `amiga_hunk.ld`, `flexcat/` |
 | `NDK:Tools/` | `ndk-gcc`, `elf2hunk`, `FlexCat` |
 | `NDK:FlexCat/` | All 35 `.sd` source description templates from `AmigaSDK-gcc` |
 | `NDK:Docs/` | Developer guides (`.md` + `.guide`), `INDEX.guide`, and `DevKits/` (Warp3D, Installer, NSDPatch, NDK 3.9 tutorials) |
-| `NDK:Examples/AmigaOS68k/` | 9 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, AHI audio, USB-MIDI/CAMD, and Scanner demos |
+| `NDK:Examples/AmigaOS68k/` | 12 ready-to-compile Hunk, DataTypes, FlexCat, Intuition, POSIX-hybrid, RTG/Picasso96, AHI audio, USB-MIDI/CAMD, Scanner, WB surface, MUI showcase, and external `.mcc` demos |
 
 ## Quick Start
 
@@ -108,6 +113,22 @@ FlexCat demo.cd demo_de.ct CATALOG=Catalogs/deutsch/demo.catalog \
 # Build & run POSIX-hybrid Workbench ARGB surface & DownloadsPrefs demo
 ndk-gcc --posix -o RAM:wb_surface NDK:Examples/AmigaOS68k/10_wb_surface_demo.c
 RAM:wb_surface
+
+# MUI 3.8 / MUI 5 showcase, external custom class, Prefs & PSI
+ndk-gcc -o MUI:Libs/mui/DemoGauge.mcc NDK:Examples/AmigaOS68k/12_mui_external_mcc.c
+ndk-gcc -o RAM:MUIShowcase NDK:Examples/AmigaOS68k/11_mui_showcase.c
+RAM:MUIShowcase --selftest
+MUIPrefs
+PSI
+
+# Extended PC High-Memory (>4 GiB), 2032 MiB bank switching & RAD: RAM drives
+HIGHMEM INFO
+HIGHMEM SELFTEST 4
+HIGHMEM BANK 2
+HIGHMEM FAST 128
+RAD SIZE=3072 NAME=BigRAM
+MemPrefs
+REMRAD RAD
 
 # Launch AmigaWeb browser & web scripting runtimes (see docs/WEB_BROWSER_AND_SCRIPTING.md)
 AmigaWeb --url https://example.com/

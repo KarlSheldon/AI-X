@@ -98,6 +98,8 @@ int dcmd_owner(const char *args);
 int dcmd_iconx(const char *args);
 int dcmd_loadmondrvs(const char *args);
 int dcmd_remrad(const char *args);
+int dcmd_highmem(const char *args);
+int dcmd_rad(const char *args);
 int dcmd_requestchoice(const char *args);
 int dcmd_requestfile(const char *args);
 int dcmd_requeststring(const char *args);

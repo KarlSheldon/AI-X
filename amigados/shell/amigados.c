@@ -802,6 +802,7 @@ static const char *const g_builtin_names[] = {
     "HDPART","FORMAT","HDINSTALL","KMODCTL","PLUGINCTL","POSIXSH",
     "IFCONFIG","PING","NETSTAT","WGET","NSLOOKUP","HTTPSERVE",
     "INITPRINTER","PRINTFILES","GRAPHICDUMP","PRINTPREVIEW","PRINTERPREFS","PRINTER","PRINTERGFX",
+    "MUI","MUIPREFS","PSI","HIGHMEM","RAD","MEMPREFS",
     "RX","RXC","RXLIB","RXSET","TS","TE","HI","TCO","TCC","WAITFORPORT",
     "SHUTDOWN","REBOOT",
     NULL
@@ -1230,6 +1231,11 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "DOWNLOADSPREFS") == 0) return cmd_downloadsprefs(args);
     if (k68_stricmp(cmd, "DOWNLOADS") == 0)    return cmd_downloads(args);
     if (k68_stricmp(cmd, "AMIGAWEB") == 0)     return cmd_amigaweb(args);
+    if (k68_stricmp(cmd, "MUI") == 0 || k68_stricmp(cmd, "MUIPREFS") == 0) { extern int cmd_mui(const char *); return cmd_mui(args); }
+    if (k68_stricmp(cmd, "PSI") == 0)          { extern int cmd_psi(const char *); return cmd_psi(args); }
+    if (k68_stricmp(cmd, "HIGHMEM") == 0)      return dcmd_highmem(args);
+    if (k68_stricmp(cmd, "RAD") == 0)          return dcmd_rad(args);
+    if (k68_stricmp(cmd, "MEMPREFS") == 0)     { extern int cmd_memprefs(const char *); return cmd_memprefs(args); }
     if (k68_stricmp(cmd, "PRINTERPREFS") == 0 ||
         k68_stricmp(cmd, "PRINTER") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0)   return cmd_printerprefs(args);

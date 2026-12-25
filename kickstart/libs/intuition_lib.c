@@ -91,197 +91,7 @@ static UWORD hid_mod_to_amiga_qual(UBYTE mod) {
     return q;
 }
 
-/* ==================== BOOPSI Class Registry ==================== */
-#define BOOPSI_MAGIC 0x424F4F50U
-#define MAX_BOOPSI_CLASSES 48
-#define MAX_BOOPSI_PROPS   16
-static struct IClass *g_classes[MAX_BOOPSI_CLASSES];
-static int g_class_cnt = 0;
-static BOOL g_base_classes_done = FALSE;
-
-typedef struct boopsi_hdr {
-    ULONG magic;
-    struct IClass *cl;
-    ULONG value;
-    Tag   prop_tags[MAX_BOOPSI_PROPS];
-    ULONG prop_vals[MAX_BOOPSI_PROPS];
-    int   prop_cnt;
-    char  text[64];
-} boopsi_hdr_t;
-
-static void boopsi_set_prop(boopsi_hdr_t *bh, Tag tag, ULONG val) {
-    bh->value = val;
-    for (int i = 0; i < bh->prop_cnt; i++) {
-        if (bh->prop_tags[i] == tag) { bh->prop_vals[i] = val; return; }
-    }
-    if (bh->prop_cnt < MAX_BOOPSI_PROPS) {
-        bh->prop_tags[bh->prop_cnt] = tag;
-        bh->prop_vals[bh->prop_cnt] = val;
-        bh->prop_cnt++;
-    }
-}
-
-static BOOL boopsi_get_prop(const boopsi_hdr_t *bh, Tag tag, ULONG *out) {
-    for (int i = 0; i < bh->prop_cnt; i++) {
-        if (bh->prop_tags[i] == tag) { if (out) *out = bh->prop_vals[i]; return TRUE; }
-    }
-    return FALSE;
-}
-
-static ULONG root_dispatch(struct Hook *h, APTR obj, APTR msg) {
-    (void)h;
-    ULONG *m = (ULONG *)msg;
-    boopsi_hdr_t *bh = (boopsi_hdr_t *)obj;
-    if (!m || !bh || bh->magic != BOOPSI_MAGIC) return 0;
-    if (m[0] == OM_NEW || m[0] == OM_SET || m[0] == OM_UPDATE) {
-        struct opSet *os = (struct opSet *)msg;
-        struct TagItem *p = os->ops_AttrList, *ti;
-        while ((ti = NextTagItem(&p)) != NULL) {
-            boopsi_set_prop(bh, ti->ti_Tag, ti->ti_Data);
-        }
-        return (m[0] == OM_NEW) ? (ULONG)(uintptr_t)bh : 1;
-    } else if (m[0] == OM_GET) {
-        struct opGet *og = (struct opGet *)msg;
-        if (og->opg_Storage) {
-            ULONG v = 0;
-            if (boopsi_get_prop(bh, og->opg_AttrID, &v)) *og->opg_Storage = v;
-            else *og->opg_Storage = bh->value;
-        }
-        return 1;
-    } else if (m[0] == OM_DISPOSE) {
-        return 1;
-    }
-    return 0;
-}
-
-static struct IClass *find_class_by_id(ClassID cid) {
-    if (!cid) return NULL;
-    for (int i = 0; i < MAX_BOOPSI_CLASSES; i++) {
-        if (g_classes[i] && g_classes[i]->cl_ID && wb_stricmp(g_classes[i]->cl_ID, cid) == 0) {
-            return g_classes[i];
-        }
-    }
-    return NULL;
-}
-
-struct IClass *MakeClass(ClassID cid, ClassID superID, struct IClass *superPtr, ULONG instSize, ULONG flags) {
-    struct IClass *existing = find_class_by_id(cid);
-    if (existing) return existing;
-    int slot = -1;
-    for (int i = 0; i < MAX_BOOPSI_CLASSES; i++) {
-        if (!g_classes[i]) { slot = i; break; }
-    }
-    if (slot < 0) return NULL;
-    struct IClass *sup = superPtr;
-    if (!sup && superID) sup = find_class_by_id(superID);
-    struct IClass *cl = (struct IClass *)wb_zalloc(sizeof(struct IClass));
-    if (!cl) return NULL;
-    cl->cl_ID = cid;
-    cl->cl_Super = sup;
-    if (sup) sup->cl_SubclassCount++;
-    cl->cl_InstSize = (UWORD)instSize;
-    cl->cl_Flags = flags;
-    cl->cl_Dispatcher.h_Entry = root_dispatch;
-    g_classes[slot] = cl;
-    if (slot >= g_class_cnt) g_class_cnt = slot + 1;
-    return cl;
-}
-
-BOOL FreeClass(struct IClass *cl) {
-    if (!cl) return FALSE;
-    if (cl->cl_Super && cl->cl_Super->cl_SubclassCount > 0) cl->cl_Super->cl_SubclassCount--;
-    for (int i = 0; i < MAX_BOOPSI_CLASSES; i++) {
-        if (g_classes[i] == cl) { g_classes[i] = NULL; break; }
-    }
-    wb_free(cl);
-    return TRUE;
-}
-void AddClass(struct IClass *cl) {
-    if (!cl) return;
-    if (cl->cl_ID && find_class_by_id(cl->cl_ID)) return;
-    for (int i = 0; i < MAX_BOOPSI_CLASSES; i++) {
-        if (!g_classes[i]) { g_classes[i] = cl; if (i >= g_class_cnt) g_class_cnt = i + 1; return; }
-    }
-}
-void RemoveClass(struct IClass *cl) {
-    if (!cl) return;
-    for (int i = 0; i < MAX_BOOPSI_CLASSES; i++) {
-        if (g_classes[i] == cl) { g_classes[i] = NULL; return; }
-    }
-}
-
-APTR NewObjectA(struct IClass *cl, ClassID cid, const struct TagItem *tags) {
-    if (!cl && cid) cl = find_class_by_id(cid);
-    if (!cl) return NULL;
-    ULONG sz = (ULONG)sizeof(boopsi_hdr_t) + cl->cl_InstSize;
-    boopsi_hdr_t *o = (boopsi_hdr_t *)wb_zalloc(sz);
-    if (!o) return NULL;
-    o->magic = BOOPSI_MAGIC;
-    o->cl = cl;
-    cl->cl_ObjectCount++;
-    if (tags) {
-        struct opSet os = { OM_NEW, (struct TagItem *)tags, NULL };
-        DoMethodA(o, (Msg)&os);
-    }
-    return o;
-}
-void DisposeObject(APTR obj) {
-    if (!obj) return;
-    boopsi_hdr_t *o = (boopsi_hdr_t *)obj;
-    if (o->magic != BOOPSI_MAGIC) return;
-    ULONG msg = OM_DISPOSE;
-    DoMethodA(obj, &msg);
-    if (o->cl && o->cl->cl_ObjectCount > 0) o->cl->cl_ObjectCount--;
-    o->magic = 0;
-    wb_free(o);
-}
-ULONG SetAttrsA(APTR obj, const struct TagItem *tags) {
-    struct opSet os = { OM_SET, (struct TagItem *)tags, NULL };
-    return DoMethodA(obj, (Msg)&os);
-}
-ULONG GetAttr(ULONG attrID, APTR obj, ULONG *storage) {
-    struct opGet og = { OM_GET, attrID, storage };
-    return DoMethodA(obj, (Msg)&og);
-}
-ULONG DoMethodA(APTR obj, Msg message) {
-    boopsi_hdr_t *o = (boopsi_hdr_t *)obj;
-    if (!o || o->magic != BOOPSI_MAGIC || !o->cl || !o->cl->cl_Dispatcher.h_Entry) return 0;
-    return o->cl->cl_Dispatcher.h_Entry(&o->cl->cl_Dispatcher, obj, message);
-}
-ULONG DoSuperMethodA(struct IClass *cl, APTR obj, Msg message) {
-    if (!cl || !cl->cl_Super || !cl->cl_Super->cl_Dispatcher.h_Entry) return 0;
-    return cl->cl_Super->cl_Dispatcher.h_Entry(&cl->cl_Super->cl_Dispatcher, obj, message);
-}
-ULONG IDoMethodA(APTR obj, Msg message) { return DoMethodA(obj, message); }
-ULONG IDoSuperMethodA(struct IClass *cl, APTR obj, Msg message) { return DoSuperMethodA(cl, obj, message); }
-struct IClass *OpenClass(ClassID name, ULONG version, struct IClass **classPtr) {
-    (void)version;
-    struct IClass *cl = find_class_by_id(name);
-    if (classPtr) *classPtr = cl;
-    return cl;
-}
-void CloseClass(struct IClass *cl) { (void)cl; }
-APTR NextObject(APTR objectPtrPtr) {
-    if (!objectPtrPtr) return NULL;
-    APTR *p = (APTR *)objectPtrPtr;
-    *p = NULL;
-    return NULL;
-}
-
-void intuition_register_base_classes(void) {
-    if (g_base_classes_done) return;
-    g_base_classes_done = TRUE;
-    struct IClass *rc = MakeClass(ROOTCLASS, NULL, NULL, 0, 0);
-    struct IClass *gc = MakeClass(GADGETCLASS, NULL, rc, 32, 0);
-    struct IClass *ic = MakeClass(IMAGECLASS, NULL, rc, 16, 0);
-    MakeClass(SYSICLASS, NULL, ic, 8, 0);
-    MakeClass(FRAMEICLASS, NULL, ic, 8, 0);
-    MakeClass(BUTTONGCLASS, NULL, gc, 16, 0);
-    MakeClass(STRGCLASS, NULL, gc, 64, 0);
-    MakeClass(PROPGCLASS, NULL, gc, 24, 0);
-    MakeClass(WINDOWCLASS, NULL, rc, 32, 0);
-    MakeClass(LAYOUTGADGET, NULL, gc, 32, 0);
-}
+/* BOOPSI class registry & dispatcher live in kickstart/libs/boopsi_core.c */
 
 /* ==================== Init & Callbacks ==================== */
 void intuition_init(void) {
@@ -1212,6 +1022,8 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
     if (w->TopEdge < scr->BarHeight) w->TopEdge = scr->BarHeight;
     if (w->LeftEdge + w->Width > scr->Width) w->LeftEdge = (WORD)(scr->Width - w->Width);
     if (w->LeftEdge < 0) w->LeftEdge = 0;
+    w->RPort->OriginX = w->LeftEdge;
+    w->RPort->OriginY = w->TopEdge;
     if (w->Flags & WFLG_BACKDROP) {
         w->WLayer = CreateBehindLayer(scr->LayerInfo, scr->BitMap, w->LeftEdge, w->TopEdge,
                                       w->LeftEdge + w->Width - 1, w->TopEdge + w->Height - 1, LAYERSMART | LAYERBACKDROP, NULL);
@@ -1335,6 +1147,7 @@ void MoveWindow(struct Window *w, LONG dx, LONG dy) {
     if (nx > w->WScreen->Width - 40) nx = w->WScreen->Width - 40;
     if (w->WLayer) MoveLayer(0, w->WLayer, nx - w->LeftEdge, ny - w->TopEdge);
     w->LeftEdge = (WORD)nx; w->TopEdge = (WORD)ny;
+    if (w->RPort) { w->RPort->OriginX = w->LeftEdge; w->RPort->OriginY = w->TopEdge; }
 }
 
 void SizeWindow(struct Window *w, LONG dx, LONG dy) {
@@ -1350,6 +1163,7 @@ void SizeWindow(struct Window *w, LONG dx, LONG dy) {
     w->Width = (WORD)nw; w->Height = (WORD)nh;
     w->GZZWidth = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
     w->GZZHeight = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
+    if (w->RPort) { w->RPort->OriginX = w->LeftEdge; w->RPort->OriginY = w->TopEdge; }
 }
 
 void ChangeWindowBox(struct Window *w, LONG l, LONG t, LONG wi, LONG h) {
@@ -2497,12 +2311,19 @@ void FreeScreenDrawInfo(struct Screen *scr, APTR dri) {
 
 ULONG SetGadgetAttrsA(struct Gadget *gad, struct Window *win, APTR req, const struct TagItem *tags) {
     if (!gad || !tags) return 0;
-    boopsi_hdr_t *bh = (boopsi_hdr_t *)(APTR)gad;
-    if (bh->magic == BOOPSI_MAGIC) {
+    if (boopsi_is_object((CONST_APTR)gad)) {
         return SetAttrsA((APTR)gad, tags);
     }
     GT_SetGadgetAttrsA(gad, win, req, tags);
     return 1;
+}
+
+BOOL intuition_has_userport_windows(void) {
+    if (!g_wb_screen) return FALSE;
+    for (struct Window *w = g_wb_screen->FirstWindow; w; w = w->NextWindow) {
+        if (w->UserPort) return TRUE;
+    }
+    return FALSE;
 }
 
 BOOL ModifyIDCMP(struct Window *win, ULONG flags) {

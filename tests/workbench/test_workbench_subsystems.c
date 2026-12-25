@@ -24,6 +24,7 @@
 #include "devices/ahi_api.h"
 #include "devices/midi_api.h"
 #include "libraries/scanner_vendors.h"
+#include "libraries/mui_clean.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
 
@@ -2609,6 +2610,152 @@ int main(int argc, char **argv) {
             }
             remove(tpath);
         }
+    }
+
+    /* Section 23: Clean-Room MUI 3.8 / MUI 5 & Built-in MCC Suite */
+    {
+        extern const char *mui_mcc_last_opened_url(void);
+        extern ULONG mui_mcc_url_open_count(void);
+        mui_init();
+        const char *cnames[160];
+        int ccnt = mui_list_classes(cnames, 160);
+        CHECK(ccnt >= 75, "MUI registers >= 75 classes/MCCs");
+        CHECK(MUI_GetClass(MUIC_Application) != NULL &&
+              MUI_GetClass(MUIC_Window) != NULL &&
+              MUI_GetClass(MUIC_Group) != NULL &&
+              MUI_GetClass(MUIC_Register) != NULL &&
+              MUI_GetClass(MUIC_Listview) != NULL &&
+              MUI_GetClass(MUIC_NList) != NULL &&
+              MUI_GetClass(MUIC_TextEditor) != NULL &&
+              MUI_GetClass(MUIC_BetterString) != NULL &&
+              MUI_GetClass(MUIC_Busy) != NULL &&
+              MUI_GetClass(MUIC_Lamp) != NULL &&
+              MUI_GetClass(MUIC_Urltext) != NULL &&
+              MUI_GetClass(MUIC_TheBar) != NULL &&
+              MUI_GetClass(MUIC_Aboutbox) != NULL,
+              "MUI_GetClass finds core classes and built-in MCCs");
+
+        /* Prefs themes & IFF round-trip */
+        mui_prefs_t mp_c, mp_m, mp_in;
+        mui_prefs_defaults(&mp_c, MUI_THEME_CLASSIC);
+        mui_prefs_defaults(&mp_m, MUI_THEME_MODERN);
+        CHECK(mp_c.theme == MUI_THEME_CLASSIC && mp_m.theme == MUI_THEME_MODERN &&
+              mp_c.pens[MPEN_BACKGROUND] != mp_m.pens[MPEN_BACKGROUND],
+              "MUI theme presets have distinct palettes");
+        mui_prefs_set(&mp_m);
+        CHECK(mui_prefs_save(&mp_m, FALSE) == 0, "MUI prefs save IFF");
+        memset(&mp_in, 0, sizeof(mp_in));
+        CHECK(mui_prefs_load(&mp_in, FALSE) == 0 && mp_in.theme == MUI_THEME_MODERN,
+              "MUI prefs load IFF round-trip");
+        remove("mui_global.prefs");
+        mui_prefs_set(&mp_c);
+
+        /* Layout solver + widgets + MUIM_Notify propagation */
+        APTR sld = mui_new_obj(MUIC_Slider, MUIA_Numeric_Min, 0, MUIA_Numeric_Max, 100, MUIA_Numeric_Value, 25, TAG_DONE);
+        APTR gau = mui_new_obj(MUIC_Gauge, MUIA_Gauge_Horiz, 1, MUIA_Gauge_Max, 100, MUIA_Gauge_Current, 25, TAG_DONE);
+        APTR txt = mui_new_obj(MUIC_Text, MUIA_Text_Contents, (IPTR)"\33c\33bHello MUI", TAG_DONE);
+        IPTR bpar[2] = { (IPTR)"_Click", 0 };
+        APTR btn = MUI_MakeObjectA(MUIO_Button, bpar);
+        IPTR cpar[2] = { (IPTR)"_Opt", 0 };
+        APTR chk = MUI_MakeObjectA(MUIO_Checkmark, cpar);
+        static const char *const cyc_e[] = { "One", "Two", "Three", NULL };
+        APTR cyc = mui_new_obj(MUIC_Cycle, MUIA_Cycle_Entries, (IPTR)cyc_e, MUIA_Cycle_Active, 1, TAG_DONE);
+        APTR str = mui_new_obj(MUIC_String, MUIA_String_Contents, (IPTR)"Amiga", TAG_DONE);
+        APTR grp = mui_new_obj(MUIC_Group, TAG_DONE);
+        CHECK(sld && gau && txt && btn && chk && cyc && str && grp, "MUI widgets & MakeObjectA create cleanly");
+        struct opMember om1 = { OM_ADDMEMBER, txt }; boopsi_do_method(grp, (Msg)&om1);
+        struct opMember om2 = { OM_ADDMEMBER, sld }; boopsi_do_method(grp, (Msg)&om2);
+        struct opMember om3 = { OM_ADDMEMBER, gau }; boopsi_do_method(grp, (Msg)&om3);
+        struct opMember om4 = { OM_ADDMEMBER, btn }; boopsi_do_method(grp, (Msg)&om4);
+        struct MUI_MinMax mm; memset(&mm, 0, sizeof(mm));
+        struct MUIP_AskMinMax amm = { MUIM_AskMinMax, &mm };
+        boopsi_do_method(grp, (Msg)&amm);
+        CHECK(mm.MinWidth > 0 && mm.MinHeight > 0 && mm.DefWidth >= mm.MinWidth,
+              "MUI Group AskMinMax computes non-zero bounds");
+        CHECK(MUI_Layout(grp, 10, 20, 400, 200, 0) == TRUE, "MUI_Layout succeeds on Group");
+
+        struct MUIP_Notify mn;
+        memset(&mn, 0, sizeof(mn));
+        mn.MethodID = MUIM_Notify;
+        mn.TrigAttr = MUIA_Numeric_Value;
+        mn.TrigVal = MUIV_EveryTime;
+        mn.DestObj = gau;
+        mn.FollowParams = 3;
+        mn.p0 = MUIM_Set;
+        mn.p1 = MUIA_Gauge_Current;
+        mn.p2 = MUIV_TriggerValue;
+        boopsi_do_method(sld, (Msg)&mn);
+        mui_set(sld, MUIA_Numeric_Value, 77);
+        IPTR gv = 0;
+        mui_get(gau, MUIA_Gauge_Current, &gv);
+        CHECK(gv == 77, "MUI MUIM_Notify Slider->Gauge propagates TriggerValue");
+
+        /* Dataspace add / find / remove */
+        APTR ds = mui_new_obj(MUIC_Dataspace, TAG_DONE);
+        CHECK(ds != NULL, "MUI Dataspace creates");
+        if (ds) {
+            ULONG dv = 0xCAFEBABEU;
+            struct MUIP_Dataspace_Add da = { MUIM_Dataspace_Add, &dv, 4, 0x11223344U };
+            boopsi_do_method(ds, (Msg)&da);
+            struct { ULONG mid; ULONG id; } df = { MUIM_Dataspace_Find, 0x11223344U };
+            ULONG *got = (ULONG *)(uintptr_t)boopsi_do_method(ds, (Msg)&df);
+            CHECK(got && *got == 0xCAFEBABEU, "MUI Dataspace Add/Find round-trip");
+            MUI_DisposeObject(ds);
+        }
+
+        /* Built-in MCCs: BetterString, NList, TextEditor, Busy, Lamp, Urltext, TheBar, Aboutbox */
+        APTR bs = mui_new_obj(MUIC_BetterString, MUIA_String_Contents, (IPTR)"hello", TAG_DONE);
+        APTR nl = mui_new_obj(MUIC_NList, TAG_DONE);
+        APTR nlv = mui_new_obj(MUIC_NListview, MUIA_NListview_NList, (IPTR)nl, TAG_DONE);
+        APTR te = mui_new_obj(MUIC_TextEditor, MUIA_TextEditor_Contents, (IPTR)"Line 1\nLine 2\n", TAG_DONE);
+        APTR bu = mui_new_obj(MUIC_Busy, TAG_DONE);
+        APTR lp = mui_new_obj(MUIC_Lamp, MUIA_Lamp_ColorType, 1, TAG_DONE);
+        APTR ut = mui_new_obj(MUIC_Urltext, MUIA_Urltext_Url, (IPTR)"https://example.org/mui", MUIA_Urltext_Text, (IPTR)"Docs", TAG_DONE);
+        static struct MUIS_TheBar_Button tbtns[] = {
+            { 0, 10, (STRPTR)"New", (STRPTR)"New doc", 0, 0, NULL, NULL },
+            { MUIV_TheBar_BarSpacer, 0, NULL, NULL, 0, 0, NULL, NULL },
+            { 1, 20, (STRPTR)"Save", (STRPTR)"Save doc", 0, 0, NULL, NULL },
+            { MUIV_TheBar_End, 0, NULL, NULL, 0, 0, NULL, NULL }
+        };
+        APTR tb = mui_new_obj(MUIC_TheBar, MUIA_TheBar_Buttons, (IPTR)tbtns, TAG_DONE);
+        APTR ab = mui_new_obj(MUIC_Aboutbox, MUIA_Aboutbox_Credits, (IPTR)"Clean-room MUI", TAG_DONE);
+        CHECK(bs && nl && nlv && te && bu && lp && ut && tb && ab, "All built-in MCCs instantiate");
+        if (nl) {
+            struct { ULONG m; APTR e; LONG pos; } nins = { 0x9d510076U /* InsertSingle */, (APTR)"Row A", MUIV_List_Insert_Bottom };
+            boopsi_do_method(nl, (Msg)&nins);
+            nins.e = (APTR)"Row B";
+            boopsi_do_method(nl, (Msg)&nins);
+            IPTR nent = 0;
+            mui_get(nl, MUIA_NList_Entries, &nent);
+            CHECK(nent == 2, "NList.mcc InsertSingle populates 2 entries");
+        }
+        if (te) {
+            struct { ULONG m; CONST_STRPTR s; LONG pos; } tins = { MUIM_TextEditor_InsertText, "Line 3\n", 2 };
+            boopsi_do_method(te, (Msg)&tins);
+            ULONG exm = MUIM_TextEditor_ExportText;
+            char *exp = (char *)(uintptr_t)boopsi_do_method(te, &exm);
+            CHECK(exp && strstr(exp, "Line 1") && strstr(exp, "Line 3"), "TextEditor.mcc InsertText/ExportText");
+            if (exp) free(exp);
+        }
+        if (tb) {
+            struct { ULONG m; ULONG id; } gbm = { 0xF76B0231U /* GetObject */, 10 };
+            APTR bo = (APTR)(uintptr_t)boopsi_do_method(tb, (Msg)&gbm);
+            CHECK(bo != NULL, "TheBar.mcc GetObject locates button ID 10");
+        }
+        CHECK(mui_mcc_url_open_count() == 0 && mui_mcc_last_opened_url() != NULL, "Urltext.mcc URL tracking ready");
+
+        MUI_DisposeObject(grp);
+        MUI_DisposeObject(chk);
+        MUI_DisposeObject(cyc);
+        MUI_DisposeObject(str);
+        MUI_DisposeObject(bs);
+        MUI_DisposeObject(nlv);
+        MUI_DisposeObject(te);
+        MUI_DisposeObject(bu);
+        MUI_DisposeObject(lp);
+        MUI_DisposeObject(ut);
+        MUI_DisposeObject(tb);
+        MUI_DisposeObject(ab);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

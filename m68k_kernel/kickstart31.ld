@@ -3,7 +3,7 @@ ENTRY(_k68_cold_boot)
 MEMORY
 {
     ROM     (rx)  : ORIGIN = 0x00F80000, LENGTH = 512K
-    EXT_ROM (rx)  : ORIGIN = 0x00E00000, LENGTH = 512K
+    EXT_ROM (rx)  : ORIGIN = 0x00E00000, LENGTH = 1M
     KRAM    (rwx) : ORIGIN = 0x00100000, LENGTH = 2M
 }
 

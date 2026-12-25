@@ -2,6 +2,7 @@
 #include "libraries/printer_pdf.h"
 #include "libraries/iffparse.h"
 #include "workbench_apps.h"
+#include "k68_net.h"
 
 /* Clean-room Amiga Exec v47 Core & Kickstart 3.1/3.2 Library/Device/Resource Registry
  * Populates AbsExecBase at $00000004, authentic Exec lists, MsgPorts, Pools, Semaphores,
@@ -201,6 +202,22 @@ extern void lvo2_int_openscr_o(void), lvo2_int_openwin_o(void), lvo2_int_makecla
 extern void lvo2_int_newobj(void), lvo2_int_dispobj(void), lvo2_int_setattrs(void), lvo2_int_getattr(void);
 extern void lvo2_int_modidcmp(void), lvo2_int_setwt(void), lvo2_int_winfront(void), lvo2_int_winback(void);
 extern void lvo2_int_actwin(void), lvo2_int_easyreq(void);
+extern void lvo2_int_clrmenu(void), lvo2_int_curtime(void), lvo2_int_beep(void), lvo2_int_dblclk(void);
+extern void lvo2_int_itemaddr(void), lvo2_int_offmenu(void), lvo2_int_movewin(void), lvo2_int_onmenu(void);
+extern void lvo2_int_scrback(void), lvo2_int_scrfront(void), lvo2_int_setmenu(void), lvo2_int_sizewin(void);
+extern void lvo2_int_winlim(void), lvo2_int_begref(void), lvo2_int_endref(void), lvo2_int_refwinf(void);
+extern void lvo2_int_chgbox(void), lvo2_int_setgadattrs(void), lvo2_int_nextobj(void), lvo2_int_addclass(void);
+extern void lvo2_int_resetmenu(void), lvo2_int_remclass(void);
+extern void lvo2_mui_newobj(void), lvo2_mui_dispobj(void), lvo2_mui_req(void), lvo2_mui_allocasl(void);
+extern void lvo2_mui_aslreq(void), lvo2_mui_freeasl(void), lvo2_mui_err(void), lvo2_mui_seterr(void);
+extern void lvo2_mui_getclass(void), lvo2_mui_freeclass(void), lvo2_mui_reqidcmp(void), lvo2_mui_rejidcmp(void);
+extern void lvo2_mui_redraw(void), lvo2_mui_createmcc(void), lvo2_mui_deletemcc(void), lvo2_mui_makeobj(void);
+extern void lvo2_mui_layout(void), lvo2_mui_obtpen(void), lvo2_mui_relpen(void), lvo2_mui_addclip(void);
+extern void lvo2_mui_remclip(void), lvo2_mui_addcliprgn(void), lvo2_mui_remcliprgn(void), lvo2_mui_begref(void);
+extern void lvo2_mui_endref(void), lvo2_mui_show(void), lvo2_mui_hide(void), lvo2_mui_layoutobj(void), lvo2_mui_offset(void);
+extern void lvo2_hm_getinfo(void), lvo2_hm_alloc(void), lvo2_hm_free(void), lvo2_hm_read(void);
+extern void lvo2_hm_write(void), lvo2_hm_zero(void), lvo2_hm_selbank(void), lvo2_hm_curbank(void);
+extern void lvo2_hm_bankcnt(void), lvo2_hm_winptr(void), lvo2_hm_createrad(void), lvo2_hm_removerad(void);
 extern void lvo2_gt_creategad(void), lvo2_gt_freegads(void), lvo2_gt_setattrs(void);
 extern void lvo2_gt_createmen(void), lvo2_gt_freemen(void), lvo2_gt_laymenus(void), lvo2_gt_bevel(void), lvo2_gt_freevi(void);
 extern void lvo2_asl_req(void);
@@ -364,11 +381,36 @@ ULONG exec_set_signal(ULONG newSigs, ULONG sigMask) {
     return old;
 }
 
+extern void intuition_poll_input(void);
+extern void intuition_process_tick(void);
+extern BOOL intuition_has_userport_windows(void);
+
 ULONG exec_wait_sig(ULONG sigSet) {
     struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
+    if (sigSet == 0) return 0;
     ULONG got = t->tc_SigRecvd & sigSet;
-    t->tc_SigRecvd &= ~got;
-    return got;
+    if (got) {
+        t->tc_SigRecvd &= ~got;
+        return got;
+    }
+    if (mui_has_active_apps() || intuition_has_userport_windows()) {
+        for (;;) {
+            intuition_poll_input();
+            intuition_process_tick();
+            mui_tick_all();
+            net_poll();
+            int ch = kcon_try_getc();
+            if (ch == 0x03) { /* Ctrl-C -> SIGBREAKF_CTRL_C */
+                t->tc_SigRecvd |= (1UL << 12);
+            }
+            got = t->tc_SigRecvd & sigSet;
+            if (got) {
+                t->tc_SigRecvd &= ~got;
+                return got;
+            }
+        }
+    }
+    return 0;
 }
 
 void exec_signal_task(struct Task *t, ULONG sigSet) {
@@ -529,6 +571,9 @@ struct MsgPort *exec_create_port(const char *name, BYTE pri) {
     }
     mp->mp_Node.ln_Type = NT_MSGPORT;
     mp->mp_Node.ln_Pri = pri;
+    mp->mp_Flags = 0; /* PA_SIGNAL */
+    LONG sb = exec_alloc_signal(-1);
+    mp->mp_SigBit = (UBYTE)(sb >= 0 ? sb : 0);
     mp->mp_SigTask = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_task;
     exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
     if (name) exec_add_tail(&g_sysbase->PortList, &mp->mp_Node);
@@ -539,6 +584,7 @@ struct MsgPort *exec_create_msgport(void) { return exec_create_port(NULL, 0); }
 void exec_delete_port(struct MsgPort *mp) {
     if (!mp) return;
     if (mp->mp_Node.ln_Name) exec_remove(&mp->mp_Node);
+    if (mp->mp_SigBit >= 16) exec_free_signal((LONG)mp->mp_SigBit);
     exec_free_mem(mp, sizeof(struct MsgPort));
 }
 void exec_delete_msgport(struct MsgPort *mp) { exec_delete_port(mp); }
@@ -550,6 +596,9 @@ void exec_put_msg(struct MsgPort *mp, struct Message *msg) {
     if (!mp || !msg) return;
     exec_add_tail(&mp->mp_MsgList, &msg->mn_Node);
     if (arexx_try_dispatch_port_msg(mp, msg)) return;
+    if (mp->mp_Flags == 0 && mp->mp_SigTask && mp->mp_SigBit < 32) {
+        exec_signal_task((struct Task *)mp->mp_SigTask, 1UL << mp->mp_SigBit);
+    }
 }
 struct Message *exec_get_msg(struct MsgPort *mp) {
     if (!mp) return NULL;
@@ -1127,18 +1176,55 @@ static const lvo_ent_t g_layers_lvos[] = {
 };
 
 static const lvo_ent_t g_int_lvos[] = {
-    { 66, (APTR)lvo_int_closescr },  { 72, (APTR)lvo_int_closewin },
-    { 150, (APTR)lvo2_int_modidcmp },{ 198, (APTR)lvo2_int_openscr_o },
-    { 204, (APTR)lvo2_int_openwin_o },{ 276, (APTR)lvo2_int_setwt },
+    { 54, (APTR)lvo2_int_clrmenu },  { 66, (APTR)lvo_int_closescr },
+    { 72, (APTR)lvo_int_closewin },  { 84, (APTR)lvo2_int_curtime },
+    { 96, (APTR)lvo2_int_beep },     { 102, (APTR)lvo2_int_dblclk },
+    { 144, (APTR)lvo2_int_itemaddr },{ 150, (APTR)lvo2_int_modidcmp },
+    { 168, (APTR)lvo2_int_movewin }, { 180, (APTR)lvo2_int_offmenu },
+    { 192, (APTR)lvo2_int_onmenu },  { 198, (APTR)lvo2_int_openscr_o },
+    { 204, (APTR)lvo2_int_openwin_o },{ 246, (APTR)lvo2_int_scrback },
+    { 252, (APTR)lvo2_int_scrfront },{ 264, (APTR)lvo2_int_setmenu },
+    { 276, (APTR)lvo2_int_setwt },   { 288, (APTR)lvo2_int_sizewin },
     { 306, (APTR)lvo2_int_winback }, { 312, (APTR)lvo2_int_winfront },
-    { 450, (APTR)lvo2_int_actwin },  { 510, (APTR)lvo2_int_lockpub },
-    { 516, (APTR)lvo2_int_unlockpub },{ 588, (APTR)lvo2_int_easyreq },
-    { 606, (APTR)lvo_int_openwin },  { 612, (APTR)lvo_int_openscr },
-    { 636, (APTR)lvo2_int_newobj },  { 642, (APTR)lvo2_int_dispobj },
-    { 648, (APTR)lvo2_int_setattrs },{ 654, (APTR)lvo2_int_getattr },
-    { 684, (APTR)lvo2_int_makeclass },{ 690, (APTR)lvo2_int_freeclass },
-    { 702, (APTR)lvo2_int_getdri },
-    { 708, (APTR)lvo2_int_freedri },
+    { 318, (APTR)lvo2_int_winlim },  { 354, (APTR)lvo2_int_begref },
+    { 366, (APTR)lvo2_int_endref },  { 450, (APTR)lvo2_int_actwin },
+    { 456, (APTR)lvo2_int_refwinf }, { 486, (APTR)lvo2_int_chgbox },
+    { 510, (APTR)lvo2_int_lockpub }, { 516, (APTR)lvo2_int_unlockpub },
+    { 588, (APTR)lvo2_int_easyreq }, { 606, (APTR)lvo_int_openwin },
+    { 612, (APTR)lvo_int_openscr },  { 636, (APTR)lvo2_int_newobj },
+    { 642, (APTR)lvo2_int_dispobj }, { 648, (APTR)lvo2_int_setattrs },
+    { 654, (APTR)lvo2_int_getattr }, { 660, (APTR)lvo2_int_setgadattrs },
+    { 666, (APTR)lvo2_int_nextobj }, { 678, (APTR)lvo2_int_makeclass },
+    { 684, (APTR)lvo2_int_addclass },{ 690, (APTR)lvo2_int_getdri },
+    { 696, (APTR)lvo2_int_freedri }, { 702, (APTR)lvo2_int_resetmenu },
+    { 708, (APTR)lvo2_int_remclass },{ 714, (APTR)lvo2_int_freeclass },
+};
+
+static const lvo_ent_t g_mui_lvos[] = {
+    { 30,  (APTR)lvo2_mui_newobj },    { 36,  (APTR)lvo2_mui_dispobj },
+    { 42,  (APTR)lvo2_mui_req },       { 48,  (APTR)lvo2_mui_allocasl },
+    { 54,  (APTR)lvo2_mui_aslreq },    { 60,  (APTR)lvo2_mui_freeasl },
+    { 66,  (APTR)lvo2_mui_err },       { 72,  (APTR)lvo2_mui_seterr },
+    { 78,  (APTR)lvo2_mui_getclass },  { 84,  (APTR)lvo2_mui_freeclass },
+    { 90,  (APTR)lvo2_mui_reqidcmp },  { 96,  (APTR)lvo2_mui_rejidcmp },
+    { 102, (APTR)lvo2_mui_redraw },    { 108, (APTR)lvo2_mui_createmcc },
+    { 114, (APTR)lvo2_mui_deletemcc }, { 120, (APTR)lvo2_mui_makeobj },
+    { 126, (APTR)lvo2_mui_layout },    { 156, (APTR)lvo2_mui_obtpen },
+    { 162, (APTR)lvo2_mui_relpen },    { 168, (APTR)lvo2_mui_addclip },
+    { 174, (APTR)lvo2_mui_remclip },   { 180, (APTR)lvo2_mui_addcliprgn },
+    { 186, (APTR)lvo2_mui_remcliprgn },{ 192, (APTR)lvo2_mui_begref },
+    { 198, (APTR)lvo2_mui_endref },    { 216, (APTR)lvo2_mui_show },
+    { 222, (APTR)lvo2_mui_hide },      { 228, (APTR)lvo2_mui_layoutobj },
+    { 234, (APTR)lvo2_mui_offset },
+};
+
+static const lvo_ent_t g_hmem_lvos[] = {
+    { 30, (APTR)lvo2_hm_getinfo },  { 36, (APTR)lvo2_hm_alloc },
+    { 42, (APTR)lvo2_hm_free },     { 48, (APTR)lvo2_hm_read },
+    { 54, (APTR)lvo2_hm_write },    { 60, (APTR)lvo2_hm_zero },
+    { 66, (APTR)lvo2_hm_selbank },  { 72, (APTR)lvo2_hm_curbank },
+    { 78, (APTR)lvo2_hm_bankcnt },  { 84, (APTR)lvo2_hm_winptr },
+    { 90, (APTR)lvo2_hm_createrad },{ 96, (APTR)lvo2_hm_removerad },
 };
 
 static const lvo_ent_t g_gt_lvos[] = {
@@ -1301,6 +1387,8 @@ void exec_register_library(const char *name, UWORD ver, UWORD rev, const char *i
     else if (k68_stricmp(name, "DEVS:AHI/intelhda.audio") == 0 ||
              k68_stricmp(name, "ahi/intelhda.audio") == 0)        SET_LVOS(b, nsz, g_ahisub_lvos);
     else if (k68_stricmp(name, "camd.library") == 0)               SET_LVOS(b, nsz, g_camd_lvos);
+    else if (k68_stricmp(name, "muimaster.library") == 0)          SET_LVOS(b, nsz, g_mui_lvos);
+    else if (k68_stricmp(name, "highmem.library") == 0)            SET_LVOS(b, nsz, g_hmem_lvos);
     else {
         for (int i = 0; i < 16; i++) {
             if (k68_stricmp(name, g_rx_names[i]) == 0) { set_lvo(b, 30, g_rx_getters[i].fn); break; }
@@ -1368,21 +1456,36 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     if (!name) return NULL;
     const char *lookup = name;
     if (k68_strnicmp(lookup, "LIBS:", 5) == 0) lookup += 5;
+    else if (k68_strnicmp(lookup, "MUI:Libs/", 9) == 0) lookup += 9;
+    const char *base = lookup;
+    for (const char *q = lookup; *q; q++) if (*q == '/' || *q == ':') base = q + 1;
     struct Node *n = exec_find_name(&g_sysbase->LibList, lookup);
+    if (!n && base != lookup) n = exec_find_name(&g_sysbase->LibList, base);
     if (!n && lookup != name) n = exec_find_name(&g_sysbase->LibList, name);
     if (!n) {
-        /* ramlib-style on-demand check for LIBS:<name> or SYS:Classes/<name> */
-        char probe[128];
-        fs_stat_t st;
-        k68_snprintf(probe, sizeof(probe), "LIBS:%s", lookup);
-        if (vfs_stat(probe, &st) == 0) {
-            exec_register_library(lookup, 40, 1, lookup, NULL, 120);
-            n = exec_find_name(&g_sysbase->LibList, lookup);
-        } else {
-            k68_snprintf(probe, sizeof(probe), "SYS:Classes/%s", lookup);
-            if (vfs_stat(probe, &st) == 0) {
-                exec_register_library(lookup, 47, 1, lookup, NULL, 60);
+        /* ramlib-style on-demand check for Hunk .library / .mcc / .class files */
+        char probes[5][128];
+        k68_snprintf(probes[0], sizeof(probes[0]), "LIBS:%s", lookup);
+        k68_snprintf(probes[1], sizeof(probes[1]), "MUI:Libs/%s", lookup);
+        k68_snprintf(probes[2], sizeof(probes[2]), "MUI:Libs/mui/%s", base);
+        k68_snprintf(probes[3], sizeof(probes[3]), "LIBS:mui/%s", base);
+        k68_snprintf(probes[4], sizeof(probes[4]), "SYS:Classes/%s", lookup);
+        for (int pi = 0; pi < 5; pi++) {
+            fs_stat_t st;
+            if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
+            uint8_t magic[4];
+            uint32_t mn = 0;
+            if (vfs_read_all(probes[pi], magic, 4, &mn) == 0 && mn >= 4 &&
+                fs_rd32be(magic) == 0x000003F3U) {
+                struct Library *loaded = hunk_load_library(probes[pi]);
+                if (loaded) {
+                    n = &loaded->lib_Node;
+                    break;
+                }
+            } else {
+                exec_register_library(lookup, (pi == 4) ? 47 : 40, 1, lookup, NULL, (pi == 4) ? 60 : 120);
                 n = exec_find_name(&g_sysbase->LibList, lookup);
+                break;
             }
         }
     }
@@ -1457,6 +1560,8 @@ void kickstart_register_all_modules(void) {
     exec_register_library("DEVS:AHI/intelhda.audio",   6,  6,  "intelhda.audio 6.6 (AHIsub)", NULL, 132);
     exec_register_library("ahi/intelhda.audio",        6,  6,  "intelhda.audio 6.6 (AHIsub)", NULL, 132);
     exec_register_library("camd.library",              40, 1,  "camd 40.1 (USB-MIDI)", NULL, 240);
+    exec_register_library("muimaster.library",         20, 60, "muimaster 20.68060 (MUI 3.8/5)", NULL, 240);
+    exec_register_library("highmem.library",           1,  0,  "highmem 1.0 (PC >4GiB/Bank/RAD)", NULL, 102);
 
     exec_register_device("timer.device",     40, 1, "timer 40.1");
     exec_register_device("scsi.device",      40, 12,"scsi 40.12 (NVMe/SATA/USB TD64)");

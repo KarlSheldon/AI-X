@@ -17,9 +17,11 @@ if(BUILD_HOST_TESTS)
         cpu_m68060/fpu/fline_060.c
         cpu_m68060/mmu/mmu_060.c
         cpu_m68060/jit/jit_x86_64.c
+        cpu_m68060/paravirt/pv_hmem.c
+        host_ukernel/mm/mem_map.c
         tests/cpu_m68060/test_m68060.c
     )
-    target_include_directories(test_m68060 PRIVATE cpu_m68060/include)
+    target_include_directories(test_m68060 PRIVATE cpu_m68060/include host_ukernel/include)
     if(UNIX)
         target_link_libraries(test_m68060 PRIVATE m)
     endif()
@@ -103,6 +105,12 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/commodities_lib.c
         kickstart/libs/amigaguide_lib.c
         kickstart/libs/math_libs.c
+        kickstart/libs/boopsi_core.c
+        kickstart/libs/mui_core.c
+        kickstart/libs/mui_layout_draw.c
+        kickstart/libs/mui_widgets.c
+        kickstart/libs/mui_lists.c
+        kickstart/libs/mui_mcc.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
@@ -188,6 +196,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/arch/x86_64/gdt_idt.c
         host_ukernel/arch/x86_64/acpi_apic_smp.c
         host_ukernel/mm/mm.c
+        host_ukernel/mm/mem_map.c
         host_ukernel/sched/sched_ipc.c
         host_ukernel/kmod/kmod_loader.c
         host_ukernel/drivers/serial_rtc.c
@@ -208,6 +217,7 @@ if(BUILD_UEFI_TARGET)
         cpu_m68060/mmu/mmu_060.c
         cpu_m68060/jit/jit_x86_64.c
         cpu_m68060/paravirt/paravirt_bridge.c
+        cpu_m68060/paravirt/pv_hmem.c
     )
     file(GLOB UK_HDRS
         ${CMAKE_SOURCE_DIR}/host_ukernel/include/*.h
@@ -248,9 +258,11 @@ if(BUILD_M68K_OS)
         m68k_kernel/boot/entry.S
         m68k_kernel/boot/kmain.c
         m68k_kernel/mm/libk68_mm.c
+        m68k_kernel/mm/k68_hmem.c
         m68k_kernel/sched/exec_core.c
         m68k_kernel/vfs/console_blk_vfs.c
         m68k_kernel/vfs/container_vfs.c
+        m68k_kernel/vfs/hmem_rad.c
         m68k_kernel/net/tcpip_stack.c
         m68k_kernel/posix/posix_loaders.c
         kickstart/libs/utility_lib.c
@@ -264,6 +276,13 @@ if(BUILD_M68K_OS)
         m68k_kernel/audio/ahi_device.c
         m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/intuition_lib.c
+        kickstart/libs/boopsi_core.c
+        kickstart/libs/mui_core.c
+        kickstart/libs/mui_layout_draw.c
+        kickstart/libs/mui_widgets.c
+        kickstart/libs/mui_lists.c
+        kickstart/libs/mui_mcc.c
+        workbench/prefs/wb_mui_prefs.c
         kickstart/libs/gadtools_asl.c
         kickstart/libs/printer_pdf.c
         m68k_kernel/printer/printer_vendors.c
@@ -339,7 +358,7 @@ if(BUILD_M68K_OS)
         COMMAND ${M68K_GCC} -m68060 -nostdlib -Wl,--build-id=none -Wl,--gc-sections -T ${CMAKE_SOURCE_DIR}/m68k_kernel/kickstart31.ld
                 ${KS_OBJS} -lgcc -o ${KS_ELF}
         COMMAND ${M68K_OBJCOPY} -O binary -j .vectors -j .text -j .data --pad-to=0x01000000 --gap-fill=0xFF ${KS_ELF} ${KS_ROM}
-        COMMAND ${M68K_OBJCOPY} -O binary -j .extrom --pad-to=0x00E80000 --gap-fill=0xFF ${KS_ELF} ${KS_EXT}
+        COMMAND ${M68K_OBJCOPY} -O binary -j .extrom --pad-to=0x00F00000 --gap-fill=0xFF ${KS_ELF} ${KS_EXT}
         DEPENDS ${KS_OBJS} m68k_kernel/kickstart31.ld
         VERBATIM
     )

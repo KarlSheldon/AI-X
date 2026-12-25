@@ -246,36 +246,96 @@ void exec_mem_init(void) {
     g_eh->free = 1; g_eh->magic = 0x45584543U; g_eh->next = NULL;
     g_exec_free = g_eh->sz;
 }
-APTR exec_alloc_mem(ULONG size, ULONG flags) {
-    if (!size) return NULL;
-    size = (size + 7U) & ~7U;
-    for (khdr_t *b = g_eh; b; b = b->next) {
+/* ---- High-memory Exec Fast RAM region (PV_HMEM bank window, pinned bank 0) ----
+ * Added at runtime by k68_hmem_fastram_attach(); lives at VA == PA $80000000.. in
+ * the supervisor root table. Only Amiga-side (kernel URP) callers get blocks from
+ * it, so POSIX processes never receive pointers they cannot map. */
+#define EXEC_FAST_MAGIC 0x46415354U /* 'FAST' */
+#define EXEC_FAST_MIN   (64U * 1024U)
+static khdr_t  *g_fh = NULL;
+static uint32_t g_fast_base = 0, g_fast_size = 0, g_fast_free = 0;
+static uint32_t g_kernel_urp_cached = 0;
+static uint32_t g_urp_now(void);
+
+static APTR pool_alloc(khdr_t *head, uint32_t magic, ULONG size, uint32_t *freectr) {
+    for (khdr_t *b = head; b; b = b->next) {
         if (b->free && b->sz >= size) {
             if (b->sz >= size + sizeof(khdr_t) + 16U) {
                 khdr_t *nx = (khdr_t *)((uint8_t *)b + sizeof(khdr_t) + size);
                 nx->sz = b->sz - size - sizeof(khdr_t);
-                nx->free = 1; nx->magic = 0x45584543U; nx->next = b->next;
+                nx->free = 1; nx->magic = magic; nx->next = b->next;
                 b->sz = size; b->next = nx;
             }
             b->free = 0;
-            g_exec_free -= b->sz;
-            APTR p = (uint8_t *)b + sizeof(khdr_t);
-            if (flags & MEMF_CLEAR) k68_memset(p, 0, size);
-            return p;
+            *freectr -= b->sz;
+            return (uint8_t *)b + sizeof(khdr_t);
         }
     }
     return NULL;
 }
-void exec_free_mem(APTR ptr, ULONG size) {
-    (void)size; if (!ptr) return;
+
+static void pool_free(khdr_t *head, uint32_t magic, APTR ptr, uint32_t *freectr) {
     khdr_t *b = (khdr_t *)((uint8_t *)ptr - sizeof(khdr_t));
-    if (b->magic != 0x45584543U || b->free) return;
-    b->free = 1; g_exec_free += b->sz;
-    for (khdr_t *c = g_eh; c && c->next; ) {
+    if (b->magic != magic || b->free) return;
+    b->free = 1; *freectr += b->sz;
+    for (khdr_t *c = head; c && c->next; ) {
         if (c->free && c->next->free && ((uint8_t *)c + sizeof(khdr_t) + c->sz == (uint8_t *)c->next)) {
             c->sz += sizeof(khdr_t) + c->next->sz; c->next = c->next->next;
         } else c = c->next;
     }
+}
+
+static bool fast_allowed(ULONG flags) {
+    if (!g_fh || (flags & (MEMF_CHIP | MEMF_PUBLIC))) return false;
+    return g_urp_now() == g_kernel_urp_cached;
+}
+
+int exec_mem_add_fast_region(void *base, uint32_t size) {
+    if (g_fh || !base || size < 1024U * 1024U) return -1;
+    g_fh = (khdr_t *)base;
+    g_fh->sz = size - sizeof(khdr_t);
+    g_fh->free = 1; g_fh->magic = EXEC_FAST_MAGIC; g_fh->next = NULL;
+    g_fast_base = (uint32_t)(uintptr_t)base;
+    g_fast_size = size;
+    g_fast_free = g_fh->sz;
+    return 0;
+}
+
+int exec_mem_remove_fast_region(void) {
+    if (!g_fh) return 0;
+    if (g_fh->next || !g_fh->free) return -16; /* EBUSY: blocks still allocated */
+    g_fh = NULL; g_fast_base = g_fast_size = g_fast_free = 0;
+    return 0;
+}
+
+uint32_t exec_fast_total(void) { return g_fast_size; }
+uint32_t exec_fast_free(void)  { return g_fh ? g_fast_free : 0U; }
+uint32_t exec_fast_base(void)  { return g_fast_base; }
+uint32_t exec_shared_total(void) { return K68_SHARED_EXEC_SZ; }
+uint32_t exec_shared_free(void)  { return g_exec_free; }
+
+static inline bool in_fast(APTR p) {
+    uint32_t a = (uint32_t)(uintptr_t)p;
+    return g_fast_size && a >= g_fast_base && a - g_fast_base < g_fast_size;
+}
+
+APTR exec_alloc_mem(ULONG size, ULONG flags) {
+    if (!size) return NULL;
+    size = (size + 7U) & ~7U;
+    APTR p = NULL;
+    bool fast_ok = fast_allowed(flags);
+    if (fast_ok && (size >= EXEC_FAST_MIN || (flags & MEMF_FAST))) {
+        p = pool_alloc(g_fh, EXEC_FAST_MAGIC, size, &g_fast_free);
+    }
+    if (!p) p = pool_alloc(g_eh, 0x45584543U, size, &g_exec_free);
+    if (!p && fast_ok) p = pool_alloc(g_fh, EXEC_FAST_MAGIC, size, &g_fast_free);
+    if (p && (flags & MEMF_CLEAR)) k68_memset(p, 0, size);
+    return p;
+}
+void exec_free_mem(APTR ptr, ULONG size) {
+    (void)size; if (!ptr) return;
+    if (in_fast(ptr)) { if (g_fh) pool_free(g_fh, EXEC_FAST_MAGIC, ptr, &g_fast_free); return; }
+    pool_free(g_eh, 0x45584543U, ptr, &g_exec_free);
 }
 APTR exec_alloc_vec(ULONG size, ULONG flags) {
     ULONG *p = (ULONG *)exec_alloc_mem(size + 4, flags);
@@ -289,13 +349,15 @@ void exec_free_vec(APTR ptr) {
     exec_free_mem(p, *p);
 }
 ULONG exec_avail_mem(ULONG flags) {
-    if (flags & MEMF_TOTAL) return K68_SHARED_EXEC_SZ;
+    bool only_chip = (flags & MEMF_CHIP) != 0;
+    if (flags & MEMF_TOTAL) return K68_SHARED_EXEC_SZ + (only_chip ? 0U : g_fast_size);
     if (flags & MEMF_LARGEST) {
         ULONG mx = 0;
         for (khdr_t *b = g_eh; b; b = b->next) if (b->free && b->sz > mx) mx = b->sz;
+        if (!only_chip) for (khdr_t *b = g_fh; b; b = b->next) if (b->free && b->sz > mx) mx = b->sz;
         return mx;
     }
-    return g_exec_free;
+    return g_exec_free + (only_chip ? 0U : exec_fast_free());
 }
 
 /* ==================== 68060 3-Level Paged MMU & COW Frame Allocator ==================== */
@@ -431,7 +493,7 @@ static void populate_shared_maps(uint32_t root, bool is_super) {
     for (uint32_t pa = 0; pa < 0x01000000U; pa += 4096U) {
         uint32_t fl = 0;
         if (!is_super) {
-            if (pa >= 0x00E00000U && pa < 0x00E80000U) fl = PTE_WP;
+            if (pa >= 0x00E00000U && pa < 0x00F00000U) fl = PTE_WP;
             else if (pa >= 0x00F80000U) fl = PTE_WP;
             else if (pa == 0) fl = PTE_WP;
             else fl = PTE_SUPER;
@@ -466,6 +528,7 @@ void mmu68_init(void) {
     g_srp = alloc_pt_page();
     g_urp = alloc_pt_page();
     g_kernel_urp = g_urp;
+    g_kernel_urp_cached = g_urp;
     populate_shared_maps(g_srp, true);
     populate_shared_maps(g_urp, false);
     /* DTT0: $FF000000..$FFFFFFFF Transparently translated, Supervisor-only (S=1), non-cacheable */
@@ -706,6 +769,27 @@ int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc) {
     }
     kcon_printf("\n[68060 MMU FAULT] fa=0x%08x fslw=0x%08x pc=0x%08x\n", fa, fslw, pc);
     return -1;
+}
+
+static uint32_t g_urp_now(void) { return g_urp; }
+
+/* Supervisor-only mappings (SRP) used by the PV_HMEM Fast RAM region and the
+ * sliding bank aperture. 'len' is rounded up to 4 KiB pages. */
+int mmu68_map_super_range(uint32_t va, uint32_t pa, uint32_t len) {
+    if (!g_srp) return -1;
+    for (uint32_t off = 0; off < len; off += 4096U) {
+        if (map_4k(g_srp, va + off, pa + off, 0) != 0) return -12;
+    }
+    k68_pflusha_asm();
+    return 0;
+}
+
+void mmu68_unmap_super_range(uint32_t va, uint32_t len) {
+    for (uint32_t off = 0; off < len; off += 4096U) {
+        uint32_t *pte = lookup_pte(g_srp, va + off);
+        if (pte) *pte = 0;
+    }
+    k68_pflusha_asm();
 }
 
 void mmu68_switch_urp(uint32_t urp) {
