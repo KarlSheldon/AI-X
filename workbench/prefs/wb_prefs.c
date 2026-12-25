@@ -493,13 +493,13 @@ static void pal_ev(struct Window *w, struct IntuiMessage *m) {
         ULONG c = st->edit[st->sel_pen & 7];
         ULONG r = (c >> 16) & 0xFFU, gr = (c >> 8) & 0xFFU, b = c & 0xFFU;
         if (g->GadgetID == 1) {
-            st->preset = (int)(g->gt_Value & 3U);
+            st->preset = (int)(gt_get_val(g) & 3U);
             for (int i = 0; i < 8; i++) st->edit[i] = g_pal_presets[st->preset][i];
             pal_sync_sliders(st, w);
             pal_apply(st->edit, st->preset);
-        } else if (g->GadgetID == 2) { r = g->gt_Value & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
-        else if (g->GadgetID == 3) { gr = g->gt_Value & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
-        else if (g->GadgetID == 4) { b = g->gt_Value & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
+        } else if (g->GadgetID == 2) { r = gt_get_val(g) & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
+        else if (g->GadgetID == 3) { gr = gt_get_val(g) & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
+        else if (g->GadgetID == 4) { b = gt_get_val(g) & 0xFFU; st->edit[st->sel_pen & 7] = 0xFF000000U | (r << 16) | (gr << 8) | b; pal_apply(st->edit, st->preset); }
         else if (g->GadgetID == 5 || g->GadgetID == 6) {
             BOOL sv = (g->GadgetID == 5);
             pal_apply(st->edit, st->preset);
@@ -578,13 +578,13 @@ static void pat_ev(struct Window *w, struct IntuiMessage *m) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
         if (g->GadgetID == 1) {
-            st->place = (int)(g->gt_Value & 1U);
+            st->place = (int)(gt_get_val(g) & 1U);
             struct TagItem t[] = { { GTCY_Active, (IPTR)(st->place ? st->win_pat : st->wb_pat) }, { TAG_DONE, 0 } };
             GT_SetGadgetAttrsA(st->g_pat, w, NULL, t);
             intuition_redraw_window(w);
         } else if (g->GadgetID == 2) {
-            if (st->place) st->win_pat = (int)(g->gt_Value % 5U);
-            else st->wb_pat = (int)(g->gt_Value % 5U);
+            if (st->place) st->win_pat = (int)(gt_get_val(g) % 5U);
+            else st->wb_pat = (int)(gt_get_val(g) % 5U);
             g_wb_prefs.wb_pattern = st->wb_pat; g_wb_prefs.win_pattern = st->win_pat;
             wb_desktop_apply_prefs(); wb_desktop_redraw_all();
             intuition_redraw_window(w);
@@ -735,7 +735,7 @@ static void sm_pref_ev(struct Window *w, struct IntuiMessage *m) {
         if (!g) return;
         switch (g->GadgetID) {
             case 1: { /* ListView */
-                int pick = st->page_off + (int)g->gt_Value;
+                int pick = st->page_off + (int)gt_get_val(g);
                 if (pick >= 0 && pick < st->count) {
                     st->sel = pick;
                     st->edit_d = st->max_d[pick];
@@ -765,10 +765,10 @@ static void sm_pref_ev(struct Window *w, struct IntuiMessage *m) {
                     intuition_redraw_window(w);
                 }
                 break;
-            case 4: st->edit_d = (UBYTE)g_sm_depths[g->gt_Value % 5U]; break;
-            case 5: if (g->gt_Value) st->edit_flags |= GFX_MF_ASPECT_4_3; else st->edit_flags &= ~GFX_MF_ASPECT_4_3; break;
-            case 6: if (g->gt_Value) st->edit_flags |= GFX_MF_SCANLINES; else st->edit_flags &= ~GFX_MF_SCANLINES; break;
-            case 7: if (g->gt_Value) st->edit_flags |= GFX_MF_INTERLACE; else st->edit_flags &= ~GFX_MF_INTERLACE; break;
+            case 4: st->edit_d = (UBYTE)g_sm_depths[gt_get_val(g) % 5U]; break;
+            case 5: if (gt_get_val(g)) st->edit_flags |= GFX_MF_ASPECT_4_3; else st->edit_flags &= ~GFX_MF_ASPECT_4_3; break;
+            case 6: if (gt_get_val(g)) st->edit_flags |= GFX_MF_SCANLINES; else st->edit_flags &= ~GFX_MF_SCANLINES; break;
+            case 7: if (gt_get_val(g)) st->edit_flags |= GFX_MF_INTERLACE; else st->edit_flags &= ~GFX_MF_INTERLACE; break;
             case 8: /* Save */
             case 9: { /* Use */
                 ULONG mid = st->ids[st->sel], mw = st->w[st->sel], mh = st->h[st->sel];
@@ -887,7 +887,7 @@ static void ptr_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { st->cur = (int)(g->gt_Value % 3U); g_wb_prefs.pointer_preset = st->cur; wb_desktop_apply_prefs(); intuition_redraw_window(w); }
+        if (g->GadgetID == 1) { st->cur = (int)(gt_get_val(g) % 3U); g_wb_prefs.pointer_preset = st->cur; wb_desktop_apply_prefs(); intuition_redraw_window(w); }
         else if (g->GadgetID == 2 || g->GadgetID == 3) {
             LONG val = (LONG)st->cur; BOOL sv = (g->GadgetID == 2);
             save_pref_iff("ENV:Sys/pointer.prefs", MAKE_ID('P','N','T','R'), &val, sizeof(val));
@@ -1042,9 +1042,9 @@ static void inp_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->km_sel = (int)(g->gt_Value % (ULONG)(st->km_cnt ? st->km_cnt : 1));
-        else if (g->GadgetID == 2) { st->speed = (int)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 3) { st->dbl_ms = (int)g->gt_Value; intuition_redraw_window(w); }
+        if (g->GadgetID == 1) st->km_sel = (int)(gt_get_val(g) % (ULONG)(st->km_cnt ? st->km_cnt : 1));
+        else if (g->GadgetID == 2) { st->speed = (int)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { st->dbl_ms = (int)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 4 || g->GadgetID == 5) {
             BOOL sv = (g->GadgetID == 4);
             const char *km = st->km_names[st->km_sel];
@@ -1120,7 +1120,7 @@ static void loc_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->sel = (int)(g->gt_Value % 6U);
+        if (g->GadgetID == 1) st->sel = (int)(gt_get_val(g) % 6U);
         else if (g->GadgetID == 2 || g->GadgetID == 3) {
             BOOL sv = (g->GadgetID == 2);
             wb_strncpy(g_wb_prefs.locale_name, g_locales[st->sel], 31);
@@ -1176,9 +1176,9 @@ static void chk_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->a = (g->gt_Value != 0);
-        else if (g->GadgetID == 2) st->b = (g->gt_Value != 0);
-        else if (g->GadgetID == 3) st->c = (g->gt_Value != 0);
+        if (g->GadgetID == 1) st->a = (gt_get_val(g) != 0);
+        else if (g->GadgetID == 2) st->b = (gt_get_val(g) != 0);
+        else if (g->GadgetID == 3) st->c = (gt_get_val(g) != 0);
         else if (g->GadgetID == 4 || g->GadgetID == 5) {
             BOOL sv = (g->GadgetID == 4);
             g_wb_prefs.opaque_drag = st->a;
@@ -1365,10 +1365,10 @@ static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
         switch (g->GadgetID) {
-            case 1: g_prn_edit.driver_mode = (uint8_t)g->gt_Value; intuition_redraw_all(); break;
+            case 1: g_prn_edit.driver_mode = (uint8_t)gt_get_val(g); intuition_redraw_all(); break;
             case 17: {
                 prn_sync_strings_from_gadgets();
-                g_prn_edit.transport = (uint8_t)g->gt_Value;
+                g_prn_edit.transport = (uint8_t)gt_get_val(g);
                 if (g_prn_edit.transport == PRN_TRANS_WIFI_IPP) g_prn_edit.net_port = PRN_PORT_IPP;
                 else if (g_prn_edit.transport == PRN_TRANS_WIFI_RAW9100) g_prn_edit.net_port = PRN_PORT_RAW9100;
                 else if (g_prn_edit.transport == PRN_TRANS_WIFI_BJNP) g_prn_edit.net_port = PRN_PORT_BJNP;
@@ -1468,14 +1468,14 @@ static void prn_pref_ev(struct Window *w, struct IntuiMessage *m) {
                 pref_msg("Discover Printers", msg);
                 break;
             }
-            case 4: g_prn_edit.preview = g->gt_Value ? 1 : 0; break;
-            case 5: g_prn_edit.color_mode = (uint8_t)g->gt_Value; break;
-            case 6: g_prn_edit.dither_mode = (uint8_t)g->gt_Value; break;
-            case 7: g_prn_edit.paper_size = (uint8_t)g->gt_Value; break;
-            case 8: g_prn_edit.orientation = (uint8_t)g->gt_Value; break;
-            case 9: g_prn_edit.quality = (uint8_t)g->gt_Value; break;
-            case 10: g_prn_edit.margin_pt = g_margin_vals[g->gt_Value & 3]; break;
-            case 11: g_prn_edit.copies = (uint8_t)((g->gt_Value % 5) + 1); break;
+            case 4: g_prn_edit.preview = gt_get_val(g) ? 1 : 0; break;
+            case 5: g_prn_edit.color_mode = (uint8_t)gt_get_val(g); break;
+            case 6: g_prn_edit.dither_mode = (uint8_t)gt_get_val(g); break;
+            case 7: g_prn_edit.paper_size = (uint8_t)gt_get_val(g); break;
+            case 8: g_prn_edit.orientation = (uint8_t)gt_get_val(g); break;
+            case 9: g_prn_edit.quality = (uint8_t)gt_get_val(g); break;
+            case 10: g_prn_edit.margin_pt = g_margin_vals[gt_get_val(g) & 3]; break;
+            case 11: g_prn_edit.copies = (uint8_t)((gt_get_val(g) % 5) + 1); break;
             case 12: { /* Test Page — always open Preview & Output Settings before printing */
                 prn_sync_strings_from_gadgets();
                 prn_set_prefs(&g_prn_edit);
@@ -1651,9 +1651,9 @@ static void oscan_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { st->ox = (WORD)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 2) { st->oy = (WORD)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 3) { st->bc = g_border_cols[g->gt_Value & 3U]; }
+        if (g->GadgetID == 1) { st->ox = (WORD)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { st->oy = (WORD)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { st->bc = g_border_cols[gt_get_val(g) & 3U]; }
         else if (g->GadgetID == 4 || g->GadgetID == 5) {
             WORD ox = st->ox, oy = st->oy; ULONG bc = st->bc; BOOL sv = (g->GadgetID == 4);
             oscan_close(w);
@@ -1739,8 +1739,8 @@ static void snd_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { st->freq = (int)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 2) { st->dur = (int)g->gt_Value; intuition_redraw_window(w); }
+        if (g->GadgetID == 1) { st->freq = (int)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { st->dur = (int)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 3) { snd_play_beep(st->freq, st->dur); }
         else if (g->GadgetID == 4 || g->GadgetID == 5) {
             BOOL sv = (g->GadgetID == 4);
@@ -1800,7 +1800,7 @@ static void ser_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->sel = (int)(g->gt_Value % 5U);
+        if (g->GadgetID == 1) st->sel = (int)(gt_get_val(g) % 5U);
         else if (g->GadgetID == 2 || g->GadgetID == 3) {
             LONG b = (LONG)g_baud_vals[st->sel]; BOOL sv = (g->GadgetID == 2);
             g_wb_prefs.serial_baud = (int)b;
@@ -1861,10 +1861,10 @@ static void prnps_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->dpi_i = (int)(g->gt_Value % 3U);
-        else if (g->GadgetID == 2) st->paper = (int)(g->gt_Value % 3U);
-        else if (g->GadgetID == 3) { st->scale = (int)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 4) { st->margin = (int)g->gt_Value; intuition_redraw_window(w); }
+        if (g->GadgetID == 1) st->dpi_i = (int)(gt_get_val(g) % 3U);
+        else if (g->GadgetID == 2) st->paper = (int)(gt_get_val(g) % 3U);
+        else if (g->GadgetID == 3) { st->scale = (int)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 4) { st->margin = (int)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 5 || g->GadgetID == 6) {
             BOOL sv = (g->GadgetID == 5);
             g_wb_prefs.ps_dpi = g_ps_dpi_vals[st->dpi_i]; g_wb_prefs.ps_paper = st->paper;
@@ -1929,9 +1929,9 @@ static void asl_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->sort = (int)(g->gt_Value % 3U);
-        else if (g->GadgetID == 2) st->dirs = (g->gt_Value != 0);
-        else if (g->GadgetID == 3) st->hid = (g->gt_Value != 0);
+        if (g->GadgetID == 1) st->sort = (int)(gt_get_val(g) % 3U);
+        else if (g->GadgetID == 2) st->dirs = (gt_get_val(g) != 0);
+        else if (g->GadgetID == 3) st->hid = (gt_get_val(g) != 0);
         else if (g->GadgetID == 4 || g->GadgetID == 5) {
             BOOL sv = (g->GadgetID == 4);
             g_wb_prefs.asl_sort = st->sort; g_wb_prefs.asl_drawers_first = st->dirs; g_wb_prefs.asl_show_hidden = st->hid;
@@ -1989,8 +1989,8 @@ static void reac_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) st->style = (int)(g->gt_Value % 3U);
-        else if (g->GadgetID == 2) st->grad = (g->gt_Value != 0);
+        if (g->GadgetID == 1) st->style = (int)(gt_get_val(g) % 3U);
+        else if (g->GadgetID == 2) st->grad = (gt_get_val(g) != 0);
         else if (g->GadgetID == 3 || g->GadgetID == 4) {
             BOOL sv = (g->GadgetID == 3);
             g_wb_prefs.reaction_style = st->style; g_wb_prefs.title_gradient = st->grad;
@@ -2147,19 +2147,19 @@ static void ahi_pref_ev(struct Window *w, struct IntuiMessage *m) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
         if (g->GadgetID == 1) {
-            ahi_load_unit_into_st(st, (int)(g->gt_Value % 5U));
+            ahi_load_unit_into_st(st, (int)(gt_get_val(g) % 5U));
             ahi_sync_gadgets(st, w);
             intuition_redraw_window(w);
         } else if (g->GadgetID == 3) {
-            st->freq_idx = (int)(g->gt_Value % 5U);
+            st->freq_idx = (int)(gt_get_val(g) % 5U);
             intuition_redraw_window(w);
         } else if (g->GadgetID == 4) {
-            st->channels = (int)g->gt_Value;
+            st->channels = (int)gt_get_val(g);
             if (st->channels < 1) st->channels = 1;
             if (st->channels > 32) st->channels = 32;
             intuition_redraw_window(w);
         } else if (g->GadgetID == 5) {
-            st->vol_pct = (int)g->gt_Value;
+            st->vol_pct = (int)gt_get_val(g);
             if (st->vol_pct < 0) st->vol_pct = 0;
             if (st->vol_pct > 100) st->vol_pct = 100;
             intuition_redraw_window(w);
@@ -2600,8 +2600,8 @@ static int scanp_dpi_idx(uint16_t dpi) {
 
 static void scanp_sync(scanp_st_t *st) {
     if (!st) return;
-    if (st->g_drv)  st->ed.driver_id = (uint8_t)(st->g_drv->gt_Value % (SCAN_DRV_MAX + 1U));
-    if (st->g_tr)   st->ed.transport = (uint8_t)(st->g_tr->gt_Value % (SCAN_TRANS_MAX + 1U));
+    if (st->g_drv)  st->ed.driver_id = (uint8_t)(gt_get_val(st->g_drv) % (SCAN_DRV_MAX + 1U));
+    if (st->g_tr)   st->ed.transport = (uint8_t)(gt_get_val(st->g_tr) % (SCAN_TRANS_MAX + 1U));
     if (st->g_host && st->g_host->SpecialInfo) {
         wb_strncpy(st->ed.net_host, ((struct StringInfo *)st->g_host->SpecialInfo)->Buffer, sizeof(st->ed.net_host) - 1);
         st->ed.net_host[sizeof(st->ed.net_host) - 1] = '\0';
@@ -2610,11 +2610,11 @@ static void scanp_sync(scanp_st_t *st) {
         int pt = wb_atoi(((struct StringInfo *)st->g_port->SpecialInfo)->Buffer);
         if (pt > 0 && pt < 65536) st->ed.net_port = (uint16_t)pt;
     }
-    if (st->g_mode) st->ed.color_mode = (uint8_t)(st->g_mode->gt_Value % 3U);
-    if (st->g_dpi)  st->ed.dpi = g_scan_dpi_vals[st->g_dpi->gt_Value & 3U];
-    if (st->g_fmt)  st->ed.out_format = (uint8_t)(st->g_fmt->gt_Value % DT_PIC_FMT_COUNT);
-    if (st->g_pdrv) st->ed.copy_printer_drv = (uint8_t)(st->g_pdrv->gt_Value % (PRN_DRV_MAX + 1U));
-    if (st->g_ptr)  st->ed.copy_printer_trans = (uint8_t)(st->g_ptr->gt_Value % (PRN_TRANS_MAX + 1U));
+    if (st->g_mode) st->ed.color_mode = (uint8_t)(gt_get_val(st->g_mode) % 3U);
+    if (st->g_dpi)  st->ed.dpi = g_scan_dpi_vals[gt_get_val(st->g_dpi) & 3U];
+    if (st->g_fmt)  st->ed.out_format = (uint8_t)(gt_get_val(st->g_fmt) % DT_PIC_FMT_COUNT);
+    if (st->g_pdrv) st->ed.copy_printer_drv = (uint8_t)(gt_get_val(st->g_pdrv) % (PRN_DRV_MAX + 1U));
+    if (st->g_ptr)  st->ed.copy_printer_trans = (uint8_t)(gt_get_val(st->g_ptr) % (PRN_TRANS_MAX + 1U));
     if (st->g_phost && st->g_phost->SpecialInfo) {
         wb_strncpy(st->ed.copy_printer_host, ((struct StringInfo *)st->g_phost->SpecialInfo)->Buffer, sizeof(st->ed.copy_printer_host) - 1);
         st->ed.copy_printer_host[sizeof(st->ed.copy_printer_host) - 1] = '\0';
@@ -2623,7 +2623,7 @@ static void scanp_sync(scanp_st_t *st) {
         int pt = wb_atoi(((struct StringInfo *)st->g_pport->SpecialInfo)->Buffer);
         if (pt > 0 && pt < 65536) st->ed.copy_printer_port = (uint16_t)pt;
     }
-    if (st->g_prev) st->ed.preview_before_copy = st->g_prev->gt_Value ? 1U : 0U;
+    if (st->g_prev) st->ed.preview_before_copy = gt_get_val(st->g_prev) ? 1U : 0U;
 }
 
 static void scanp_draw(struct Window *w, struct RastPort *rp) {
@@ -2927,9 +2927,9 @@ static void dlp_sync(dlp_st_t *st) {
         struct StringInfo *si = (struct StringInfo *)st->g_dir->SpecialInfo;
         if (si->Buffer) dl_normalize_path((const char *)si->Buffer, st->dir_buf, sizeof(st->dir_buf));
     }
-    if (st->g_move) st->move_ex = st->g_move->gt_Value ? TRUE : FALSE;
-    if (st->g_auto) st->auto_cr = st->g_auto->gt_Value ? TRUE : FALSE;
-    if (st->g_open) st->open_oc = st->g_open->gt_Value ? TRUE : FALSE;
+    if (st->g_move) st->move_ex = gt_get_val(st->g_move) ? TRUE : FALSE;
+    if (st->g_auto) st->auto_cr = gt_get_val(st->g_auto) ? TRUE : FALSE;
+    if (st->g_open) st->open_oc = gt_get_val(st->g_open) ? TRUE : FALSE;
 }
 
 static void dlp_draw(struct Window *w, struct RastPort *rp) {
@@ -3478,7 +3478,7 @@ static void gdp_sync_from_ui(gdp_st_t *st) {
         struct StringInfo *si = (struct StringInfo *)st->g_cid->SpecialInfo;
         if (si->Buffer) wb_strncpy(st->cfg.client_id, (const char *)si->Buffer, sizeof(st->cfg.client_id) - 1);
     }
-    if (st->g_auto) st->cfg.auto_sync = st->g_auto->gt_Value ? TRUE : FALSE;
+    if (st->g_auto) st->cfg.auto_sync = gt_get_val(st->g_auto) ? TRUE : FALSE;
 }
 
 static void gdp_draw(struct Window *w, struct RastPort *rp) {

@@ -99,4 +99,27 @@ BOOL LayoutMenuItemsA(struct MenuItem *firstitem, APTR vi, const struct TagItem 
 BOOL LayoutMenusA(struct Menu *firstmenu, APTR vi, const struct TagItem *tags);
 void DrawBevelBoxA(struct RastPort *rport, LONG left, LONG top, LONG width, LONG height, const struct TagItem *tags);
 
+/* Sidecar GadTools metadata (keeps struct Gadget exact 44-byte NDK ABI) */
+typedef struct gt_gadget_ext {
+    UWORD gt_Kind;
+    LONG  gt_Value;
+    LONG  gt_Min, gt_Max;
+    const char **gt_Labels;
+    ULONG gt_Color;
+    BOOL  gt_Recessed;
+    APTR  gt_ListData;
+    int   gt_ListCount;
+    int   gt_ListTop;
+    void (*gt_OnDraw)(struct Window *win, struct Gadget *g, struct RastPort *rp);
+} gt_gadget_ext_t;
+
+gt_gadget_ext_t *gt_find_ext(const struct Gadget *g);
+gt_gadget_ext_t *gt_ensure_ext(struct Gadget *g);
+void             gt_free_ext(struct Gadget *g);
+
+static inline LONG gt_get_val(const struct Gadget *g) {
+    gt_gadget_ext_t *ex = gt_find_ext(g);
+    return ex ? ex->gt_Value : 0;
+}
+
 #endif

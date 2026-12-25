@@ -65,7 +65,7 @@ Always inspect after Kickstart/kernel changes:
 ```sh
 m68k-linux-gnu-size -A build/linux-full/kickstart31.elf
 ```
-- `.extrom < 460 KiB` (hard ROM cap 512 KiB)
+- `.extrom < 900 KiB` (1,024 KiB extended ROM at `0x00E00000`; infrequent/optional modules live in `SYS:Modules/` or `LIBS:` and load on demand via `ramlib` or `LoadModule AUTO`)
 - `.text < 460 KiB` (hard ROM cap 512 KiB)
 - `.data + .bss < 1,400 KiB`
 
@@ -74,7 +74,11 @@ m68k-linux-gnu-size -A build/linux-full/kickstart31.elf
 ```sh
 ./scripts/test_audio_qemu.sh
 ./scripts/test_amiga_libs_qemu.sh
+./scripts/test_amiga_wb_apps_qemu.sh
+./scripts/test_mui_qemu.sh
+python3 scripts/test_aminet_apps_qemu.sh
 ```
+`scripts/test_aminet_apps_qemu.sh` downloads 6 unmodified m68k Aminet binaries into `/tmp/aminet_probe/` (never committed to git), stages them on a 64 MiB FAT32 volume (`DF1:` / `AMINET`), and verifies `lha.run` + `lha_68020`, `UnZIP552`, `IntuiMines`, `KingCalc`, `IntuiCalc_E` (+ disk-loaded `mtool.library`), and `muicalc` (`MUI_Calc125`) natively with 0 `[68060 MMU FAULT]`.
 And VM image outputs produced in `build/linux-full/`:
 - `AmigaOS68k-AmigaDOS-USB.img` (GPT UEFI bootable USB image)
 - `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)

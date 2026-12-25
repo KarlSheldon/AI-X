@@ -585,8 +585,8 @@ static void say_ui_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 2) { st->pitch = (int)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 3) { st->speed = (int)g->gt_Value; intuition_redraw_window(w); }
+        if (g->GadgetID == 2) { st->pitch = (int)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { st->speed = (int)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 4) {
             struct StringInfo *si = st->g_txt ? (struct StringInfo *)st->g_txt->SpecialInfo : NULL;
             const char *ph = (si && si->Buffer && si->Buffer[0]) ? si->Buffer : "Amiga Workbench 3.2 ready";
@@ -664,8 +664,8 @@ static void fmt_ui_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 3) st->fs_idx = (int)(g->gt_Value % 5U);
-        else if (g->GadgetID == 4) st->quick = (g->gt_Value != 0);
+        if (g->GadgetID == 3) st->fs_idx = (int)(gt_get_val(g) % 5U);
+        else if (g->GadgetID == 4) st->quick = (gt_get_val(g) != 0);
         else if (g->GadgetID == 5) {
             struct StringInfo *ds = (struct StringInfo *)st->g_drv->SpecialInfo;
             struct StringInfo *ls = (struct StringInfo *)st->g_lbl->SpecialInfo;
@@ -1399,8 +1399,8 @@ static void if_event(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { st->sel = (int)g->gt_Value; intuition_redraw_window(w); }
-        else if (g->GadgetID == 2) { st->sz = (UWORD)g->gt_Value; intuition_redraw_window(w); }
+        if (g->GadgetID == 1) { st->sel = (int)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { st->sz = (UWORD)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 3) {
             if_install_font(st);
             if (st->g_list) {

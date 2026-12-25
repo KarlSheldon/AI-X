@@ -14,9 +14,16 @@ struct ColorMap {
 struct ViewPort {
     struct ViewPort *Next;
     struct ColorMap *ColorMap;
-    WORD DWidth, DHeight;
-    WORD DxOffset, DyOffset;
+    APTR  DspIns;
+    APTR  SprIns;
+    APTR  ClrIns;
+    APTR  UCopIns;
+    WORD  DWidth, DHeight;
+    WORD  DxOffset, DyOffset;
     UWORD Modes;
+    UBYTE SpritePriorities;
+    UBYTE ExtendedModes;
+    APTR  RasInfo;
 };
 
 struct ColorMap *GetColorMap(LONG entries);

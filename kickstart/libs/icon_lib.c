@@ -694,3 +694,12 @@ BOOL PutIconTagList(const char *name, const struct DiskObject *icon, const struc
     return PutDiskObject(name, icon);
 }
 
+void FreeFreeList(APTR freelist) {
+    (void)freelist;
+}
+
+BOOL AddFreeList(APTR freelist, APTR mem, ULONG size) {
+    (void)freelist; (void)mem; (void)size;
+    return TRUE;
+}
+

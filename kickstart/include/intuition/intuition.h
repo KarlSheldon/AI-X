@@ -94,18 +94,25 @@
 #define NM_BARLABEL  ((STRPTR)-1)
 
 /* Gadget Flags & Types */
-#define GFLG_DISABLED   0x0100U
-#define GFLG_SELECTED   0x0080U
-#define GFLG_GADGIMAGE  0x0004U
+#define GFLG_GADGHCOMP    0x0000U
+#define GFLG_GADGHBOX     0x0001U
+#define GFLG_GADGHIMAGE   0x0002U
+#define GFLG_GADGHNONE    0x0003U
+#define GFLG_GADGHIGHBITS 0x0003U
+#define GFLG_DISABLED     0x0100U
+#define GFLG_SELECTED     0x0080U
+#define GFLG_GADGIMAGE    0x0004U
 #define GFLG_STRINGEXTEND 0x2000U
 
 #define GACT_RELVERIFY  0x0001U
 #define GACT_IMMEDIATE  0x0002U
 #define GACT_TOGGLESELECT 0x0100U
+#define GACT_LONGINT      0x0800U
 
-#define GTYP_BOOLGADGET 0x0001U
-#define GTYP_PROPGADGET 0x0003U
-#define GTYP_STRGADGET  0x0004U
+#define GTYP_BOOLGADGET   0x0001U
+#define GTYP_PROPGADGET   0x0003U
+#define GTYP_STRGADGET    0x0004U
+#define GTYP_CUSTOMGADGET 0x0005U
 #define GTYP_SYSGADGET  0x8000U
 #define GTYP_SIZING     0x0010U
 #define GTYP_WDRAGGING  0x0020U
@@ -199,8 +206,6 @@ struct Image {
     UWORD *ImageData;
     UBYTE PlanePick, PlaneOnOff;
     struct Image *NextImage;
-    /* Clean-room RTG ARGB32 direct image extension */
-    ULONG *im_ARGB;
 };
 
 struct Border {
@@ -227,13 +232,18 @@ struct PropInfo {
 #define MAXBODY     0xFFFFU
 
 struct StringInfo {
-    STRPTR Buffer;
-    STRPTR UndoBuffer;
-    WORD   BufferPos;
-    WORD   MaxChars;
-    WORD   DispPos;
-    WORD   NumChars;
-    LONG   LongInt;
+    STRPTR Buffer;        /*  0 */
+    STRPTR UndoBuffer;    /*  4 */
+    WORD   BufferPos;     /*  8 */
+    WORD   MaxChars;      /* 10 */
+    WORD   DispPos;       /* 12 */
+    WORD   UndoPos;       /* 14 */
+    WORD   NumChars;      /* 16 */
+    WORD   DispCount;     /* 18 */
+    WORD   CLeft, CTop;   /* 20, 22 */
+    APTR   Extension;     /* 24 */
+    LONG   LongInt;       /* 28 */
+    APTR   AltKeyMap;     /* 32 -> 36 B total */
 };
 
 struct Window;
@@ -251,17 +261,6 @@ struct Gadget {
     APTR  SpecialInfo;
     UWORD GadgetID;
     APTR  UserData;
-    /* Clean-room GadTools / BOOPSI extension */
-    UWORD gt_Kind;
-    LONG  gt_Value;
-    LONG  gt_Min, gt_Max;
-    const char **gt_Labels;
-    ULONG gt_Color;
-    BOOL  gt_Recessed;
-    APTR  gt_ListData;
-    int   gt_ListCount;
-    int   gt_ListTop;
-    void (*gt_OnDraw)(struct Window *win, struct Gadget *g, struct RastPort *rp);
 };
 
 struct MenuItem {
@@ -284,6 +283,7 @@ struct Menu {
     UWORD Flags;
     STRPTR MenuName;
     struct MenuItem *FirstItem;
+    WORD  JazzX, JazzY, BeatX, BeatY; /* total 30 B */
 };
 
 struct IntuiMessage {
@@ -307,27 +307,55 @@ struct EasyStruct {
 };
 
 struct DrawInfo {
-    UWORD dri_Version;
-    UWORD dri_NumPens;
-    UWORD *dri_Pens;
-    struct TextFont *dri_Font;
-    UWORD dri_Depth;
+    UWORD dri_Version;       /*  0 */
+    UWORD dri_NumPens;       /*  2 */
+    UWORD *dri_Pens;         /*  4 */
+    struct TextFont *dri_Font;/*  8 */
+    UWORD dri_Depth;         /* 12 */
+    UWORD dri_ResX;          /* 14 */
+    UWORD dri_ResY;          /* 16 */
+    ULONG dri_Flags;         /* 18 */
+    APTR  dri_CheckMark;     /* 22 */
+    APTR  dri_AmigaKey;      /* 26 */
+    ULONG dri_Reserved[5];   /* 30..49 -> 50 B total */
 };
 
 struct Screen {
-    struct Screen *NextScreen;
-    struct Window *FirstWindow;
-    WORD   LeftEdge, TopEdge, Width, Height;
-    WORD   MouseY, MouseX;
-    UWORD  Flags;
-    STRPTR Title;
-    STRPTR DefaultTitle;
-    BYTE   BarHeight;
-    struct ViewPort ViewPort;
-    struct RastPort RastPort;
-    struct BitMap  *BitMap;
-    struct TextFont *Font;
-    struct Layer_Info *LayerInfo;
+    struct Screen *NextScreen;      /*   0 */
+    struct Window *FirstWindow;     /*   4 */
+    WORD   LeftEdge, TopEdge;       /*   8, 10 */
+    WORD   Width, Height;           /*  12, 14 */
+    WORD   MouseY, MouseX;          /*  16, 18 */
+    UWORD  Flags;                   /*  20 */
+    STRPTR Title;                   /*  22 */
+    STRPTR DefaultTitle;            /*  26 */
+    BYTE   BarHeight;               /*  30 */
+    BYTE   BarVBorder;              /*  31 */
+    BYTE   BarHBorder;              /*  32 */
+    BYTE   MenuVBorder;             /*  33 */
+    BYTE   MenuHBorder;             /*  34 */
+    BYTE   WBorTop;                 /*  35 */
+    BYTE   WBorLeft;                /*  36 */
+    BYTE   WBorRight;               /*  37 */
+    BYTE   WBorBottom;              /*  38 */
+    BYTE   kludgefill00;            /*  39 */
+    struct TextAttr *Font;          /*  40 (points to sc_TextAttr) */
+    struct ViewPort ViewPort;       /*  44 (40 B on m68k) */
+    struct RastPort RastPort;       /*  84 (100 B on m68k) */
+    UBYTE  BitMap[40];              /* 184 (exact 40-byte NDK BitMap prefix) */
+    UBYTE  LayerInfo[102];          /* 224 (exact 102-byte NDK LayerInfo prefix) */
+    struct Gadget *FirstGadget;     /* 326 */
+    UBYTE  DetailPen;               /* 330 */
+    UBYTE  BlockPen;                /* 331 */
+    UWORD  SaveColor0;              /* 332 */
+    struct Layer *BarLayer;         /* 334 */
+    UBYTE *ExtData;                 /* 338 */
+    UBYTE *UserData;                /* 342 -> 346 B NDK prefix */
+    /* Clean-room extensions after offset 346 */
+    struct TextAttr sc_TextAttr;
+    struct TextFont *sc_TextFont;
+    struct BitMap   *sc_BitMapPtr;
+    struct Layer_Info *sc_LayerInfoPtr;
     struct DrawInfo DrawInfo;
     int    WBPatternID;
     ULONG  WBPatternC0, WBPatternC1;
@@ -337,26 +365,49 @@ struct Screen {
 };
 
 struct Window {
-    struct Window *NextWindow;
-    WORD   LeftEdge, TopEdge, Width, Height;
-    WORD   MouseY, MouseX;
-    WORD   MinWidth, MinHeight;
-    UWORD  MaxWidth, MaxHeight;
-    ULONG  Flags;
-    struct Menu *MenuStrip;
-    STRPTR Title;
-    struct Screen *WScreen;
-    struct RastPort *RPort;
-    BYTE   BorderLeft, BorderTop, BorderRight, BorderBottom;
-    struct Gadget *FirstGadget;
-    struct MsgPort *UserPort;
-    struct IntuiMessage *MessageKey;
-    ULONG  IDCMPFlags;
-    STRPTR ScreenTitle;
-    WORD   GZZWidth, GZZHeight;
-    APTR   UserData;
-    struct Layer *WLayer;
-    /* Clean-room Workbench/GUI state */
+    struct Window *NextWindow;      /*   0 */
+    WORD   LeftEdge, TopEdge;       /*   4,  6 */
+    WORD   Width, Height;           /*   8, 10 */
+    WORD   MouseY, MouseX;          /*  12, 14 */
+    WORD   MinWidth, MinHeight;     /*  16, 18 */
+    UWORD  MaxWidth, MaxHeight;     /*  20, 22 */
+    ULONG  Flags;                   /*  24 */
+    struct Menu *MenuStrip;         /*  28 */
+    STRPTR Title;                   /*  32 */
+    APTR   FirstRequest;            /*  36 */
+    APTR   DMRequest;               /*  40 */
+    WORD   ReqCount;                /*  44 */
+    struct Screen *WScreen;         /*  46 */
+    struct RastPort *RPort;         /*  50 */
+    BYTE   BorderLeft;              /*  54 */
+    BYTE   BorderTop;               /*  55 */
+    BYTE   BorderRight;             /*  56 */
+    BYTE   BorderBottom;            /*  57 */
+    struct RastPort *BorderRPort;   /*  58 */
+    struct Gadget *FirstGadget;     /*  62 */
+    struct Window *Parent;          /*  66 */
+    struct Window *Descendant;      /*  70 */
+    UWORD *Pointer;                 /*  74 */
+    BYTE   PtrHeight;               /*  78 */
+    BYTE   PtrWidth;                /*  79 */
+    BYTE   XOffset;                 /*  80 */
+    BYTE   YOffset;                 /*  81 */
+    ULONG  IDCMPFlags;              /*  82 */
+    struct MsgPort *UserPort;       /*  86 */
+    struct MsgPort *WindowPort;     /*  90 */
+    struct IntuiMessage *MessageKey;/*  94 */
+    UBYTE  DetailPen;               /*  98 */
+    UBYTE  BlockPen;                /*  99 */
+    struct Image *CheckMark;        /* 100 */
+    STRPTR ScreenTitle;             /* 104 */
+    WORD   GZZMouseX, GZZMouseY;    /* 108, 110 */
+    WORD   GZZWidth, GZZHeight;     /* 112, 114 */
+    UBYTE *ExtData;                 /* 116 */
+    APTR   UserData;                /* 120 */
+    struct Layer *WLayer;           /* 124 */
+    struct TextFont *IFont;         /* 128 */
+    ULONG  MoreFlags;               /* 132 -> 136 B NDK prefix */
+    /* Clean-room Workbench/GUI state after offset 136 */
     WORD   ZoomBox[4]; /* x, y, w, h */
     BOOL   HasZoomBox;
     struct PropInfo VScrollInfo;
@@ -476,6 +527,18 @@ void ShowWindow(struct Window *win);
 void HideWindow(struct Window *win);
 void TimedDisplayBeep(ULONG level);
 void StripIntuiMessages(struct MsgPort *mp, struct Window *win);
+APTR ViewAddress(void);
+struct ViewPort *ViewPortAddress(struct Window *win);
+BOOL GetScreenData(APTR buffer, UWORD size, UWORD type, struct Screen *screen);
+struct Screen *GetDefaultPubScreen(STRPTR nameBuffer);
+struct Remember {
+    struct Remember *NextRemember;
+    ULONG RememberSize;
+    UBYTE *Memory;
+};
+APTR AllocRemember(struct Remember **rememberKey, ULONG size, ULONG flags);
+void FreeRemember(struct Remember **rememberKey, BOOL reallyForget);
+ULONG DoGadgetMethodA(struct Gadget *gad, struct Window *win, APTR req, APTR message);
 
 /* Clean-room compositor / event loop helpers */
 struct Screen *intuition_get_wb_screen(void);

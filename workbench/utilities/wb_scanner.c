@@ -107,11 +107,11 @@ static void sc_update_path_ext(scan_app_st_t *st) {
 
 static void sc_sync_from_gads(scan_app_st_t *st) {
     if (!st) return;
-    if (st->g_drv)  st->prefs.driver_id = (uint8_t)(st->g_drv->gt_Value % (SCAN_DRV_MAX + 1U));
-    if (st->g_tr)   st->prefs.transport = (uint8_t)(st->g_tr->gt_Value % (SCAN_TRANS_MAX + 1U));
-    if (st->g_dpi)  st->prefs.dpi = g_sc_dpi_vals[st->g_dpi->gt_Value & 3U];
-    if (st->g_mode) st->prefs.color_mode = (uint8_t)(st->g_mode->gt_Value % 3U);
-    if (st->g_fmt)  st->prefs.out_format = (uint8_t)(st->g_fmt->gt_Value % DT_PIC_FMT_COUNT);
+    if (st->g_drv)  st->prefs.driver_id = (uint8_t)(gt_get_val(st->g_drv) % (SCAN_DRV_MAX + 1U));
+    if (st->g_tr)   st->prefs.transport = (uint8_t)(gt_get_val(st->g_tr) % (SCAN_TRANS_MAX + 1U));
+    if (st->g_dpi)  st->prefs.dpi = g_sc_dpi_vals[gt_get_val(st->g_dpi) & 3U];
+    if (st->g_mode) st->prefs.color_mode = (uint8_t)(gt_get_val(st->g_mode) % 3U);
+    if (st->g_fmt)  st->prefs.out_format = (uint8_t)(gt_get_val(st->g_fmt) % DT_PIC_FMT_COUNT);
     if (st->g_host && st->g_host->SpecialInfo) {
         wb_strncpy(st->prefs.net_host, ((struct StringInfo *)st->g_host->SpecialInfo)->Buffer, sizeof(st->prefs.net_host) - 1U);
         st->prefs.net_host[sizeof(st->prefs.net_host) - 1U] = '\0';
@@ -128,7 +128,7 @@ static void sc_sync_from_gads(scan_app_st_t *st) {
     st->crop.w = (cw < 0) ? 0U : (uint32_t)cw;
     st->crop.h = (ch < 0) ? 0U : (uint32_t)ch;
 
-    if (st->g_asp) st->prefs.keep_aspect = st->g_asp->gt_Value ? 1U : 0U;
+    if (st->g_asp) st->prefs.keep_aspect = gt_get_val(st->g_asp) ? 1U : 0U;
     int ow = sc_get_int_gad(st->g_ow, 0);
     int oh = sc_get_int_gad(st->g_oh, 0);
     st->prefs.out_scale_w = (ow > 0 && ow <= 4096) ? (uint16_t)ow : 0U;
@@ -147,15 +147,15 @@ static void sc_sync_from_gads(scan_app_st_t *st) {
         wb_strncpy(st->prefs.output_path, ((struct StringInfo *)st->g_path->SpecialInfo)->Buffer, sizeof(st->prefs.output_path) - 1U);
         st->prefs.output_path[sizeof(st->prefs.output_path) - 1U] = '\0';
     }
-    if (st->g_pdrv) st->prefs.copy_printer_drv = (uint8_t)(st->g_pdrv->gt_Value % (PRN_DRV_MAX + 1U));
-    if (st->g_ptr)  st->prefs.copy_printer_trans = (uint8_t)(st->g_ptr->gt_Value % (PRN_TRANS_MAX + 1U));
+    if (st->g_pdrv) st->prefs.copy_printer_drv = (uint8_t)(gt_get_val(st->g_pdrv) % (PRN_DRV_MAX + 1U));
+    if (st->g_ptr)  st->prefs.copy_printer_trans = (uint8_t)(gt_get_val(st->g_ptr) % (PRN_TRANS_MAX + 1U));
     int ppt = sc_get_int_gad(st->g_pport, (int)st->prefs.copy_printer_port);
     if (ppt > 0 && ppt < 65536) st->prefs.copy_printer_port = (uint16_t)ppt;
     if (st->g_phost && st->g_phost->SpecialInfo) {
         wb_strncpy(st->prefs.copy_printer_host, ((struct StringInfo *)st->g_phost->SpecialInfo)->Buffer, sizeof(st->prefs.copy_printer_host) - 1U);
         st->prefs.copy_printer_host[sizeof(st->prefs.copy_printer_host) - 1U] = '\0';
     }
-    if (st->g_prev) st->prefs.preview_before_copy = st->g_prev->gt_Value ? 1U : 0U;
+    if (st->g_prev) st->prefs.preview_before_copy = gt_get_val(st->g_prev) ? 1U : 0U;
 }
 
 static void sc_clamp_crop(scan_app_st_t *st) {

@@ -161,4 +161,13 @@ AmigaWebIRC --no-tls irc://127.0.0.1:6667/#amiga
 AmiJS -e "print(21*2)"
 qjs -e "console.log(6*7)"
 lua -e "print(2^10)"
+
+# Disk/RAM-loaded Hunk modules off ROM (SYS:Modules/, LIBS:, PROGDIR:)
+LoadModule LIST
+LoadModule AUTO
+LoadModule SYS:Modules/mycustom.library
+
+# Verify unmodified real 68k Aminet apps natively in QEMU (stages into /tmp/aminet_disk.img)
+python3 scripts/test_aminet_apps_qemu.sh
+python3 scripts/test_aminet_apps_qemu.sh --only intuicalc
 ```

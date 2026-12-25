@@ -25,26 +25,65 @@
 #define ASLSM_InitialDisplayDepth (ASL_TB + 101U)
 
 struct FileRequester {
-    char fr_File[108];
-    char fr_Drawer[192];
-    char fr_Title[64];
-    char fr_Pattern[64];
-    BOOL fr_SaveMode;
+    UBYTE  fr_Reserved0[4];   /*  0 */
+    STRPTR fr_File;           /*  4 -> points to fr_FileBuf */
+    STRPTR fr_Drawer;         /*  8 -> points to fr_DrawerBuf */
+    UBYTE  fr_Reserved1[10];  /* 12 */
+    WORD   fr_LeftEdge;       /* 22 */
+    WORD   fr_TopEdge;        /* 24 */
+    WORD   fr_Width;          /* 26 */
+    WORD   fr_Height;         /* 28 */
+    UBYTE  fr_Reserved2[2];   /* 30 */
+    LONG   fr_NumArgs;        /* 32 */
+    APTR   fr_ArgList;        /* 36 */
+    APTR   fr_UserData;       /* 40 */
+    UBYTE  fr_Reserved3[8];   /* 44 */
+    STRPTR fr_Pattern;        /* 52 -> points to fr_PatternBuf */
+    /* Clean-room inline backing buffers (after 56-byte NDK prefix) */
+    char   fr_FileBuf[108];
+    char   fr_DrawerBuf[192];
+    char   fr_Title[64];
+    char   fr_PatternBuf[64];
+    BOOL   fr_SaveMode;
 };
 
 struct FontRequester {
-    struct TextAttr fo_Attr;
-    char fo_Name[64];
-    char fo_Title[64];
-    UBYTE fo_FrontPen, fo_BackPen;
-    UBYTE fo_FontKind;
+    UBYTE  fo_Reserved0[8];   /*  0 */
+    struct TextAttr fo_Attr;  /*  8 */
+    UBYTE  fo_FrontPen;       /* 16 */
+    UBYTE  fo_BackPen;        /* 17 */
+    UBYTE  fo_DrawMode;       /* 18 */
+    UBYTE  fo_Reserved1;      /* 19 */
+    APTR   fo_UserData;       /* 20 */
+    WORD   fo_LeftEdge;       /* 24 */
+    WORD   fo_TopEdge;        /* 26 */
+    WORD   fo_Width;          /* 28 */
+    WORD   fo_Height;         /* 30 */
+    UBYTE  fo_Reserved2[12];  /* 32..43 */
+    /* Clean-room inline backing buffers (after 44-byte NDK prefix) */
+    char   fo_Name[64];
+    char   fo_Title[64];
+    UBYTE  fo_FontKind;
 };
 
 struct ScreenModeRequester {
-    ULONG sm_DisplayID;
-    ULONG sm_DisplayWidth;
-    ULONG sm_DisplayHeight;
-    UWORD sm_DisplayDepth;
+    ULONG sm_DisplayID;       /*  0 */
+    ULONG sm_DisplayWidth;    /*  4 */
+    ULONG sm_DisplayHeight;   /*  8 */
+    UWORD sm_DisplayDepth;    /* 12 */
+    UWORD sm_OverscanType;    /* 14 */
+    BOOL  sm_AutoScroll;      /* 16 */
+    ULONG sm_BitMapWidth;     /* 20 */
+    ULONG sm_BitMapHeight;    /* 24 */
+    WORD  sm_LeftEdge;        /* 28 */
+    WORD  sm_TopEdge;         /* 30 */
+    WORD  sm_Width;           /* 32 */
+    WORD  sm_Height;          /* 34 */
+    BOOL  sm_InfoOpened;      /* 36 */
+    WORD  sm_InfoLeftEdge;    /* 40 */
+    WORD  sm_InfoTopEdge;     /* 42 */
+    APTR  sm_UserData;        /* 44 */
+    /* Clean-room inline backing buffer (after 48-byte NDK prefix) */
     char  sm_Title[64];
 };
 

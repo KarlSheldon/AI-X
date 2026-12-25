@@ -47,6 +47,19 @@
 #define ACCESS_WRITE    (-1L)
 
 typedef struct dos_fh {
+    /* Exact 44-byte NDK struct FileHandle prefix */
+    struct Message *fh_Link;     /*  0 */
+    struct MsgPort *fh_Port;     /*  4: DOSTRUE (-1) if interactive/console, 0 otherwise */
+    struct MsgPort *fh_Type;     /*  8: handler MsgPort (console or fs), NULL for NIL: */
+    BPTR            fh_Buf;      /* 12 */
+    LONG            fh_Pos;      /* 16 */
+    LONG            fh_End;      /* 20 */
+    LONG            fh_Func1;    /* 24 */
+    LONG            fh_Func2;    /* 28 */
+    LONG            fh_Func3;    /* 32 */
+    LONG            fh_Arg1;     /* 36 */
+    LONG            fh_Arg2;     /* 40 */
+    /* Clean-room fields after 44-byte NDK prefix */
     uint32_t magic;
     int      in_use;
     int      is_console;
@@ -85,6 +98,13 @@ static dos_pipe_t g_pipes[DOS_MAX_PIPES];
 extern LONG trans_Translate(const char *in, LONG inlen, STRPTR out, LONG outlen);
 
 typedef struct dos_lock {
+    /* Exact 20-byte NDK struct FileLock prefix */
+    BPTR            fl_Link;     /*  0 */
+    LONG            fl_Key;      /*  4 */
+    LONG            fl_Access;   /*  8 */
+    struct MsgPort *fl_Task;     /* 12 */
+    BPTR            fl_Volume;   /* 16 */
+    /* Clean-room fields after 20-byte NDK prefix */
     uint32_t     magic;
     int          in_use;
     LONG         mode;
@@ -93,6 +113,13 @@ typedef struct dos_lock {
     int          ent_count;
     int          ent_idx;
 } dos_lock_t;
+
+#if defined(__m68k__)
+_Static_assert(offsetof(dos_fh_t, fh_Type) == 8, "dos_fh_t.fh_Type != 8");
+_Static_assert((sizeof(dos_fh_t) % 4) == 0, "sizeof(dos_fh_t) not 4-byte aligned");
+_Static_assert(offsetof(dos_lock_t, fl_Task) == 12, "dos_lock_t.fl_Task != 12");
+_Static_assert((sizeof(dos_lock_t) % 4) == 0, "sizeof(dos_lock_t) not 4-byte aligned");
+#endif
 
 typedef struct dos_seg {
     uint32_t magic;
@@ -130,13 +157,21 @@ extern ULONG Date2Amiga(const struct ClockData *date);
 void dos_set_ioerr(LONG err) { g_dos_ioerr = err; g_ioerr = (int)err; }
 LONG dos_ioerr(void)         { return g_dos_ioerr; }
 
+APTR dos_GetConsoleTask(void);
+APTR dos_GetFileSysTask(void);
+
 void dos_lib_init(void) {
     if (g_fhs) return;
     g_fhs   = (dos_fh_t *)exec_alloc_mem(sizeof(dos_fh_t) * DOS_MAX_FHS, MEMF_PUBLIC | MEMF_CLEAR);
     g_locks = (dos_lock_t *)exec_alloc_mem(sizeof(dos_lock_t) * DOS_MAX_LOCKS, MEMF_PUBLIC | MEMF_CLEAR);
     g_segs  = (dos_seg_t *)exec_alloc_mem(sizeof(dos_seg_t) * DOS_MAX_SEGS, MEMF_PUBLIC | MEMF_CLEAR);
     if (g_fhs) {
+        struct MsgPort *con = (struct MsgPort *)dos_GetConsoleTask();
+        g_fhs[0].fh_Port = (struct MsgPort *)(uintptr_t)0xFFFFFFFFUL;
+        g_fhs[0].fh_Type = con;
         g_fhs[0].magic = 0x44464831U; g_fhs[0].in_use = 1; g_fhs[0].is_console = 1; g_fhs[0].mode = MODE_OLDFILE;
+        g_fhs[1].fh_Port = (struct MsgPort *)(uintptr_t)0xFFFFFFFFUL;
+        g_fhs[1].fh_Type = con;
         g_fhs[1].magic = 0x44464831U; g_fhs[1].in_use = 1; g_fhs[1].is_console = 1; g_fhs[1].mode = MODE_NEWFILE;
         g_fhs[0].unget_ch = -1; g_fhs[1].unget_ch = -1;
         g_stdin_fh  = MKBADDR(&g_fhs[0]);
@@ -146,16 +181,18 @@ void dos_lib_init(void) {
 }
 
 static dos_fh_t *fh_from_bptr(BPTR b) {
-    if (!b) return NULL;
+    if (!b || !g_fhs) return NULL;
     dos_fh_t *fh = (dos_fh_t *)BADDR(b);
-    if (!fh || fh->magic != 0x44464831U || !fh->in_use) return NULL;
+    if (fh < g_fhs || fh >= g_fhs + DOS_MAX_FHS) return NULL;
+    if (fh->magic != 0x44464831U || !fh->in_use) return NULL;
     return fh;
 }
 
 static dos_lock_t *lock_from_bptr(BPTR b) {
-    if (!b) return NULL;
+    if (!b || !g_locks) return NULL;
     dos_lock_t *lk = (dos_lock_t *)BADDR(b);
-    if (!lk || lk->magic != 0x444C4B31U || !lk->in_use) return NULL;
+    if (lk < g_locks || lk >= g_locks + DOS_MAX_LOCKS) return NULL;
+    if (lk->magic != 0x444C4B31U || !lk->in_use) return NULL;
     return lk;
 }
 
@@ -218,17 +255,23 @@ BPTR dos_Open(const char *name, LONG mode) {
 
     if (k68_stricmp(name, "NIL:") == 0) {
         fh->is_nil = 1;
+        fh->fh_Port = NULL;
+        fh->fh_Type = NULL;
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
     if (k68_stricmp(name, "*") == 0 || k68_strnicmp(name, "CON:", 4) == 0 || k68_stricmp(name, "CONSOLE:") == 0) {
         fh->is_console = 1;
+        fh->fh_Port = (struct MsgPort *)(uintptr_t)0xFFFFFFFFUL;
+        fh->fh_Type = (struct MsgPort *)dos_GetConsoleTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
     if (k68_strnicmp(name, "RAW:", 4) == 0) {
         fh->is_console = 1;
         fh->is_raw = 1;
+        fh->fh_Port = (struct MsgPort *)(uintptr_t)0xFFFFFFFFUL;
+        fh->fh_Type = (struct MsgPort *)dos_GetConsoleTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
@@ -239,6 +282,8 @@ BPTR dos_Open(const char *name, LONG mode) {
         if (pid < 0) { fh->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return 0; }
         fh->is_pipe = 1;
         fh->pipe_id = pid;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         if (mode == MODE_NEWFILE) {
             g_pipes[pid].writers++;
         } else if (mode == MODE_OLDFILE) {
@@ -253,19 +298,27 @@ BPTR dos_Open(const char *name, LONG mode) {
     }
     if (k68_strnicmp(name, "PRT:", 4) == 0 || k68_strnicmp(name, "PAR:", 4) == 0) {
         fh->is_prt = 1;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
     if (k68_strnicmp(name, "SER:", 4) == 0 || k68_strnicmp(name, "AUX:", 4) == 0) {
         fh->is_ser = 1;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
     if (k68_strnicmp(name, "SPEAK:", 6) == 0) {
         fh->is_speak = 1;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
+    fh->fh_Port = NULL;
+    fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
     char px[192];
     resolve_dos_path(name, px, sizeof(px));
     k68_strncpy(fh->path, px, sizeof(fh->path) - 1);
@@ -562,6 +615,10 @@ BPTR dos_Lock(const char *name, LONG mode) {
             lk->magic = 0x444C4B31U;
             lk->in_use = 1;
             lk->mode = mode;
+            extern APTR dos_GetFileSysTask(void);
+            lk->fl_Key = (LONG)(st.ino ? st.ino : (uint32_t)(i + 1));
+            lk->fl_Access = mode;
+            lk->fl_Task = (struct MsgPort *)dos_GetFileSysTask();
             k68_strncpy(lk->path, px, sizeof(lk->path) - 1);
             dos_set_ioerr(0);
             return MKBADDR(lk);
@@ -1522,7 +1579,11 @@ BOOL dos_IsInteractive(BPTR fh_b) {
     return (fh && (fh->is_console || fh->is_raw)) ? TRUE : FALSE;
 }
 
-void dos_Exit(LONG rc) { g_last_rc = (int)rc; }
+extern void k68_hunk_unwind(LONG rc);
+void dos_Exit(LONG rc) {
+    g_last_rc = (int)rc;
+    k68_hunk_unwind(rc);
+}
 
 BOOL dos_WaitForChar(BPTR fh_b, LONG timeout_us) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
@@ -1652,6 +1713,66 @@ APTR dos_CreateNewProc(const struct TagItem *tags) {
     return exec_root_process();
 }
 
+extern BPTR dos_GetProgramDir(void);
+extern int k68_exec_hunk_entry_ex(void *entry, const char *args, uint32_t arglen,
+                                  void *stack_top, void *sysbase);
+
+APTR dos_CreateProc(const char *name, LONG pri, BPTR segList, LONG stackSize) {
+    struct Process *child = (struct Process *)exec_alloc_mem(sizeof(struct Process),
+                                                             MEMF_PUBLIC | MEMF_CLEAR);
+    if (!child) return NULL;
+    uint32_t *segarr = (uint32_t *)exec_alloc_mem(16U, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!segarr) {
+        exec_free_mem(child, sizeof(struct Process));
+        return NULL;
+    }
+    segarr[0] = 3U;
+    segarr[1] = 0U;
+    segarr[2] = 0U;
+    segarr[3] = (uint32_t)segList;
+
+    child->pr_Task.tc_Node.ln_Type = NT_PROCESS;
+    child->pr_Task.tc_Node.ln_Pri  = (BYTE)pri;
+    child->pr_Task.tc_Node.ln_Name = (char *)(name ? name : "Process");
+    child->pr_Task.tc_SigAlloc     = 0x0000FFFFU;
+    exec_new_list(&child->pr_Task.tc_MemEntry, 10 /* NT_MEMORY */);
+
+    child->pr_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+    child->pr_MsgPort.mp_Flags        = 0; /* PA_SIGNAL */
+    child->pr_MsgPort.mp_SigBit       = 8;
+    child->pr_MsgPort.mp_SigTask      = &child->pr_Task;
+    exec_new_list(&child->pr_MsgPort.mp_MsgList, NT_MESSAGE);
+
+    child->pr_SegList        = MKBADDR(segarr);
+    child->pr_CIS            = dos_Input();
+    child->pr_COS            = dos_Output();
+    child->pr_ConsoleTask    = dos_GetConsoleTask();
+    child->pr_FileSystemTask = dos_GetFileSysTask();
+    child->pr_HomeDir        = dos_GetProgramDir();
+    child->pr_CLI            = 0;
+    struct Process *cur = (g_sysbase && g_sysbase->ThisTask)
+                              ? (struct Process *)g_sysbase->ThisTask
+                              : exec_root_process();
+    if (cur) child->pr_CurrentDir = cur->pr_CurrentDir;
+
+    if (segList) {
+        ULONG ssz = (stackSize >= 65536L) ? (ULONG)stackSize : 65536U;
+        uint8_t *stk = (uint8_t *)exec_alloc_mem(ssz, MEMF_PUBLIC);
+        if (stk) {
+            child->pr_Task.tc_SPLower = stk;
+            child->pr_Task.tc_SPUpper = stk + ssz;
+            child->pr_StackSize       = ssz;
+            struct Task *old_task = g_sysbase->ThisTask;
+            g_sysbase->ThisTask   = &child->pr_Task;
+            void *entry = (void *)((uint8_t *)BADDR(segList) + 4U);
+            (void)k68_exec_hunk_entry_ex(entry, "\n", 1U, stk + ssz - 16U, (void *)g_sysbase);
+            g_sysbase->ThisTask   = old_task;
+            exec_free_mem(stk, ssz);
+        }
+    }
+    return &child->pr_MsgPort;
+}
+
 STRPTR dos_GetArgStr(void) {
     struct Process *pr = exec_root_process();
     if (pr && pr->pr_Arguments) return pr->pr_Arguments;
@@ -1681,6 +1802,18 @@ void dos_SetProgramName(const char *name) {
     if (name && name[0]) {
         k68_strncpy(g_dos_progname, name, sizeof(g_dos_progname) - 1);
         g_dos_progname[sizeof(g_dos_progname) - 1] = '\0';
+        struct Process *pr = exec_root_process();
+        if (pr && pr->pr_CLI) {
+            struct CommandLineInterface *cli = (struct CommandLineInterface *)BADDR(pr->pr_CLI);
+            if (cli && cli->cli_CommandName) {
+                uint8_t *bs = (uint8_t *)BADDR(cli->cli_CommandName);
+                size_t l = k68_strlen(g_dos_progname);
+                if (l > 62U) l = 62U;
+                bs[0] = (uint8_t)l;
+                k68_memcpy(bs + 1, g_dos_progname, l);
+                bs[1 + l] = '\0';
+            }
+        }
     }
 }
 
@@ -1985,5 +2118,147 @@ APTR dos_FindVar(const char *name, ULONG type) {
     fs_wr32be(lv_buf + 16, (uint32_t)(uintptr_t)fv_val);
     fs_wr32be(lv_buf + 20, (uint32_t)k68_strlen(fv_val));
     return lv_buf;
+}
+
+static APTR g_dos_con_task = NULL;
+static APTR g_dos_fs_task = NULL;
+
+APTR dos_DeviceProc(const char *name) {
+    (void)name;
+    return dos_GetFileSysTask();
+}
+
+int dos_try_dispatch_packet(struct MsgPort *mp, struct Message *msg) {
+    if (!mp || !msg) return 0;
+    int is_fs  = (g_dos_fs_task  && mp == (struct MsgPort *)g_dos_fs_task);
+    int is_con = (g_dos_con_task && mp == (struct MsgPort *)g_dos_con_task);
+    if (!is_fs && !is_con) return 0;
+    uint8_t *dp = (uint8_t *)msg->mn_Node.ln_Name;
+    if (!dp) return 0;
+    uint32_t dp_link = fs_rd32be(dp + 0);
+    if (dp_link != (uint32_t)(uintptr_t)msg) return 0;
+    struct MsgPort *reply = (struct MsgPort *)(uintptr_t)fs_rd32be(dp + 4);
+    int32_t dp_type = (int32_t)fs_rd32be(dp + 8);
+    if (dp_type == 20) { /* ACTION_WAIT_CHAR */
+        fs_wr32be(dp + 12, 0U);
+        fs_wr32be(dp + 16, 0U);
+    } else if (dp_type == 1027) { /* ACTION_IS_FILESYSTEM */
+        fs_wr32be(dp + 12, is_fs ? 0xFFFFFFFFU : 0U);
+        fs_wr32be(dp + 16, 0U);
+    } else if (dp_type == 34 || dp_type == 21 || dp_type == 28 || dp_type == 27 || dp_type == 31 || dp_type == 994) {
+        /* ACTION_SET_DATE, SET_PROTECT, SET_COMMENT, FLUSH, INHIBIT, SCREEN_MODE */
+        fs_wr32be(dp + 12, 0xFFFFFFFFU); /* DOSTRUE */
+        fs_wr32be(dp + 16, 0U);
+    } else {
+        fs_wr32be(dp + 12, 0U);
+        fs_wr32be(dp + 16, 209U); /* ERROR_ACTION_NOT_KNOWN */
+    }
+    if (reply && reply != mp) {
+        fs_wr32be(dp + 4, (uint32_t)(uintptr_t)mp);
+        exec_put_msg(reply, msg);
+    }
+    return 1;
+}
+
+LONG dos_VFWritef(BPTR fh, const char *fmt, const LONG *argv) {
+    if (!fh || !fmt) return -1;
+    LONG n = 0;
+    int ai = 0;
+    for (const char *p = fmt; *p; p++) {
+        if (*p != '%') { dos_FPutC(fh, (LONG)(unsigned char)*p); n++; continue; }
+        p++;
+        if (!*p) break;
+        if (*p == '%') { dos_FPutC(fh, '%'); n++; continue; }
+        char c = *p;
+        LONG v = argv ? argv[ai++] : 0;
+        if (c == 'S' || c == 's') {
+            const char *s = (const char *)(uintptr_t)v;
+            if (s) { dos_FPuts(fh, s); n += (LONG)k68_strlen(s); }
+        } else if (c == 'C' || c == 'c') {
+            dos_FPutC(fh, v & 0xFFL); n++;
+        } else if (c == 'N' || c == 'n' || c == 'I' || c == 'i') {
+            char b[24]; k68_snprintf(b, sizeof(b), "%ld", (long)v);
+            dos_FPuts(fh, b); n += (LONG)k68_strlen(b);
+        } else if (c == 'X' || c == 'x') {
+            char b[24]; k68_snprintf(b, sizeof(b), "%lX", (unsigned long)v);
+            dos_FPuts(fh, b); n += (LONG)k68_strlen(b);
+        }
+    }
+    return n;
+}
+
+LONG dos_SetVBuf(BPTR fh, STRPTR buf, LONG type, LONG size) {
+    (void)fh; (void)buf; (void)type; (void)size;
+    return 0;
+}
+
+LONG dos_ExAll(BPTR lock_b, APTR buf, LONG size, LONG data, APTR ctrl) {
+    (void)lock_b; (void)buf; (void)size; (void)data; (void)ctrl;
+    dos_set_ioerr(209 /* ERROR_ACTION_NOT_KNOWN */);
+    return 0;
+}
+
+void dos_ExAllEnd(BPTR lock_b, APTR buf, LONG size, LONG data, APTR ctrl) {
+    (void)lock_b; (void)buf; (void)size; (void)data; (void)ctrl;
+}
+
+BOOL dos_ChangeMode(LONG type, BPTR obj, LONG newmode) {
+    (void)type; (void)obj; (void)newmode;
+    return TRUE;
+}
+
+APTR dos_GetConsoleTask(void) {
+    if (!g_dos_con_task) {
+        struct MsgPort *mp = exec_create_port(NULL, 0);
+        if (mp) { mp->mp_Flags = 2U; /* PA_IGNORE */ g_dos_con_task = mp; }
+    }
+    return g_dos_con_task;
+}
+
+APTR dos_SetConsoleTask(APTR task) {
+    APTR old = g_dos_con_task;
+    g_dos_con_task = task;
+    if (g_sysbase && g_sysbase->ThisTask) {
+        ((struct Process *)g_sysbase->ThisTask)->pr_ConsoleTask = task;
+    }
+    return old;
+}
+
+APTR dos_GetFileSysTask(void) {
+    if (!g_dos_fs_task) {
+        struct MsgPort *mp = exec_create_port(NULL, 0);
+        if (mp) { mp->mp_Flags = 2U; /* PA_IGNORE */ g_dos_fs_task = mp; }
+    }
+    return g_dos_fs_task;
+}
+
+APTR dos_SetFileSysTask(APTR task) {
+    APTR old = g_dos_fs_task;
+    g_dos_fs_task = task;
+    if (g_sysbase && g_sysbase->ThisTask) {
+        ((struct Process *)g_sysbase->ThisTask)->pr_FileSystemTask = task;
+    }
+    return old;
+}
+
+APTR dos_GetDeviceProc(const char *name, APTR dp) {
+    (void)dp;
+    uint8_t *ndp = (uint8_t *)exec_alloc_mem(16, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ndp) return NULL;
+    APTR mp = dos_DeviceProc(name);
+    fs_wr32be(ndp + 0, (uint32_t)(uintptr_t)mp);
+    return ndp;
+}
+
+void dos_FreeDeviceProc(APTR dp) {
+    if (dp) exec_free_mem(dp, 16);
+}
+
+BOOL dos_StartNotify(APTR nr) { (void)nr; return TRUE; }
+void dos_EndNotify(APTR nr) { (void)nr; }
+
+BOOL dos_SetOwner(const char *name, LONG owner_info) {
+    (void)name; (void)owner_info;
+    return TRUE;
 }
 

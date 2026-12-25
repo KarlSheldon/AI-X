@@ -127,6 +127,8 @@ struct DiskObject *GetIconTagList(const char *name, const struct TagItem *tags);
 BOOL PutIconTagList(const char *name, const struct DiskObject *icon, const struct TagItem *tags);
 struct DiskObject *NewDiskObject(LONG type);
 struct DiskObject *DupDiskObjectA(const struct DiskObject *diskObject, const struct TagItem *tags);
+void FreeFreeList(APTR freelist);
+BOOL AddFreeList(APTR freelist, APTR mem, ULONG size);
 struct DiskObject *icon_make_deficon_for_path(const char *path, BOOL is_dir, int wb_type);
 BOOL icon_write_info_buf(const struct DiskObject *dob, UBYTE **out_buf, ULONG *out_len);
 struct DiskObject *icon_read_info_buf(const UBYTE *buf, ULONG len);

@@ -305,7 +305,11 @@ void wb_desktop_apply_prefs(void) {
     struct TextAttr sta = { g_wb_prefs.scr_font_name, g_wb_prefs.scr_font_size, 0, 0 };
     g_scr_tf = OpenDiskFont(&sta);
     if (!g_scr_tf) g_scr_tf = font_builtin_topaz(8);
-    g_wb_scr->Font = g_scr_tf;
+    g_wb_scr->sc_TextFont = g_scr_tf;
+    if (g_scr_tf) {
+        g_wb_scr->sc_TextAttr.ta_YSize = g_scr_tf->tf_YSize;
+        g_wb_scr->Font = &g_wb_scr->sc_TextAttr;
+    }
 
     if (g_shell_tf) CloseFont(g_shell_tf);
     struct TextAttr syta = { g_wb_prefs.sys_font_name, g_wb_prefs.sys_font_size, 0, 0 };
@@ -651,7 +655,7 @@ static void drawer_redraw(struct Window *w, struct RastPort *rp) {
         }
     } else {
         LONG y = 14 - dw->scroll_y;
-        SetFont(rp, g_icon_tf ? g_icon_tf : g_wb_scr->Font);
+        SetFont(rp, g_icon_tf ? g_icon_tf : g_wb_scr->sc_TextFont);
         for (int i = 0; i < dw->item_cnt; i++) {
             drawer_item_t *it = &dw->items[i];
             if (it->selected) gfx_fill_rect_argb(rp, 2, y - 11, iw - 4, 15, 0xFF0055AAU);

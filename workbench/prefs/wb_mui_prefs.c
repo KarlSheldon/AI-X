@@ -201,7 +201,7 @@ static void muip_populate_lists(mui_prefs_ui_t *st) {
         if (scr) {
             wb_snprintf(sbuf, sizeof(sbuf), "Workbench  %ux%u  %u-bit  (Default)",
                         (unsigned)scr->Width, (unsigned)scr->Height,
-                        (unsigned)(scr->BitMap ? scr->BitMap->Depth : 32));
+                        (unsigned)(scr->sc_BitMapPtr ? scr->sc_BitMapPtr->Depth : 32));
             UnlockPubScreen(NULL, scr);
         } else {
             wb_strcpy(sbuf, "Workbench  1024x768  32-bit  (Default)");
@@ -560,7 +560,7 @@ static void psi_fill(mui_psi_ui_t *st) {
     struct Screen *scr = LockPubScreen("Workbench");
     ULONG w = 1024, h = 768, d = 32;
     if (scr) {
-        w = scr->Width; h = scr->Height; d = scr->BitMap ? scr->BitMap->Depth : 32;
+        w = scr->Width; h = scr->Height; d = scr->sc_BitMapPtr ? scr->sc_BitMapPtr->Depth : 32;
         UnlockPubScreen(NULL, scr);
     }
     wb_snprintf(st->rows[0], sizeof(st->rows[0]), "Workbench   %lux%lu   %lu-bit   [Default, Public]",
@@ -755,7 +755,7 @@ int cmd_psi(const char *args) {
     if (scr) {
         kcon_printf("Public screens:\n  Workbench  %ux%u  %u-bit  (Default)\n",
                     (unsigned)scr->Width, (unsigned)scr->Height,
-                    (unsigned)(scr->BitMap ? scr->BitMap->Depth : 32));
+                    (unsigned)(scr->sc_BitMapPtr ? scr->sc_BitMapPtr->Depth : 32));
         UnlockPubScreen(NULL, scr);
     } else {
         kcon_puts("Public screens:\n  Workbench  (default)\n");

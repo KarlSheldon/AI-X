@@ -698,6 +698,7 @@ def main():
         "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes", "Devs/MIDI", "Devs/Scanners",
         "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers",
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
+        "Modules",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
         "Samples", "Samples/Web", "Downloads", "Trashcan",
     ]

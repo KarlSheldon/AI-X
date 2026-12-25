@@ -8,6 +8,47 @@
 /* Clean-room gadtools.library v40.4 (all 12 gadget kinds + menus + bevel boxes)
  * and asl.library v45.0 (interactive File, Font with live 4-engine preview, & ScreenMode requesters!) */
 
+#define GT_EXT_SLOTS 512
+typedef struct gt_ext_slot {
+    const struct Gadget *key;
+    gt_gadget_ext_t ext;
+} gt_ext_slot_t;
+
+static gt_ext_slot_t g_gt_ext[GT_EXT_SLOTS];
+
+gt_gadget_ext_t *gt_find_ext(const struct Gadget *g) {
+    if (!g) return NULL;
+    for (int i = 0; i < GT_EXT_SLOTS; i++) {
+        if (g_gt_ext[i].key == g) return &g_gt_ext[i].ext;
+    }
+    return NULL;
+}
+
+gt_gadget_ext_t *gt_ensure_ext(struct Gadget *g) {
+    if (!g) return NULL;
+    gt_gadget_ext_t *ex = gt_find_ext(g);
+    if (ex) return ex;
+    for (int i = 0; i < GT_EXT_SLOTS; i++) {
+        if (!g_gt_ext[i].key) {
+            g_gt_ext[i].key = g;
+            wb_memset(&g_gt_ext[i].ext, 0, sizeof(g_gt_ext[i].ext));
+            return &g_gt_ext[i].ext;
+        }
+    }
+    return NULL;
+}
+
+void gt_free_ext(struct Gadget *g) {
+    if (!g) return;
+    for (int i = 0; i < GT_EXT_SLOTS; i++) {
+        if (g_gt_ext[i].key == g) {
+            g_gt_ext[i].key = NULL;
+            wb_memset(&g_gt_ext[i].ext, 0, sizeof(g_gt_ext[i].ext));
+            return;
+        }
+    }
+}
+
 APTR GetVisualInfoA(struct Screen *scr, const struct TagItem *tags) { (void)tags; return (APTR)scr; }
 void FreeVisualInfo(APTR vi) { (void)vi; }
 
@@ -26,6 +67,7 @@ void FreeGadgets(struct Gadget *gad) {
             if (si->Buffer) wb_free(si->Buffer);
             wb_free(si);
         }
+        gt_free_ext(gad);
         wb_free(gad);
         gad = nx;
     }
@@ -35,11 +77,12 @@ struct Gadget *CreateGadgetA(ULONG kind, struct Gadget *prev, const struct NewGa
     if (!ng) return NULL;
     struct Gadget *g = (struct Gadget *)wb_zalloc(sizeof(struct Gadget));
     if (!g) return NULL;
+    gt_gadget_ext_t *ex = gt_ensure_ext(g);
     g->LeftEdge = ng->ng_LeftEdge; g->TopEdge = ng->ng_TopEdge;
     g->Width = ng->ng_Width; g->Height = ng->ng_Height;
     g->GadgetID = ng->ng_GadgetID;
     g->UserData = ng->ng_UserData;
-    g->gt_Kind = (UWORD)kind;
+    if (ex) ex->gt_Kind = (UWORD)kind;
     if (ng->ng_GadgetText) {
         struct IntuiText *it = (struct IntuiText *)wb_zalloc(sizeof(struct IntuiText));
         it->IText = ng->ng_GadgetText;
@@ -47,56 +90,70 @@ struct Gadget *CreateGadgetA(ULONG kind, struct Gadget *prev, const struct NewGa
     }
     if (GetTagData(GA_Disabled, 0, tags)) g->Flags |= GFLG_DISABLED;
     switch (kind) {
-        case CHECKBOX_KIND: g->gt_Value = (LONG)GetTagData(GTCB_Checked, 0, tags); break;
+        case CHECKBOX_KIND:
+            if (ex) ex->gt_Value = (LONG)GetTagData(GTCB_Checked, 0, tags);
+            break;
         case CYCLE_KIND:
-            g->gt_Labels = (const char **)GetTagData(GTCY_Labels, 0, tags);
-            g->gt_Value  = (LONG)GetTagData(GTCY_Active, 0, tags);
+            if (ex) {
+                ex->gt_Labels = (const char **)GetTagData(GTCY_Labels, 0, tags);
+                ex->gt_Value  = (LONG)GetTagData(GTCY_Active, 0, tags);
+            }
             break;
         case SLIDER_KIND:
-            g->gt_Min   = (LONG)GetTagData(GTSL_Min, 0, tags);
-            g->gt_Max   = (LONG)GetTagData(GTSL_Max, 100, tags);
-            g->gt_Value = (LONG)GetTagData(GTSL_Level, 0, tags);
+            if (ex) {
+                ex->gt_Min   = (LONG)GetTagData(GTSL_Min, 0, tags);
+                ex->gt_Max   = (LONG)GetTagData(GTSL_Max, 100, tags);
+                ex->gt_Value = (LONG)GetTagData(GTSL_Level, 0, tags);
+            }
             break;
         case SCROLLER_KIND:
-            g->gt_Min = 0; g->gt_Max = (LONG)GetTagData(GTSC_Total, 100, tags);
-            g->gt_Value = (LONG)GetTagData(GTSC_Top, 0, tags);
+            if (ex) {
+                ex->gt_Min = 0; ex->gt_Max = (LONG)GetTagData(GTSC_Total, 100, tags);
+                ex->gt_Value = (LONG)GetTagData(GTSC_Top, 0, tags);
+            }
             break;
-        case NUMBER_KIND: g->gt_Value = (LONG)GetTagData(GTNM_Number, 0, tags); break;
+        case NUMBER_KIND:
+            if (ex) ex->gt_Value = (LONG)GetTagData(GTNM_Number, 0, tags);
+            break;
         case TEXT_KIND:
-            g->gt_Recessed = (BOOL)GetTagData(GTTX_Border, 0, tags);
+            if (ex) ex->gt_Recessed = (BOOL)GetTagData(GTTX_Border, 0, tags);
             if (!g->GadgetText) {
                 const char *tx = (const char *)GetTagData(GTTX_Text, 0, tags);
                 if (tx) { g->GadgetText = (struct IntuiText *)wb_zalloc(sizeof(struct IntuiText)); g->GadgetText->IText = (STRPTR)tx; }
             }
             break;
-        case PALETTE_KIND: g->gt_Value = (LONG)GetTagData(GTPA_Color, 0, tags); break;
+        case PALETTE_KIND:
+            if (ex) ex->gt_Value = (LONG)GetTagData(GTPA_Color, 0, tags);
+            break;
         case LISTVIEW_KIND: {
             APTR ld = (APTR)GetTagData(GTLV_Labels, 0, tags);
-            g->gt_Value = (LONG)GetTagData(GTLV_Selected, 0, tags);
-            g->gt_ListTop = (int)GetTagData(GTLV_Top, 0, tags);
-            if (ld) {
-                const struct List *lst = (const struct List *)ld;
-                if (lst->lh_Tail == NULL && lst->lh_Head && lst->lh_TailPred &&
-                    ((uintptr_t)lst->lh_Head & 1U) == 0) {
-                    static const char *g_lv_tmp[64];
-                    int c = 0;
-                    for (const struct Node *n = lst->lh_Head; n && n->ln_Succ && c < 63; n = n->ln_Succ) {
-                        g_lv_tmp[c++] = n->ln_Name ? n->ln_Name : "";
-                    }
-                    g_lv_tmp[c] = NULL;
-                    const char **cp = (const char **)wb_zalloc((size_t)(c + 1) * sizeof(char *));
-                    if (cp) {
-                        for (int i = 0; i <= c; i++) cp[i] = g_lv_tmp[i];
-                        g->gt_ListData = cp;
+            if (ex) {
+                ex->gt_Value = (LONG)GetTagData(GTLV_Selected, 0, tags);
+                ex->gt_ListTop = (int)GetTagData(GTLV_Top, 0, tags);
+                if (ld) {
+                    const struct List *lst = (const struct List *)ld;
+                    if (lst->lh_Tail == NULL && lst->lh_Head && lst->lh_TailPred &&
+                        ((uintptr_t)lst->lh_Head & 1U) == 0) {
+                        static const char *g_lv_tmp[64];
+                        int c = 0;
+                        for (const struct Node *n = lst->lh_Head; n && n->ln_Succ && c < 63; n = n->ln_Succ) {
+                            g_lv_tmp[c++] = n->ln_Name ? n->ln_Name : "";
+                        }
+                        g_lv_tmp[c] = NULL;
+                        const char **cp = (const char **)wb_zalloc((size_t)(c + 1) * sizeof(char *));
+                        if (cp) {
+                            for (int i = 0; i <= c; i++) cp[i] = g_lv_tmp[i];
+                            ex->gt_ListData = cp;
+                        } else {
+                            ex->gt_ListData = ld;
+                        }
+                        ex->gt_ListCount = c;
                     } else {
-                        g->gt_ListData = ld;
+                        ex->gt_ListData = ld;
+                        const char **arr = (const char **)ld;
+                        int c = 0; while (arr[c]) c++;
+                        ex->gt_ListCount = c;
                     }
-                    g->gt_ListCount = c;
-                } else {
-                    g->gt_ListData = ld;
-                    const char **arr = (const char **)ld;
-                    int c = 0; while (arr[c]) c++;
-                    g->gt_ListCount = c;
                 }
             }
             break;
@@ -109,7 +166,9 @@ struct Gadget *CreateGadgetA(ULONG kind, struct Gadget *prev, const struct NewGa
             si->MaxChars = maxc;
             si->Buffer = (STRPTR)wb_zalloc((size_t)maxc + 1);
             if (kind == INTEGER_KIND) {
-                wb_snprintf(si->Buffer, (size_t)maxc, "%ld", (long)GetTagData(GTIN_Number, 0, tags));
+                LONG num = (LONG)GetTagData(GTIN_Number, 0, tags);
+                si->LongInt = num;
+                wb_snprintf(si->Buffer, (size_t)maxc, "%ld", (long)num);
             } else {
                 const char *ini = (const char *)GetTagData(GTST_String, 0, tags);
                 if (ini) wb_strncpy(si->Buffer, ini, (size_t)maxc - 1);
@@ -127,15 +186,16 @@ struct Gadget *CreateGadgetA(ULONG kind, struct Gadget *prev, const struct NewGa
 void GT_SetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const struct TagItem *tags) {
     (void)req;
     if (!g) return;
+    gt_gadget_ext_t *ex = gt_ensure_ext(g);
     struct TagItem *p = (struct TagItem *)tags, *ti;
     while ((ti = NextTagItem(&p)) != NULL) {
-        if (ti->ti_Tag == GTCB_Checked) g->gt_Value = (LONG)ti->ti_Data;
-        else if (ti->ti_Tag == GTCY_Active) g->gt_Value = (LONG)ti->ti_Data;
-        else if (ti->ti_Tag == GTSL_Level) g->gt_Value = (LONG)ti->ti_Data;
-        else if (ti->ti_Tag == GTNM_Number) g->gt_Value = (LONG)ti->ti_Data;
-        else if (ti->ti_Tag == GTPA_Color) g->gt_Value = (LONG)ti->ti_Data;
-        else if (ti->ti_Tag == GTLV_Selected) g->gt_Value = (LONG)ti->ti_Data;
-        else if (ti->ti_Tag == GTLV_Labels) {
+        if (ti->ti_Tag == GTCB_Checked && ex) ex->gt_Value = (LONG)ti->ti_Data;
+        else if (ti->ti_Tag == GTCY_Active && ex) ex->gt_Value = (LONG)ti->ti_Data;
+        else if (ti->ti_Tag == GTSL_Level && ex) ex->gt_Value = (LONG)ti->ti_Data;
+        else if (ti->ti_Tag == GTNM_Number && ex) ex->gt_Value = (LONG)ti->ti_Data;
+        else if (ti->ti_Tag == GTPA_Color && ex) ex->gt_Value = (LONG)ti->ti_Data;
+        else if (ti->ti_Tag == GTLV_Selected && ex) ex->gt_Value = (LONG)ti->ti_Data;
+        else if (ti->ti_Tag == GTLV_Labels && ex) {
             APTR ld = (APTR)ti->ti_Data;
             int c = 0;
             if (ld) {
@@ -149,20 +209,27 @@ void GT_SetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const st
                     if (cp) {
                         for (int i = 0; i < c; i++) cp[i] = tmp[i];
                         cp[c] = NULL;
-                        g->gt_ListData = cp;
-                    } else g->gt_ListData = ld;
+                        ex->gt_ListData = cp;
+                    } else ex->gt_ListData = ld;
                 } else {
-                    g->gt_ListData = ld;
+                    ex->gt_ListData = ld;
                     const char **a = (const char **)ld;
                     while (a[c]) c++;
                 }
-            } else g->gt_ListData = NULL;
-            g->gt_ListCount = c;
+            } else ex->gt_ListData = NULL;
+            ex->gt_ListCount = c;
         } else if (ti->ti_Tag == GTTX_Text && g->GadgetText) g->GadgetText->IText = (STRPTR)ti->ti_Data;
         else if (ti->ti_Tag == GTST_String && g->SpecialInfo) {
             struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
             wb_strncpy(si->Buffer, (const char *)(uintptr_t)ti->ti_Data, (size_t)si->MaxChars - 1);
             si->BufferPos = si->NumChars = (WORD)wb_strlen(si->Buffer);
+        } else if (ti->ti_Tag == GTIN_Number && g->SpecialInfo) {
+            struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
+            si->LongInt = (LONG)ti->ti_Data;
+            if (si->Buffer && si->MaxChars > 1) {
+                wb_snprintf(si->Buffer, (size_t)si->MaxChars, "%ld", (long)si->LongInt);
+                si->BufferPos = si->NumChars = (WORD)wb_strlen(si->Buffer);
+            }
         } else if (ti->ti_Tag == GA_Disabled) {
             if (ti->ti_Data) g->Flags |= GFLG_DISABLED; else g->Flags &= ~GFLG_DISABLED;
         }
@@ -173,10 +240,12 @@ void GT_SetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const st
 LONG GT_GetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const struct TagItem *tags) {
     (void)win; (void)req;
     if (!g) return 0;
+    gt_gadget_ext_t *ex = gt_find_ext(g);
+    LONG val = ex ? ex->gt_Value : 0;
     struct TagItem *p = (struct TagItem *)tags, *ti;
     LONG n = 0;
     while ((ti = NextTagItem(&p)) != NULL) {
-        if (ti->ti_Data) { *(LONG *)(uintptr_t)ti->ti_Data = g->gt_Value; n++; }
+        if (ti->ti_Data) { *(LONG *)(uintptr_t)ti->ti_Data = val; n++; }
     }
     return n;
 }
@@ -265,9 +334,14 @@ APTR AllocAslRequest(ULONG reqType, const struct TagItem *tags) {
         const char *t = (const char *)GetTagData(ASLFR_TitleText, (ULONG)(uintptr_t)"Select File", tags);
         const char *d = (const char *)GetTagData(ASLFR_InitialDrawer, (ULONG)(uintptr_t)"SYS:Samples", tags);
         const char *f = (const char *)GetTagData(ASLFR_InitialFile, (ULONG)(uintptr_t)"", tags);
+        const char *p = (const char *)GetTagData(ASLFR_InitialPattern, (ULONG)(uintptr_t)"#?", tags);
+        w->u.fr.fr_File = w->u.fr.fr_FileBuf;
+        w->u.fr.fr_Drawer = w->u.fr.fr_DrawerBuf;
+        w->u.fr.fr_Pattern = w->u.fr.fr_PatternBuf;
         wb_strncpy(w->u.fr.fr_Title, t, sizeof(w->u.fr.fr_Title) - 1);
-        wb_strncpy(w->u.fr.fr_Drawer, d, sizeof(w->u.fr.fr_Drawer) - 1);
-        wb_strncpy(w->u.fr.fr_File, f, sizeof(w->u.fr.fr_File) - 1);
+        wb_strncpy(w->u.fr.fr_DrawerBuf, d, sizeof(w->u.fr.fr_DrawerBuf) - 1);
+        wb_strncpy(w->u.fr.fr_FileBuf, f, sizeof(w->u.fr.fr_FileBuf) - 1);
+        wb_strncpy(w->u.fr.fr_PatternBuf, p, sizeof(w->u.fr.fr_PatternBuf) - 1);
         w->u.fr.fr_SaveMode = (BOOL)GetTagData(ASLFR_DoSaveMode, 0, tags);
     } else if (reqType == ASL_FontRequest) {
         const char *t = (const char *)GetTagData(ASLFO_TitleText, (ULONG)(uintptr_t)"Select Font", tags);
@@ -325,10 +399,13 @@ static void fr_populate(fr_modal_t *fm) {
 #endif
     fm->ptrs[fm->count] = NULL;
     if (fm->g_list) {
-        fm->g_list->gt_ListData = fm->ptrs;
-        fm->g_list->gt_ListCount = fm->count;
-        fm->g_list->gt_ListTop = 0;
-        fm->g_list->gt_Value = 0;
+        gt_gadget_ext_t *lex = gt_ensure_ext(fm->g_list);
+        if (lex) {
+            lex->gt_ListData = fm->ptrs;
+            lex->gt_ListCount = fm->count;
+            lex->gt_ListTop = 0;
+            lex->gt_Value = 0;
+        }
     }
 }
 
@@ -342,42 +419,48 @@ static void fr_event(struct Window *w, struct IntuiMessage *m) {
         if (g->GadgetID == 1) { /* OK */
             struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
             struct StringInfo *fs = (struct StringInfo *)fm->g_file->SpecialInfo;
-            wb_strncpy(fm->fr->fr_Drawer, ds->Buffer, sizeof(fm->fr->fr_Drawer) - 1);
-            wb_strncpy(fm->fr->fr_File, fs->Buffer, sizeof(fm->fr->fr_File) - 1);
+            wb_strncpy(fm->fr->fr_DrawerBuf, ds->Buffer, sizeof(fm->fr->fr_DrawerBuf) - 1);
+            wb_strncpy(fm->fr->fr_FileBuf, fs->Buffer, sizeof(fm->fr->fr_FileBuf) - 1);
+            fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
+            fm->fr->fr_File = fm->fr->fr_FileBuf;
             fm->done = TRUE; fm->ok = TRUE;
         } else if (g->GadgetID == 2) { /* Cancel */
             fm->done = TRUE; fm->ok = FALSE;
         } else if (g->GadgetID == 3) { /* Parent */
-            char *d = fm->fr->fr_Drawer;
+            char *d = fm->fr->fr_DrawerBuf;
             size_t l = wb_strlen(d);
             while (l > 0 && d[l - 1] == '/') d[--l] = 0;
             char *sl = NULL;
             for (char *p = d; *p; p++) if (*p == '/') sl = p;
             if (sl) *sl = 0;
             else { char *cl = wb_strchr(d, ':'); if (cl) cl[1] = 0; }
+            fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
             struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
             wb_strcpy(ds->Buffer, d); ds->BufferPos = ds->NumChars = (WORD)wb_strlen(d);
             fr_populate(fm);
             intuition_redraw_window(w);
         } else if (g->GadgetID == 4) { /* List click */
-            int idx = (int)g->gt_Value;
+            gt_gadget_ext_t *ex = gt_find_ext(g);
+            int idx = ex ? (int)ex->gt_Value : -1;
             if (idx >= 0 && idx < fm->count) {
                 if (fm->is_dir[idx]) {
                     char dn[64]; wb_strncpy(dn, fm->entries[idx] + 1, 62);
                     size_t l = wb_strlen(dn); if (l && dn[l - 1] == ']') dn[l - 1] = 0;
                     char nd[192];
-                    size_t dl = wb_strlen(fm->fr->fr_Drawer);
-                    if (dl && (fm->fr->fr_Drawer[dl - 1] == ':' || fm->fr->fr_Drawer[dl - 1] == '/'))
-                        wb_snprintf(nd, sizeof(nd), "%s%s", fm->fr->fr_Drawer, dn);
-                    else wb_snprintf(nd, sizeof(nd), "%s/%s", fm->fr->fr_Drawer, dn);
-                    wb_strncpy(fm->fr->fr_Drawer, nd, sizeof(fm->fr->fr_Drawer) - 1);
+                    size_t dl = wb_strlen(fm->fr->fr_DrawerBuf);
+                    if (dl && (fm->fr->fr_DrawerBuf[dl - 1] == ':' || fm->fr->fr_DrawerBuf[dl - 1] == '/'))
+                        wb_snprintf(nd, sizeof(nd), "%s%s", fm->fr->fr_DrawerBuf, dn);
+                    else wb_snprintf(nd, sizeof(nd), "%s/%s", fm->fr->fr_DrawerBuf, dn);
+                    wb_strncpy(fm->fr->fr_DrawerBuf, nd, sizeof(fm->fr->fr_DrawerBuf) - 1);
+                    fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
                     struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
                     wb_strcpy(ds->Buffer, nd); ds->BufferPos = ds->NumChars = (WORD)wb_strlen(nd);
                     fr_populate(fm);
                 } else {
-                    wb_strncpy(fm->fr->fr_File, fm->entries[idx], sizeof(fm->fr->fr_File) - 1);
+                    wb_strncpy(fm->fr->fr_FileBuf, fm->entries[idx], sizeof(fm->fr->fr_FileBuf) - 1);
+                    fm->fr->fr_File = fm->fr->fr_FileBuf;
                     struct StringInfo *fs = (struct StringInfo *)fm->g_file->SpecialInfo;
-                    wb_strcpy(fs->Buffer, fm->fr->fr_File); fs->BufferPos = fs->NumChars = (WORD)wb_strlen(fs->Buffer);
+                    wb_strcpy(fs->Buffer, fm->fr->fr_FileBuf); fs->BufferPos = fs->NumChars = (WORD)wb_strlen(fs->Buffer);
                 }
                 intuition_redraw_window(w);
             }
@@ -474,11 +557,11 @@ static void fo_event(struct Window *w, struct IntuiMessage *m) {
             }
             fm->done = TRUE; fm->ok = TRUE;
         } else if (g->GadgetID == 2) { fm->done = TRUE; fm->ok = FALSE; }
-        else if (g->GadgetID == 3) { fm->sel = (int)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
-        else if (g->GadgetID == 4) { fm->sz = (UWORD)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
-        else if (g->GadgetID == 5) { fm->bold = (BOOL)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
-        else if (g->GadgetID == 6) { fm->italic = (BOOL)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
-        else if (g->GadgetID == 7) { fm->under = (BOOL)g->gt_Value; fo_update_preview(fm); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { gt_gadget_ext_t *ex = gt_find_ext(g); fm->sel = ex ? (int)ex->gt_Value : 0; fo_update_preview(fm); intuition_redraw_window(w); }
+        else if (g->GadgetID == 4) { gt_gadget_ext_t *ex = gt_find_ext(g); fm->sz = (UWORD)(ex ? ex->gt_Value : 14); fo_update_preview(fm); intuition_redraw_window(w); }
+        else if (g->GadgetID == 5) { gt_gadget_ext_t *ex = gt_find_ext(g); fm->bold = ex ? (BOOL)ex->gt_Value : FALSE; fo_update_preview(fm); intuition_redraw_window(w); }
+        else if (g->GadgetID == 6) { gt_gadget_ext_t *ex = gt_find_ext(g); fm->italic = ex ? (BOOL)ex->gt_Value : FALSE; fo_update_preview(fm); intuition_redraw_window(w); }
+        else if (g->GadgetID == 7) { gt_gadget_ext_t *ex = gt_find_ext(g); fm->under = ex ? (BOOL)ex->gt_Value : FALSE; fo_update_preview(fm); intuition_redraw_window(w); }
     }
 }
 
@@ -514,10 +597,12 @@ static void sm_event(struct Window *w, struct IntuiMessage *im) {
         } else if (cg->GadgetID == 2) {
             m->done = TRUE;
         } else if (cg->GadgetID == 3) {
-            int pick = m->page_off + (int)cg->gt_Value;
+            gt_gadget_ext_t *ex = gt_find_ext(cg);
+            int pick = m->page_off + (ex ? (int)ex->gt_Value : 0);
             if (pick >= 0 && pick < m->count) m->sel = pick;
         } else if (cg->GadgetID == 4) {
-            m->depth = dep_vals[cg->gt_Value % 5U];
+            gt_gadget_ext_t *ex = gt_find_ext(cg);
+            m->depth = dep_vals[(ex ? (ULONG)ex->gt_Value : 0U) % 5U];
         } else if (cg->GadgetID == 5 || cg->GadgetID == 6) {
             if (cg->GadgetID == 5 && m->page_off >= 10) m->page_off -= 10;
             else if (cg->GadgetID == 6 && m->page_off + 10 < m->count) m->page_off += 10;

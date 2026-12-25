@@ -280,13 +280,45 @@ extern void lvo2_rb_allocnode(void), lvo2_rb_freenode(void), lvo2_rb_setnode(voi
 extern void lvo2_sb_allocnode(void), lvo2_sb_freenode(void), lvo2_sb_setnode(void), lvo2_sb_getnode(void);
 extern void lvo2_te_hilite(void);
 
+extern void lvo2_int_addgad(void), lvo2_int_clrptr(void), lvo2_int_closewb(void), lvo2_int_drawborder(void);
+extern void lvo2_int_drawimage(void), lvo2_int_modprop(void), lvo2_int_offgad(void), lvo2_int_ongad(void);
+extern void lvo2_int_openwb(void), lvo2_int_printitext(void), lvo2_int_refgads(void), lvo2_int_remgad(void);
+extern void lvo2_int_repmouse(void), lvo2_int_setptr(void), lvo2_int_showtitle(void), lvo2_int_viewaddr(void);
+extern void lvo2_int_vpaddr(void), lvo2_int_itlen(void), lvo2_int_wbback(void), lvo2_int_wbfront(void);
+extern void lvo2_int_autoreq(void), lvo2_int_allocrem(void), lvo2_int_freerem(void), lvo2_int_lockibase(void);
+extern void lvo2_int_unlockibase(void), lvo2_int_getscrdata(void), lvo2_int_refglist(void), lvo2_int_addglist(void);
+extern void lvo2_int_remglist(void), lvo2_int_actgad(void), lvo2_int_newmodprop(void), lvo2_int_zipwin(void);
+extern void lvo2_int_getdefpub(void), lvo2_int_buildez(void), lvo2_int_sysreqh(void), lvo2_int_drawimgst(void);
+extern void lvo2_int_dogadmeth(void), lvo2_int_setwinptr(void);
+
+extern void lvo2_gfx_cleareol(void), lvo2_gfx_clearscr(void), lvo2_gfx_drawell(void), lvo2_gfx_setrast(void);
+extern void lvo2_gfx_areamove(void), lvo2_gfx_areadraw(void), lvo2_gfx_areaend(void), lvo2_gfx_initarea(void);
+extern void lvo2_gfx_scrollrp(void), lvo2_gfx_waitbovp(void), lvo2_gfx_locklrom(void), lvo2_gfx_unlocklrom(void);
+extern void lvo2_gfx_andrectrgn(void), lvo2_gfx_orrectrgn(void), lvo2_gfx_newrgn(void), lvo2_gfx_clrrectrgn(void);
+extern void lvo2_gfx_clrrgn(void), lvo2_gfx_disprgn(void), lvo2_gfx_setrgb4cm(void), lvo2_gfx_eraserect(void);
+extern void lvo2_gfx_getapen(void), lvo2_gfx_getbpen(void), lvo2_gfx_getdrmd(void), lvo2_gfx_getolpen(void);
+extern void lvo2_gfx_setabpendrmd(void);
+
+extern void lvo2_dos_devproc(void), lvo2_dos_vfwritef(void), lvo2_dos_setvbuf(void), lvo2_dos_exall(void);
+extern void lvo2_dos_chgmode(void), lvo2_dos_getcontask(void), lvo2_dos_setcontask(void), lvo2_dos_getfstask(void);
+extern void lvo2_dos_setfstask(void), lvo2_dos_getdevproc(void), lvo2_dos_freedevproc(void), lvo2_dos_readitem(void);
+extern void lvo2_dos_startnot(void), lvo2_dos_endnot(void), lvo2_dos_exallend(void), lvo2_dos_setowner(void);
+
+extern void lvo2_lay_cr_up(void), lvo2_lay_cr_bh(void), lvo2_lay_move(void), lvo2_lay_size(void);
+extern void lvo2_lay_scroll(void), lvo2_lay_begupd(void), lvo2_lay_endupd(void), lvo2_lay_lock(void);
+extern void lvo2_lay_unlock(void), lvo2_lay_lockall(void), lvo2_lay_unlockall(void), lvo2_lay_instclip(void);
+extern void lvo2_lay_movesize(void);
+
+extern void lvo2_icon_freefl(void), lvo2_icon_addfl(void), lvo2_icon_bumprev(void);
+extern void lvo2_icon_gettag(void), lvo2_icon_puttag(void);
+
 extern void lvo2_exec_initstruct(void), lvo2_exec_makelib(void), lvo2_exec_makefuncs(void);
 extern void lvo2_exec_allocate(void), lvo2_exec_deallocate(void), lvo2_exec_allocabs(void);
 extern void lvo2_exec_allocentry(void), lvo2_exec_freeentry(void);
 extern void lvo2_exec_addtask(void), lvo2_exec_remtask(void);
 extern void lvo2_exec_obtsemlist(void), lvo2_exec_relsemlist(void), lvo2_exec_stackswap(void);
 
-extern void lvo2_dos_exit(void), lvo2_dos_waitforchar(void), lvo2_dos_allocobj(void), lvo2_dos_freeobj(void);
+extern void lvo2_dos_exit(void), lvo2_dos_createproc(void), lvo2_dos_waitforchar(void), lvo2_dos_allocobj(void), lvo2_dos_freeobj(void);
 extern void lvo2_dos_duplkfh(void), lvo2_dos_openfromlk(void), lvo2_dos_parentfh(void), lvo2_dos_namefromfh(void);
 extern void lvo2_dos_splitname(void), lvo2_dos_setmode(void), lvo2_dos_readlink(void), lvo2_dos_makelink(void);
 extern void lvo2_dos_setfilesize(void), lvo2_dos_errorrep(void), lvo2_dos_cli(void), lvo2_dos_createnewproc(void);
@@ -348,11 +380,11 @@ _Static_assert(sizeof(struct Process) == 228, "sizeof(Process) != 228");
 #endif
 
 struct ExecBase *g_sysbase = NULL;
-static struct Process g_root_proc;
-static struct CommandLineInterface g_root_cli;
-static uint32_t g_cli_setname_w[16];
-static uint32_t g_cli_cmdname_w[16];
-static uint32_t g_cli_prompt_w[16];
+static _Alignas(4) struct Process g_root_proc;
+static _Alignas(4) struct CommandLineInterface g_root_cli;
+static _Alignas(4) uint32_t g_cli_setname_w[16];
+static _Alignas(4) uint32_t g_cli_cmdname_w[16];
+static _Alignas(4) uint32_t g_cli_prompt_w[16];
 
 struct Process *exec_root_process(void) { return &g_root_proc; }
 
@@ -493,15 +525,23 @@ ULONG exec_wait_sig(ULONG sigSet) {
         return got;
     }
     if (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows()) {
+        extern void gfx_present(void);
+        gfx_present();
         for (;;) {
+            extern int kcon_serial_try_getc(void);
+            int ch = kcon_try_getc();
+            if (ch < 0) ch = kcon_serial_try_getc();
+            if (ch == 0x03) { /* Ctrl-C -> SIGBREAKF_CTRL_C */
+                t->tc_SigRecvd |= (1UL << 12);
+                if (!(sigSet & (1UL << 12))) {
+                    extern void intuition_close_sig_window(ULONG sigSet);
+                    intuition_close_sig_window(sigSet);
+                }
+            }
             intuition_poll_input();
             intuition_process_tick();
             mui_tick_all();
             net_poll();
-            int ch = kcon_try_getc();
-            if (ch == 0x03) { /* Ctrl-C -> SIGBREAKF_CTRL_C */
-                t->tc_SigRecvd |= (1UL << 12);
-            }
             got = t->tc_SigRecvd & sigSet;
             if (got) {
                 t->tc_SigRecvd &= ~got;
@@ -914,6 +954,8 @@ struct MsgPort *exec_find_port(const char *name) { return (struct MsgPort *)exec
 
 void exec_put_msg(struct MsgPort *mp, struct Message *msg) {
     if (!mp || !msg) return;
+    extern int dos_try_dispatch_packet(struct MsgPort *mp, struct Message *msg);
+    if (dos_try_dispatch_packet(mp, msg)) return;
     exec_add_tail(&mp->mp_MsgList, &msg->mn_Node);
     if (arexx_try_dispatch_port_msg(mp, msg)) return;
     if (mp->mp_Flags == 0 && mp->mp_SigTask && mp->mp_SigBit < 32) {
@@ -929,19 +971,31 @@ struct Message *exec_get_msg(struct MsgPort *mp) {
 }
 struct Message *exec_wait_port(struct MsgPort *mp) {
     if (!mp) return NULL;
+    if (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail &&
+        (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows())) {
+        extern void gfx_present(void);
+        gfx_present();
+    }
     while (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail) {
+        extern int kcon_serial_try_getc(void);
+        int ch = kcon_try_getc();
+        if (ch < 0) ch = kcon_serial_try_getc();
+        if (ch == 0x03) { /* Ctrl-C closes matching window or breaks WaitPort safely */
+            extern void intuition_close_port_window(struct MsgPort *mp);
+            intuition_close_port_window(mp);
+            if (mp->mp_MsgList.lh_Head != (struct Node *)&mp->mp_MsgList.lh_Tail) {
+                break;
+            }
+            struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
+            t->tc_SigRecvd |= (1UL << 12);
+            return NULL;
+        }
         if (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows()) {
             intuition_poll_input();
             intuition_process_tick();
             mui_tick_all();
         }
         net_poll();
-        int ch = kcon_try_getc();
-        if (ch == 0x03) { /* Ctrl-C breaks WaitPort safely */
-            struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
-            t->tc_SigRecvd |= (1UL << 12);
-            return NULL;
-        }
     }
     return (struct Message *)mp->mp_MsgList.lh_Head;
 }
@@ -1083,7 +1137,20 @@ void exec_send_io(struct IORequest *ior) {
 }
 
 struct IORequest *exec_check_io(struct IORequest *ior) { return ior; }
-LONG exec_wait_io(struct IORequest *ior) { return ior ? (LONG)ior->io_Error : -1; }
+LONG exec_wait_io(struct IORequest *ior) {
+    if (!ior) return -1;
+    if (!(ior->io_Flags & IOF_QUICK) && ior->io_Message.mn_ReplyPort) {
+        struct MsgPort *rp = ior->io_Message.mn_ReplyPort;
+        struct Node *target = &ior->io_Message.mn_Node;
+        for (struct Node *n = rp->mp_MsgList.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+            if (n == target) {
+                exec_remove(target);
+                break;
+            }
+        }
+    }
+    return (LONG)ior->io_Error;
+}
 LONG exec_abort_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device) return 0;
     if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
@@ -1135,18 +1202,42 @@ APTR exec_raw_do_fmt(const char *fmt, APTR dataStream, APTR putChProc, APTR putC
         p++;
         if (*p == '%') { call_putch(putChProc, '%', &pdata); p++; continue; }
         char pad = ' ';
-        int width = 0, is_long = 0;
-        if (*p == '-') p++;
-        if (*p == '0') { pad = '0'; p++; }
+        int left_align = 0, width = 0, prec = -1, is_long = 0;
+        if (*p == '-') { left_align = 1; p++; }
+        if (*p == '0' && !left_align) { pad = '0'; p++; }
         while (*p >= '0' && *p <= '9') { width = width * 10 + (*p - '0'); p++; }
+        if (*p == '.') {
+            p++;
+            prec = 0;
+            while (*p >= '0' && *p <= '9') { prec = prec * 10 + (*p - '0'); p++; }
+        }
         if (*p == 'l') { is_long = 1; p++; }
         char spec = *p ? *p++ : '\0';
         char tmp[32];
         tmp[0] = '\0';
-        if (spec == 's') {
-            uint32_t sp = ds ? fs_rd32be(ds) : 0; ds += 4;
-            const char *s = sp ? (const char *)(uintptr_t)sp : "";
-            while (*s) call_putch(putChProc, (uint8_t)*s++, &pdata);
+        if (spec == 's' || spec == 'b') {
+            const char *s = "";
+            int slen = 0;
+            if (spec == 'b') {
+                uint32_t bp = ds ? fs_rd32be(ds) : 0; ds += 4;
+                if (bp) {
+                    const uint8_t *b = (const uint8_t *)((uintptr_t)bp << 2);
+                    slen = (int)b[0];
+                    s = (const char *)(b + 1);
+                }
+            } else {
+                uint32_t sp = ds ? fs_rd32be(ds) : 0; ds += 4;
+                s = sp ? (const char *)(uintptr_t)sp : "";
+                while (s[slen]) slen++;
+            }
+            if (prec >= 0 && prec < slen) slen = prec;
+            if (!left_align) {
+                for (int i = slen; i < width; i++) call_putch(putChProc, ' ', &pdata);
+            }
+            for (int i = 0; i < slen; i++) call_putch(putChProc, (uint8_t)s[i], &pdata);
+            if (left_align) {
+                for (int i = slen; i < width; i++) call_putch(putChProc, ' ', &pdata);
+            }
             continue;
         } else if (spec == 'c') {
             uint32_t cv = is_long ? fs_rd32be(ds) : (uint32_t)fs_rd16be(ds);
@@ -1164,8 +1255,22 @@ APTR exec_raw_do_fmt(const char *fmt, APTR dataStream, APTR putChProc, APTR putC
             else if (spec == 'u') k68_snprintf(tmp, sizeof(tmp), "%u", val);
             else k68_snprintf(tmp, sizeof(tmp), spec == 'X' ? "%X" : "%x", val);
             int tl = (int)k68_strlen(tmp);
-            while (tl < width) { call_putch(putChProc, (uint8_t)pad, &pdata); width--; }
+            if (prec > 0 && tl < prec) {
+                int nz = prec - tl;
+                if (nz > (int)sizeof(tmp) - tl - 1) nz = (int)sizeof(tmp) - tl - 1;
+                if (nz > 0) {
+                    for (int i = tl; i >= 0; i--) tmp[i + nz] = tmp[i];
+                    for (int i = 0; i < nz; i++) tmp[i] = '0';
+                    tl += nz;
+                }
+            }
+            if (!left_align) {
+                for (int i = tl; i < width; i++) call_putch(putChProc, (uint8_t)pad, &pdata);
+            }
             for (int i = 0; i < tl; i++) call_putch(putChProc, (uint8_t)tmp[i], &pdata);
+            if (left_align) {
+                for (int i = tl; i < width; i++) call_putch(putChProc, ' ', &pdata);
+            }
         }
     }
     call_putch(putChProc, 0, &pdata);
@@ -1214,9 +1319,37 @@ ULONG exec_sum_library(struct Library *lib) {
     return sum;
 }
 
+static uint8_t *g_int_base_ptr = NULL;
+static uint8_t *g_gfx_base_ptr = NULL;
+
+struct Window;
+struct Screen;
+struct TextFont;
+
+void exec_sync_lib_bases(struct Window *act_win, struct Screen *act_scr,
+                         struct Screen *first_scr, WORD mx, WORD my,
+                         ULONG sec, ULONG usec, struct TextFont *def_font) {
+    if (g_int_base_ptr) {
+        fs_wr32be(g_int_base_ptr + 52, (uint32_t)(uintptr_t)act_win);
+        fs_wr32be(g_int_base_ptr + 56, (uint32_t)(uintptr_t)act_scr);
+        fs_wr32be(g_int_base_ptr + 60, (uint32_t)(uintptr_t)first_scr);
+        fs_wr16be(g_int_base_ptr + 68, (uint16_t)my);
+        fs_wr16be(g_int_base_ptr + 70, (uint16_t)mx);
+        fs_wr32be(g_int_base_ptr + 72, sec);
+        fs_wr32be(g_int_base_ptr + 76, usec);
+    }
+    if (g_gfx_base_ptr && def_font) {
+        fs_wr32be(g_gfx_base_ptr + 154, (uint32_t)(uintptr_t)def_font);
+    }
+}
+
 static struct Library *alloc_lib_with_lvos(const char *name, UWORD ver, UWORD rev,
                                            const char *id, UWORD neg_sz, UBYTE ntype) {
-    uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + sizeof(struct Library) + 64, MEMF_PUBLIC | MEMF_CLEAR);
+    UWORD pos_sz = (UWORD)sizeof(struct Library);
+    if (k68_stricmp(name, "intuition.library") == 0)     pos_sz = 96;
+    else if (k68_stricmp(name, "graphics.library") == 0) pos_sz = 512;
+    else if (k68_stricmp(name, "dos.library") == 0)      pos_sz = 96;
+    uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz + 64, MEMF_PUBLIC | MEMF_CLEAR);
     if (!raw) return NULL;
     struct Library *lib = (struct Library *)(raw + neg_sz);
     for (int off = 6; off <= (int)neg_sz; off += 6) set_lvo((uint8_t *)lib, off, (APTR)lvo_exec_stub_ok);
@@ -1227,11 +1360,13 @@ static struct Library *alloc_lib_with_lvos(const char *name, UWORD ver, UWORD re
     lib->lib_Node.ln_Type = ntype;
     lib->lib_Node.ln_Name = nc;
     lib->lib_NegSize  = neg_sz;
-    lib->lib_PosSize  = sizeof(struct Library);
+    lib->lib_PosSize  = pos_sz;
     lib->lib_Version  = ver;
     lib->lib_Revision = rev;
     lib->lib_IdString = ic;
     lib->lib_OpenCnt  = 1;
+    if (k68_stricmp(name, "intuition.library") == 0)     g_int_base_ptr = (uint8_t *)lib;
+    else if (k68_stricmp(name, "graphics.library") == 0) g_gfx_base_ptr = (uint8_t *)lib;
     return lib;
 }
 
@@ -1306,6 +1441,7 @@ void exec_init(void) {
     g_root_proc.pr_Task.tc_Node.ln_Type = NT_PROCESS;
     g_root_proc.pr_Task.tc_Node.ln_Name = "AmigaDOS Shell";
     g_root_proc.pr_Task.tc_SigAlloc = 0x0000FFFFU;
+    exec_new_list(&g_root_proc.pr_Task.tc_MemEntry, 10 /* NT_MEMORY */);
     g_root_proc.pr_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
     g_root_proc.pr_MsgPort.mp_Flags = 0; /* PA_SIGNAL */
     g_root_proc.pr_MsgPort.mp_SigBit = 8;
@@ -1354,6 +1490,10 @@ void exec_init(void) {
     volatile uintptr_t abs_exec = ABS_EXEC_BASE_ADDR;
     *(volatile uint32_t *)abs_exec = (uint32_t)(uintptr_t)g_sysbase;
     dos_lib_init();
+    extern APTR dos_GetConsoleTask(void);
+    extern APTR dos_GetFileSysTask(void);
+    g_root_proc.pr_ConsoleTask    = dos_GetConsoleTask();
+    g_root_proc.pr_FileSystemTask = dos_GetFileSysTask();
     g_root_proc.pr_CIS = dos_Input();
     g_root_proc.pr_COS = dos_Output();
     g_root_cli.cli_StandardInput  = g_root_cli.cli_CurrentInput  = g_root_proc.pr_CIS;
@@ -1370,7 +1510,8 @@ static const lvo_ent_t g_dos_lvos[] = {
     { 102, (APTR)lvo2_dos_examine },    { 108, (APTR)lvo2_dos_exnext },
     { 114, (APTR)lvo2_dos_info },       { 120, (APTR)lvo2_dos_createdir },
     { 126, (APTR)lvo2_dos_currentdir }, { 132, (APTR)lvo2_dos_ioerr },
-    { 144, (APTR)lvo2_dos_exit },       { 150, (APTR)lvo2_dos_loadseg },
+    { 138, (APTR)lvo2_dos_createproc }, { 144, (APTR)lvo2_dos_exit },
+    { 150, (APTR)lvo2_dos_loadseg },
     { 156, (APTR)lvo2_dos_unloadseg },  { 180, (APTR)lvo2_dos_setcomment },
     { 186, (APTR)lvo2_dos_setprot },    { 192, (APTR)lvo2_dos_datestamp },
     { 198, (APTR)lvo2_dos_delay },      { 204, (APTR)lvo2_dos_waitforchar },
@@ -1423,6 +1564,14 @@ static const lvo_ent_t g_dos_lvos[] = {
     { 1026, (APTR)lvo2_dos_getcurdir }, { 1032, (APTR)lvo2_dos_getfilesize },
     { 1038, (APTR)lvo2_dos_chpos },     { 1128, (APTR)lvo2_dos_puterrstr },
     { 1134, (APTR)lvo2_dos_errout },    { 1140, (APTR)lvo2_dos_selerr },
+    { 174, (APTR)lvo2_dos_devproc },    { 348, (APTR)lvo2_dos_vfwritef },
+    { 366, (APTR)lvo2_dos_setvbuf },    { 432, (APTR)lvo2_dos_exall },
+    { 450, (APTR)lvo2_dos_chgmode },    { 510, (APTR)lvo2_dos_getcontask },
+    { 516, (APTR)lvo2_dos_setcontask }, { 522, (APTR)lvo2_dos_getfstask },
+    { 528, (APTR)lvo2_dos_setfstask },  { 642, (APTR)lvo2_dos_getdevproc },
+    { 648, (APTR)lvo2_dos_freedevproc },{ 810, (APTR)lvo2_dos_readitem },
+    { 888, (APTR)lvo2_dos_startnot },   { 894, (APTR)lvo2_dos_endnot },
+    { 990, (APTR)lvo2_dos_exallend },   { 996, (APTR)lvo2_dos_setowner },
 };
 
 static const lvo_ent_t g_util_lvos[] = {
@@ -1519,6 +1668,19 @@ static const lvo_ent_t g_gfx_lvos[] = {
     { 774, (APTR)lvo2_gfx_wrpxline8 },{ 780, (APTR)lvo2_gfx_rdpxarr8 },
     { 786, (APTR)lvo2_gfx_wrpxarr8 },{ 882, (APTR)lvo2_gfx_loadrgb32 },
     { 900, (APTR)lvo2_gfx_getrgb32 },{ 1056,(APTR)lvo2_gfx_wrchunky },
+    { 42,  (APTR)lvo2_gfx_cleareol },{ 48,  (APTR)lvo2_gfx_clearscr },
+    { 180, (APTR)lvo2_gfx_drawell }, { 234, (APTR)lvo2_gfx_setrast },
+    { 252, (APTR)lvo2_gfx_areamove },{ 258, (APTR)lvo2_gfx_areadraw },
+    { 264, (APTR)lvo2_gfx_areaend }, { 282, (APTR)lvo2_gfx_initarea },
+    { 396, (APTR)lvo2_gfx_scrollrp },{ 402, (APTR)lvo2_gfx_waitbovp },
+    { 432, (APTR)lvo2_gfx_locklrom },{ 438, (APTR)lvo2_gfx_unlocklrom },
+    { 504, (APTR)lvo2_gfx_andrectrgn },{ 510,(APTR)lvo2_gfx_orrectrgn },
+    { 516, (APTR)lvo2_gfx_newrgn },  { 522, (APTR)lvo2_gfx_clrrectrgn },
+    { 528, (APTR)lvo2_gfx_clrrgn },  { 534, (APTR)lvo2_gfx_disprgn },
+    { 630, (APTR)lvo2_gfx_setrgb4cm },{ 810,(APTR)lvo2_gfx_eraserect },
+    { 858, (APTR)lvo2_gfx_getapen }, { 864, (APTR)lvo2_gfx_getbpen },
+    { 870, (APTR)lvo2_gfx_getdrmd }, { 876, (APTR)lvo2_gfx_getolpen },
+    { 894, (APTR)lvo2_gfx_setabpendrmd },
 };
 
 static const lvo_ent_t g_cgx_lvos[] = {
@@ -1625,6 +1787,13 @@ static const lvo_ent_t g_layers_lvos[] = {
     { 90, (APTR)lvo2_lay_del },      { 120, (APTR)lvo2_lay_lockinfo },
     { 132, (APTR)lvo2_lay_which },   { 138, (APTR)lvo2_lay_unlockinf },
     { 144, (APTR)lvo_layers_newinfo },{ 150, (APTR)lvo2_lay_dispose },
+    { 36, (APTR)lvo2_lay_cr_up },    { 42, (APTR)lvo2_lay_cr_bh },
+    { 60, (APTR)lvo2_lay_move },     { 66, (APTR)lvo2_lay_size },
+    { 72, (APTR)lvo2_lay_scroll },   { 78, (APTR)lvo2_lay_begupd },
+    { 84, (APTR)lvo2_lay_endupd },   { 96, (APTR)lvo2_lay_lock },
+    { 102, (APTR)lvo2_lay_unlock },  { 108, (APTR)lvo2_lay_lockall },
+    { 114, (APTR)lvo2_lay_unlockall },{ 174, (APTR)lvo2_lay_instclip },
+    { 180, (APTR)lvo2_lay_movesize },
 };
 
 static const lvo_ent_t g_int_lvos[] = {
@@ -1650,6 +1819,25 @@ static const lvo_ent_t g_int_lvos[] = {
     { 684, (APTR)lvo2_int_addclass },{ 690, (APTR)lvo2_int_getdri },
     { 696, (APTR)lvo2_int_freedri }, { 702, (APTR)lvo2_int_resetmenu },
     { 708, (APTR)lvo2_int_remclass },{ 714, (APTR)lvo2_int_freeclass },
+    { 42, (APTR)lvo2_int_addgad },   { 60, (APTR)lvo2_int_clrptr },
+    { 78, (APTR)lvo2_int_closewb },  { 108, (APTR)lvo2_int_drawborder },
+    { 114, (APTR)lvo2_int_drawimage },{ 156, (APTR)lvo2_int_modprop },
+    { 174, (APTR)lvo2_int_offgad },  { 186, (APTR)lvo2_int_ongad },
+    { 210, (APTR)lvo2_int_openwb },  { 216, (APTR)lvo2_int_printitext },
+    { 222, (APTR)lvo2_int_refgads }, { 228, (APTR)lvo2_int_remgad },
+    { 234, (APTR)lvo2_int_repmouse },{ 270, (APTR)lvo2_int_setptr },
+    { 282, (APTR)lvo2_int_showtitle },{ 294, (APTR)lvo2_int_viewaddr },
+    { 300, (APTR)lvo2_int_vpaddr },  { 330, (APTR)lvo2_int_itlen },
+    { 336, (APTR)lvo2_int_wbback },  { 342, (APTR)lvo2_int_wbfront },
+    { 348, (APTR)lvo2_int_autoreq }, { 396, (APTR)lvo2_int_allocrem },
+    { 408, (APTR)lvo2_int_freerem }, { 414, (APTR)lvo2_int_lockibase },
+    { 420, (APTR)lvo2_int_unlockibase },{ 426, (APTR)lvo2_int_getscrdata },
+    { 432, (APTR)lvo2_int_refglist },{ 438, (APTR)lvo2_int_addglist },
+    { 444, (APTR)lvo2_int_remglist },{ 462, (APTR)lvo2_int_actgad },
+    { 468, (APTR)lvo2_int_newmodprop },{ 504, (APTR)lvo2_int_zipwin },
+    { 582, (APTR)lvo2_int_getdefpub },{ 594, (APTR)lvo2_int_buildez },
+    { 600, (APTR)lvo2_int_sysreqh }, { 618, (APTR)lvo2_int_drawimgst },
+    { 810, (APTR)lvo2_int_dogadmeth },{ 816, (APTR)lvo2_int_setwinptr },
 };
 
 static const lvo_ent_t g_mui_lvos[] = {
@@ -1699,6 +1887,9 @@ static const lvo_ent_t g_icon_lvos[] = {
     { 126, (APTR)lvo2_icon_putdef }, { 132, (APTR)lvo2_icon_getdonew },
     { 138, (APTR)lvo2_icon_deldo },  { 150, (APTR)lvo2_icon_dupdo },
     { 156, (APTR)lvo2_icon_ctrl },   { 174, (APTR)lvo2_icon_newdo },
+    { 54, (APTR)lvo2_icon_freefl },  { 72, (APTR)lvo2_icon_addfl },
+    { 108, (APTR)lvo2_icon_bumprev },{ 180, (APTR)lvo2_icon_gettag },
+    { 186, (APTR)lvo2_icon_puttag },
 };
 
 static const lvo_ent_t g_iff_lvos[] = {
@@ -2030,14 +2221,24 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     if (!n && lookup != name) n = exec_find_name(&g_sysbase->LibList, name);
     if (!n) {
         /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
-        char probes[6][128];
+        char probes[8][128];
         k68_snprintf(probes[0], sizeof(probes[0]), "LIBS:%s", lookup);
         k68_snprintf(probes[1], sizeof(probes[1]), "MUI:Libs/%s", lookup);
         k68_snprintf(probes[2], sizeof(probes[2]), "MUI:Libs/mui/%s", base);
         k68_snprintf(probes[3], sizeof(probes[3]), "LIBS:mui/%s", base);
         k68_snprintf(probes[4], sizeof(probes[4]), "SYS:Classes/%s", lookup);
         k68_snprintf(probes[5], sizeof(probes[5]), "PROGDIR:Libs/%s", lookup);
-        for (int pi = 0; pi < 6; pi++) {
+        k68_snprintf(probes[6], sizeof(probes[6]), "PROGDIR:%s", lookup);
+        if (g_cwd[0]) {
+            size_t cl = k68_strlen(g_cwd);
+            if (cl > 0 && (g_cwd[cl - 1] == '/' || g_cwd[cl - 1] == ':'))
+                k68_snprintf(probes[7], sizeof(probes[7]), "%s%s", g_cwd, lookup);
+            else
+                k68_snprintf(probes[7], sizeof(probes[7]), "%s/%s", g_cwd, lookup);
+        } else {
+            k68_snprintf(probes[7], sizeof(probes[7]), "%s", lookup);
+        }
+        for (int pi = 0; pi < 8; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4];

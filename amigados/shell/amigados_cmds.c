@@ -2707,9 +2707,82 @@ int dcmd_cpucheck(const char *args) {
     return 0;
 }
 
+static int lm_ends_with_ci(const char *s, const char *suf) {
+    size_t sl = k68_strlen(s), fl = k68_strlen(suf);
+    return (sl >= fl && k68_stricmp(s + sl - fl, suf) == 0);
+}
+
+static int lm_load_hunk_path(const char *path) {
+    if (lm_ends_with_ci(path, ".device")) {
+        struct Device *dev = hunk_load_device(path);
+        if (!dev) return -1;
+        kcon_printf("LoadModule: loaded device '%s' v%u into RAM\n",
+                    dev->dd_Library.lib_Node.ln_Name ? dev->dd_Library.lib_Node.ln_Name : path,
+                    (unsigned)dev->dd_Library.lib_Version);
+        return 0;
+    }
+    struct Library *lib = hunk_load_library(path);
+    if (!lib) return -1;
+    kcon_printf("LoadModule: loaded library '%s' v%u into RAM\n",
+                lib->lib_Node.ln_Name ? lib->lib_Node.ln_Name : path,
+                (unsigned)lib->lib_Version);
+    return 0;
+}
+
+static void lm_list_disk_modules(void) {
+    int count = 0;
+    kcon_puts("RAM-loaded disk Hunk modules (LIBF_DISK_HUNK):\n");
+    for (struct Node *n = g_sysbase->LibList.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+        struct Library *lib = (struct Library *)n;
+        if (lib->lib_Flags & LIBF_DISK_HUNK) {
+            kcon_printf("  [LIB] %s v%u (open=%u)\n",
+                        lib->lib_Node.ln_Name ? lib->lib_Node.ln_Name : "?",
+                        (unsigned)lib->lib_Version, (unsigned)lib->lib_OpenCnt);
+            count++;
+        }
+    }
+    for (struct Node *n = g_sysbase->DeviceList.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+        struct Library *dev = (struct Library *)n;
+        if (dev->lib_Flags & LIBF_DISK_HUNK) {
+            kcon_printf("  [DEV] %s v%u (open=%u)\n",
+                        dev->lib_Node.ln_Name ? dev->lib_Node.ln_Name : "?",
+                        (unsigned)dev->lib_Version, (unsigned)dev->lib_OpenCnt);
+            count++;
+        }
+    }
+    if (count == 0) kcon_puts("  (none yet — place .library/.device in SYS:Modules/ or LIBS:)\n");
+}
+
 int dcmd_loadmodule(const char *args) {
-    if (!args || !args[0]) return cmd_kmodctl("list");
-    char cmd[192];
+    if (!args || !args[0] || k68_stricmp(args, "LIST") == 0) {
+        lm_list_disk_modules();
+        return cmd_kmodctl("list");
+    }
+    if (k68_stricmp(args, "AUTO") == 0) {
+        fs_dirent_t ents[32];
+        int n = vfs_readdir("SYS:Modules", ents, 32);
+        int loaded = 0;
+        for (int i = 0; i < n; i++) {
+            if (ents[i].is_dir) continue;
+            if (!lm_ends_with_ci(ents[i].name, ".library") &&
+                !lm_ends_with_ci(ents[i].name, ".device")) continue;
+            char full[192];
+            k68_snprintf(full, sizeof(full), "SYS:Modules/%s", ents[i].name);
+            if (lm_load_hunk_path(full) == 0) loaded++;
+        }
+        kcon_printf("LoadModule AUTO: preloaded %d module(s) from SYS:Modules/\n", loaded);
+        return 0;
+    }
+    char path[192];
+    const char *ap = args;
+    dos_tok(&ap, path, sizeof(path));
+    if (lm_ends_with_ci(path, ".library") || lm_ends_with_ci(path, ".device") ||
+        lm_ends_with_ci(path, ".mcc") || lm_ends_with_ci(path, ".class")) {
+        if (lm_load_hunk_path(path) == 0) return 0;
+        kcon_printf("LoadModule: failed to load '%s'\n", path);
+        return 10;
+    }
+    char cmd[224];
     k68_snprintf(cmd, sizeof(cmd), "load %s", args);
     return cmd_kmodctl(cmd);
 }

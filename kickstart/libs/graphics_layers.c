@@ -931,34 +931,36 @@ void DrawEllipse(struct RastPort *rp, LONG xc, LONG yc, LONG a, LONG b) {
     gfx_invalidate_rect(ox - a, oy - b, a * 2 + 1, b * 2 + 1);
 }
 
+static struct AreaInfo g_area_fallback;
+
 void AreaMove(struct RastPort *rp, LONG x, LONG y) {
     if (!rp) return;
-    rp->AreaInfo.count = 1;
-    rp->AreaInfo.x[0] = rp->AreaInfo.start_x = (WORD)x;
-    rp->AreaInfo.y[0] = rp->AreaInfo.start_y = (WORD)y;
+    g_area_fallback.count = 1;
+    g_area_fallback.x[0] = g_area_fallback.start_x = (WORD)x;
+    g_area_fallback.y[0] = g_area_fallback.start_y = (WORD)y;
 }
 void AreaDraw(struct RastPort *rp, LONG x, LONG y) {
-    if (!rp || rp->AreaInfo.count >= RP_MAX_AREA_PTS) return;
-    rp->AreaInfo.x[rp->AreaInfo.count] = (WORD)x;
-    rp->AreaInfo.y[rp->AreaInfo.count] = (WORD)y;
-    rp->AreaInfo.count++;
+    if (!rp || g_area_fallback.count >= RP_MAX_AREA_PTS) return;
+    g_area_fallback.x[g_area_fallback.count] = (WORD)x;
+    g_area_fallback.y[g_area_fallback.count] = (WORD)y;
+    g_area_fallback.count++;
 }
 void AreaEnd(struct RastPort *rp) {
-    if (!rp || rp->AreaInfo.count < 3) return;
-    int n = rp->AreaInfo.count;
+    if (!rp || g_area_fallback.count < 3) return;
+    int n = g_area_fallback.count;
     LONG miny = 9999, maxy = -9999;
     for (int i = 0; i < n; i++) {
-        if (rp->AreaInfo.y[i] < miny) miny = rp->AreaInfo.y[i];
-        if (rp->AreaInfo.y[i] > maxy) maxy = rp->AreaInfo.y[i];
+        if (g_area_fallback.y[i] < miny) miny = g_area_fallback.y[i];
+        if (g_area_fallback.y[i] > maxy) maxy = g_area_fallback.y[i];
     }
     ULONG col = active_fg(rp);
     LONG xs[RP_MAX_AREA_PTS];
     for (LONG y = miny; y <= maxy; y++) {
         int nx = 0;
         for (int i = 0, j = n - 1; i < n; j = i++) {
-            LONG yi = rp->AreaInfo.y[i], yj = rp->AreaInfo.y[j];
+            LONG yi = g_area_fallback.y[i], yj = g_area_fallback.y[j];
             if ((yi <= y && yj > y) || (yj <= y && yi > y)) {
-                xs[nx++] = rp->AreaInfo.x[i] + ((y - yi) * (rp->AreaInfo.x[j] - rp->AreaInfo.x[i])) / (yj - yi);
+                xs[nx++] = g_area_fallback.x[i] + ((y - yi) * (g_area_fallback.x[j] - g_area_fallback.x[i])) / (yj - yi);
             }
         }
         for (int a = 1; a < nx; a++) { LONG k = xs[a], b = a - 1; while (b >= 0 && xs[b] > k) { xs[b+1] = xs[b]; b--; } xs[b+1] = k; }
@@ -966,7 +968,7 @@ void AreaEnd(struct RastPort *rp) {
             gfx_fill_rect_argb(rp, xs[a], y, xs[a + 1] - xs[a] + 1, 1, col);
         }
     }
-    rp->AreaInfo.count = 0;
+    g_area_fallback.count = 0;
 }
 
 void BltBitMap(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, LONG xd, LONG yd, LONG w, LONG h, ULONG mt) {
@@ -2245,5 +2247,47 @@ LONG WritePixelArray8(struct RastPort *rp, ULONG xstart, ULONG ystart, ULONG xst
     if (!rp || !array || xstop < xstart || ystop < ystart) return 0;
     WriteChunkyPixels(rp, xstart, ystart, xstop, ystop, array, xstop - xstart + 1U);
     return (LONG)((xstop - xstart + 1U) * (ystop - ystart + 1U));
+}
+
+ULONG GetOutlinePen(const struct RastPort *rp) { return rp ? (ULONG)rp->AOlPen : 0U; }
+
+void ClearEOL(struct RastPort *rp) {
+    if (!rp || !rp->BitMap) return;
+    LONG h = (LONG)(rp->TxHeight ? rp->TxHeight : 8);
+    LONG y0 = (LONG)rp->cp_y - (LONG)(rp->TxBaseline ? rp->TxBaseline : 6);
+    LONG x1 = (LONG)rp->BitMap->bm_Width - 1;
+    if (x1 >= rp->cp_x) {
+        gfx_fill_rect_argb(rp, rp->cp_x, y0, x1 - rp->cp_x + 1, h, gfx_pen_to_argb(rp, rp->BgPen));
+    }
+}
+
+void ClearScreen(struct RastPort *rp) {
+    if (!rp) return;
+    SetRast(rp, rp->BgPen);
+    rp->cp_x = 0; rp->cp_y = 0;
+}
+
+void InitArea(struct AreaInfo *ai, APTR vectorBuffer, LONG maxVectors) {
+    (void)vectorBuffer; (void)maxVectors;
+    if (ai) wb_memset(ai, 0, sizeof(*ai));
+    g_area_fallback.count = 0;
+}
+
+void WaitBOVP(struct ViewPort *vp) { (void)vp; gfx_present(); }
+void LockLayerRom(struct Layer *l) { if (l) l->Locked = TRUE; }
+void UnlockLayerRom(struct Layer *l) { if (l) l->Locked = FALSE; }
+
+void SetRGB4CM(struct ColorMap *cm, LONG index, ULONG r, ULONG g, ULONG b) {
+    if (!cm || !cm->ColorTable || index < 0 || index >= cm->Count) return;
+    ULONG rr = (r & 0xFU) * 0x11U;
+    ULONG gg = (g & 0xFU) * 0x11U;
+    ULONG bb = (b & 0xFU) * 0x11U;
+    cm->ColorTable[index] = 0xFF000000U | (rr << 16) | (gg << 8) | bb;
+}
+
+void ScrollLayer(LONG dummy, struct Layer *l, LONG dx, LONG dy) {
+    (void)dummy;
+    if (!l || !l->rp) return;
+    ScrollRaster(l->rp, dx, dy, l->bounds.MinX, l->bounds.MinY, l->bounds.MaxX, l->bounds.MaxY);
 }
 

@@ -21,34 +21,43 @@ struct AreaInfo {
 };
 
 struct RastPort {
-    struct Layer    *Layer;
-    struct BitMap   *BitMap;
-    struct ColorMap *ColorMap;
-    ULONG  Flags;
-    UBYTE  FgPen;
-    UBYTE  BgPen;
-    UBYTE  AOlPen;
-    UBYTE  DrawMode;
-    UBYTE  Mask;
-    UBYTE  AlgoStyle;
-    UBYTE  TxFlags;
-    UWORD  LinePtrn;
-    WORD   cp_x, cp_y;
-    struct TextFont *Font;
-    UWORD  TxHeight;
-    UWORD  TxWidth;
-    UWORD  TxBaseline;
-    WORD   TxSpacing;
-    /* Direct ARGB32 override support for RTG rendering */
-    BOOL   UseFgARGB;
-    ULONG  FgARGB;
-    ULONG  BgARGB;
-    struct AreaInfo AreaInfo;
-    /* Local clip bounds (window/gadget inner clip in BitMap coordinates) */
-    BOOL   HasClip;
-    struct Rectangle ClipBounds;
-    /* Origin offset for window-local drawing */
-    WORD   OriginX, OriginY;
+    struct Layer    *Layer;       /*  0 */
+    struct BitMap   *BitMap;      /*  4 */
+    UWORD           *AreaPtrn;    /*  8 */
+    APTR             TmpRas;      /* 12 */
+    struct AreaInfo *AreaInfo;    /* 16 */
+    APTR             GelsInfo;    /* 20 */
+    UBYTE  Mask;                  /* 24 */
+    UBYTE  FgPen;                 /* 25 */
+    UBYTE  BgPen;                 /* 26 */
+    UBYTE  AOlPen;                /* 27 */
+    BYTE   DrawMode;              /* 28 */
+    BYTE   AreaPtSz;              /* 29 */
+    BYTE   linpatcnt;             /* 30 */
+    BYTE   dummy;                 /* 31 */
+    UWORD  Flags;                 /* 32 */
+    UWORD  LinePtrn;              /* 34 */
+    WORD   cp_x, cp_y;            /* 36, 38 */
+    UBYTE  minterms[8];           /* 40 */
+    UWORD  PenWidth;              /* 48 */
+    UWORD  PenHeight;             /* 50 */
+    struct TextFont *Font;        /* 52 */
+    UBYTE  AlgoStyle;             /* 56 */
+    UBYTE  TxFlags;               /* 57 */
+    UWORD  TxHeight;              /* 58 */
+    UWORD  TxWidth;               /* 60 */
+    UWORD  TxBaseline;            /* 62 */
+    WORD   TxSpacing;             /* 64 */
+    /* Clean-room RTG/clip/origin fields packed inside NDK reserved bytes 66..99 */
+    APTR   RP_User;               /* 66 */
+    struct ColorMap *ColorMap;    /* 70 */
+    ULONG  FgARGB;                /* 74 */
+    ULONG  BgARGB;                /* 78 */
+    WORD   OriginX, OriginY;      /* 82, 84 */
+    struct Rectangle ClipBounds;  /* 86..93 */
+    UBYTE  UseFgARGB;             /* 94 */
+    UBYTE  HasClip;               /* 95 */
+    UBYTE  rp_pad[4];             /* 96..99 */
 };
 
 void InitRastPort(struct RastPort *rp);
@@ -69,15 +78,21 @@ LONG ReadPixel(struct RastPort *rp, LONG x, LONG y);
 ULONG GetAPen(const struct RastPort *rp);
 ULONG GetBPen(const struct RastPort *rp);
 ULONG GetDrMd(const struct RastPort *rp);
+ULONG GetOutlinePen(const struct RastPort *rp);
 void SetRast(struct RastPort *rp, ULONG pen);
+void ClearEOL(struct RastPort *rp);
+void ClearScreen(struct RastPort *rp);
 void EraseRect(struct RastPort *rp, LONG xMin, LONG yMin, LONG xMax, LONG yMax);
 LONG ObtainPen(struct ColorMap *cm, ULONG n, ULONG r, ULONG g, ULONG b, LONG f);
+void SetRGB4CM(struct ColorMap *cm, LONG index, ULONG r, ULONG g, ULONG b);
+void WaitBOVP(struct ViewPort *vp);
 void Move(struct RastPort *rp, LONG x, LONG y);
 void Draw(struct RastPort *rp, LONG x, LONG y);
 void RectFill(struct RastPort *rp, LONG xMin, LONG yMin, LONG xMax, LONG yMax);
 void gfx_fill_rect_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG argb);
 void gfx_draw_line_argb(struct RastPort *rp, LONG x0, LONG y0, LONG x1, LONG y1, ULONG argb);
 void DrawEllipse(struct RastPort *rp, LONG xCenter, LONG yCenter, LONG a, LONG b);
+void InitArea(struct AreaInfo *ai, APTR vectorBuffer, LONG maxVectors);
 void AreaMove(struct RastPort *rp, LONG x, LONG y);
 void AreaDraw(struct RastPort *rp, LONG x, LONG y);
 void AreaEnd(struct RastPort *rp);

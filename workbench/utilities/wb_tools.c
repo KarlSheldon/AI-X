@@ -325,11 +325,11 @@ static void fontviewer_event(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { fs->sel = (int)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
-        else if (g->GadgetID == 2) { fs->sz = (UWORD)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
-        else if (g->GadgetID == 3) { fs->bold = (BOOL)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
-        else if (g->GadgetID == 4) { fs->italic = (BOOL)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
-        else if (g->GadgetID == 5) { fs->under = (BOOL)g->gt_Value; fv_reload_cur(fs); intuition_redraw_window(w); }
+        if (g->GadgetID == 1) { fs->sel = (int)gt_get_val(g); fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { fs->sz = (UWORD)gt_get_val(g); fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) { fs->bold = (BOOL)gt_get_val(g); fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 4) { fs->italic = (BOOL)gt_get_val(g); fv_reload_cur(fs); intuition_redraw_window(w); }
+        else if (g->GadgetID == 5) { fs->under = (BOOL)gt_get_val(g); fv_reload_cur(fs); intuition_redraw_window(w); }
         else if (g->GadgetID == 6) {
             fs->showcase_mode = !fs->showcase_mode;
             if (fs->g_list_prev) fs->g_list_prev->NextGadget = fs->showcase_mode ? NULL : fs->g_list;
@@ -773,9 +773,9 @@ static void keyshow_ev(struct Window *w, struct IntuiMessage *m) {
     else if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) ks->shift = (g->gt_Value != 0);
-        else if (g->GadgetID == 2) ks->caps = (g->gt_Value != 0);
-        else if (g->GadgetID == 3) ks->alt = (g->gt_Value != 0);
+        if (g->GadgetID == 1) ks->shift = (gt_get_val(g) != 0);
+        else if (g->GadgetID == 2) ks->caps = (gt_get_val(g) != 0);
+        else if (g->GadgetID == 3) ks->alt = (gt_get_val(g) != 0);
         intuition_redraw_window(w);
     }
 }
@@ -1238,13 +1238,13 @@ static void prnprev_ev(struct Window *w, struct IntuiMessage *m) {
         if (!g) return;
         switch (g->GadgetID) {
             case 1: /* Driver */
-                ps->prefs.driver_mode = (uint8_t)(g->gt_Value <= PRN_DRV_MAX ? g->gt_Value : 0);
+                ps->prefs.driver_mode = (uint8_t)(gt_get_val(g) <= PRN_DRV_MAX ? gt_get_val(g) : 0);
                 prnprev_render_live(ps);
                 intuition_redraw_window(w);
                 break;
             case 2: /* Transport */
                 prnprev_sync_strings(ps);
-                ps->prefs.transport = (uint8_t)(g->gt_Value <= PRN_TRANS_MAX ? g->gt_Value : 0);
+                ps->prefs.transport = (uint8_t)(gt_get_val(g) <= PRN_TRANS_MAX ? gt_get_val(g) : 0);
                 if (ps->prefs.transport == PRN_TRANS_WIFI_IPP) ps->prefs.net_port = PRN_PORT_IPP;
                 else if (ps->prefs.transport == PRN_TRANS_WIFI_RAW9100) ps->prefs.net_port = PRN_PORT_RAW9100;
                 else if (ps->prefs.transport == PRN_TRANS_WIFI_BJNP) ps->prefs.net_port = PRN_PORT_BJNP;
@@ -1348,14 +1348,14 @@ static void prnprev_ev(struct Window *w, struct IntuiMessage *m) {
                 info_tool_req("Printer Probe", msg);
                 break;
             }
-            case 9:  ps->prefs.color_mode  = (uint8_t)(g->gt_Value % 3U); prnprev_render_live(ps); intuition_redraw_window(w); break;
-            case 10: ps->prefs.dither_mode = (uint8_t)(g->gt_Value % 3U); prnprev_render_live(ps); intuition_redraw_window(w); break;
-            case 11: ps->prefs.paper_size  = (uint8_t)(g->gt_Value % 3U); prnprev_render_live(ps); intuition_redraw_window(w); break;
-            case 12: ps->prefs.orientation = (uint8_t)(g->gt_Value & 1U); prnprev_render_live(ps); intuition_redraw_window(w); break;
-            case 13: ps->prefs.quality     = (uint8_t)(g->gt_Value & 1U); prnprev_render_live(ps); intuition_redraw_window(w); break;
-            case 14: ps->prefs.margin_pt   = g_prev_mvals[g->gt_Value & 3U]; prnprev_render_live(ps); intuition_redraw_window(w); break;
-            case 15: ps->prefs.copies      = (uint8_t)((g->gt_Value % 5U) + 1U); intuition_redraw_window(w); break;
-            case 16: ps->prefs.preview     = g->gt_Value ? 1 : 0; break;
+            case 9:  ps->prefs.color_mode  = (uint8_t)(gt_get_val(g) % 3U); prnprev_render_live(ps); intuition_redraw_window(w); break;
+            case 10: ps->prefs.dither_mode = (uint8_t)(gt_get_val(g) % 3U); prnprev_render_live(ps); intuition_redraw_window(w); break;
+            case 11: ps->prefs.paper_size  = (uint8_t)(gt_get_val(g) % 3U); prnprev_render_live(ps); intuition_redraw_window(w); break;
+            case 12: ps->prefs.orientation = (uint8_t)(gt_get_val(g) & 1U); prnprev_render_live(ps); intuition_redraw_window(w); break;
+            case 13: ps->prefs.quality     = (uint8_t)(gt_get_val(g) & 1U); prnprev_render_live(ps); intuition_redraw_window(w); break;
+            case 14: ps->prefs.margin_pt   = g_prev_mvals[gt_get_val(g) & 3U]; prnprev_render_live(ps); intuition_redraw_window(w); break;
+            case 15: ps->prefs.copies      = (uint8_t)((gt_get_val(g) % 5U) + 1U); intuition_redraw_window(w); break;
+            case 16: ps->prefs.preview     = gt_get_val(g) ? 1 : 0; break;
             case 17: /* Save Defaults */
                 prnprev_sync_strings(ps);
                 prn_set_prefs(&ps->prefs);

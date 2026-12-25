@@ -750,15 +750,77 @@ k68_call_lvo:
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
 
-.global k68_exec_hunk_entry
-k68_exec_hunk_entry:
+.global k68_exec_hunk_entry_ex
+k68_exec_hunk_entry_ex:
     movem.l %d2-%d7/%a2-%a6, -(%sp)
-    move.l  48(%sp), %a1
-    move.l  52(%sp), %a0
-    move.l  56(%sp), %d0
+    move.l  48(%sp), %a1        /* entry */
+    move.l  52(%sp), %a0        /* arg_ptr */
+    move.l  56(%sp), %d0        /* arg_len */
+    move.l  60(%sp), %a2        /* stack_top (or NULL) */
+    move.l  64(%sp), %a6        /* sysbase (or NULL) */
+    move.l  k68_hunk_depth, %d2
+    cmp.l   #8, %d2
+    bge.s   .Lhunk_no_save
+    lea     k68_hunk_sp_stack, %a3
+    move.l  %sp, (%a3,%d2.l*4)
+    addq.l  #1, %d2
+    move.l  %d2, k68_hunk_depth
+.Lhunk_no_save:
+    tst.l   %a2
+    beq.s   .Lhunk_keep_sp
+    move.l  %a2, %sp
+.Lhunk_keep_sp:
+    move.l  #65280, -(%sp)      /* AmigaDOS CLI ABI: 4(%sp) = usable stack size */
+    tst.l   %a6
+    bne.s   .Lhunk_have_sb
+    move.l  4.w, %a6
+.Lhunk_have_sb:
     jsr     (%a1)
+    addq.l  #4, %sp
+    move.l  %d0, %d2
+    move.l  k68_hunk_depth, %d3
+    ble.s   .Lhunk_no_rest
+    subq.l  #1, %d3
+    move.l  %d3, k68_hunk_depth
+    lea     k68_hunk_sp_stack, %a3
+    move.l  (%a3,%d3.l*4), %sp
+.Lhunk_no_rest:
+    move.l  %d2, %d0
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
+
+.global k68_exec_hunk_entry
+k68_exec_hunk_entry:
+    move.l  4.w, -(%sp)         /* sysbase */
+    clr.l   -(%sp)              /* stack_top = NULL */
+    move.l  20(%sp), -(%sp)     /* arg_len */
+    move.l  20(%sp), -(%sp)     /* arg_ptr */
+    move.l  20(%sp), -(%sp)     /* entry */
+    jsr     k68_exec_hunk_entry_ex
+    lea     20(%sp), %sp
+    rts
+
+.global k68_hunk_unwind
+k68_hunk_unwind:
+    move.l  4(%sp), %d0         /* rc */
+    move.l  k68_hunk_depth, %d1
+    ble.s   .Lunwind_noop
+    subq.l  #1, %d1
+    move.l  %d1, k68_hunk_depth
+    lea     k68_hunk_sp_stack, %a0
+    move.l  (%a0,%d1.l*4), %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+.Lunwind_noop:
+    rts
+
+.section .bss
+.align 4
+k68_hunk_sp_stack:
+    .space 32
+k68_hunk_depth:
+    .long 0
+.text
 
 .macro LVO9 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7, r8
 .global \name
@@ -977,6 +1039,7 @@ k68_call_lib_init:
     move.l  56(%sp), %a0
     move.l  60(%sp), %a6
     jsr     (%a1)
+    move.l  %d0, %a0
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
 
@@ -1074,6 +1137,7 @@ LVO1 lvo2_exec_relsemlist, exec_release_sem_list, %a0
 
 /* ==================== Additional dos.library v47 LVOs ==================== */
 LVO1 lvo2_dos_exit,         dos_Exit,             %d1
+LVO4 lvo2_dos_createproc,   dos_CreateProc,       %d1, %d2, %d3, %d4
 LVO2 lvo2_dos_waitforchar,  dos_WaitForChar,      %d1, %d2
 LVO2 lvo2_dos_allocobj,     dos_AllocDosObject,   %d1, %d2
 LVO2 lvo2_dos_freeobj,      dos_FreeDosObject,    %d1, %d2
@@ -1281,5 +1345,112 @@ LVO2 lvo2_sb_setnode,        SetSpeedButtonNodeAttrsA,%a0, %a1
 LVO2 lvo2_sb_getnode,        GetSpeedButtonNodeAttrsA,%a0, %a1
 
 LVO4 lvo2_te_hilite,         HighlightSetFormat,     %a0, %d0, %d1, %d2
+
+/* ==================== Additional intuition.library LVOs (NDK 3.2R4 FD) ==================== */
+LVO3 lvo2_int_addgad,        AddGadget,              %a0, %a1, %d0
+LVO1 lvo2_int_clrptr,        ClearPointer,           %a0
+LVO0 lvo2_int_closewb,       CloseWorkBench
+LVO4 lvo2_int_drawborder,    DrawBorder,             %a0, %a1, %d0, %d1
+LVO4 lvo2_int_drawimage,     DrawImage,              %a0, %a1, %d0, %d1
+LVO8 lvo2_int_modprop,       ModifyProp,             %a0, %a1, %a2, %d0, %d1, %d2, %d3, %d4
+LVO3 lvo2_int_offgad,        OffGadget,              %a0, %a1, %a2
+LVO3 lvo2_int_ongad,         OnGadget,               %a0, %a1, %a2
+LVO0 lvo2_int_openwb,        OpenWorkBench
+LVO4 lvo2_int_printitext,    PrintIText,             %a0, %a1, %d0, %d1
+LVO3 lvo2_int_refgads,       RefreshGadgets,         %a0, %a1, %a2
+LVO2 lvo2_int_remgad,        RemoveGadget,           %a0, %a1
+LVO2 lvo2_int_repmouse,      ReportMouse,            %d0, %a0
+LVO6 lvo2_int_setptr,        SetPointer,             %a0, %a1, %d0, %d1, %d2, %d3
+LVO2 lvo2_int_showtitle,     ShowTitle,              %a0, %d0
+LVO0 lvo2_int_viewaddr,      ViewAddress
+LVO1 lvo2_int_vpaddr,        ViewPortAddress,        %a0
+LVO1 lvo2_int_itlen,         IntuiTextLength,        %a0
+LVO0 lvo2_int_wbback,        WBenchToBack
+LVO0 lvo2_int_wbfront,       WBenchToFront
+LVO8 lvo2_int_autoreq,       AutoRequest,            %a0, %a1, %a2, %a3, %d0, %d1, %d2, %d3
+LVO3 lvo2_int_allocrem,      AllocRemember,          %a0, %d0, %d1
+LVO2 lvo2_int_freerem,       FreeRemember,           %a0, %d0
+LVO1 lvo2_int_lockibase,     LockIBase,              %d0
+LVO1 lvo2_int_unlockibase,   UnlockIBase,            %a0
+LVO4 lvo2_int_getscrdata,    GetScreenData,          %a0, %d0, %d1, %a1
+LVO4 lvo2_int_refglist,      RefreshGList,           %a0, %a1, %a2, %d0
+LVO5 lvo2_int_addglist,      AddGList,               %a0, %a1, %d0, %d1, %a2
+LVO3 lvo2_int_remglist,      RemoveGList,            %a0, %a1, %d0
+LVO3 lvo2_int_actgad,        ActivateGadget,         %a0, %a1, %a2
+LVO9 lvo2_int_newmodprop,    NewModifyProp,          %a0, %a1, %a2, %d0, %d1, %d2, %d3, %d4, %d5
+LVO1 lvo2_int_zipwin,        ZipWindow,              %a0
+LVO1 lvo2_int_getdefpub,     GetDefaultPubScreen,    %a0
+LVO4 lvo2_int_buildez,       BuildEasyRequestArgs,   %a0, %a1, %d0, %a3
+LVO3 lvo2_int_sysreqh,       SysReqHandler,          %a0, %a1, %d0
+LVO6 lvo2_int_drawimgst,     DrawImageState,         %a0, %a1, %d0, %d1, %d2, %a2
+LVO4 lvo2_int_dogadmeth,     DoGadgetMethodA,        %a0, %a1, %a2, %a3
+LVO2 lvo2_int_setwinptr,     SetWindowPointerA,      %a0, %a1
+
+/* ==================== Additional graphics.library LVOs (NDK 3.2R4 FD) ==================== */
+LVO1 lvo2_gfx_cleareol,      ClearEOL,               %a1
+LVO1 lvo2_gfx_clearscr,      ClearScreen,            %a1
+LVO5 lvo2_gfx_drawell,       DrawEllipse,            %a1, %d0, %d1, %d2, %d3
+LVO2 lvo2_gfx_setrast,       SetRast,                %a1, %d0
+LVO3 lvo2_gfx_areamove,      AreaMove,               %a1, %d0, %d1
+LVO3 lvo2_gfx_areadraw,      AreaDraw,               %a1, %d0, %d1
+LVO1 lvo2_gfx_areaend,       AreaEnd,                %a1
+LVO3 lvo2_gfx_initarea,      InitArea,               %a0, %a1, %d0
+LVO7 lvo2_gfx_scrollrp,      ScrollRaster,           %a1, %d0, %d1, %d2, %d3, %d4, %d5
+LVO1 lvo2_gfx_waitbovp,      WaitBOVP,               %a0
+LVO1 lvo2_gfx_locklrom,      LockLayerRom,           %a5
+LVO1 lvo2_gfx_unlocklrom,    UnlockLayerRom,         %a5
+LVO2 lvo2_gfx_andrectrgn,    AndRectRegion,          %a0, %a1
+LVO2 lvo2_gfx_orrectrgn,     OrRectRegion,           %a0, %a1
+LVO0 lvo2_gfx_newrgn,        NewRegion
+LVO2 lvo2_gfx_clrrectrgn,    ClearRectRegion,        %a0, %a1
+LVO1 lvo2_gfx_clrrgn,        ClearRegion,            %a0
+LVO1 lvo2_gfx_disprgn,       DisposeRegion,          %a0
+LVO5 lvo2_gfx_setrgb4cm,     SetRGB4CM,              %a0, %d0, %d1, %d2, %d3
+LVO5 lvo2_gfx_eraserect,     EraseRect,              %a1, %d0, %d1, %d2, %d3
+LVO1 lvo2_gfx_getapen,       GetAPen,                %a0
+LVO1 lvo2_gfx_getbpen,       GetBPen,                %a0
+LVO1 lvo2_gfx_getdrmd,       GetDrMd,                %a0
+LVO1 lvo2_gfx_getolpen,      GetOutlinePen,          %a0
+LVO4 lvo2_gfx_setabpendrmd,  SetABPenDrMd,           %a1, %d0, %d1, %d2
+
+/* ==================== Additional dos.library LVOs (NDK 3.2R4 FD) ==================== */
+LVO1 lvo2_dos_devproc,       dos_DeviceProc,         %d1
+LVO3 lvo2_dos_vfwritef,      dos_VFWritef,           %d1, %d2, %d3
+LVO4 lvo2_dos_setvbuf,       dos_SetVBuf,            %d1, %d2, %d3, %d4
+LVO5 lvo2_dos_exall,         dos_ExAll,              %d1, %d2, %d3, %d4, %d5
+LVO3 lvo2_dos_chgmode,       dos_ChangeMode,         %d1, %d2, %d3
+LVO0 lvo2_dos_getcontask,    dos_GetConsoleTask
+LVO1 lvo2_dos_setcontask,    dos_SetConsoleTask,     %d1
+LVO0 lvo2_dos_getfstask,     dos_GetFileSysTask
+LVO1 lvo2_dos_setfstask,     dos_SetFileSysTask,     %d1
+LVO2 lvo2_dos_getdevproc,    dos_GetDeviceProc,      %d1, %d2
+LVO1 lvo2_dos_freedevproc,   dos_FreeDeviceProc,     %d1
+LVO3 lvo2_dos_readitem,      dos_ReadItem,           %d1, %d2, %d3
+LVO1 lvo2_dos_startnot,      dos_StartNotify,        %d1
+LVO1 lvo2_dos_endnot,        dos_EndNotify,          %d1
+LVO5 lvo2_dos_exallend,      dos_ExAllEnd,           %d1, %d2, %d3, %d4, %d5
+LVO2 lvo2_dos_setowner,      dos_SetOwner,           %d1, %d2
+
+/* ==================== Additional layers.library LVOs (NDK 3.2R4 FD) ==================== */
+LVO8 lvo2_lay_cr_up,         CreateUpfrontLayer,     %a0, %a1, %d0, %d1, %d2, %d3, %d4, %a2
+LVO8 lvo2_lay_cr_bh,         CreateBehindLayer,      %a0, %a1, %d0, %d1, %d2, %d3, %d4, %a2
+LVO4 lvo2_lay_move,          MoveLayer,              %a0, %a1, %d0, %d1
+LVO4 lvo2_lay_size,          SizeLayer,              %a0, %a1, %d0, %d1
+LVO4 lvo2_lay_scroll,        ScrollLayer,            %a0, %a1, %d0, %d1
+LVO1 lvo2_lay_begupd,        BeginUpdate,            %a0
+LVO2 lvo2_lay_endupd,        EndUpdate,              %a0, %d0
+LVO2 lvo2_lay_lock,          LockLayer,              %a0, %a1
+LVO1 lvo2_lay_unlock,        UnlockLayer,            %a0
+LVO1 lvo2_lay_lockall,       LockLayers,             %a0
+LVO1 lvo2_lay_unlockall,     UnlockLayers,           %a0
+LVO2 lvo2_lay_instclip,      InstallClipRegion,      %a0, %a1
+LVO5 lvo2_lay_movesize,      MoveSizeLayer,          %a0, %d0, %d1, %d2, %d3
+
+/* ==================== Additional icon.library LVOs (NDK 3.2R4 FD) ==================== */
+LVO1 lvo2_icon_freefl,       FreeFreeList,           %a0
+LVO3 lvo2_icon_addfl,        AddFreeList,            %a0, %a1, %a2
+LVO2 lvo2_icon_bumprev,      BumpRevision,           %a0, %a1
+LVO2 lvo2_icon_gettag,       GetIconTagList,         %a0, %a1
+LVO3 lvo2_icon_puttag,       PutIconTagList,         %a0, %a1, %a2
 
 .section .note.GNU-stack,"",@progbits

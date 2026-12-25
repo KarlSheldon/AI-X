@@ -107,3 +107,18 @@ See `docs/HIGH_MEMORY.md` for >4 GiB PC RAM discovery, 2032 MiB bank switching, 
 See `docs/GDRIVE_CONNECTOR.md` for the Google Drive System Disk (`GDRIVE:` / `GD0:` / `/mnt/gdrive`, `FS_TYPE_GDRIVE=17`, `/usr/sbin/gdrived`, `MountGDrive`, `GDrivePrefs`, `ENVARC:GDrive/config.ini`).
 
 See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`/`tpc`), Free Pascal (`fpc`), 16 units, 4 examples, dual `-Tamiga` Hunk / `-Tposix` ELF32 backends, and the classic blue GUI/TUI IDE (`bp`/`fp`).
+
+## NDK 3.2R4 Binary ABI & Native System-Friendly 68k App Compatibility
+
+- **Struct Layout & BPTR Alignment:** 180/180 field offsets across 25 core NDK 3.2R4 structs match verbatim with zero mismatches (guarded by m68k `_Static_assert` checks across `intuition_lib.c`, `dos_lib.c`, and `exec_core.c`).
+  - `dos_fh_t` begins with the exact 44-byte NDK `struct FileHandle` prefix (`fh_Port`, `fh_Type`), wired to dedicated `g_dos_con_task` / `g_dos_fs_task` `MsgPort`s and initialized on `pr_ConsoleTask` / `pr_FileSystemTask`.
+  - `dos_lock_t` begins with the exact 20-byte NDK `struct FileLock` prefix (`fl_Link`, `fl_Key`, `fl_Access`, `fl_Task`, `fl_Volume`).
+  - `dos_try_dispatch_packet()` handles DOS packets on both console and filesystem ports (`ACTION_WAIT_CHAR`, `ACTION_IS_FILESYSTEM`, `ACTION_SET_DATE`, `SET_PROTECT`, `SET_COMMENT`, `FLUSH`, `INHIBIT`, `SCREEN_MODE`).
+  - `g_root_proc`, `g_root_cli`, and CLI BSTR buffers are `_Alignas(4)` for valid `MKBADDR()` BPTRs; `dos_SetProgramName()` updates `cli->cli_CommandName` as a BSTR.
+- **98 Newly Wired Core LVOs:** 38 `intuition.library`, 25 `graphics.library`, 17 `dos.library` (including `CreateProc` `-138` with authentic `SegArray` `pr_SegList`), 13 `layers.library`, and 5 `icon.library`.
+- **Library Base Fields & Planar Rendering:** `exec_sync_lib_bases()` keeps `IntuitionBase` (`ActiveWindow`@52, `ActiveScreen`@56, `FirstScreen`@60, `MouseY`@68, `MouseX`@70, `Seconds`@72, `Micros`@76) and `GfxBase` (`DefaultFont`@154) synchronized. `DrawImage()` supports planar 1–8 bitplanes and 32-bit ARGB via a palette LUT and stack buffer (≤512 px).
+- **Hunk Runtime & On-Demand Disk/RAM Modules:**
+  - `k68_exec_hunk_entry_ex()` provides a `64 KiB` stack, `A6=g_sysbase`, and AmigaDOS CLI `4(%sp)` usable stack size (`65280`), with `dos_Exit()` unwinding cleanly via `k68_hunk_unwind()`.
+  - `hunk_parse_file()` handles `HUNK_OVERLAY` (`0x3F5`, opening the overlay BPTR `FileHandle` into `seg0+8` and closing on `hunk_free_seglist()`) and adds `+16 B` tail slack for classic SAS/C `dbf` BSS-clear loops.
+  - `hunk_load_resident()` scans all hunks, supports up to 256 library vectors, invokes `exec_init_struct()`, passes BPTR seglist in `A0`, and mirrors `d0 -> a0` in `k68_call_lib_init()`.
+  - `LoadModule` supports `LIST`, `AUTO` (preloading `.library`/`.device` from `SYS:Modules/` into RAM), and `<path>`, while `ramlib` (`exec_open_library`) probes `LIBS:`, `MUI:Libs/`, `MUI:Libs/mui/`, `SYS:Classes/`, `PROGDIR:Libs/`, `PROGDIR:`, and `<cwd>/`.

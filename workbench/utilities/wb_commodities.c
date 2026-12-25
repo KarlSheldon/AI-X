@@ -50,10 +50,10 @@ static void autopoint_fn(struct CxObj *co, struct InputEvent *ie, BOOL *consumed
     if (!cx_is_named_active("AutoPoint") || intuition_menu_is_open()) return;
     if (ie->ie_Class == IECLASS_RAWMOUSE && (ie->ie_X || ie->ie_Y)) {
         struct Screen *scr = intuition_get_wb_screen();
-        if (!scr || !scr->LayerInfo) return;
+        if (!scr || !scr->sc_LayerInfoPtr) return;
         LONG mx = 0, my = 0;
         intuition_get_mouse_pos(&mx, &my);
-        struct Layer *ly = WhichLayer(scr->LayerInfo, mx, my);
+        struct Layer *ly = WhichLayer(scr->sc_LayerInfoPtr, mx, my);
         if (ly && ly->Window) {
             struct Window *hw = (struct Window *)ly->Window;
             if (!hw->IsIconified && !(hw->Flags & WFLG_BACKDROP) && hw != intuition_active_window()) {
@@ -156,12 +156,18 @@ static void ex_refresh_list(ex_st_t *es) {
         es->names[i] = b ? b->cx_Title : "";
     }
     es->names[n < 24 ? n : 24] = NULL;
-    es->g_list->gt_ListData = es->names;
-    es->g_list->gt_ListCount = n;
+    gt_gadget_ext_t *lex = gt_ensure_ext(es->g_list);
     if (es->sel >= n) es->sel = 0;
-    es->g_list->gt_Value = es->sel;
+    if (lex) {
+        lex->gt_ListData = es->names;
+        lex->gt_ListCount = n;
+        lex->gt_Value = es->sel;
+    }
     struct CxObj *cur = cx_broker_get(es->sel);
-    if (es->g_status && cur) es->g_status->gt_Value = cur->cx_Active ? 0 : 1;
+    if (es->g_status && cur) {
+        gt_gadget_ext_t *sex = gt_ensure_ext(es->g_status);
+        if (sex) sex->gt_Value = cur->cx_Active ? 0 : 1;
+    }
 }
 static void ex_draw(struct Window *w, struct RastPort *rp) {
     ex_st_t *es = (ex_st_t *)w->UserData;
@@ -192,8 +198,8 @@ static void ex_ev(struct Window *w, struct IntuiMessage *m) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         struct CxObj *cur = cx_broker_get(es->sel);
         if (!g) return;
-        if (g->GadgetID == 1) { es->sel = (int)g->gt_Value; ex_refresh_list(es); }
-        else if (g->GadgetID == 2 && cur) { cur->cx_Active = (g->gt_Value == 0); }
+        if (g->GadgetID == 1) { es->sel = (int)gt_get_val(g); ex_refresh_list(es); }
+        else if (g->GadgetID == 2 && cur) { cur->cx_Active = (gt_get_val(g) == 0); }
         else if (g->GadgetID == 3 && cur && cur->cx_OnCommand) { cur->cx_OnCommand(CXCMD_APPEAR); }
         else if (g->GadgetID == 4 && cur) { cx_broker_command(cur->cx_Node.ln_Name, CXCMD_KILL); ex_refresh_list(es); }
         else if (g->GadgetID == 5 && cur && cur->cx_OnCommand) { cur->cx_OnCommand(CXCMD_DISAPPEAR); }
@@ -257,8 +263,8 @@ static void blk_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { st->on = (g->gt_Value != 0); }
-        else if (g->GadgetID == 2) { st->sec = (int)g->gt_Value; intuition_redraw_window(w); }
+        if (g->GadgetID == 1) { st->on = (gt_get_val(g) != 0); }
+        else if (g->GadgetID == 2) { st->sec = (int)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 3) { g_blanker_enabled = st->on; g_blanker_timeout_s = st->sec; blk_close(w); }
         else if (g->GadgetID == 4) { intuition_set_screen_blanked(TRUE); intuition_redraw_all(); }
     }
@@ -336,8 +342,8 @@ static void cdos_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { g_crossdos_on = (g->gt_Value != 0); wb_desktop_set_show_pc_vols(g_crossdos_on); }
-        else if (g->GadgetID == 2) { g_crossdos_crlf = (g->gt_Value != 0); }
+        if (g->GadgetID == 1) { g_crossdos_on = (gt_get_val(g) != 0); wb_desktop_set_show_pc_vols(g_crossdos_on); }
+        else if (g->GadgetID == 2) { g_crossdos_crlf = (gt_get_val(g) != 0); }
         else if (g->GadgetID == 3) { CloseWindow(w); }
     }
 }

@@ -509,6 +509,7 @@ static void wb_ext_win_close_owner(uint32_t owner_pid);
 
 extern uint32_t k68_call_lvo(void *base, int32_t neg_lvo, const uint32_t *regs14);
 extern int      k68_exec_hunk_entry(void *entry, const char *arg_ptr, uint32_t arg_len);
+extern int      k68_exec_hunk_entry_ex(void *entry, const char *arg_ptr, uint32_t arg_len, void *stack_top, void *sysbase);
 #define SYS_SCHED_RR_INT64  423
 #define SYS_CLOSE_RANGE     436
 #define SYS_FACCESSAT2      439
@@ -9364,7 +9365,7 @@ static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_o
         uint32_t lw = raw_lw & 0x3FFFFFFFU;
         uint32_t ssz = lw * 4U;
         uint32_t body = ssz ? ssz : 64U;
-        uint32_t total = 8U + body;
+        uint32_t total = 8U + body + 16U;
         uint8_t *raw = (uint8_t *)exec_alloc_mem(total, MEMF_PUBLIC | MEMF_CLEAR);
         if (!raw) goto fail_segs;
         fs_wr32be(raw + 0, total);
@@ -9484,6 +9485,12 @@ static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_o
     if (used_exec_buf) exec_free_mem(buf, alloc_sz);
     else k68_free(buf);
     if (!raw_out[0]) return -1;
+    /* AmigaDOS HUNK_OVERLAY (0x3F5): store open BPTR FileHandle at seg0+8 (replacing 'SFX!' etc.) */
+    if (segs_out[0] && seg_sz_out[0] >= 16U && fs_rd32be(segs_out[0] + 4U) == 0x0000ABCDU) {
+        extern BPTR dos_Open(const char *name, LONG accessMode);
+        BPTR ovl_fh = dos_Open(path, 1005 /* MODE_OLDFILE */);
+        if (ovl_fh) fs_wr32be(segs_out[0] + 8U, (uint32_t)ovl_fh);
+    }
     *nhunks_out = nhunks;
     k68_pflusha_asm();
     return 0;
@@ -9515,12 +9522,19 @@ BPTR hunk_load_seglist(const char *path) {
 }
 
 void hunk_free_seglist(BPTR seg) {
+    int first = 1;
     while (seg) {
         uint8_t *next_p = (uint8_t *)BADDR(seg);
         if (!next_p) break;
         BPTR next = (BPTR)fs_rd32be(next_p);
         uint8_t *raw = next_p - 4U;
         uint32_t total = fs_rd32be(raw);
+        if (first && total >= 24U && fs_rd32be(next_p + 8U) == 0x0000ABCDU) {
+            extern BOOL dos_Close(BPTR fh);
+            BPTR ovl_fh = (BPTR)fs_rd32be(next_p + 12U);
+            if (ovl_fh) dos_Close(ovl_fh);
+        }
+        first = 0;
         if (total >= 8U && total <= HUNK_MAX_BYTES + 65536U) exec_free_mem(raw, total);
         seg = next;
     }
@@ -9551,8 +9565,29 @@ int hunk_amiga_exec(const char *path, const char *args) {
     STRPTR old_arg = dos_GetArgStr();
     dos_SetArgStr(argbuf);
 
+    struct Process *proc = exec_root_process();
+    uint8_t *stk = (uint8_t *)exec_alloc_mem(65536U, MEMF_PUBLIC);
+    APTR old_spl = NULL, old_spu = NULL;
+    ULONG old_ssz = 0;
+    if (proc && stk) {
+        old_spl = proc->pr_Task.tc_SPLower;
+        old_spu = proc->pr_Task.tc_SPUpper;
+        old_ssz = proc->pr_StackSize;
+        proc->pr_Task.tc_SPLower = stk;
+        proc->pr_Task.tc_SPUpper = stk + 65536U;
+        proc->pr_StackSize = 65536U;
+    }
+
     void *entry = (void *)((uint8_t *)BADDR(seg) + 4U);
-    int rc = k68_exec_hunk_entry(entry, argbuf, arglen);
+    void *stop = stk ? (void *)(stk + 65536U - 16U) : NULL;
+    int rc = k68_exec_hunk_entry_ex(entry, argbuf, arglen, stop, (void *)g_sysbase);
+
+    if (proc && stk) {
+        proc->pr_Task.tc_SPLower = old_spl;
+        proc->pr_Task.tc_SPUpper = old_spu;
+        proc->pr_StackSize = old_ssz;
+    }
+    if (stk) exec_free_mem(stk, 65536U);
 
     dos_SetArgStr(old_arg);
     dos_SetProgramName(old_name);
@@ -9616,8 +9651,24 @@ int hunk_amiga_exec_wb(const char *path, const char *arg_path_opt) {
     proc->pr_CLI = 0;
     exec_put_msg(&proc->pr_MsgPort, &wbs.sm_Message);
 
+    uint8_t *stk = (uint8_t *)exec_alloc_mem(65536U, MEMF_PUBLIC);
+    APTR old_spl = proc->pr_Task.tc_SPLower;
+    APTR old_spu = proc->pr_Task.tc_SPUpper;
+    ULONG old_ssz = proc->pr_StackSize;
+    if (stk) {
+        proc->pr_Task.tc_SPLower = stk;
+        proc->pr_Task.tc_SPUpper = stk + 65536U;
+        proc->pr_StackSize = 65536U;
+    }
+
     void *entry = (void *)((uint8_t *)BADDR(seg) + 4U);
-    int rc = k68_exec_hunk_entry(entry, "\n", 1);
+    void *stop = stk ? (void *)(stk + 65536U - 16U) : NULL;
+    int rc = k68_exec_hunk_entry_ex(entry, "\n", 1, stop, (void *)g_sysbase);
+
+    proc->pr_Task.tc_SPLower = old_spl;
+    proc->pr_Task.tc_SPUpper = old_spu;
+    proc->pr_StackSize = old_ssz;
+    if (stk) exec_free_mem(stk, 65536U);
 
     /* Drain any unconsumed or replied startup message cleanly */
     while (exec_get_msg(&proc->pr_MsgPort) != NULL) { }
@@ -9654,13 +9705,16 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
     }
 
     struct Resident *rt = NULL;
-    for (uint32_t i = 0; i + sizeof(struct Resident) <= seg_sz[0]; i += 2) {
-        uint8_t *cand = segs[0] + i;
-        if (fs_rd16be(cand) == RTC_MATCHWORD) {
-            struct Resident *r = (struct Resident *)cand;
-            if (r->rt_MatchTag == r && r->rt_Type == expected_type) {
-                rt = r;
-                break;
+    for (uint32_t h = 0; h < nhunks && !rt; h++) {
+        if (!segs[h] || seg_sz[h] < sizeof(struct Resident)) continue;
+        for (uint32_t i = 0; i + sizeof(struct Resident) <= seg_sz[h]; i += 2) {
+            uint8_t *cand = segs[h] + i;
+            if (fs_rd16be(cand) == RTC_MATCHWORD) {
+                struct Resident *r = (struct Resident *)cand;
+                if (r->rt_MatchTag == r && r->rt_Type == expected_type) {
+                    rt = r;
+                    break;
+                }
             }
         }
     }
@@ -9669,26 +9723,28 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         return NULL;
     }
 
+    void *seglist_bptr = (void *)(uintptr_t)MKBADDR(raws[0] + 4U);
     k68_pflusha_asm();
     struct Library *lib = NULL;
     if ((rt->rt_Flags & RTF_AUTOINIT) && rt->rt_Init) {
         uint32_t *ai = (uint32_t *)rt->rt_Init;
         uint32_t pos_sz = ai[0];
         uint32_t ft_ptr = ai[1];
+        uint32_t st_init = ai[2];
         uint32_t init_fn = ai[3];
         if (pos_sz < sizeof(struct Library)) pos_sz = sizeof(struct Library);
 
-        void *fns[64];
+        void *fns[256];
         uint32_t nfn = 0;
         if (ft_ptr) {
             uint16_t *wft = (uint16_t *)(uintptr_t)ft_ptr;
             if (wft[0] == 0xFFFFU) {
-                for (uint32_t k = 1; nfn < 64 && wft[k] != 0xFFFFU; k++) {
+                for (uint32_t k = 1; nfn < 256 && wft[k] != 0xFFFFU; k++) {
                     fns[nfn++] = (void *)((uint8_t *)(uintptr_t)ft_ptr + (int16_t)wft[k]);
                 }
             } else {
                 uint32_t *lft = (uint32_t *)(uintptr_t)ft_ptr;
-                for (uint32_t k = 0; nfn < 64 && lft[k] != 0xFFFFFFFFU; k++) {
+                for (uint32_t k = 0; nfn < 256 && lft[k] != 0xFFFFFFFFU; k++) {
                     fns[nfn++] = (void *)(uintptr_t)lft[k];
                 }
             }
@@ -9713,10 +9769,14 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         lib->lib_PosSize = (UWORD)pos_sz;
         lib->lib_Version = rt->rt_Version;
         lib->lib_IdString = rt->rt_IdString;
+        if (st_init) {
+            extern void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size);
+            exec_init_struct((const uint8_t *)(uintptr_t)st_init, (uint8_t *)lib, pos_sz);
+        }
         if (init_fn) {
             lib = (struct Library *)k68_call_lib_init((void *)(uintptr_t)init_fn,
                                                       (uint32_t)(uintptr_t)lib,
-                                                      (void *)(uintptr_t)segs[0],
+                                                      seglist_bptr,
                                                       (void *)g_sysbase);
         }
         if (lib) {
@@ -9726,7 +9786,7 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         }
     } else if (rt->rt_Init) {
         lib = (struct Library *)k68_call_lib_init(rt->rt_Init, 0,
-                                                  (void *)(uintptr_t)segs[0],
+                                                  seglist_bptr,
                                                   (void *)g_sysbase);
         if (lib) {
             lib->lib_Flags |= LIBF_DISK_HUNK;

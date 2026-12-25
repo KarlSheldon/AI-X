@@ -868,7 +868,7 @@ static IPTR area_dispatch(struct IClass *cl, APTR obj, Msg msg) {
         mui_area_priv_t *ap = mui_ap(obj);
         ad->mad_RenderInfo = ms->RenderInfo;
         if (ms->RenderInfo && ms->RenderInfo->mri_Screen) {
-            ad->mad_Font = ms->RenderInfo->mri_Screen->Font;
+            ad->mad_Font = ms->RenderInfo->mri_Screen->sc_TextFont;
         }
         if (ap) {
             ap->is_setup = 1;
