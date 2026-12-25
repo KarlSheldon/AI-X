@@ -240,6 +240,11 @@ int dt_decode_ogg   (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_webm  (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_brotli(const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_wasm  (const UBYTE *data, ULONG len, dt_object_t *out);
-int dt_decode_mhtml (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mhtml   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_markdown(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_office  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_sqlite  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_csv     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_yaml    (const UBYTE *data, ULONG len, dt_object_t *out);
 
 #endif

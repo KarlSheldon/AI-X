@@ -4,7 +4,7 @@
 #include "libraries/printer_pdf.h"
 #include "devices/midi_api.h"
 
-/* Clean-room AmigaOS datatypes.library v47.2:
+/* Clean-room AmigaOS datatypes.library v47.3:
  *   Pictures:  IFF ILBM, PNG (1-16bpp, tRNS, Adam7), BMP (1/4/8/24/32),
  *              JPEG (SOF0/SOF1/SOF2 Progressive, DRI/RST, Annex K default DHT, CMYK),
  *              GIF87a/89a (LZW, GCE, anim), WebP (VP8L lossless), TGA, PNM (P1-P6),
@@ -13,9 +13,9 @@
  *              AIFF/AIFC, AU/SND, MP3, MP2, FLAC
  *   Video:     IFF ANIM, RIFF AVI (MJPG/RGB/YUV/H264/MPG1), MPEG-1 PS/ES, MP4/MOV/M4A (H.264/MJPEG/PNG/MP3)
  *   Archives:  ZIP (Store/DEFLATE), 7z/7zip (LZMA/LZMA2/BCJ/Deflate/Copy), GZIP/TAR.GZ, TAR, LHA/LZH
- *   Text/Doc:  ASCII, AmigaGuide, PDF */
+ *   Text/Doc:  ASCII, AmigaGuide, PDF, Markdown, Office (RTF/DOCX/XLSX/PPTX), SQLite, CSV/TSV, YAML/TOML */
 
-#define MAX_DT_TYPES 64
+#define MAX_DT_TYPES 80
 static struct DataType g_dts[MAX_DT_TYPES];
 static int g_dt_cnt = 0;
 
@@ -86,6 +86,11 @@ void datatypes_init(void) {
     reg_dt("Brotli Stream",     "brotli",     "*.br",                   GID_ARCHIVE,   MAKE_ID('B','R','O','T')); /* 50 */
     reg_dt("WebAssembly Module","wasm",       "*.wasm",                 GID_SYSTEM,    MAKE_ID('W','A','S','M')); /* 51 */
     reg_dt("MHTML Web Archive", "mhtml",      "*.mht|*.mhtml",          GID_DOCUMENT,  MAKE_ID('M','H','T','M')); /* 52 */
+    reg_dt("Markdown Document", "markdown",   "*.md|*.markdown",        GID_DOCUMENT,  MAKE_ID('M','K','D','N')); /* 53 */
+    reg_dt("Office Document",   "office",     "*.docx|*.xlsx|*.pptx|*.rtf", GID_DOCUMENT, MAKE_ID('O','F','F','C')); /* 54 */
+    reg_dt("SQLite Database",   "sqlite",     "*.sqlite|*.sqlite3|*.db", GID_DOCUMENT, MAKE_ID('S','Q','L','3')); /* 55 */
+    reg_dt("CSV/TSV Table",     "csv",        "*.csv|*.tsv",            GID_TEXT,      MAKE_ID('C','S','V',' ')); /* 56 */
+    reg_dt("YAML/TOML Config",  "yaml",       "*.yaml|*.yml|*.toml",    GID_TEXT,      MAKE_ID('Y','A','M','L')); /* 57 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -2313,6 +2318,24 @@ struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *
     if (ext_is(nm, ".bin") || ext_is(nm, ".cue")) return &g_dts[37];
     if (ext_is(nm, ".img") || ext_is(nm, ".ima") || ext_is(nm, ".raw")) return &g_dts[38];
     if (ext_is(nm, ".mid") || ext_is(nm, ".midi") || ext_is(nm, ".smf") || ext_is(nm, ".rmi")) return &g_dts[39];
+    if (ext_is(nm, ".html") || ext_is(nm, ".htm")) return &g_dts[40];
+    if (ext_is(nm, ".css")) return &g_dts[41];
+    if (ext_is(nm, ".js") || ext_is(nm, ".mjs") || ext_is(nm, ".cjs")) return &g_dts[42];
+    if (ext_is(nm, ".json")) return &g_dts[43];
+    if (ext_is(nm, ".xml") || ext_is(nm, ".xhtml") || ext_is(nm, ".rss") || ext_is(nm, ".atom")) return &g_dts[44];
+    if (ext_is(nm, ".svg") || ext_is(nm, ".svgz")) return &g_dts[45];
+    if (ext_is(nm, ".woff")) return &g_dts[46];
+    if (ext_is(nm, ".woff2")) return &g_dts[47];
+    if (ext_is(nm, ".ogg") || ext_is(nm, ".oga") || ext_is(nm, ".opus")) return &g_dts[48];
+    if (ext_is(nm, ".webm")) return &g_dts[49];
+    if (ext_is(nm, ".br")) return &g_dts[50];
+    if (ext_is(nm, ".wasm")) return &g_dts[51];
+    if (ext_is(nm, ".mht") || ext_is(nm, ".mhtml")) return &g_dts[52];
+    if (ext_is(nm, ".md") || ext_is(nm, ".markdown")) return &g_dts[53];
+    if (ext_is(nm, ".docx") || ext_is(nm, ".xlsx") || ext_is(nm, ".pptx") || ext_is(nm, ".rtf")) return &g_dts[54];
+    if (ext_is(nm, ".sqlite") || ext_is(nm, ".sqlite3") || ext_is(nm, ".db")) return &g_dts[55];
+    if (ext_is(nm, ".csv") || ext_is(nm, ".tsv")) return &g_dts[56];
+    if (ext_is(nm, ".yaml") || ext_is(nm, ".yml") || ext_is(nm, ".toml")) return &g_dts[57];
     return &g_dts[4];
 }
 void ReleaseDataType(struct DataType *dt) { (void)dt; }
@@ -2465,6 +2488,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         if (dt_decode_mpg(buf, len, o) == 0) { dt_finish(o, "mpg", MAKE_ID('M','P','E','G')); return o; }
     }
     if (len >= 22 && buf[0] == 'P' && buf[1] == 'K' && (buf[2] == 3 || buf[2] == 5)) {
+        if ((ext_is(name, ".docx") || ext_is(name, ".xlsx") || ext_is(name, ".pptx")) &&
+            dt_decode_office(buf, len, o) == 0) {
+            dt_finish(o, "office", MAKE_ID('O','F','F','C')); return o;
+        }
         if (dt_decode_zip(buf, len, o) == 0) { dt_finish(o, "zip", MAKE_ID('Z','I','P',' ')); return o; }
     }
     if (len >= 32 && buf[0] == '7' && buf[1] == 'z' && buf[2] == 0xBC && buf[3] == 0xAF && buf[4] == 0x27 && buf[5] == 0x1C) {
@@ -2586,6 +2613,21 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     }
     if (ext_is(name, ".br")) {
         if (dt_decode_brotli(buf, len, o) == 0) { dt_finish(o, "brotli", MAKE_ID('B','R','O','T')); return o; }
+    }
+    if (len >= 100 && wb_memcmp(buf, "SQLite format 3\0", 16) == 0) {
+        if (dt_decode_sqlite(buf, len, o) == 0) { dt_finish(o, "sqlite", MAKE_ID('S','Q','L','3')); return o; }
+    }
+    if (ext_is(name, ".rtf") || (len >= 6 && wb_strnicmp((const char *)buf, "{\\rtf", 5) == 0)) {
+        if (dt_decode_office(buf, len, o) == 0) { dt_finish(o, "office", MAKE_ID('O','F','F','C')); return o; }
+    }
+    if (ext_is(name, ".md") || ext_is(name, ".markdown")) {
+        if (dt_decode_markdown(buf, len, o) == 0) { dt_finish(o, "markdown", MAKE_ID('M','K','D','N')); return o; }
+    }
+    if (ext_is(name, ".csv") || ext_is(name, ".tsv")) {
+        if (dt_decode_csv(buf, len, o) == 0) { dt_finish(o, "csv", MAKE_ID('C','S','V',' ')); return o; }
+    }
+    if (ext_is(name, ".yaml") || ext_is(name, ".yml") || ext_is(name, ".toml")) {
+        if (dt_decode_yaml(buf, len, o) == 0) { dt_finish(o, "yaml", MAKE_ID('Y','A','M','L')); return o; }
     }
 
     /* Fallback: Text / AmigaGuide */

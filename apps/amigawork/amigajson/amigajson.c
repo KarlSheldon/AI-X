@@ -1,0 +1,302 @@
+/* Clean-room AmigaJSON 1.0 — validator, formatter, path query tool & GUI inspector (MC68060). */
+#define _POSIX_C_SOURCE 200809L
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <amigaos68k/amiga_lvo.h>
+#include "bp_font_cp437.h"
+
+static uint32_t j_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
+static char *read_all(const char *path, size_t *out_len) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz < 0) sz = 0;
+    if (sz > 2 * 1024 * 1024) sz = 2 * 1024 * 1024;
+    fseek(fp, 0, SEEK_SET);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(fp); return NULL; }
+    size_t n = fread(buf, 1, (size_t)sz, fp);
+    buf[n] = 0;
+    fclose(fp);
+    if (out_len) *out_len = n;
+    return buf;
+}
+
+typedef struct {
+    const char *s;
+    size_t len, pos;
+    int depth, max_depth, keys, arrays, objects;
+} jp_t;
+
+static void jp_ws(jp_t *j) { while (j->pos < j->len && isspace((unsigned char)j->s[j->pos])) j->pos++; }
+static int jp_str(jp_t *j, size_t *st, size_t *en) {
+    if (j->pos >= j->len || j->s[j->pos] != '"') return 0;
+    j->pos++;
+    if (st) *st = j->pos;
+    while (j->pos < j->len) {
+        char c = j->s[j->pos++];
+        if (c == '\\') { if (j->pos >= j->len) return 0; j->pos++; }
+        else if (c == '"') { if (en) *en = j->pos - 1; return 1; }
+        else if ((unsigned char)c < 0x20U) return 0;
+    }
+    return 0;
+}
+
+static int jp_val(jp_t *j) {
+    jp_ws(j);
+    if (j->pos >= j->len || j->depth > 64) return 0;
+    char c = j->s[j->pos];
+    if (c == '"') return jp_str(j, NULL, NULL);
+    if (c == '{') {
+        j->pos++; j->objects++; j->depth++;
+        if (j->depth > j->max_depth) j->max_depth = j->depth;
+        jp_ws(j);
+        if (j->pos < j->len && j->s[j->pos] == '}') { j->pos++; j->depth--; return 1; }
+        for (;;) {
+            jp_ws(j);
+            if (!jp_str(j, NULL, NULL)) return 0;
+            j->keys++;
+            jp_ws(j);
+            if (j->pos >= j->len || j->s[j->pos] != ':') return 0;
+            j->pos++;
+            if (!jp_val(j)) return 0;
+            jp_ws(j);
+            if (j->pos < j->len && j->s[j->pos] == ',') { j->pos++; continue; }
+            if (j->pos < j->len && j->s[j->pos] == '}') { j->pos++; j->depth--; return 1; }
+            return 0;
+        }
+    }
+    if (c == '[') {
+        j->pos++; j->arrays++; j->depth++;
+        if (j->depth > j->max_depth) j->max_depth = j->depth;
+        jp_ws(j);
+        if (j->pos < j->len && j->s[j->pos] == ']') { j->pos++; j->depth--; return 1; }
+        for (;;) {
+            if (!jp_val(j)) return 0;
+            jp_ws(j);
+            if (j->pos < j->len && j->s[j->pos] == ',') { j->pos++; continue; }
+            if (j->pos < j->len && j->s[j->pos] == ']') { j->pos++; j->depth--; return 1; }
+            return 0;
+        }
+    }
+    if (c == '-' || isdigit((unsigned char)c)) {
+        if (c == '-') j->pos++;
+        if (j->pos >= j->len || !isdigit((unsigned char)j->s[j->pos])) return 0;
+        while (j->pos < j->len && isdigit((unsigned char)j->s[j->pos])) j->pos++;
+        if (j->pos < j->len && j->s[j->pos] == '.') {
+            j->pos++;
+            while (j->pos < j->len && isdigit((unsigned char)j->s[j->pos])) j->pos++;
+        }
+        if (j->pos < j->len && (j->s[j->pos] == 'e' || j->s[j->pos] == 'E')) {
+            j->pos++;
+            if (j->pos < j->len && (j->s[j->pos] == '+' || j->s[j->pos] == '-')) j->pos++;
+            while (j->pos < j->len && isdigit((unsigned char)j->s[j->pos])) j->pos++;
+        }
+        return 1;
+    }
+    if (j->len - j->pos >= 4 && memcmp(j->s + j->pos, "true", 4) == 0) { j->pos += 4; return 1; }
+    if (j->len - j->pos >= 5 && memcmp(j->s + j->pos, "false", 5) == 0) { j->pos += 5; return 1; }
+    if (j->len - j->pos >= 4 && memcmp(j->s + j->pos, "null", 4) == 0) { j->pos += 4; return 1; }
+    return 0;
+}
+
+static int json_query(const char *s, size_t len, const char *path, char *out, size_t cap) {
+    jp_t j = { s, len, 0, 0, 0, 0, 0, 0 };
+    const char *p = path;
+    if (*p == '.') p++;
+    while (*p) {
+        jp_ws(&j);
+        if (j.pos >= j.len) return 0;
+        if (*p == '[') {
+            p++;
+            int target = atoi(p);
+            while (*p && *p != ']') p++;
+            if (*p == ']') p++;
+            if (*p == '.') p++;
+            if (j.s[j.pos] != '[') return 0;
+            j.pos++;
+            int idx = 0;
+            for (;;) {
+                jp_ws(&j);
+                if (j.pos >= j.len || j.s[j.pos] == ']') return 0;
+                if (idx == target) break;
+                if (!jp_val(&j)) return 0;
+                jp_ws(&j);
+                if (j.pos < j.len && j.s[j.pos] == ',') { j.pos++; idx++; continue; }
+                return 0;
+            }
+        } else {
+            char key[128]; size_t kl = 0;
+            while (*p && *p != '.' && *p != '[' && kl + 1 < sizeof(key)) key[kl++] = *p++;
+            key[kl] = 0;
+            if (*p == '.') p++;
+            if (j.s[j.pos] != '{') return 0;
+            j.pos++;
+            int found = 0;
+            for (;;) {
+                jp_ws(&j);
+                if (j.pos >= j.len || j.s[j.pos] == '}') return 0;
+                size_t ks = 0, ke = 0;
+                if (!jp_str(&j, &ks, &ke)) return 0;
+                jp_ws(&j);
+                if (j.pos >= j.len || j.s[j.pos] != ':') return 0;
+                j.pos++;
+                if (ke - ks == kl && memcmp(j.s + ks, key, kl) == 0) { found = 1; break; }
+                if (!jp_val(&j)) return 0;
+                jp_ws(&j);
+                if (j.pos < j.len && j.s[j.pos] == ',') { j.pos++; continue; }
+                break;
+            }
+            if (!found) return 0;
+        }
+    }
+    jp_ws(&j);
+    size_t vs = j.pos;
+    if (!jp_val(&j)) return 0;
+    size_t vl = j.pos - vs;
+    if (vl >= 2 && j.s[vs] == '"' && j.s[vs + vl - 1] == '"') { vs++; vl -= 2; }
+    if (vl >= cap) vl = cap - 1;
+    memcpy(out, j.s + vs, vl);
+    out[vl] = 0;
+    return 1;
+}
+
+static void json_pretty(const char *s, size_t len) {
+    int indent = 0, in_str = 0, esc = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = s[i];
+        if (in_str) {
+            fputc(c, stdout);
+            if (esc) esc = 0;
+            else if (c == '\\') esc = 1;
+            else if (c == '"') in_str = 0;
+            continue;
+        }
+        if (isspace((unsigned char)c)) continue;
+        if (c == '"') { in_str = 1; fputc(c, stdout); }
+        else if (c == '{' || c == '[') {
+            fputc(c, stdout); fputc('\n', stdout); indent++;
+            for (int k = 0; k < indent * 2; k++) fputc(' ', stdout);
+        } else if (c == '}' || c == ']') {
+            if (indent > 0) indent--;
+            fputc('\n', stdout);
+            for (int k = 0; k < indent * 2; k++) fputc(' ', stdout);
+            fputc(c, stdout);
+        } else if (c == ',') {
+            fputc(c, stdout); fputc('\n', stdout);
+            for (int k = 0; k < indent * 2; k++) fputc(' ', stdout);
+        } else if (c == ':') fputs(": ", stdout);
+        else fputc(c, stdout);
+    }
+    fputc('\n', stdout);
+}
+
+static void json_minify(const char *s, size_t len) {
+    int in_str = 0, esc = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = s[i];
+        if (in_str) {
+            fputc(c, stdout);
+            if (esc) esc = 0;
+            else if (c == '\\') esc = 1;
+            else if (c == '"') in_str = 0;
+            continue;
+        }
+        if (!isspace((unsigned char)c)) fputc(c, stdout);
+        if (c == '"') in_str = 1;
+    }
+    fputc('\n', stdout);
+}
+
+static void draw_str(uint32_t *fb, int fw, int fh, int x, int y, const char *s, size_t n, uint32_t fg) {
+    for (size_t i = 0; i < n && x + (int)i * 8 + 8 <= fw; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if (ch < 32 || ch > 126) ch = ' ';
+        const uint8_t *g = g_bp_ascii_8x16[ch - 32];
+        for (int r = 0; r < 16; r++) {
+            int py = y + r; if (py < 0 || py >= fh) continue;
+            for (int c = 0; c < 8; c++) {
+                int px = x + (int)i * 8 + c; if (px < 0 || px >= fw) continue;
+                if (g[r] & (0x80U >> c)) fb[py * fw + px] = fg;
+            }
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    const char *file = NULL, *query = NULL;
+    int do_val = 0, do_pretty = 0, do_min = 0, do_stats = 0, hold_ms = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--version") == 0) { puts("AmigaJSON 1.0 (MC68060, AmigaOS68k)"); return 0; }
+        else if (strcmp(argv[i], "--validate") == 0) do_val = 1;
+        else if (strcmp(argv[i], "--pretty") == 0) do_pretty = 1;
+        else if (strcmp(argv[i], "--minify") == 0) do_min = 1;
+        else if (strcmp(argv[i], "--stats") == 0) do_stats = 1;
+        else if (strcmp(argv[i], "--query") == 0 && i + 1 < argc) query = argv[++i];
+        else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) hold_ms = atoi(argv[++i]);
+        else if (argv[i][0] != '-') file = argv[i];
+    }
+    if (!file) file = "/sys/Samples/Web/sample.json";
+    size_t len = 0;
+    char *js = read_all(file, &len);
+    if (!js) { fprintf(stderr, "AmigaJSON: cannot open %s\n", file); return 1; }
+
+    jp_t jp = { js, len, 0, 0, 0, 0, 0, 0 };
+    int ok = jp_val(&jp);
+    if (ok) { jp_ws(&jp); ok = (jp.pos == jp.len); }
+
+    if (do_val || do_stats || do_pretty || do_min || query) {
+        if (do_val) printf("JSON: %s\n", ok ? "VALID" : "INVALID");
+        if (do_stats) printf("stats: objects=%d arrays=%d keys=%d max_depth=%d bytes=%lu\n",
+                             jp.objects, jp.arrays, jp.keys, jp.max_depth, (unsigned long)len);
+        if (query) {
+            char qbuf[512] = "";
+            if (ok && json_query(js, len, query, qbuf, sizeof(qbuf))) printf("%s\n", qbuf);
+            else { fprintf(stderr, "AmigaJSON: query '%s' not found\n", query); free(js); return 1; }
+        }
+        if (do_pretty && ok) json_pretty(js, len);
+        if (do_min && ok) json_minify(js, len);
+        free(js);
+        return ok ? 0 : 1;
+    }
+
+    const int W = 720, H = 420;
+    int win = amiga_wb_win_open("AmigaJSON 1.0", W, H, 0);
+    if (win < 0) { if (ok) json_pretty(js, len); free(js); return ok ? 0 : 1; }
+    uint32_t *fb = (uint32_t *)calloc((size_t)(W * H), 4);
+    if (!fb) { amiga_wb_win_close(win); free(js); return 1; }
+    for (int i = 0; i < W * H; i++) fb[i] = 0xFF101824U;
+    for (int y = 0; y < 24; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF1D3557U;
+    char hdr[160];
+    snprintf(hdr, sizeof(hdr), "%s  [%s | keys=%d depth=%d]", file, ok ? "VALID" : "INVALID", jp.keys, jp.max_depth);
+    draw_str(fb, W, H, 8, 5, hdr, strlen(hdr), ok ? 0xFF9AE6B4U : 0xFFFC8181U);
+    int y = 32; size_t pos = 0;
+    while (pos < len && y + 14 < H) {
+        const char *nl = (const char *)memchr(js + pos, '\n', len - pos);
+        size_t ll = nl ? (size_t)(nl - (js + pos)) : (len - pos);
+        draw_str(fb, W, H, 10, y, js + pos, ll, 0xFFE2E8F0U);
+        y += 16;
+        pos = nl ? (size_t)(nl + 1 - js) : len;
+    }
+    amiga_wb_win_blit(win, fb, W, H);
+    uint32_t t0 = j_now_ms();
+    int running = 1;
+    while (running) {
+        amiga_wb_event_t ev;
+        if (amiga_wb_win_poll_event(win, &ev, 50) > 0 && ev.type == AMIGA_WB_EV_CLOSE) running = 0;
+        if (hold_ms > 0 && (int)(j_now_ms() - t0) >= hold_ms) running = 0;
+    }
+    amiga_wb_win_close(win);
+    free(fb);
+    free(js);
+    return 0;
+}

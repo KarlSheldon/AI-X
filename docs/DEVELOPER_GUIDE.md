@@ -14,7 +14,8 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 |   - ARexx scripts (RexxMast MsgPort IPC) & AMPL OS Plugins           |
 +----------------------------------------------------------------------+
 |  Kickstart 40.68 / Workbench 47.10 Clean-Room Libraries (ROM/.extrom)|
-|   exec, dos, intuition, graphics, layers, utility, datatypes v47.2,  |
+|   exec, dos, intuition, graphics, layers, utility, datatypes v47.3,  |
+|   (58 types incl. Web + markdown/office/sqlite/csv/yaml),            |
 |   icon, diskfont, bullet (CGI2/TTF/OTF/WOFF), gadtools, asl,         |
 |   commodities, amigaguide, locale, keymap, iffparse, workbench,      |
 |   rexxsyslib, bsdsocket, cybergraphics v41, Picasso96API v2/PicassoIV, |
@@ -145,8 +146,11 @@ fpc -Tposix /usr/share/bp7/examples/fpc_modern.pas -o /tmp/fpc_modern
 /tmp/fpc_modern
 bp /usr/share/bp7/examples/hello_bp7.pas
 
-# Launch AmigaWeb browser (strict-TLS HTTPS) & web scripting runtimes
+# Launch AmigaWeb 1.1 browser (strict-TLS HTTPS), AmigaWork tools & scripting (see docs/WEB_BROWSER_AND_SCRIPTING.md / NDK:Docs/WebBrowser.guide)
 AmigaWeb --url https://example.com/
+AmigaWeb --low-mem --mem-stats --devtools-memory --url about:memory
+AmigaWebIRC --no-tls irc://127.0.0.1:6667/#amiga
+AmiJS -e "print(21*2)"
 qjs -e "console.log(6*7)"
 lua -e "print(2^10)"
 ```

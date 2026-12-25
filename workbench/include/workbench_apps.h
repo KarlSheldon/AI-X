@@ -97,6 +97,14 @@ void wb_app_mui_psi(void);
 void wb_app_prefs_memory(void);
 void wb_app_amigaweb(const char *url);
 void wb_app_bp7ide(const char *file);
+void wb_app_amigawebirc(const char *arg);
+void wb_app_amitelnet(const char *arg);
+void wb_app_amigaftp60(const char *arg);
+void wb_app_amijs(const char *arg);
+void wb_app_amiwork(const char *arg);
+void wb_app_amigamarkdown(const char *file);
+void wb_app_amigajson(const char *file);
+void wb_app_amigapdf(const char *file);
 
 typedef struct wb_downloads_prefs {
     char dir_amiga[160];

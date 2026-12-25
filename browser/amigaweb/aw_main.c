@@ -1,11 +1,15 @@
 #define _GNU_SOURCE
 #include "aw_common.h"
+#include "aw_url.h"
 
+#include <malloc.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 #include <amigaos68k/amiga_lvo.h>
 
 static uint32_t g_monotonic_ms(void) {
@@ -58,38 +62,112 @@ void aw_refresh_downloads_dir(aw_app_t *app) {
 }
 
 void aw_resolve_url(const char *base, const char *rel, char *out, size_t cap) {
-    if (!rel || !rel[0]) { snprintf(out, cap, "%s", base ? base : ""); return; }
-    if (strstr(rel, "://") || strncasecmp(rel, "SYS:", 4) == 0 || strncasecmp(rel, "RAM:", 4) == 0) {
-        snprintf(out, cap, "%s", rel);
-        return;
-    }
-    if (!base || !base[0]) { snprintf(out, cap, "%s", rel); return; }
-    if (rel[0] == '/') {
-        const char *scheme = strstr(base, "://");
-        if (scheme) {
-            const char *slash = strchr(scheme + 3, '/');
-            size_t plen = slash ? (size_t)(slash - base) : strlen(base);
-            if (plen >= cap - 1) plen = cap - 1;
-            memcpy(out, base, plen);
-            out[plen] = 0;
-            strncat(out, rel, cap - 1 - strlen(out));
-            return;
+    aw_url_resolve(base, rel, out, cap);
+}
+
+void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st) {
+    memset(st, 0, sizeof(*st));
+    st->app_struct_bytes = sizeof(aw_app_t);
+    if (app) {
+        for (int i = 0; i < app->tab_count; i++) {
+            aw_tab_t *t = &app->tabs[i];
+            st->arena_doc_bytes += t->doc_arena.total_bytes;
+            st->arena_layout_bytes += t->layout_arena.total_bytes;
+            st->array_bytes += (size_t)t->node_cap * sizeof(aw_dom_node_t) +
+                               (size_t)t->rule_cap * sizeof(aw_css_rule_t) +
+                               (size_t)t->box_cap * sizeof(aw_layout_box_t) +
+                               (size_t)t->hist_cap * sizeof(char *);
+            if (t->history) {
+                for (int h = 0; h < t->hist_len; h++) {
+                    if (t->history[h]) st->array_bytes += strlen(t->history[h]) + 1U;
+                }
+            }
+            st->total_nodes += t->node_count;
+            st->total_rules += t->rule_count;
+            st->total_boxes += t->box_count;
+            if (i != app->active_tab && !t->layout_valid) st->inactive_shed++;
+        }
+        st->img_cache_bytes = app->img_cache_bytes;
+        st->img_hits = app->img_cache_hits;
+        st->img_evictions = app->img_cache_evictions;
+        for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].argb) st->img_slots_used++;
         }
     }
-    const char *ls = strrchr(base, '/');
-    if (ls) {
-        size_t plen = (size_t)(ls + 1 - base);
-        if (plen >= cap - 1) plen = cap - 1;
-        memcpy(out, base, plen);
-        out[plen] = 0;
-        strncat(out, rel, cap - 1 - strlen(out));
-    } else {
-        snprintf(out, cap, "%s", rel);
+    struct mallinfo2 mi = mallinfo2();
+    st->heap_used = mi.uordblks;
+    st->heap_free = mi.fordblks;
+    st->mmap_bytes = mi.hblkhd;
+}
+
+void aw_trim_memory(aw_app_t *app, bool clear_images) {
+    if (!app) return;
+    for (int i = 0; i < app->tab_count; i++) {
+        if (i != app->active_tab) aw_tab_shed_layout(&app->tabs[i]);
     }
+    if (clear_images) aw_img_cache_clear(app);
+    malloc_trim(0);
+    app->dirty = true;
+}
+
+void aw_print_mem_stats(aw_app_t *app) {
+    aw_mem_stats_t ms;
+    aw_collect_mem_stats(app, &ms);
+    printf("[AMIGAWEB-MEM] struct=%lu arena=%lu nodes=%d boxes=%d img_cache=%lu heap_used=%lu mmap=%lu free_pool=%lu\n",
+           (unsigned long)ms.app_struct_bytes,
+           (unsigned long)(ms.arena_doc_bytes + ms.arena_layout_bytes),
+           ms.total_nodes, ms.total_boxes,
+           (unsigned long)ms.img_cache_bytes,
+           (unsigned long)ms.heap_used,
+           (unsigned long)ms.mmap_bytes,
+           (unsigned long)ms.heap_free);
+    fflush(stdout);
+}
+
+static void aw_tab_push_hist(aw_tab_t *tab, const char *url) {
+    if (!tab || !url || !url[0]) return;
+    if (tab->hist_pos < tab->hist_len) {
+        for (int i = tab->hist_pos; i < tab->hist_len; i++) {
+            free(tab->history[i]);
+            tab->history[i] = NULL;
+        }
+        tab->hist_len = tab->hist_pos;
+    }
+    if (tab->hist_len >= AW_MAX_HISTORY) {
+        free(tab->history[0]);
+        memmove(tab->history, tab->history + 1, sizeof(char *) * (AW_MAX_HISTORY - 1));
+        tab->hist_len = AW_MAX_HISTORY - 1;
+    }
+    if (tab->hist_len >= tab->hist_cap) {
+        int nc = tab->hist_cap ? tab->hist_cap * 2 : 8;
+        if (nc > AW_MAX_HISTORY) nc = AW_MAX_HISTORY;
+        char **nh = (char **)realloc(tab->history, (size_t)nc * sizeof(char *));
+        if (!nh) return;
+        tab->history = nh;
+        tab->hist_cap = nc;
+    }
+    tab->history[tab->hist_len++] = strdup(url);
+    tab->hist_pos = tab->hist_len;
+}
+
+void aw_tab_switch(aw_app_t *app, int idx) {
+    if (!app || idx < 0 || idx >= app->tab_count || idx == app->active_tab) return;
+    aw_tab_shed_layout(&app->tabs[app->active_tab]);
+    app->active_tab = idx;
+    aw_tab_t *t = &app->tabs[idx];
+    if (!t->layout_valid && t->node_count > 0) aw_layout_tab(app, t, app->win_w);
+    malloc_trim(0);
+    if (app->wb_win >= 0) {
+        char wt[160];
+        snprintf(wt, sizeof(wt), "AmigaWeb - %.140s", t->title[0] ? t->title : t->url);
+        amiga_wb_win_set_title(app->wb_win, wt);
+    }
+    app->dirty = true;
 }
 
 int aw_tab_new(aw_app_t *app, const char *url) {
     if (app->tab_count >= AW_MAX_TABS) return app->active_tab;
+    if (app->tab_count > 0) aw_tab_shed_layout(&app->tabs[app->active_tab]);
     int idx = app->tab_count++;
     aw_tab_t *t = &app->tabs[idx];
     memset(t, 0, sizeof(*t));
@@ -103,11 +181,29 @@ int aw_tab_new(aw_app_t *app, const char *url) {
 
 void aw_tab_close(aw_app_t *app, int idx) {
     if (app->tab_count <= 1 || idx < 0 || idx >= app->tab_count) return;
-    aw_tab_clear_doc(&app->tabs[idx]);
+    aw_tab_free_all(&app->tabs[idx]);
     for (int i = idx; i < app->tab_count - 1; i++) app->tabs[i] = app->tabs[i + 1];
+    memset(&app->tabs[app->tab_count - 1], 0, sizeof(aw_tab_t));
     app->tab_count--;
     if (app->active_tab >= app->tab_count) app->active_tab = app->tab_count - 1;
+    aw_tab_t *cur = &app->tabs[app->active_tab];
+    if (!cur->layout_valid && cur->node_count > 0) aw_layout_tab(app, cur, app->win_w);
+    malloc_trim(0);
     app->dirty = true;
+}
+
+static void aw_spawn_helper(const char *bin, const char *arg) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (arg && arg[0]) execl(bin, bin, arg, (char *)NULL);
+        else execl(bin, bin, (char *)NULL);
+        _exit(127);
+    }
+}
+
+static bool aw_ext_is(const char *url, const char *ext) {
+    size_t ul = strlen(url), el = strlen(ext);
+    return ul >= el && strcasecmp(url + ul - el, ext) == 0;
 }
 
 int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
@@ -116,23 +212,96 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     if (!strstr(url, "://") &&
         strncasecmp(url, "SYS:", 4) != 0 &&
         strncasecmp(url, "RAM:", 4) != 0 &&
+        strncasecmp(url, "GDRIVE:", 7) != 0 &&
         strncasecmp(url, "DH0:", 4) != 0 &&
+        strncasecmp(url, "about:", 6) != 0 &&
         url[0] != '/') {
         snprintf(norm_url, sizeof(norm_url), "https://%s", url);
         url = norm_url;
     }
     snprintf(tab->url, sizeof(tab->url), "%s", url);
-    if (push_hist) {
-        if (tab->hist_pos < tab->hist_len) tab->hist_len = tab->hist_pos;
-        if (tab->hist_len < AW_MAX_HISTORY) {
-            snprintf(tab->history[tab->hist_len++], AW_MAX_URL, "%s", url);
-            tab->hist_pos = tab->hist_len;
+    if (push_hist) aw_tab_push_hist(tab, url);
+
+    /* Internal about: pages */
+    if (strncasecmp(url, "about:", 6) == 0) {
+        char *html = aw_about_page_html(app, url + 6);
+        tab->is_tls = false;
+        tab->last_status = 200;
+        strcpy(tab->http_ver, "LOCAL");
+        if (html) {
+            aw_dom_parse_html(app, tab, html, strlen(html));
+            free(html);
         }
+        aw_layout_tab(app, tab, app->win_w);
+        app->dirty = true;
+        return 0;
     }
+
+    /* Protocol handoff: irc://, ircs://, telnet:// */
+    if (strncasecmp(url, "irc://", 6) == 0 || strncasecmp(url, "ircs://", 7) == 0) {
+        aw_url_t u;
+        aw_url_parse(url, &u);
+        char html[1024];
+        snprintf(html, sizeof(html),
+                 "<html><head><title>IRC Handoff</title></head>"
+                 "<body style=\"background:#101c2e;color:#e8eef6\">"
+                 "<h1>AmigaWebIRC</h1><div class=\"card\">"
+                 "<p>Server: %s:%u (%s)</p><p>Channel: %s</p>"
+                 "<p>Launched /usr/bin/amigawebirc for live IRC session.</p></div></body></html>",
+                 u.host[0] ? u.host : "irc.libera.chat", (unsigned)u.port,
+                 u.is_tls ? "TLS" : "plain TCP", u.fragment[0] ? u.fragment : "#amiga");
+        tab->is_tls = u.is_tls;
+        tab->last_status = 200;
+        strcpy(tab->http_ver, "IRC");
+        aw_dom_parse_html(app, tab, html, strlen(html));
+        aw_layout_tab(app, tab, app->win_w);
+        if (!app->no_spawn && app->wb_win >= 0) aw_spawn_helper("/usr/bin/amigawebirc", url);
+        app->dirty = true;
+        return 0;
+    }
+    if (strncasecmp(url, "telnet://", 9) == 0) {
+        aw_url_t u;
+        aw_url_parse(url, &u);
+        char html[1024];
+        snprintf(html, sizeof(html),
+                 "<html><head><title>Telnet Handoff</title></head>"
+                 "<body style=\"background:#101c2e;color:#e8eef6\">"
+                 "<h1>AmiTelnet</h1><div class=\"card\">"
+                 "<p>Target: %s:%u</p>"
+                 "<p>Run in Shell: AmiTelnet -p %u %s</p></div></body></html>",
+                 u.host, (unsigned)u.port, (unsigned)u.port, u.host);
+        tab->is_tls = false;
+        tab->last_status = 200;
+        strcpy(tab->http_ver, "TELNET");
+        aw_dom_parse_html(app, tab, html, strlen(html));
+        aw_layout_tab(app, tab, app->win_w);
+        if (!app->no_spawn && app->wb_win >= 0) aw_spawn_helper("/usr/bin/amitelnet", url);
+        app->dirty = true;
+        return 0;
+    }
+
+    /* github://OWNER/REPO shortcut (validated via AmiWork github rules) */
+    char api_url[AW_MAX_URL];
+    if (strncasecmp(url, "github://", 9) == 0) {
+        char clean[256];
+        if (!aw_url_is_safe_github_repo(url + 9, clean, sizeof(clean))) {
+            const char *eh = "<html><head><title>Invalid Repo</title></head><body><h1>Invalid github:// URL</h1><p>Use github://owner/repo</p></body></html>";
+            aw_dom_parse_html(app, tab, eh, strlen(eh));
+            aw_layout_tab(app, tab, app->win_w);
+            app->dirty = true;
+            return -1;
+        }
+        snprintf(api_url, sizeof(api_url), "https://api.github.com/repos/%s", clean);
+        url = api_url;
+    }
+
     aw_net_resp_t resp;
     int rc = aw_net_fetch(app, url, "GET", NULL, 0, &resp);
     tab->last_status = resp.status;
     if (rc != 0 || !resp.body) {
+        fprintf(stderr, "[AMIGAWEB-ERR] fetch '%s' failed: status=%ld err='%s'\n",
+                url, resp.status, resp.err);
+        fflush(stderr);
         char err_html[1024];
         snprintf(err_html, sizeof(err_html),
                  "<html><head><title>Load Error</title></head>"
@@ -150,20 +319,50 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     tab->last_status = resp.status;
     snprintf(tab->http_ver, sizeof(tab->http_ver), "%s", resp.http_ver);
 
-    if (strstr(resp.content_type, "svg")) {
-        char wrap[16384];
-        snprintf(wrap, sizeof(wrap), "<html><head><title>SVG Viewer</title></head><body>%s</body></html>",
-                 (const char *)resp.body);
+    if (strstr(resp.content_type, "ftp-listing")) {
+        char *html = aw_ftp_listing_to_html(tab->url, (const char *)resp.body, resp.body_len);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (strstr(resp.content_type, "markdown") || aw_ext_is(tab->url, ".md") || aw_ext_is(tab->url, ".markdown")) {
+        char *html = aw_markdown_to_html((const char *)resp.body, resp.body_len, tab->url);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (strstr(resp.content_type, "json") || aw_ext_is(tab->url, ".json")) {
+        char *html = aw_json_to_html((const char *)resp.body, resp.body_len, tab->url);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (strstr(resp.content_type, "pdf") || aw_ext_is(tab->url, ".pdf") ||
+               (resp.body_len >= 5 && memcmp(resp.body, "%PDF-", 5) == 0)) {
+        char *html = aw_pdf_to_html(app, resp.body, resp.body_len, tab->url);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (strstr(resp.content_type, "csv") || aw_ext_is(tab->url, ".csv")) {
+        char *html = aw_csv_to_html((const char *)resp.body, resp.body_len, ',', tab->url);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (strstr(resp.content_type, "tab-separated") || aw_ext_is(tab->url, ".tsv")) {
+        char *html = aw_csv_to_html((const char *)resp.body, resp.body_len, '\t', tab->url);
+        if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
+    } else if (strstr(resp.content_type, "svg")) {
+        size_t wcap = resp.body_len + 256U;
+        char *wrap = (char *)malloc(wcap);
+        if (wrap) {
+            snprintf(wrap, wcap, "<html><head><title>SVG Viewer</title></head><body>%s</body></html>",
+                     (const char *)resp.body);
+            aw_dom_parse_html(app, tab, wrap, strlen(wrap));
+            free(wrap);
+        }
+    } else if (strncasecmp(resp.content_type, "image/", 6) == 0) {
+        char wrap[1024];
+        snprintf(wrap, sizeof(wrap),
+                 "<html><head><title>Image Viewer</title></head><body><img src=\"%.500s\"></body></html>",
+                 tab->url);
         aw_dom_parse_html(app, tab, wrap, strlen(wrap));
-    } else if (strstr(resp.content_type, "html") || strcasestr((const char *)resp.body, "<html") ||
+    } else if (strstr(resp.content_type, "html") ||
+               strcasestr((const char *)resp.body, "<html") ||
                strcasestr((const char *)resp.body, "<!doctype")) {
         aw_dom_parse_html(app, tab, (const char *)resp.body, resp.body_len);
         aw_run_page_scripts(app, tab);
     } else {
-        /* Plain text / JSON / CSS / JS display */
-        char *wrap = (char *)malloc(resp.body_len + 256);
+        size_t wcap = resp.body_len + 256U;
+        char *wrap = (char *)malloc(wcap);
         if (wrap) {
-            snprintf(wrap, resp.body_len + 256,
+            snprintf(wrap, wcap,
                      "<html><head><title>%s</title></head><body><pre>%s</pre></body></html>",
                      url, (const char *)resp.body);
             aw_dom_parse_html(app, tab, wrap, strlen(wrap));
@@ -172,6 +371,7 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     }
     aw_net_resp_free(&resp);
     aw_layout_tab(app, tab, app->win_w);
+    malloc_trim(0);
     if (app->wb_win >= 0) {
         char wt[160];
         snprintf(wt, sizeof(wt), "AmigaWeb - %.140s", tab->title[0] ? tab->title : tab->url);
@@ -192,7 +392,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         for (int i = 0; i < app->tab_count; i++) {
             if (x >= tx && x < tx + tw - 4) {
                 if (x >= tx + tw - 24 && app->tab_count > 1) aw_tab_close(app, i);
-                else { app->active_tab = i; app->dirty = true; }
+                else aw_tab_switch(app, i);
                 return;
             }
             tx += tw;
@@ -225,6 +425,20 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         }
         return;
     }
+    if (app->show_bookmarks) {
+        int bx = app->win_w - 260, by = AW_CHROME_TOP + 2;
+        int bh = app->bookmark_count * 22 + 8;
+        if (x >= bx && x < bx + 240 && y >= by && y < by + bh) {
+            int bi = (y - by - 4) / 22;
+            app->show_bookmarks = false;
+            if (bi >= 0 && bi < app->bookmark_count) {
+                aw_navigate(app, tab, app->bookmarks[bi][1], true);
+            }
+            return;
+        }
+        app->show_bookmarks = false;
+        app->dirty = true;
+    }
     if (sh_h > 0 && y >= vy1 && y < vy1 + sh_h) {
         aw_download_entry_t *dl = &app->downloads[app->download_count - 1];
         if (x >= app->win_w - 160 && x < app->win_w - 92) amiga_wb_open_file(dl->full_path);
@@ -235,8 +449,13 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         return;
     }
     if (dt_h > 0 && y >= app->win_h - dt_h && y < app->win_h - dt_h + 24) {
-        if (x < 92) { app->devtools_tab = 0; app->dirty = true; }
-        else if (x < 182) { app->devtools_tab = 1; app->dirty = true; }
+        if (x >= 6 && x < 80) { app->devtools_tab = 0; app->dirty = true; }
+        else if (x >= 84 && x < 158) { app->devtools_tab = 1; app->dirty = true; }
+        else if (x >= 162 && x < 236) { app->devtools_tab = 2; app->dirty = true; }
+        else if (x >= app->win_w - 72 && x < app->win_w - 6) {
+            aw_trim_memory(app, true);
+            aw_log_console(app, 'I', "Memory trimmed (cache cleared + inactive layouts shed + malloc_trim)");
+        }
         return;
     }
     const char *href = aw_hit_test_link(tab, x, y - AW_CHROME_TOP);
@@ -248,6 +467,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
 }
 
 int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
     const char *url = "SYS:Samples/welcome_web.html";
     const char *dl_url = NULL;
     bool dump_dom = false;
@@ -259,22 +479,45 @@ int main(int argc, char **argv) {
     app->wb_win = -1;
     app->running = true;
     app->dirty = true;
-    strcpy(app->bookmarks[0][0], "Welcome");
-    strcpy(app->bookmarks[0][1], "SYS:Samples/welcome_web.html");
-    strcpy(app->bookmarks[1][0], "SVG Demo");
-    strcpy(app->bookmarks[1][1], "SYS:Samples/Web/sample.svg");
-    app->bookmark_count = 2;
+    app->img_cache_budget = AW_IMG_CACHE_DEF;
+
+    static const char *const def_bm[][2] = {
+        { "Welcome",  "SYS:Samples/welcome_web.html" },
+        { "SVG Demo", "SYS:Samples/Web/sample.svg" },
+        { "Markdown", "SYS:Samples/Web/sample.md" },
+        { "GDRIVE:",  "GDRIVE:" },
+        { "Apps",     "about:apps" },
+        { "Memory",   "about:memory" },
+    };
+    for (size_t i = 0; i < sizeof(def_bm) / sizeof(def_bm[0]) && i < AW_MAX_BOOKMARKS; i++) {
+        snprintf(app->bookmarks[i][0], sizeof(app->bookmarks[i][0]), "%s", def_bm[i][0]);
+        snprintf(app->bookmarks[i][1], sizeof(app->bookmarks[i][1]), "%s", def_bm[i][1]);
+        app->bookmark_count++;
+    }
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) url = argv[++i];
         else if (strcmp(argv[i], "--download") == 0 && i + 1 < argc) dl_url = argv[++i];
         else if (strcmp(argv[i], "--insecure") == 0) app->insecure_tls = true;
+        else if (strcmp(argv[i], "--low-mem") == 0) {
+            app->low_mem = true;
+            app->img_cache_budget = AW_IMG_CACHE_LOW;
+        }
+        else if (strcmp(argv[i], "--mem-stats") == 0) app->mem_stats = true;
+        else if (strcmp(argv[i], "--no-spawn") == 0) app->no_spawn = true;
         else if (strcmp(argv[i], "--open-devtools") == 0) app->show_devtools = true;
         else if (strcmp(argv[i], "--devtools-network") == 0) { app->show_devtools = true; app->devtools_tab = 1; }
+        else if (strcmp(argv[i], "--devtools-memory") == 0) { app->show_devtools = true; app->devtools_tab = 2; }
         else if (strcmp(argv[i], "--dump-dom") == 0) dump_dom = true;
         else if (strcmp(argv[i], "--ready-marker") == 0 && i + 1 < argc)
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
         else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) app->hold_ms = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--version") == 0) {
+            printf("AmigaWeb 1.1 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
+                   (unsigned long)sizeof(aw_app_t), (unsigned long)sizeof(aw_tab_t));
+            free(app);
+            return 0;
+        }
         else if (argv[i][0] != '-') url = argv[i];
     }
 
@@ -289,6 +532,8 @@ int main(int argc, char **argv) {
         printf("[AW-DL] rc=%d saved='%s' bytes=%lu\n", rc, saved, (unsigned long)bytes);
         fflush(stdout);
         if (dump_dom || app->hold_ms <= 0) {
+            if (app->mem_stats) aw_print_mem_stats(app);
+            aw_img_cache_clear(app);
             aw_render_shutdown();
             aw_net_shutdown();
             free(app);
@@ -298,14 +543,18 @@ int main(int argc, char **argv) {
 
     aw_tab_new(app, url);
     if (dump_dom) aw_dom_dump(&app->tabs[app->active_tab]);
+    if (app->mem_stats) aw_print_mem_stats(app);
     if (app->ready_marker[0]) {
         printf("%s\n", app->ready_marker);
         fflush(stdout);
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 1.0 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    app->wb_win = amiga_wb_win_open("AmigaWeb 1.1 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
     if (app->wb_win < 0) {
-        /* Headless fallback: already loaded, executed JS/Wasm/Lua, dumped DOM if asked */
+        fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
+        fflush(stderr);
+        for (int i = 0; i < app->tab_count; i++) aw_tab_free_all(&app->tabs[i]);
+        aw_img_cache_clear(app);
         aw_render_shutdown();
         aw_net_shutdown();
         free(app);
@@ -313,6 +562,10 @@ int main(int argc, char **argv) {
     }
 
     app->fb = (uint32_t *)calloc((size_t)(app->win_w * app->win_h), sizeof(uint32_t));
+    if (!app->fb) {
+        fprintf(stderr, "[AMIGAWEB-ERR] fb alloc failed\n");
+        fflush(stderr);
+    }
     uint32_t t_start = g_monotonic_ms();
     bool printed_ready = false;
 
@@ -329,6 +582,7 @@ int main(int argc, char **argv) {
                        at->http_ver[0] ? at->http_ver : "NONE",
                        at->is_tls ? 1 : 0);
                 fflush(stdout);
+                t_start = g_monotonic_ms();
             }
         }
         amiga_wb_event_t ev;
@@ -350,6 +604,13 @@ int main(int argc, char **argv) {
                     app->url_edit[ul + 1] = 0;
                     app->dirty = true;
                 }
+            } else if (ev.type == AMIGA_WB_EV_KEY && !app->url_focused) {
+                aw_tab_t *at = &app->tabs[app->active_tab];
+                if (ev.code == 'j' || ev.code == 'J') {
+                    if (at->scroll_y + 60 < at->content_h) { at->scroll_y += 60; app->dirty = true; }
+                } else if (ev.code == 'k' || ev.code == 'K') {
+                    at->scroll_y = at->scroll_y > 60 ? at->scroll_y - 60 : 0; app->dirty = true;
+                }
             }
         }
         if (app->hold_ms > 0 && (int)(g_monotonic_ms() - t_start) >= app->hold_ms) {
@@ -359,7 +620,8 @@ int main(int argc, char **argv) {
 
     amiga_wb_win_close(app->wb_win);
     free(app->fb);
-    for (int i = 0; i < app->tab_count; i++) aw_tab_clear_doc(&app->tabs[i]);
+    for (int i = 0; i < app->tab_count; i++) aw_tab_free_all(&app->tabs[i]);
+    aw_img_cache_clear(app);
     aw_render_shutdown();
     aw_net_shutdown();
     free(app);

@@ -18,19 +18,21 @@ static uint32_t aw_now_ms(void) {
 
 typedef struct aw_mem {
     uint8_t *buf;
-    size_t len;
-    size_t cap;
-    char content_type[96];
-    char content_enc[32];
+    size_t   len;
+    size_t   cap;
+    size_t   max_len;
+    char     content_type[96];
+    char     content_enc[32];
 } aw_mem_t;
 
 static size_t aw_write_cb(void *ptr, size_t size, size_t nmemb, void *ud) {
     aw_mem_t *m = (aw_mem_t *)ud;
     size_t n = size * nmemb;
-    if (m->len + n > 4U * 1024U * 1024U) return 0; /* 4 MiB cap */
+    if (m->len + n > m->max_len) return 0;
     if (m->len + n + 1 > m->cap) {
         size_t nc = m->cap ? m->cap * 2 : 8192;
         while (nc < m->len + n + 1) nc *= 2;
+        if (nc > m->max_len + 1) nc = m->max_len + 1;
         uint8_t *nb = (uint8_t *)realloc(m->buf, nc);
         if (!nb) return 0;
         m->buf = nb;
@@ -45,22 +47,21 @@ static size_t aw_write_cb(void *ptr, size_t size, size_t nmemb, void *ud) {
 static size_t aw_hdr_cb(char *buf, size_t size, size_t nmemb, void *ud) {
     aw_mem_t *m = (aw_mem_t *)ud;
     size_t n = size * nmemb;
+    const char *end = buf + n;
     if (n > 17 && strncasecmp(buf, "Content-Encoding:", 17) == 0) {
         const char *p = buf + 17;
-        while (*p == ' ' || *p == '\t') p++;
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
         size_t k = 0;
-        while (k + 1 < sizeof(m->content_enc) && p[k] && p[k] != '\r' && p[k] != '\n') {
-            m->content_enc[k] = p[k];
-            k++;
+        while (k + 1 < sizeof(m->content_enc) && p + k < end && p[k] && p[k] != '\r' && p[k] != '\n') {
+            m->content_enc[k] = p[k]; k++;
         }
         m->content_enc[k] = 0;
     } else if (n > 13 && strncasecmp(buf, "Content-Type:", 13) == 0) {
         const char *p = buf + 13;
-        while (*p == ' ' || *p == '\t') p++;
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
         size_t k = 0;
-        while (k + 1 < sizeof(m->content_type) && p[k] && p[k] != '\r' && p[k] != '\n') {
-            m->content_type[k] = p[k];
-            k++;
+        while (k + 1 < sizeof(m->content_type) && p + k < end && p[k] && p[k] != '\r' && p[k] != '\n') {
+            m->content_type[k] = p[k]; k++;
         }
         m->content_type[k] = 0;
     }
@@ -86,24 +87,75 @@ void aw_net_resp_free(aw_net_resp_t *r) {
     memset(r, 0, sizeof(*r));
 }
 
-static void aw_map_local_path(const char *url, char *out, size_t cap) {
+void aw_map_local_path(const char *url, char *out, size_t cap) {
     const char *p = url;
     if (strncasecmp(p, "file://", 7) == 0) p += 7;
-    if (strncasecmp(p, "SYS:", 4) == 0) {
+    if (strncasecmp(p, "gdrive://", 9) == 0) {
+        snprintf(out, cap, "/mnt/gdrive%s%s", (p[9] && p[9] != '/') ? "/" : "", p + 9);
+    } else if (strncasecmp(p, "GDRIVE:", 7) == 0) {
+        snprintf(out, cap, "/mnt/gdrive%s%s", (p[7] && p[7] != '/') ? "/" : "", p + 7);
+    } else if (strncasecmp(p, "SYS:", 4) == 0) {
         snprintf(out, cap, "/sys%s%s", (p[4] && p[4] != '/') ? "/" : "", p + 4);
     } else if (strncasecmp(p, "RAM:", 4) == 0) {
-        snprintf(out, cap, "/tmp%s%s", (p[4] && p[4] != '/') ? "/" : "", p + 4);
+        snprintf(out, cap, "/ram%s%s", (p[4] && p[4] != '/') ? "/" : "", p + 4);
     } else if (strncasecmp(p, "DH0:", 4) == 0) {
         snprintf(out, cap, "/sys%s%s", (p[4] && p[4] != '/') ? "/" : "", p + 4);
     } else {
         snprintf(out, cap, "%s", p);
     }
+    /* Strip trailing slash unless root "/" */
+    size_t n = strlen(out);
+    while (n > 1 && out[n - 1] == '/') out[--n] = 0;
+}
+
+static bool aw_ext_ci(const char *p, const char *ext) {
+    size_t pl = strlen(p), el = strlen(ext);
+    return pl >= el && strcasecmp(p + pl - el, ext) == 0;
+}
+
+static const char *aw_guess_mime(const char *path) {
+    if (aw_ext_ci(path, ".html") || aw_ext_ci(path, ".htm")) return "text/html";
+    if (aw_ext_ci(path, ".css")) return "text/css";
+    if (aw_ext_ci(path, ".js") || aw_ext_ci(path, ".mjs")) return "application/javascript";
+    if (aw_ext_ci(path, ".svg") || aw_ext_ci(path, ".svgz")) return "image/svg+xml";
+    if (aw_ext_ci(path, ".png")) return "image/png";
+    if (aw_ext_ci(path, ".jpg") || aw_ext_ci(path, ".jpeg")) return "image/jpeg";
+    if (aw_ext_ci(path, ".webp")) return "image/webp";
+    if (aw_ext_ci(path, ".gif")) return "image/gif";
+    if (aw_ext_ci(path, ".json")) return "application/json";
+    if (aw_ext_ci(path, ".md") || aw_ext_ci(path, ".markdown")) return "text/markdown";
+    if (aw_ext_ci(path, ".csv")) return "text/csv";
+    if (aw_ext_ci(path, ".tsv")) return "text/tab-separated-values";
+    if (aw_ext_ci(path, ".pdf")) return "application/pdf";
+    if (aw_ext_ci(path, ".yaml") || aw_ext_ci(path, ".yml") || aw_ext_ci(path, ".toml")) return "text/plain";
+    if (aw_ext_ci(path, ".rtf")) return "application/rtf";
+    if (aw_ext_ci(path, ".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    if (aw_ext_ci(path, ".sqlite") || aw_ext_ci(path, ".sqlite3") || aw_ext_ci(path, ".db")) return "application/x-sqlite3";
+    if (aw_ext_ci(path, ".txt") || aw_ext_ci(path, ".c") || aw_ext_ci(path, ".h") || aw_ext_ci(path, ".pas")) return "text/plain";
+    return "application/octet-stream";
 }
 
 static int aw_fetch_local(aw_app_t *app, const char *url, aw_net_resp_t *out) {
     uint32_t t0 = aw_now_ms();
     char path[AW_MAX_URL];
     aw_map_local_path(url, path, sizeof(path));
+
+    struct stat st;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        char *html = aw_dir_to_html(url, path);
+        if (!html) { out->status = 500; return -1; }
+        out->body = (uint8_t *)html;
+        out->body_len = strlen(html);
+        out->status = 200;
+        strcpy(out->http_ver, "LOCAL");
+        strcpy(out->content_type, "text/html");
+        strcpy(out->content_enc, "none");
+        snprintf(out->final_url, sizeof(out->final_url), "%s", url);
+        out->elapsed_ms = aw_now_ms() - t0;
+        aw_log_net(app, "DIR", url, 200, "local", "none", out->body_len, out->elapsed_ms);
+        return 0;
+    }
+
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         snprintf(out->err, sizeof(out->err), "Cannot open %.140s", path);
@@ -111,10 +163,11 @@ static int aw_fetch_local(aw_app_t *app, const char *url, aw_net_resp_t *out) {
         aw_log_net(app, "FILE", url, 404, "local", "none", 0, aw_now_ms() - t0);
         return -1;
     }
+    size_t max_sz = (app && app->low_mem) ? (2U * 1024U * 1024U) : (4U * 1024U * 1024U);
     fseek(fp, 0, SEEK_END);
     long sz = ftell(fp);
     if (sz < 0) sz = 0;
-    if (sz > 4 * 1024 * 1024) sz = 4 * 1024 * 1024;
+    if ((size_t)sz > max_sz) sz = (long)max_sz;
     fseek(fp, 0, SEEK_SET);
     out->body = (uint8_t *)malloc((size_t)sz + 1);
     if (!out->body) { fclose(fp); return -1; }
@@ -124,14 +177,8 @@ static int aw_fetch_local(aw_app_t *app, const char *url, aw_net_resp_t *out) {
     out->status = 200;
     strcpy(out->http_ver, "LOCAL");
     snprintf(out->final_url, sizeof(out->final_url), "%s", url);
-    if (strstr(path, ".html") || strstr(path, ".htm")) strcpy(out->content_type, "text/html");
-    else if (strstr(path, ".css")) strcpy(out->content_type, "text/css");
-    else if (strstr(path, ".svg")) strcpy(out->content_type, "image/svg+xml");
-    else if (strstr(path, ".png")) strcpy(out->content_type, "image/png");
-    else if (strstr(path, ".jpg") || strstr(path, ".jpeg")) strcpy(out->content_type, "image/jpeg");
-    else if (strstr(path, ".webp")) strcpy(out->content_type, "image/webp");
-    else if (strstr(path, ".json")) strcpy(out->content_type, "application/json");
-    else strcpy(out->content_type, "application/octet-stream");
+    strcpy(out->content_type, aw_guess_mime(path));
+    strcpy(out->content_enc, "none");
     out->elapsed_ms = aw_now_ms() - t0;
     aw_log_net(app, "FILE", url, 200, "local", "none", out->body_len, out->elapsed_ms);
     return 0;
@@ -142,12 +189,16 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     memset(out, 0, sizeof(*out));
     if (!url || !url[0]) return -1;
     if (strncasecmp(url, "file://", 7) == 0 ||
+        strncasecmp(url, "gdrive://", 9) == 0 ||
+        strncasecmp(url, "GDRIVE:", 7) == 0 ||
         strncasecmp(url, "SYS:", 4) == 0 ||
         strncasecmp(url, "RAM:", 4) == 0 ||
+        strncasecmp(url, "DH0:", 4) == 0 ||
         url[0] == '/') {
         return aw_fetch_local(app, url, out);
     }
 
+    bool is_ftp = (strncasecmp(url, "ftp://", 6) == 0);
     uint32_t t0 = aw_now_ms();
     CURL *c = g_aw_curl ? g_aw_curl : curl_easy_init();
     if (!c) {
@@ -157,14 +208,26 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     if (c == g_aw_curl) curl_easy_reset(c);
     aw_mem_t mem;
     memset(&mem, 0, sizeof(mem));
+    mem.max_len = (app && app->low_mem) ? (2U * 1024U * 1024U) : (4U * 1024U * 1024U);
+
     curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.0 (AmigaOS68k MC68060) libcurl/8.11.1");
-    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
-    curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 16384L);
+    curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
+    curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 30L : 240L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 15L : 120L);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.1 (AmigaOS68k MC68060) libcurl/8.11.1");
+    if (is_ftp) {
+        curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
+        curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
+        curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
+    } else {
+        curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
+        curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
+    }
     if (app && app->insecure_tls) {
         curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
@@ -179,31 +242,75 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, aw_hdr_cb);
     curl_easy_setopt(c, CURLOPT_HEADERDATA, &mem);
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, out->err);
-    if (method && strcasecmp(method, "POST") == 0) {
+    if (!is_ftp && method && strcasecmp(method, "POST") == 0) {
         curl_easy_setopt(c, CURLOPT_POST, 1L);
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, body_in ? body_in : "");
         curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)body_in_len);
     }
-    CURLcode rc = curl_easy_perform(c);
+    CURLcode rc = CURLE_OK;
+    bool can_retry = (!is_ftp && (!method || strcasecmp(method, "GET") == 0));
+    for (int attempt = 0; attempt < (can_retry ? 3 : 1); attempt++) {
+        rc = curl_easy_perform(c);
+        if (rc == CURLE_OK) break;
+        if (!can_retry || attempt == 2 ||
+            (rc != CURLE_COULDNT_CONNECT && rc != CURLE_RECV_ERROR &&
+             rc != CURLE_SEND_ERROR && rc != CURLE_SSL_CONNECT_ERROR &&
+             rc != CURLE_GOT_NOTHING && rc != CURLE_OPERATION_TIMEDOUT &&
+             rc != CURLE_HTTP2 && rc != CURLE_HTTP2_STREAM)) {
+            break;
+        }
+        fprintf(stderr, "[AMIGAWEB-RETRY] attempt=%d rc=%d (%s) url=%s\n",
+                attempt + 1, (int)rc, out->err[0] ? out->err : curl_easy_strerror(rc), url);
+        fflush(stderr);
+        curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+        if (rc == CURLE_HTTP2 || rc == CURLE_HTTP2_STREAM || attempt == 1) {
+            curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+        }
+        mem.len = 0;
+        if (mem.buf) mem.buf[0] = 0;
+        mem.content_type[0] = 0;
+        mem.content_enc[0] = 0;
+        out->err[0] = 0;
+    }
     long hv = 0;
     char *eff = NULL;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
     curl_easy_getinfo(c, CURLINFO_HTTP_VERSION, &hv);
     curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
-    if (hv == CURL_HTTP_VERSION_2_0 || hv == CURL_HTTP_VERSION_2TLS) strcpy(out->http_ver, "HTTP/2");
-    else if (hv == CURL_HTTP_VERSION_1_0) strcpy(out->http_ver, "HTTP/1.0");
-    else strcpy(out->http_ver, "HTTP/1.1");
     snprintf(out->final_url, sizeof(out->final_url), "%s", eff ? eff : url);
-    out->is_tls = (strncasecmp(out->final_url, "https://", 8) == 0);
-    snprintf(out->content_type, sizeof(out->content_type), "%s", mem.content_type);
-    snprintf(out->content_enc, sizeof(out->content_enc), "%s", mem.content_enc[0] ? mem.content_enc : "identity");
+
+    if (is_ftp) {
+        strcpy(out->http_ver, "FTP");
+        out->is_tls = false;
+        size_t fl = strlen(out->final_url);
+        if (fl > 0 && out->final_url[fl - 1] == '/') {
+            strcpy(out->content_type, "text/x-ftp-listing");
+        } else {
+            strcpy(out->content_type, aw_guess_mime(out->final_url));
+        }
+        strcpy(out->content_enc, "binary");
+    } else {
+        if (hv == CURL_HTTP_VERSION_2_0 || hv == CURL_HTTP_VERSION_2TLS) strcpy(out->http_ver, "HTTP/2");
+        else if (hv == CURL_HTTP_VERSION_1_0) strcpy(out->http_ver, "HTTP/1.0");
+        else strcpy(out->http_ver, "HTTP/1.1");
+        out->is_tls = (strncasecmp(out->final_url, "https://", 8) == 0);
+        snprintf(out->content_type, sizeof(out->content_type), "%s", mem.content_type);
+        snprintf(out->content_enc, sizeof(out->content_enc), "%s", mem.content_enc[0] ? mem.content_enc : "identity");
+    }
+
+    /* Trim doubling slack so unused memory returns to allocator immediately */
+    if (mem.buf && mem.len + 1 < mem.cap) {
+        uint8_t *shrunk = (uint8_t *)realloc(mem.buf, mem.len + 1);
+        if (shrunk) mem.buf = shrunk;
+    }
     out->body = mem.buf;
     out->body_len = mem.len;
     out->elapsed_ms = aw_now_ms() - t0;
-    if (c != g_aw_curl) curl_easy_cleanup(c);
+    if (c == g_aw_curl) curl_easy_reset(c);
+    else curl_easy_cleanup(c);
 
-    aw_log_net(app, method ? method : "GET", url, out->status, out->http_ver,
-               out->content_enc, out->body_len, out->elapsed_ms);
+    aw_log_net(app, is_ftp ? "FTP" : (method ? method : "GET"), url, out->status,
+               out->http_ver, out->content_enc, out->body_len, out->elapsed_ms);
     if (rc != CURLE_OK) {
         if (!out->err[0]) snprintf(out->err, sizeof(out->err), "%s", curl_easy_strerror(rc));
         return -1;
@@ -220,8 +327,7 @@ static void aw_url_filename(const char *url, char *out, size_t cap) {
     const char *name = slash ? slash + 1 : url;
     size_t k = 0;
     while (name[k] && name[k] != '?' && name[k] != '#' && k + 1 < cap) {
-        out[k] = name[k];
-        k++;
+        out[k] = name[k]; k++;
     }
     out[k] = 0;
     if (!out[0]) snprintf(out, cap, "download.bin");
@@ -245,12 +351,20 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     CURL *c = g_aw_curl ? g_aw_curl : curl_easy_init();
     if (!c) { fclose(fp); return -1; }
     if (c == g_aw_curl) curl_easy_reset(c);
-    char errbuf[160] = "";
+    char errbuf[256] = "";
     curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 16384L);
+    curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.0 (AmigaOS68k MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.1 (AmigaOS68k MC68060)");
+    if (strncasecmp(url, "ftp://", 6) == 0) {
+        curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
+        curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
+        curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
+    }
     if (app && app->insecure_tls) {
         curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
@@ -266,7 +380,8 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     CURLcode rc = curl_easy_perform(c);
     long status = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-    if (c != g_aw_curl) curl_easy_cleanup(c);
+    if (c == g_aw_curl) curl_easy_reset(c);
+    else curl_easy_cleanup(c);
     long sz = ftell(fp);
     fclose(fp);
     if (sz < 0) sz = 0;
@@ -278,10 +393,11 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
         snprintf(de->filename, sizeof(de->filename), "%.*s", (int)sizeof(de->filename) - 1, fname);
         snprintf(de->full_path, sizeof(de->full_path), "%.*s", (int)sizeof(de->full_path) - 1, dest);
         de->bytes = (size_t)sz;
-        de->ok = (rc == CURLE_OK && status >= 200 && status < 400);
+        de->ok = (rc == CURLE_OK && (strncasecmp(url, "ftp://", 6) == 0 ? sz >= 0 : (status >= 200 && status < 400)));
         snprintf(de->status, sizeof(de->status), de->ok ? "Saved" : "Failed");
     }
-    aw_log_net(app, "DL", url, status, "HTTP", "stream", (size_t)sz, aw_now_ms() - t0);
+    aw_log_net(app, "DL", url, status, strncasecmp(url, "ftp://", 6) == 0 ? "FTP" : "HTTP",
+               "stream", (size_t)sz, aw_now_ms() - t0);
     if (rc != CURLE_OK) {
         char m[200];
         snprintf(m, sizeof(m), "Download error: %s", errbuf[0] ? errbuf : curl_easy_strerror(rc));
@@ -300,7 +416,8 @@ int aw_net_ws_roundtrip(aw_app_t *app, const char *ws_url, const char *msg, char
     CURL *c = curl_easy_init();
     if (!c) return -1;
     curl_easy_setopt(c, CURLOPT_URL, ws_url);
-    curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 2L); /* WebSocket mode */
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 2L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
     if (app && app->insecure_tls) {
         curl_easy_setopt(c, CURLOPT_CAINFO, "/dev/null");
@@ -325,10 +442,7 @@ int aw_net_ws_roundtrip(aw_app_t *app, const char *ws_url, const char *msg, char
         const struct curl_ws_frame *meta = NULL;
         for (int tries = 0; tries < 30; tries++) {
             rc = curl_ws_recv(c, reply, cap - 1, &rlen, &meta);
-            if (rc == CURLE_OK) {
-                reply[rlen] = 0;
-                break;
-            }
+            if (rc == CURLE_OK) { reply[rlen] = 0; break; }
             if (rc != CURLE_AGAIN) break;
             struct timespec ts = { 0, 20000000L };
             nanosleep(&ts, NULL);

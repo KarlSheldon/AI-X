@@ -840,9 +840,11 @@ def main():
                "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
                "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG",
                "HTML", "CSS", "JavaScript", "JSON", "XML", "SVG", "WOFF", "WOFF2", "Ogg",
-               "WebM", "Brotli", "WASM", "MHTML"]:
+               "WebM", "Brotli", "WASM", "MHTML",
+               "Markdown", "Office", "SQLite", "CSV", "YAML"]:
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
-            f.write(f"DATATYPE={dt}\nVERSION=47.2\n$VER: {dt} 47.2 (21.12.2026)\n")
+            ver = "47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2"
+            f.write(f"DATATYPE={dt}\nVERSION={ver}\n$VER: {dt} {ver} (25.12.2026)\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
 
@@ -1066,9 +1068,11 @@ def main():
                  "rar", "bzip2", "xz", "lhz", "adf", "adz", "hdf", "iso", "bincue", "diskimg",
                  "html", "css", "js", "json", "xml", "svg", "woff", "woff2", "ogg",
                  "webm", "brotli", "wasm", "mhtml",
+                 "markdown", "office", "sqlite", "csv", "yaml",
                  "picture", "sound", "text", "movie", "archive", "diskimage"]:
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
-            f.write(f"$VER: {dt_c}.datatype 47.2 (20.12.2026) ROM-resident\n")
+            ver = "47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml") else "47.2"
+            f.write(f"$VER: {dt_c}.datatype {ver} (25.12.2026) ROM-resident\n")
     for gc in ["button", "checkbox", "chooser", "clicktab", "fuelgauge", "getfile", "getfont", "getscreenmode", "integer", "layout", "listbrowser", "string"]:
         with open(os.path.join(sys_dir, "Classes", "Gadgets", f"{gc}.gadget"), "w") as f:
             f.write(f"$VER: {gc}.gadget 47.1 (20.12.2026) ROM-resident\n")
@@ -1880,7 +1884,84 @@ def main():
                 "<html><head><title>MHTML Demo</title></head>"
                 "<body><h1>AmigaWeb MHTML Archive</h1><p>Multipart web snapshot OK.</p></body></html>\r\n"
                 "--AMIGAWEB_BOUND--\r\n")
+    with open(os.path.join(wdir, "sample.md"), "w") as f:
+        f.write("# AmigaWork Markdown Demo\n\n"
+                "Welcome to **AmigaWeb 1.1** and **AmigaMarkdown** on MC68060.\n\n"
+                "- Memory-optimized slab arenas\n"
+                "- Shared bounded LRU image cache\n"
+                "- Integrated [AmigaDrive](gdrive:///) support\n\n"
+                "```c\nprintf(\"Hello AmigaOS68k!\\n\");\n```\n")
+    with open(os.path.join(wdir, "sample.rtf"), "w") as f:
+        f.write("{\\rtf1\\ansi{\\fonttbl\\f0 Courier;}"
+                "\\f0\\fs24 AmigaOS68k Office DataType Demo\\par "
+                "Rich Text Format parsed cleanly via datatypes.library v47.3.\\par}\n")
+    import zipfile as _zf
+    with _zf.ZipFile(os.path.join(wdir, "sample.docx"), "w", compression=_zf.ZIP_DEFLATED) as _dz:
+        _dz.writestr("[Content_Types].xml",
+                     '<?xml version="1.0" encoding="UTF-8"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        _dz.writestr("word/document.xml",
+                     '<?xml version="1.0" encoding="UTF-8"?>'
+                     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                     '<w:body><w:p><w:r><w:t>AmigaOS68k OOXML DOCX Sample</w:t></w:r></w:p>'
+                     '<w:p><w:r><w:t>Decoded by clean-room office.datatype v47.3.</w:t></w:r></w:p>'
+                     '</w:body></w:document>')
+    import sqlite3 as _sq
+    _sq_path = os.path.join(wdir, "sample.sqlite")
+    if os.path.exists(_sq_path):
+        os.remove(_sq_path)
+    _con = _sq.connect(_sq_path)
+    _con.execute("CREATE TABLE apps (id INTEGER PRIMARY KEY, name TEXT, lang TEXT)")
+    _con.executemany("INSERT INTO apps (name, lang) VALUES (?, ?)", [
+        ("AmigaWeb", "C"), ("AmigaFTP60", "C++"), ("AmiJS", "C/MuJS"), ("AmiWork", "C")
+    ])
+    _con.commit()
+    _con.close()
+    with open(os.path.join(wdir, "sample.csv"), "w") as f:
+        f.write("App,Category,Language,MemoryKB\n"
+                "AmigaWeb,Browser,C,1200\n"
+                "AmigaWebIRC,IRC,C,180\n"
+                "AmiTelnet,Telnet,C,64\n"
+                "AmigaFTP60,FTP,C++,240\n"
+                "AmiJS,JavaScript,C,320\n"
+                "AmiWork,DevTool,C,220\n")
+    with open(os.path.join(wdir, "sample.yaml"), "w") as f:
+        f.write("[amigaweb]\n"
+                "version: 1.1.0\n"
+                "low_mem_limit_mb: 2\n"
+                "image_cache_mb: 4\n"
+                "js_runtime: quickjs-bounded\n"
+                "schemes: [http, https, ftp, irc, telnet, github, gdrive, about]\n")
+    _pdf_stream = b"BT /F1 12 Tf 72 720 Td (AmigaOS68k AmigaPDF clean-room sample!) Tj ET\n"
+    _pdf_objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        b"4 0 obj\n<< /Length " + str(len(_pdf_stream)).encode("ascii") + b" >>\nstream\n" + _pdf_stream + b"endstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        b"6 0 obj\n<< /Title (AmigaOS68k AmigaPDF Demo) >>\nendobj\n",
+    ]
+    _pdf_buf = bytearray(b"%PDF-1.4\n")
+    _pdf_offs = [0]
+    for _obj in _pdf_objs:
+        _pdf_offs.append(len(_pdf_buf))
+        _pdf_buf.extend(_obj)
+    _xref_pos = len(_pdf_buf)
+    _pdf_buf.extend(f"xref\n0 {len(_pdf_offs)}\n0000000000 65535 f \n".encode("ascii"))
+    for _off in _pdf_offs[1:]:
+        _pdf_buf.extend(f"{_off:010d} 00000 n \n".encode("ascii"))
+    _pdf_buf.extend(
+        f"trailer\n<< /Size {len(_pdf_offs)} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{_xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    with open(os.path.join(wdir, "sample.pdf"), "wb") as f:
+        f.write(_pdf_buf)
+    for wf in list(os.listdir(wdir)):
+        if ".info.info" in wf:
+            os.remove(os.path.join(wdir, wf))
     for wf in sorted(os.listdir(wdir)):
+        if wf.endswith(".info"):
+            continue
         with open(os.path.join(wdir, wf + ".info"), "wb") as f:
             f.write(build_info_bytes(4, (45, 130, 195), default_tool="SYS:Utilities/MultiView"))
 
@@ -1922,6 +2003,8 @@ def main():
             ("MEmacs",(70,120,190)), ("EditPad",(80,130,185)), ("Colors",(210,95,85)),
             ("ShowConfig",(120,120,140)), ("KeyShow",(140,100,180)), ("FontViewer",(220,170,40)),
             ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("BP7IDE",(20,50,175)), ("CMD",(150,150,155)),
+            ("AmigaWebIRC",(40,145,195)), ("AmiTelnet",(55,105,155)), ("AmigaFTP60",(65,155,115)), ("AmiJS",(205,165,45)),
+            ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
         ],
         "Tools/Commodities": [
@@ -2041,7 +2124,7 @@ def main():
             with open(os.path.join(samp, nm + ".info"), "wb") as f:
                 f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/UnArc"))
 
-    print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.2, Samples + Containers) in {sys_dir}")
+    print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.3, Samples + Containers) in {sys_dir}")
 
 if __name__ == "__main__":
     main()

@@ -217,8 +217,50 @@ int dt_decode_json(const UBYTE *data, ULONG len, dt_object_t *out) {
     if (first != '{' && first != '[' && first != '"' &&
         first != '-' && !(first >= '0' && first <= '9') &&
         first != 't' && first != 'f' && first != 'n') return -1;
+
+    /* Structural validation pass (pure integer C11) */
+    char stack[64];
+    int sp = 0, max_depth = 0;
+    ULONG keys = 0, arrays = 0;
+    BOOL valid = TRUE;
+    BOOL vstr = FALSE, vesc = FALSE;
+    for (ULONG j = i; j < len && valid; j++) {
+        char c = (char)data[j];
+        if (vstr) {
+            if (vesc) vesc = FALSE;
+            else if (c == '\\') vesc = TRUE;
+            else if (c == '"') vstr = FALSE;
+            else if ((unsigned char)c < 0x20U) valid = FALSE;
+            continue;
+        }
+        if (dw_is_ws(c)) continue;
+        if (c == '"') {
+            vstr = TRUE;
+        } else if (c == '{' || c == '[') {
+            if (sp >= 64) { valid = FALSE; break; }
+            stack[sp++] = c;
+            if (sp > max_depth) max_depth = sp;
+            if (c == '[') arrays++;
+        } else if (c == '}' || c == ']') {
+            char exp = (c == '}') ? '{' : '[';
+            if (sp <= 0 || stack[sp - 1] != exp) { valid = FALSE; break; }
+            sp--;
+        } else if (c == ':') {
+            if (sp <= 0 || stack[sp - 1] != '{') valid = FALSE;
+            else keys++;
+        }
+    }
+    if (vstr || sp != 0) valid = FALSE;
+
     char *tb = NULL; ULONG tl = 0, tc = 0;
-    dw_sb_init(&tb, &tl, &tc, len * 2U + 64U);
+    dw_sb_init(&tb, &tl, &tc, len * 2U + 128U);
+    char hdr[160];
+    wb_snprintf(hdr, sizeof(hdr),
+                "[JSON %s: max_depth=%d, keys=%lu, arrays=%lu, bytes=%lu]\n",
+                valid ? "VALID" : "INVALID", max_depth,
+                (unsigned long)keys, (unsigned long)arrays, (unsigned long)len);
+    dw_sb_puts(&tb, &tl, &tc, hdr);
+
     int indent = 0;
     BOOL in_str = FALSE, esc = FALSE;
     for (; i < len && tl < 131072U; i++) {
@@ -236,16 +278,16 @@ int dt_decode_json(const UBYTE *data, ULONG len, dt_object_t *out) {
             dw_sb_putc(&tb, &tl, &tc, c);
             dw_sb_putc(&tb, &tl, &tc, '\n');
             indent++;
-            for (int k = 0; k < indent * 2; k++) dw_sb_putc(&tb, &tl, &tc, ' ');
+            for (int k = 0; k < indent * 2 && k < 24; k++) dw_sb_putc(&tb, &tl, &tc, ' ');
         } else if (c == '}' || c == ']') {
             if (indent > 0) indent--;
             dw_sb_putc(&tb, &tl, &tc, '\n');
-            for (int k = 0; k < indent * 2; k++) dw_sb_putc(&tb, &tl, &tc, ' ');
+            for (int k = 0; k < indent * 2 && k < 24; k++) dw_sb_putc(&tb, &tl, &tc, ' ');
             dw_sb_putc(&tb, &tl, &tc, c);
         } else if (c == ',') {
             dw_sb_putc(&tb, &tl, &tc, c);
             dw_sb_putc(&tb, &tl, &tc, '\n');
-            for (int k = 0; k < indent * 2; k++) dw_sb_putc(&tb, &tl, &tc, ' ');
+            for (int k = 0; k < indent * 2 && k < 24; k++) dw_sb_putc(&tb, &tl, &tc, ' ');
         } else if (c == ':') {
             dw_sb_puts(&tb, &tl, &tc, ": ");
         } else {
@@ -919,5 +961,389 @@ int dt_decode_mhtml(const UBYTE *d, ULONG len, dt_object_t *out) {
         }
     }
     dw_set_text(out, GID_DOCUMENT, tb, tl);
+    return 0;
+}
+
+/* ==================== 14. Markdown (.md/.markdown) ==================== */
+int dt_decode_markdown(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len == 0) return -1;
+    const char *s = (const char *)d;
+    ULONG headings = 0, links = 0, code_fences = 0;
+    BOOL at_bol = TRUE;
+    for (ULONG i = 0; i < len; i++) {
+        char c = s[i];
+        if (at_bol) {
+            if (c == '#') {
+                headings++;
+                if (!out->meta_title[0]) {
+                    ULONG q = i;
+                    while (q < len && s[q] == '#') q++;
+                    while (q < len && (s[q] == ' ' || s[q] == '\t')) q++;
+                    ULONG ti = 0;
+                    while (q < len && s[q] != '\r' && s[q] != '\n' && ti < 63U) {
+                        out->meta_title[ti++] = s[q++];
+                    }
+                    out->meta_title[ti] = 0;
+                }
+            } else if (i + 2 < len && s[i] == '`' && s[i + 1] == '`' && s[i + 2] == '`') {
+                code_fences++;
+            }
+            at_bol = FALSE;
+        }
+        if (c == ']' && i + 1 < len && s[i + 1] == '(') links++;
+        if (c == '\n') at_bol = TRUE;
+    }
+    char *tb = NULL; ULONG tl = 0, tc = 0;
+    dw_sb_init(&tb, &tl, &tc, (len < 32768U ? len : 32768U) + 192U);
+    char hdr[160];
+    wb_snprintf(hdr, sizeof(hdr),
+                "[Markdown Document: headings=%lu, links=%lu, fences=%lu, bytes=%lu]\n",
+                (unsigned long)headings, (unsigned long)links,
+                (unsigned long)code_fences, (unsigned long)len);
+    dw_sb_puts(&tb, &tl, &tc, hdr);
+    ULONG cp = len < 65536U ? len : 65536U;
+    BOOL in_fence = FALSE;
+    at_bol = TRUE;
+    for (ULONG i = 0; i < cp; i++) {
+        if (at_bol && i + 2 < cp && s[i] == '`' && s[i + 1] == '`' && s[i + 2] == '`') {
+            in_fence = !in_fence;
+            dw_sb_puts(&tb, &tl, &tc, in_fence ? "--- code ---\n" : "------------\n");
+            while (i < cp && s[i] != '\n') i++;
+            at_bol = TRUE;
+            continue;
+        }
+        if (at_bol && !in_fence && s[i] == '#') {
+            ULONG lvl = 0;
+            while (i < cp && s[i] == '#') { lvl++; i++; }
+            while (i < cp && s[i] == ' ') i++;
+            dw_sb_puts(&tb, &tl, &tc, (lvl == 1) ? "== " : "-- ");
+            at_bol = FALSE;
+            if (i >= cp) break;
+        }
+        if (!in_fence && (s[i] == '*' || s[i] == '_') && i + 1 < cp && s[i + 1] == s[i]) {
+            i++;
+            continue;
+        }
+        dw_sb_putc(&tb, &tl, &tc, s[i]);
+        at_bol = (s[i] == '\n');
+    }
+    dw_set_text(out, GID_DOCUMENT, tb, tl);
+    return 0;
+}
+
+/* ==================== 15. Office (RTF + OOXML DOCX/XLSX/PPTX) ==================== */
+static void dw_strip_xml_into(const char *xml, ULONG len, char **tb, ULONG *tl, ULONG *tc) {
+    BOOL last_sp = TRUE;
+    const char *end = xml + len;
+    for (const char *p = xml; p < end && *tl < 131072U; p++) {
+        if (*p == '<') {
+            if (p + 3 < end && (dw_lower(p[1]) == '/' && dw_lower(p[2]) == 'w' && p[3] == ':' && p + 4 < end && dw_lower(p[4]) == 'p')) {
+                dw_sb_putc(tb, tl, tc, '\n'); last_sp = TRUE;
+            } else if (p + 3 < end && dw_lower(p[1]) == '/' && dw_lower(p[2]) == 'a' && p[3] == ':' && p + 4 < end && dw_lower(p[4]) == 'p') {
+                dw_sb_putc(tb, tl, tc, '\n'); last_sp = TRUE;
+            } else if (p + 3 < end && dw_lower(p[1]) == '/' && dw_lower(p[2]) == 's' && p[3] == 'i') {
+                dw_sb_putc(tb, tl, tc, '\n'); last_sp = TRUE;
+            } else if (p + 3 < end && dw_lower(p[1]) == '/' && dw_lower(p[2]) == 't' && dw_lower(p[3]) == '>') {
+                dw_sb_putc(tb, tl, tc, ' '); last_sp = TRUE;
+            }
+            while (p < end && *p != '>') p++;
+            continue;
+        }
+        char c = (*p == '&') ? dw_decode_entity(&p, end) : *p;
+        if (dw_is_ws(c)) {
+            if (!last_sp) { dw_sb_putc(tb, tl, tc, ' '); last_sp = TRUE; }
+        } else {
+            dw_sb_putc(tb, tl, tc, c);
+            last_sp = FALSE;
+        }
+    }
+}
+
+static int dw_zip_extract_xml(const UBYTE *d, ULONG len, const char *target, UBYTE **out_buf, ULONG *out_len) {
+    ULONG pos = 0;
+    *out_buf = NULL; *out_len = 0;
+    while (pos + 30 <= len) {
+        if (d[pos] != 'P' || d[pos + 1] != 'K') break;
+        if (d[pos + 2] == 1 && d[pos + 3] == 2) break; /* central dir */
+        if (d[pos + 2] != 3 || d[pos + 3] != 4) break;
+        UWORD method = wb_le16(d + pos + 8);
+        ULONG comp_sz = wb_le32(d + pos + 18);
+        ULONG uncomp_sz = wb_le32(d + pos + 22);
+        UWORD nlen = wb_le16(d + pos + 26);
+        UWORD elen = wb_le16(d + pos + 28);
+        ULONG data_off = pos + 30U + (ULONG)nlen + (ULONG)elen;
+        if (data_off > len || data_off + comp_sz > len) break;
+        if (nlen == (UWORD)wb_strlen(target) && wb_strnicmp((const char *)(d + pos + 30), target, nlen) == 0) {
+            ULONG cap = uncomp_sz ? uncomp_sz : (comp_sz * 6U + 4096U);
+            if (cap > 262144U) cap = 262144U;
+            if (method == 0) {
+                UBYTE *buf = (UBYTE *)wb_malloc(comp_sz + 1U);
+                if (!buf) return -1;
+                wb_memcpy(buf, d + data_off, comp_sz);
+                buf[comp_sz] = 0;
+                *out_buf = buf; *out_len = comp_sz;
+                return 0;
+            } else if (method == 8) {
+                UBYTE *buf = (UBYTE *)wb_malloc(cap + 1U);
+                ULONG olen = 0;
+                if (!buf) return -1;
+                if (dt_inflate_raw(d + data_off, comp_sz, buf, cap, &olen) != 0) {
+                    wb_free(buf);
+                    return -1;
+                }
+                buf[olen] = 0;
+                *out_buf = buf; *out_len = olen;
+                return 0;
+            }
+            return -1;
+        }
+        pos = data_off + comp_sz;
+    }
+    return -1;
+}
+
+int dt_decode_office(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len < 6) return -1;
+    if (wb_strnicmp((const char *)d, "{\\rtf", 5) == 0) {
+        char *tb = NULL; ULONG tl = 0, tc = 0;
+        dw_sb_init(&tb, &tl, &tc, (len < 16384U ? len : 16384U) + 128U);
+        char hdr[96];
+        wb_snprintf(hdr, sizeof(hdr), "[RTF Office Document: %lu bytes]\n", (unsigned long)len);
+        dw_sb_puts(&tb, &tl, &tc, hdr);
+        int depth = 0, skip_depth = -1;
+        for (ULONG i = 0; i < len && tl < 131072U; i++) {
+            char c = (char)d[i];
+            if (c == '{') {
+                depth++;
+                if ((i + 9 <= len && wb_strnicmp((const char *)(d + i), "{\\fonttbl", 9) == 0) ||
+                    (i + 10 <= len && wb_strnicmp((const char *)(d + i), "{\\colortbl", 10) == 0) ||
+                    (i + 12 <= len && wb_strnicmp((const char *)(d + i), "{\\stylesheet", 12) == 0) ||
+                    (i + 6 <= len && wb_strnicmp((const char *)(d + i), "{\\info", 6) == 0)) {
+                    if (skip_depth < 0) skip_depth = depth;
+                }
+                continue;
+            }
+            if (c == '}') {
+                if (skip_depth == depth) skip_depth = -1;
+                if (depth > 0) depth--;
+                continue;
+            }
+            if (skip_depth >= 0) continue;
+            if (c == '\\') {
+                i++;
+                if (i >= len) break;
+                if (d[i] == '\\' || d[i] == '{' || d[i] == '}') { dw_sb_putc(&tb, &tl, &tc, (char)d[i]); continue; }
+                if (d[i] == '\'' && i + 2 < len) {
+                    int h1 = dw_hex_val((char)d[i + 1]), h2 = dw_hex_val((char)d[i + 2]);
+                    if (h1 >= 0 && h2 >= 0) {
+                        int ch = (h1 << 4) | h2;
+                        if (ch >= 32 && ch < 127) dw_sb_putc(&tb, &tl, &tc, (char)ch);
+                        i += 2;
+                    }
+                    continue;
+                }
+                char word[24]; ULONG wi = 0;
+                while (i < len && ((d[i] >= 'a' && d[i] <= 'z') || (d[i] >= 'A' && d[i] <= 'Z'))) {
+                    if (wi < 23) word[wi++] = (char)d[i];
+                    i++;
+                }
+                word[wi] = 0;
+                while (i < len && (d[i] == '-' || (d[i] >= '0' && d[i] <= '9'))) i++;
+                if (i < len && d[i] != ' ') i--;
+                if (wb_stricmp(word, "par") == 0 || wb_stricmp(word, "line") == 0) dw_sb_putc(&tb, &tl, &tc, '\n');
+                else if (wb_stricmp(word, "tab") == 0) dw_sb_putc(&tb, &tl, &tc, '\t');
+                continue;
+            }
+            if (c == '\r' || c == '\n') continue;
+            dw_sb_putc(&tb, &tl, &tc, c);
+        }
+        dw_set_text(out, GID_DOCUMENT, tb, tl);
+        return 0;
+    }
+
+    if (len >= 30 && d[0] == 'P' && d[1] == 'K' && d[2] == 3 && d[3] == 4) {
+        static const char *const targets[3][2] = {
+            { "word/document.xml", "DOCX Word Document" },
+            { "xl/sharedStrings.xml", "XLSX Spreadsheet" },
+            { "ppt/slides/slide1.xml", "PPTX Presentation" }
+        };
+        for (int t = 0; t < 3; t++) {
+            UBYTE *xml = NULL; ULONG xlen = 0;
+            if (dw_zip_extract_xml(d, len, targets[t][0], &xml, &xlen) == 0 && xml) {
+                char *tb = NULL; ULONG tl = 0, tc = 0;
+                dw_sb_init(&tb, &tl, &tc, 1024U);
+                char hdr[160];
+                wb_snprintf(hdr, sizeof(hdr), "[Office OOXML: %s, part=%s, xml=%lu B]\n",
+                            targets[t][1], targets[t][0], (unsigned long)xlen);
+                dw_sb_puts(&tb, &tl, &tc, hdr);
+                dw_strip_xml_into((const char *)xml, xlen, &tb, &tl, &tc);
+                wb_free(xml);
+                dw_set_text(out, GID_DOCUMENT, tb, tl);
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+/* ==================== 16. SQLite 3 Database (header + page-1 sqlite_master) ==================== */
+static uint64_t dw_sql_varint(const UBYTE *d, ULONG len, ULONG *pos) {
+    uint64_t v = 0;
+    for (int i = 0; i < 9 && *pos < len; i++) {
+        UBYTE b = d[(*pos)++];
+        if (i == 8) { v = (v << 8) | (uint64_t)b; break; }
+        v = (v << 7) | (uint64_t)(b & 0x7FU);
+        if (!(b & 0x80U)) break;
+    }
+    return v;
+}
+
+static ULONG dw_sql_serial_len(uint64_t st) {
+    if (st == 0 || st == 8 || st == 9) return 0;
+    if (st == 1) return 1;
+    if (st == 2) return 2;
+    if (st == 3) return 3;
+    if (st == 4) return 4;
+    if (st == 5) return 6;
+    if (st == 6 || st == 7) return 8;
+    if (st >= 12U && (st & 1U) == 0U) return (ULONG)((st - 12U) / 2U);
+    if (st >= 13U && (st & 1U) == 1U) return (ULONG)((st - 13U) / 2U);
+    return 0;
+}
+
+int dt_decode_sqlite(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len < 100 || wb_memcmp(d, "SQLite format 3\0", 16) != 0) return -1;
+    ULONG page_sz = wb_be16(d + 16);
+    if (page_sz == 1U) page_sz = 65536U;
+    if (page_sz < 512U) return -1;
+    ULONG pages = wb_be32(d + 28);
+    ULONG schema_fmt = wb_be32(d + 44);
+    ULONG text_enc = wb_be32(d + 56);
+    const char *enc_s = (text_enc == 1) ? "UTF-8" : (text_enc == 2 ? "UTF-16le" : (text_enc == 3 ? "UTF-16be" : "unknown"));
+
+    char *tb = NULL; ULONG tl = 0, tc = 0;
+    dw_sb_init(&tb, &tl, &tc, 1024U);
+    char hdr[192];
+    wb_snprintf(hdr, sizeof(hdr),
+                "[SQLite 3 Database]\nPage Size: %lu B\nPages: %lu\nSchema Format: %lu\nEncoding: %s\nFile Bytes: %lu\n",
+                (unsigned long)page_sz, (unsigned long)pages, (unsigned long)schema_fmt, enc_s, (unsigned long)len);
+    dw_sb_puts(&tb, &tl, &tc, hdr);
+
+    /* Parse page-1 B-tree leaf table header at offset 100 */
+    ULONG pg_end = len < page_sz ? len : page_sz;
+    if (pg_end >= 108U && d[100] == 0x0DU) {
+        UWORD ncells = wb_be16(d + 103);
+        char line[160];
+        wb_snprintf(line, sizeof(line), "sqlite_master entries: %u\n", (unsigned)ncells);
+        dw_sb_puts(&tb, &tl, &tc, line);
+        for (UWORD c = 0; c < ncells && c < 32U; c++) {
+            if (108U + (ULONG)c * 2U + 2U > pg_end) break;
+            ULONG coff = wb_be16(d + 108U + (ULONG)c * 2U);
+            if (coff >= pg_end) continue;
+            ULONG p = coff;
+            uint64_t pay_len = dw_sql_varint(d, pg_end, &p);
+            (void)dw_sql_varint(d, pg_end, &p); /* rowid */
+            ULONG pay_start = p;
+            ULONG pay_end = pay_start + (ULONG)pay_len;
+            if (pay_end > pg_end) pay_end = pg_end;
+            ULONG hdr_sz = (ULONG)dw_sql_varint(d, pay_end, &p);
+            ULONG hdr_end = pay_start + hdr_sz;
+            if (hdr_end > pay_end) hdr_end = pay_end;
+            uint64_t st[5] = {0, 0, 0, 0, 0};
+            int ncol = 0;
+            while (p < hdr_end && ncol < 5) st[ncol++] = dw_sql_varint(d, hdr_end, &p);
+            ULONG vpos = hdr_end;
+            dw_sb_puts(&tb, &tl, &tc, " - ");
+            for (int k = 0; k < ncol; k++) {
+                ULONG flen = dw_sql_serial_len(st[k]);
+                if (vpos + flen > pay_end) break;
+                if (k == 0 || k == 1 || k == 4) {
+                    if (k == 1) dw_sb_puts(&tb, &tl, &tc, " ");
+                    if (k == 4) dw_sb_puts(&tb, &tl, &tc, ": ");
+                    if (st[k] >= 13U && (st[k] & 1U) == 1U) {
+                        for (ULONG x = 0; x < flen && x < 240U; x++) {
+                            char ch = (char)d[vpos + x];
+                            dw_sb_putc(&tb, &tl, &tc, (ch >= 32 && ch < 127) ? ch : ' ');
+                        }
+                    }
+                }
+                vpos += flen;
+            }
+            dw_sb_putc(&tb, &tl, &tc, '\n');
+        }
+    }
+    dw_set_text(out, GID_DOCUMENT, tb, tl);
+    return 0;
+}
+
+/* ==================== 17. CSV / TSV Table ==================== */
+int dt_decode_csv(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len == 0) return -1;
+    const char *s = (const char *)d;
+    ULONG commas = 0, tabs = 0;
+    for (ULONG i = 0; i < len && i < 4096U; i++) {
+        if (s[i] == ',') commas++;
+        else if (s[i] == '\t') tabs++;
+    }
+    char sep = (tabs > commas) ? '\t' : ',';
+    ULONG rows = 0, cols = 1;
+    BOOL in_q = FALSE;
+    for (ULONG i = 0; i < len; i++) {
+        char c = s[i];
+        if (c == '"') in_q = !in_q;
+        else if (!in_q && rows == 0 && c == sep) cols++;
+        else if (!in_q && c == '\n') rows++;
+    }
+    if (len > 0 && s[len - 1] != '\n') rows++;
+    char *tb = NULL; ULONG tl = 0, tc = 0;
+    dw_sb_init(&tb, &tl, &tc, (len < 32768U ? len : 32768U) + 128U);
+    char hdr[128];
+    wb_snprintf(hdr, sizeof(hdr), "[%s Table: %lu row(s), %lu col(s), %lu bytes]\n",
+                sep == '\t' ? "TSV" : "CSV", (unsigned long)rows,
+                (unsigned long)cols, (unsigned long)len);
+    dw_sb_puts(&tb, &tl, &tc, hdr);
+    in_q = FALSE;
+    for (ULONG i = 0; i < len && tl < 65536U; i++) {
+        char c = s[i];
+        if (c == '"') { in_q = !in_q; continue; }
+        if (c == '\r') continue;
+        if (!in_q && c == sep) dw_sb_puts(&tb, &tl, &tc, " | ");
+        else dw_sb_putc(&tb, &tl, &tc, c);
+    }
+    dw_set_text(out, GID_TEXT, tb, tl);
+    return 0;
+}
+
+/* ==================== 18. YAML / TOML Config ==================== */
+int dt_decode_yaml(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len == 0) return -1;
+    const char *s = (const char *)d;
+    ULONG keys = 0, sections = 0, lines = 0;
+    BOOL at_bol = TRUE;
+    for (ULONG i = 0; i < len; i++) {
+        char c = s[i];
+        if (at_bol) {
+            if (c == '[') sections++;
+            else if (c != '#' && c != '\r' && c != '\n' && c != ' ' && c != '\t') {
+                ULONG q = i;
+                while (q < len && s[q] != '\n' && s[q] != '\r') {
+                    if (s[q] == ':' || s[q] == '=') { keys++; break; }
+                    q++;
+                }
+            }
+            at_bol = FALSE;
+        }
+        if (c == '\n') { lines++; at_bol = TRUE; }
+    }
+    if (len > 0 && s[len - 1] != '\n') lines++;
+    char *tb = NULL; ULONG tl = 0, tc = 0;
+    dw_sb_init(&tb, &tl, &tc, (len < 32768U ? len : 32768U) + 128U);
+    char hdr[128];
+    wb_snprintf(hdr, sizeof(hdr), "[YAML/TOML Config: %lu line(s), %lu key(s), %lu section(s)]\n",
+                (unsigned long)lines, (unsigned long)keys, (unsigned long)sections);
+    dw_sb_puts(&tb, &tl, &tc, hdr);
+    ULONG cp = len < 65536U ? len : 65536U;
+    for (ULONG i = 0; i < cp; i++) dw_sb_putc(&tb, &tl, &tc, s[i]);
+    dw_set_text(out, GID_TEXT, tb, tl);
     return 0;
 }

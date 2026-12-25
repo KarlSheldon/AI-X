@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <png.h>
@@ -19,24 +20,164 @@
 static FT_Library g_ft = NULL;
 static FT_Face    g_face_sans = NULL;
 static FT_Face    g_face_mono = NULL;
+static bool       g_mono_tried = false;
 
 int aw_render_init(void) {
     if (FT_Init_FreeType(&g_ft) == 0) {
         if (FT_New_Face(g_ft, "/sys/Fonts/_TrueType/DejaVuSans.ttf", 0, &g_face_sans) != 0) {
             (void)FT_New_Face(g_ft, "/sys/Fonts/_TrueType/LiberationSans-Regular.ttf", 0, &g_face_sans);
         }
-        if (FT_New_Face(g_ft, "/sys/Fonts/_TrueType/DejaVuSansMono.ttf", 0, &g_face_mono) != 0) {
-            g_face_mono = g_face_sans;
-        }
     }
     return 0;
+}
+
+static FT_Face aw_get_mono_face(void) {
+    if (!g_mono_tried) {
+        g_mono_tried = true;
+        if (g_ft && FT_New_Face(g_ft, "/sys/Fonts/_TrueType/DejaVuSansMono.ttf", 0, &g_face_mono) != 0) {
+            g_face_mono = NULL;
+        }
+    }
+    return g_face_mono ? g_face_mono : g_face_sans;
 }
 
 void aw_render_shutdown(void) {
     if (g_face_mono && g_face_mono != g_face_sans) FT_Done_Face(g_face_mono);
     if (g_face_sans) FT_Done_Face(g_face_sans);
     g_face_mono = g_face_sans = NULL;
+    g_mono_tried = false;
     if (g_ft) { FT_Done_FreeType(g_ft); g_ft = NULL; }
+}
+
+/* ==================== Shared Bounded LRU Image Cache ==================== */
+static void aw_img_free_slot(aw_app_t *app, int i) {
+    if (app->img_cache[i].argb) {
+        if (app->img_cache_bytes >= app->img_cache[i].bytes)
+            app->img_cache_bytes -= app->img_cache[i].bytes;
+        else
+            app->img_cache_bytes = 0;
+        free(app->img_cache[i].argb);
+        app->img_cache[i].argb = NULL;
+    }
+    free(app->img_cache[i].key);
+    app->img_cache[i].key = NULL;
+    app->img_cache[i].w = 0;
+    app->img_cache[i].h = 0;
+    app->img_cache[i].bytes = 0;
+    app->img_cache[i].last_tick = 0;
+}
+
+void aw_img_cache_clear(aw_app_t *app) {
+    if (!app) return;
+    for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+        if (app->img_cache[i].argb || app->img_cache[i].key) {
+            aw_img_free_slot(app, i);
+        }
+    }
+    app->img_cache_bytes = 0;
+}
+
+int aw_img_cache_get(aw_app_t *app, const char *key) {
+    if (!app || !key || !key[0]) return -1;
+    for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+        if (app->img_cache[i].key && app->img_cache[i].argb &&
+            strcmp(app->img_cache[i].key, key) == 0) {
+            app->img_cache[i].last_tick = ++app->img_cache_tick;
+            app->img_cache_hits++;
+            return i;
+        }
+    }
+    return -1;
+}
+
+int aw_img_cache_put(aw_app_t *app, const char *key, uint32_t *argb, int w, int h) {
+    if (!app || !key || !argb || w <= 0 || h <= 0) {
+        free(argb);
+        return -1;
+    }
+    size_t bytes = (size_t)w * (size_t)h * 4U;
+    size_t budget = app->img_cache_budget ? app->img_cache_budget : AW_IMG_CACHE_DEF;
+    if (bytes > budget) {
+        free(argb);
+        return -1;
+    }
+    /* Evict LRU entries until bytes fit within budget */
+    while (app->img_cache_bytes + bytes > budget) {
+        int victim = -1;
+        uint32_t oldest = UINT32_MAX;
+        for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].argb && app->img_cache[i].last_tick < oldest) {
+                oldest = app->img_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        if (victim < 0) break;
+        aw_img_free_slot(app, victim);
+        app->img_cache_evictions++;
+    }
+    int slot = -1;
+    for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+        if (!app->img_cache[i].argb) { slot = i; break; }
+    }
+    if (slot < 0) {
+        int victim = 0;
+        uint32_t oldest = app->img_cache[0].last_tick;
+        for (int i = 1; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].last_tick < oldest) {
+                oldest = app->img_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        aw_img_free_slot(app, victim);
+        app->img_cache_evictions++;
+        slot = victim;
+    }
+    app->img_cache[slot].key = strdup(key);
+    if (!app->img_cache[slot].key) { free(argb); return -1; }
+    app->img_cache[slot].argb = argb;
+    app->img_cache[slot].w = w;
+    app->img_cache[slot].h = h;
+    app->img_cache[slot].bytes = bytes;
+    app->img_cache[slot].last_tick = ++app->img_cache_tick;
+    app->img_cache_bytes += bytes;
+    return slot;
+}
+
+/* ==================== Single-Buffer Pixel Helpers ==================== */
+static void aw_swizzle_rgba_to_argb_inplace(uint8_t *buf, size_t n_pixels) {
+    uint32_t *out = (uint32_t *)buf;
+    for (size_t i = 0; i < n_pixels; i++) {
+        uint8_t r = buf[i * 4 + 0];
+        uint8_t g = buf[i * 4 + 1];
+        uint8_t b = buf[i * 4 + 2];
+        uint8_t a = buf[i * 4 + 3];
+        out[i] = aw_argb(a, r, g, b);
+    }
+}
+
+static void aw_downscale_argb_inplace(uint32_t **argb, int *w, int *h, int max_w, int max_h) {
+    int sw = *w, sh = *h;
+    if (!*argb || sw <= 0 || sh <= 0) return;
+    if (sw <= max_w && sh <= max_h) return;
+    int dw = sw, dh = sh;
+    if (dw > max_w) { dh = (int)(((long long)dh * max_w) / dw); dw = max_w; }
+    if (dh > max_h) { dw = (int)(((long long)dw * max_h) / dh); dh = max_h; }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    uint32_t *dst = (uint32_t *)malloc((size_t)dw * (size_t)dh * 4U);
+    if (!dst) return;
+    for (int y = 0; y < dh; y++) {
+        int sy = (int)(((long long)y * sh) / dh);
+        const uint32_t *sr = (*argb) + (size_t)sy * (size_t)sw;
+        uint32_t *dr = dst + (size_t)y * (size_t)dw;
+        for (int x = 0; x < dw; x++) {
+            dr[x] = sr[(int)(((long long)x * sw) / dw)];
+        }
+    }
+    free(*argb);
+    *argb = dst;
+    *w = dw;
+    *h = dh;
 }
 
 static inline void aw_put_px(uint32_t *fb, int fw, int fh, int x, int y, uint32_t c) {
@@ -88,15 +229,12 @@ static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
 static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
                         int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
-    FT_Face face = mono ? g_face_mono : g_face_sans;
+    FT_Face face = mono ? aw_get_mono_face() : g_face_sans;
     if (!face) face = g_face_sans;
     if (!face) {
-        /* Fallback block-mark text indicator if no TTF font exists */
         int cx = x;
         for (const char *p = s; *p && (max_w <= 0 || cx - x + 7 <= max_w); p++) {
-            if (*p != ' ') {
-                aw_fill_rect(fb, fw, fh, cx + 1, y - 6, 4, 6, color);
-            }
+            if (*p != ' ') aw_fill_rect(fb, fw, fh, cx + 1, y - 6, 4, 6, color);
             cx += 6;
         }
         return cx - x;
@@ -129,19 +267,21 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
 }
 
 static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
-                             int px_size, uint32_t color, int max_w, int clip_y0, int clip_y1) {
+                             int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
     int lh = px_size + 5;
-    int cw = (px_size * 64) / 100;
+    int cw = (px_size * (mono ? 62 : 64)) / 100;
     if (cw < 6) cw = 6;
     int max_chars = max_w / cw;
     if (max_chars < 16) max_chars = 16;
     const char *p = s;
     int row = 0;
     while (*p) {
-        size_t rem = strlen(p);
-        size_t take = rem < (size_t)max_chars ? rem : (size_t)max_chars;
-        if (take < rem) {
+        const char *nl = strchr(p, '\n');
+        size_t seg_len = nl ? (size_t)(nl - p) : strlen(p);
+        if (seg_len == 0 && nl) { row++; p = nl + 1; if (row > 36) break; continue; }
+        size_t take = seg_len < (size_t)max_chars ? seg_len : (size_t)max_chars;
+        if (!mono && take < seg_len) {
             size_t sp = take;
             while (sp > 0 && p[sp] != ' ') sp--;
             if (sp > 0) take = sp;
@@ -150,16 +290,17 @@ static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const c
         size_t cp = take < sizeof(line) - 1 ? take : sizeof(line) - 1;
         memcpy(line, p, cp);
         line[cp] = 0;
-        aw_draw_text(fb, fw, fh, x, y + row * lh + px_size, line, px_size, color, false, max_w, clip_y0, clip_y1);
+        aw_draw_text(fb, fw, fh, x, y + row * lh + px_size, line, px_size, color, mono, max_w, clip_y0, clip_y1);
         p += take;
-        while (*p == ' ') p++;
+        if (take == seg_len && nl) p = nl + 1;
+        else if (!mono) while (*p == ' ') p++;
         row++;
-        if (row > 24) break;
+        if (row > 36) break;
     }
     return row * lh;
 }
 
-/* ==================== Image Decoders (PNG / JPEG / WebP / NanoSVG / DT Fallback) ==================== */
+/* ==================== Single-Buffer Image Decoders ==================== */
 typedef struct aw_png_src { const uint8_t *d; size_t len, pos; } aw_png_src_t;
 static void aw_png_read(png_structp png, png_bytep out, png_size_t n) {
     aw_png_src_t *s = (aw_png_src_t *)png_get_io_ptr(png);
@@ -179,6 +320,10 @@ static int aw_dec_png(const uint8_t *d, size_t len, uint32_t **out, int *ow, int
     png_read_info(png, info);
     png_uint_32 w = png_get_image_width(png, info);
     png_uint_32 h = png_get_image_height(png, info);
+    if (w == 0 || h == 0 || w > 4096 || h > 4096) {
+        png_destroy_read_struct(&png, &info, NULL);
+        return -1;
+    }
     int ct = png_get_color_type(png, info);
     int bd = png_get_bit_depth(png, info);
     if (bd == 16) png_set_strip_16(png);
@@ -189,20 +334,20 @@ static int aw_dec_png(const uint8_t *d, size_t len, uint32_t **out, int *ow, int
         png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
     if (ct == PNG_COLOR_TYPE_GRAY || ct == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
     png_read_update_info(png, info);
-    uint8_t *rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4U);
+
+    uint8_t *buf = (uint8_t *)malloc((size_t)w * (size_t)h * 4U);
     png_bytep *rows = (png_bytep *)malloc((size_t)h * sizeof(png_bytep));
-    if (!rgba || !rows) { free(rgba); free(rows); png_destroy_read_struct(&png, &info, NULL); return -1; }
-    for (png_uint_32 y = 0; y < h; y++) rows[y] = rgba + y * w * 4U;
+    if (!buf || !rows) { free(buf); free(rows); png_destroy_read_struct(&png, &info, NULL); return -1; }
+    for (png_uint_32 y = 0; y < h; y++) rows[y] = buf + (size_t)y * (size_t)w * 4U;
     png_read_image(png, rows);
     png_destroy_read_struct(&png, &info, NULL);
     free(rows);
-    uint32_t *argb = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
-    if (!argb) { free(rgba); return -1; }
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-        argb[i] = aw_argb(rgba[i * 4 + 3], rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-    }
-    free(rgba);
-    *out = argb; *ow = (int)w; *oh = (int)h;
+    /* Single-buffer in-place swizzle + viewport cap downscale */
+    aw_swizzle_rgba_to_argb_inplace(buf, (size_t)w * (size_t)h);
+    uint32_t *argb = (uint32_t *)buf;
+    int iw = (int)w, ih = (int)h;
+    aw_downscale_argb_inplace(&argb, &iw, &ih, AW_IMG_MAX_W, AW_IMG_MAX_H);
+    *out = argb; *ow = iw; *oh = ih;
     return 0;
 }
 
@@ -214,6 +359,17 @@ static int aw_dec_jpeg(const uint8_t *d, size_t len, uint32_t **out, int *ow, in
     jpeg_mem_src(&cinfo, d, len);
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) { jpeg_destroy_decompress(&cinfo); return -1; }
     cinfo.out_color_space = JCS_RGB;
+    /* Hardware-friendly libjpeg DCT downscale when image exceeds viewport */
+    cinfo.scale_num = 1;
+    if (cinfo.image_width > (JDIMENSION)(AW_IMG_MAX_W * 4) || cinfo.image_height > (JDIMENSION)(AW_IMG_MAX_H * 4))
+        cinfo.scale_denom = 8;
+    else if (cinfo.image_width > (JDIMENSION)(AW_IMG_MAX_W * 2) || cinfo.image_height > (JDIMENSION)(AW_IMG_MAX_H * 2))
+        cinfo.scale_denom = 4;
+    else if (cinfo.image_width > (JDIMENSION)AW_IMG_MAX_W || cinfo.image_height > (JDIMENSION)AW_IMG_MAX_H)
+        cinfo.scale_denom = 2;
+    else
+        cinfo.scale_denom = 1;
+
     jpeg_start_decompress(&cinfo);
     int w = (int)cinfo.output_width, h = (int)cinfo.output_height;
     uint32_t *argb = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
@@ -230,20 +386,21 @@ static int aw_dec_jpeg(const uint8_t *d, size_t len, uint32_t **out, int *ow, in
     free(row);
     jpeg_finish_decompress(&cinfo);
     jpeg_destroy_decompress(&cinfo);
+    aw_downscale_argb_inplace(&argb, &w, &h, AW_IMG_MAX_W, AW_IMG_MAX_H);
     *out = argb; *ow = w; *oh = h;
     return 0;
 }
 
 static int aw_dec_webp(const uint8_t *d, size_t len, uint32_t **out, int *ow, int *oh) {
     int w = 0, h = 0;
-    uint8_t *rgba = WebPDecodeRGBA(d, len, &w, &h);
-    if (!rgba || w <= 0 || h <= 0) { if (rgba) WebPFree(rgba); return -1; }
-    uint32_t *argb = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
-    if (!argb) { WebPFree(rgba); return -1; }
-    for (int i = 0; i < w * h; i++) {
-        argb[i] = aw_argb(rgba[i * 4 + 3], rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-    }
-    WebPFree(rgba);
+    if (!WebPGetInfo(d, len, &w, &h) || w <= 0 || h <= 0 || w > 4096 || h > 4096) return -1;
+    size_t sz = (size_t)w * (size_t)h * 4U;
+    uint8_t *buf = (uint8_t *)malloc(sz);
+    if (!buf) return -1;
+    if (!WebPDecodeRGBAInto(d, len, buf, sz, w * 4)) { free(buf); return -1; }
+    aw_swizzle_rgba_to_argb_inplace(buf, (size_t)w * (size_t)h);
+    uint32_t *argb = (uint32_t *)buf;
+    aw_downscale_argb_inplace(&argb, &w, &h, AW_IMG_MAX_W, AW_IMG_MAX_H);
     *out = argb; *ow = w; *oh = h;
     return 0;
 }
@@ -262,23 +419,30 @@ int aw_decode_svg_bytes(const char *svg_text, uint32_t **out_argb, int *out_w, i
     if (h > 320) { w = (w * 320) / h; h = 320; }
     float scale = (img->width > 0) ? ((float)w / img->width) : 1.0f;
     NSVGrasterizer *rast = nsvgCreateRasterizer();
-    uint8_t *rgba = (uint8_t *)calloc((size_t)w * (size_t)h * 4U, 1);
-    uint32_t *argb = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
-    if (!rast || !rgba || !argb) {
-        free(rgba); free(argb);
+    uint8_t *buf = (uint8_t *)calloc((size_t)w * (size_t)h * 4U, 1);
+    if (!rast || !buf) {
+        free(buf);
         if (rast) nsvgDeleteRasterizer(rast);
         nsvgDelete(img);
         return -1;
     }
-    nsvgRasterize(rast, img, 0, 0, scale, rgba, w, h, w * 4);
-    for (int i = 0; i < w * h; i++) {
-        argb[i] = aw_argb(rgba[i * 4 + 3], rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-    }
-    free(rgba);
+    nsvgRasterize(rast, img, 0, 0, scale, buf, w, h, w * 4);
     nsvgDeleteRasterizer(rast);
     nsvgDelete(img);
-    *out_argb = argb; *out_w = w; *out_h = h;
+    aw_swizzle_rgba_to_argb_inplace(buf, (size_t)w * (size_t)h);
+    *out_argb = (uint32_t *)buf; *out_w = w; *out_h = h;
     return 0;
+}
+
+static bool aw_buf_contains_svg(const uint8_t *data, size_t len) {
+    size_t scan = len < 2048U ? len : 2048U;
+    if (scan < 4U) return false;
+    for (size_t i = 0; i + 4U <= scan; i++) {
+        if (data[i] == '<' && (data[i + 1] == 's' || data[i + 1] == 'S') &&
+            (data[i + 2] == 'v' || data[i + 2] == 'V') &&
+            (data[i + 3] == 'g' || data[i + 3] == 'G')) return true;
+    }
+    return false;
 }
 
 int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
@@ -289,20 +453,35 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
     if (data[0] == 0xFF && data[1] == 0xD8) return aw_dec_jpeg(data, len, out_argb, out_w, out_h);
     if (len >= 12 && memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WEBP", 4) == 0)
         return aw_dec_webp(data, len, out_argb, out_w, out_h);
-    if (strstr((const char *)data, "<svg")) return aw_decode_svg_bytes((const char *)data, out_argb, out_w, out_h);
-    /* Fallback to AmigaOS68k DataType bridge for GIF/BMP/ILBM/TGA/QOI */
+    if (aw_buf_contains_svg(data, len)) {
+        char *tmp = (char *)malloc(len + 1U);
+        if (!tmp) return -1;
+        memcpy(tmp, data, len);
+        tmp[len] = 0;
+        int rc = aw_decode_svg_bytes(tmp, out_argb, out_w, out_h);
+        free(tmp);
+        return rc;
+    }
+    /* Fallback to AmigaOS68k DataType bridge for GIF/BMP/ILBM/TGA/QOI/PDF */
     const char *tp = "/tmp/aw_dt_img";
     FILE *fp = fopen(tp, "wb");
     if (fp) { fwrite(data, 1, len, fp); fclose(fp); }
     amiga_dt_info_t info;
     uint32_t cap = 640U * 400U * 4U;
     uint32_t *buf = (uint32_t *)malloc(cap);
+    int rc = -1;
     if (buf && amiga_dt_decode_argb(tp, &info, buf, cap) == 0 && info.w > 0 && info.h > 0) {
-        *out_argb = buf; *out_w = (int)info.w; *out_h = (int)info.h;
-        return 0;
+        size_t need = (size_t)info.w * (size_t)info.h * 4U;
+        uint32_t *shrunk = (uint32_t *)realloc(buf, need);
+        *out_argb = shrunk ? shrunk : buf;
+        *out_w = (int)info.w;
+        *out_h = (int)info.h;
+        rc = 0;
+    } else {
+        free(buf);
     }
-    free(buf);
-    return -1;
+    unlink(tp);
+    return rc;
 }
 
 const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy) {
@@ -310,7 +489,8 @@ const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy) {
     int sy = vy + tab->scroll_y;
     for (int i = tab->box_count - 1; i >= 0; i--) {
         aw_layout_box_t *b = &tab->boxes[i];
-        if (b->is_link && vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
+        if ((b->flags & AW_BOX_IS_LINK) && b->href &&
+            vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
             return b->href;
         }
     }
@@ -325,8 +505,7 @@ void aw_render_frame(aw_app_t *app) {
 
     /* 1. Chrome Top: Tab Strip */
     aw_fill_rect(fb, W, H, 0, 0, W, AW_TABBAR_H, 0xFF1E222AU);
-    int tx = 6;
-    int tw = 152;
+    int tx = 6, tw = 152;
     for (int i = 0; i < app->tab_count; i++) {
         bool act = (i == app->active_tab);
         aw_fill_rect(fb, W, H, tx, 4, tw - 4, AW_TABBAR_H - 4, act ? 0xFF2D333EU : 0xFF252A33U);
@@ -347,20 +526,22 @@ void aw_render_frame(aw_app_t *app) {
         aw_fill_rect(fb, W, H, bx, AW_TABBAR_H + 6, 24, 26, 0xFF394150U);
         aw_draw_text(fb, W, H, bx + 7, AW_TABBAR_H + 24, nav_lbl[i], 12, 0xFFE2E8F0U, true, 18, AW_TABBAR_H, AW_CHROME_TOP);
     }
-    /* URL Omnibox */
     int ux = 122, uw = W - 122 - 196;
     if (uw < 160) uw = 160;
     aw_fill_rect(fb, W, H, ux, AW_TABBAR_H + 5, uw, 28, 0xFF191C22U);
     aw_draw_rect(fb, W, H, ux, AW_TABBAR_H + 5, uw, 28, 1, app->url_focused ? 0xFF63B3EDU : 0xFF4A5568U);
-    const char *badge = tab->is_tls ? "TLS" : (strncasecmp(tab->url, "http://", 7) == 0 ? "HTTP" : "FILE");
-    uint32_t bcol = tab->is_tls ? 0xFF2F855AU : 0xFF4A5568U;
+    const char *badge = tab->is_tls ? "TLS" :
+                        (strncasecmp(tab->url, "ftp://", 6) == 0 ? "FTP" :
+                         (strncasecmp(tab->url, "http://", 7) == 0 ? "HTTP" :
+                          (strncasecmp(tab->url, "about:", 6) == 0 ? "SYS" : "FILE")));
+    uint32_t bcol = tab->is_tls ? 0xFF2F855AU :
+                    (strncasecmp(tab->url, "ftp://", 6) == 0 ? 0xFF2B6CB0U : 0xFF4A5568U);
     aw_fill_rect(fb, W, H, ux + 4, AW_TABBAR_H + 9, 36, 20, bcol);
     aw_draw_text(fb, W, H, ux + 8, AW_TABBAR_H + 23, badge, 10, 0xFFFFFFFFU, true, 32, AW_TABBAR_H, AW_CHROME_TOP);
     aw_draw_text(fb, W, H, ux + 46, AW_TABBAR_H + 23,
                  app->url_focused ? app->url_edit : tab->url,
                  12, 0xFFE2E8F0U, true, uw - 54, AW_TABBAR_H, AW_CHROME_TOP);
 
-    /* Right Nav buttons: BM, DL, Dev */
     static const char *rb[] = { "BM", "DL", "Dev" };
     for (int i = 0; i < 3; i++) {
         int bx = W - 186 + i * 60;
@@ -380,14 +561,32 @@ void aw_render_frame(aw_app_t *app) {
         aw_layout_box_t *b = &tab->boxes[i];
         int dy = vy0 + b->y - tab->scroll_y;
         if (dy + b->h < vy0 || dy >= vy1) continue;
-        if (b->has_bg) aw_fill_rect(fb, W, H, b->x, dy < vy0 ? vy0 : dy, b->w,
-                                    (dy + b->h > vy1 ? vy1 : dy + b->h) - (dy < vy0 ? vy0 : dy), b->bg);
-        if (b->has_border) aw_draw_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_w > 0 ? b->border_w : 1, b->border_color);
-        if (b->is_image && b->img_idx >= 0 && b->img_idx < tab->image_count) {
-            aw_img_cache_t *im = &tab->images[b->img_idx];
-            aw_blit_img(fb, W, H, b->x, dy, im->argb, im->w, im->h, vy0, vy1);
-        } else if (b->text[0]) {
-            aw_draw_text_wrap(fb, W, H, b->x, dy, b->text, b->font_size ? b->font_size : 14, b->fg, b->w, vy0, vy1);
+        if (b->flags & AW_BOX_HAS_BG) {
+            int y_top = dy < vy0 ? vy0 : dy;
+            int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
+            aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, b->bg);
+        }
+        if (b->flags & AW_BOX_HAS_BORDER) {
+            aw_draw_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_w > 0 ? b->border_w : 1, b->border_color);
+        }
+        if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
+            aw_img_entry_t *im = &app->img_cache[b->img_idx];
+            if (im->argb) aw_blit_img(fb, W, H, b->x, dy, im->argb, im->w, im->h, vy0, vy1);
+        } else if (b->text && b->text[0]) {
+            aw_draw_text_wrap(fb, W, H, b->x, dy, b->text, b->font_size ? b->font_size : 13,
+                              b->fg, (b->flags & AW_BOX_MONO) != 0, b->w, vy0, vy1);
+        }
+    }
+
+    /* Optional Bookmarks dropdown */
+    if (app->show_bookmarks && app->bookmark_count > 0) {
+        int bw = 240, bh = app->bookmark_count * 22 + 8;
+        int bx = W - 260, by = vy0 + 2;
+        aw_fill_rect(fb, W, H, bx, by, bw, bh, 0xFF1E222AU);
+        aw_draw_rect(fb, W, H, bx, by, bw, bh, 1, 0xFF63B3EDU);
+        for (int i = 0; i < app->bookmark_count; i++) {
+            aw_draw_text(fb, W, H, bx + 10, by + 18 + i * 22, app->bookmarks[i][0],
+                         12, 0xFFE2E8F0U, false, bw - 20, by, by + bh);
         }
     }
 
@@ -406,19 +605,24 @@ void aw_render_frame(aw_app_t *app) {
         aw_draw_text(fb, W, H, W - 68, sy + 21, "Folder", 11, 0xFFFFFFFFU, true, 64, sy, sy + sh_h);
     }
 
-    /* 5. Collapsible DevTools Drawer (Console + Network) */
+    /* 5. Collapsible DevTools Drawer (Console | Network | Memory + [Trim]) */
     if (dt_h > 0) {
         int dy = H - dt_h;
         aw_fill_rect(fb, W, H, 0, dy, W, dt_h, 0xFF181B20U);
         aw_fill_rect(fb, W, H, 0, dy, W, 24, 0xFF232730U);
         aw_fill_rect(fb, W, H, 0, dy, W, 1, 0xFF4A5568U);
-        aw_fill_rect(fb, W, H, 6, dy + 2, 84, 20, app->devtools_tab == 0 ? 0xFF2B6CB0U : 0xFF2D333EU);
-        aw_draw_text(fb, W, H, 20, dy + 16, "Console", 11, 0xFFFFFFFFU, true, 74, dy, dy + 24);
-        aw_fill_rect(fb, W, H, 96, dy + 2, 84, 20, app->devtools_tab == 1 ? 0xFF2B6CB0U : 0xFF2D333EU);
-        aw_draw_text(fb, W, H, 110, dy + 16, "Network", 11, 0xFFFFFFFFU, true, 74, dy, dy + 24);
-        char info[224];
-        snprintf(info, sizeof(info), "AmigaWeb DevTools | Downloads: %s", app->downloads_dir_amiga);
-        aw_draw_text(fb, W, H, 200, dy + 16, info, 11, 0xFFA0AEC0U, true, W - 210, dy, dy + 24);
+
+        static const char *dt_tabs[] = { "Console", "Network", "Memory" };
+        for (int i = 0; i < 3; i++) {
+            int dx = 6 + i * 78;
+            aw_fill_rect(fb, W, H, dx, dy + 2, 74, 20, app->devtools_tab == i ? 0xFF2B6CB0U : 0xFF2D333EU);
+            aw_draw_text(fb, W, H, dx + 12, dy + 16, dt_tabs[i], 11, 0xFFFFFFFFU, true, 62, dy, dy + 24);
+        }
+        aw_fill_rect(fb, W, H, W - 70, dy + 2, 62, 20, 0xFF2F855AU);
+        aw_draw_text(fb, W, H, W - 56, dy + 16, "Trim", 11, 0xFFFFFFFFU, true, 50, dy, dy + 24);
+        char info[192];
+        snprintf(info, sizeof(info), "AmigaWeb | DL: %s", app->downloads_dir_amiga);
+        aw_draw_text(fb, W, H, 248, dy + 16, info, 11, 0xFFA0AEC0U, true, W - 328, dy, dy + 24);
 
         int ry = dy + 40;
         if (app->devtools_tab == 0) {
@@ -436,7 +640,7 @@ void aw_render_frame(aw_app_t *app) {
                 aw_draw_text(fb, W, H, 10, ry, line, 11, col, true, W - 20, dy + 24, H);
                 ry += 15;
             }
-        } else {
+        } else if (app->devtools_tab == 1) {
             int start = app->netlog_count > 8 ? app->netlog_count - 8 : 0;
             for (int i = start; i < app->netlog_count && ry < H - 4; i++) {
                 aw_netlog_entry_t *ne = &app->netlog[i];
@@ -446,6 +650,32 @@ void aw_render_frame(aw_app_t *app) {
                          (unsigned long)ne->bytes, (unsigned long)ne->ms, ne->url);
                 aw_draw_text(fb, W, H, 10, ry, line, 11, 0xFF90CDF4U, true, W - 20, dy + 24, H);
                 ry += 15;
+            }
+        } else {
+            aw_mem_stats_t ms;
+            aw_collect_mem_stats(app, &ms);
+            char lines[7][160];
+            snprintf(lines[0], sizeof(lines[0]), "App struct : %lu B (was 8,353,032 B | %.1fx smaller)",
+                     (unsigned long)ms.app_struct_bytes,
+                     ms.app_struct_bytes ? (8353032.0 / (double)ms.app_struct_bytes) : 0.0);
+            snprintf(lines[1], sizeof(lines[1]), "DOM/CSS    : %d nodes, %d rules, %d boxes | arrays %lu B",
+                     ms.total_nodes, ms.total_rules, ms.total_boxes, (unsigned long)ms.array_bytes);
+            snprintf(lines[2], sizeof(lines[2]), "Slab arenas: doc=%lu B  layout=%lu B  inactive_shed=%d",
+                     (unsigned long)ms.arena_doc_bytes, (unsigned long)ms.arena_layout_bytes, ms.inactive_shed);
+            snprintf(lines[3], sizeof(lines[3]), "Image cache: %lu / %lu B (%d/%d slots, hits=%u, evict=%u)",
+                     (unsigned long)ms.img_cache_bytes, (unsigned long)app->img_cache_budget,
+                     ms.img_slots_used, AW_IMG_CACHE_SLOTS, ms.img_hits, ms.img_evictions);
+            snprintf(lines[4], sizeof(lines[4]), "glibc heap : used=%lu B  free=%lu B  mmap=%lu B",
+                     (unsigned long)ms.heap_used, (unsigned long)ms.heap_free, (unsigned long)ms.mmap_bytes);
+            snprintf(lines[5], sizeof(lines[5]), "Profile    : %s | Click [Trim] to shed cache + malloc_trim(0)",
+                     app->low_mem ? "LOW-MEM (1 MiB cache, 2 MiB JS/body)" : "STANDARD (4 MiB cache, 4 MiB JS/body)");
+            snprintf(lines[6], sizeof(lines[6]), "Tabs open  : %d / %d  (inactive layouts auto-shed on switch)",
+                     app->tab_count, AW_MAX_TABS);
+            for (int i = 0; i < 7 && ry < H - 4; i++) {
+                aw_draw_text(fb, W, H, 10, ry, lines[i], 11,
+                             i == 0 ? 0xFF9AE6B4U : (i == 4 ? 0xFF63B3EDU : 0xFFE2E8F0U),
+                             true, W - 20, dy + 24, H);
+                ry += 17;
             }
         }
     }

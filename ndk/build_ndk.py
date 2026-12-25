@@ -687,6 +687,7 @@ def stage_docs(repo_root, stage_dir):
         ("HIGH_MEMORY.md",           "HighMemory.guide",           "Extended PC Memory, Banks & RAD"),
         ("GDRIVE_CONNECTOR.md",      "GDriveConnector.guide",      "Google Drive System Disk Connector"),
         ("PASCAL_GUIDE.md",          "PascalGuide.guide",          "Borland Pascal 7 & Free Pascal Guide"),
+        ("WEB_BROWSER_AND_SCRIPTING.md", "WebBrowser.guide",       "AmigaWeb, AmigaWork & Web DataTypes"),
         ("TOOLCHAIN_AND_TESTING.md", "ToolchainAndTesting.guide",  "Toolchain, FlexCat & Testing"),
     ]
     present = []

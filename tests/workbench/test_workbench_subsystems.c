@@ -2563,6 +2563,80 @@ int main(int argc, char **argv) {
               strstr(dmh->meta_title, "Snap") != NULL, "Web DT: MHTML");
         if (dmh) DisposeDTObject(dmh);
 
+        /* 22m2. DataTypes v47.3: count >= 58, ObtainDataTypeA 40..57, MD/RTF/DOCX/SQLite/CSV/YAML & JSON validator */
+        CHECK(datatypes_count() >= 58, "DataTypes v47.3 count >= 58");
+        static const struct { const char *fn; const char *base; } k_obt[] = {
+            { "a.html", "html" }, { "a.css", "css" }, { "a.js", "js" }, { "a.json", "json" },
+            { "a.xml", "xml" }, { "a.svg", "svg" }, { "a.woff", "woff" }, { "a.woff2", "woff2" },
+            { "a.ogg", "ogg" }, { "a.webm", "webm" }, { "a.br", "brotli" }, { "a.wasm", "wasm" },
+            { "a.mht", "mhtml" }, { "a.md", "markdown" }, { "a.docx", "office" }, { "a.rtf", "office" },
+            { "a.sqlite", "sqlite" }, { "a.csv", "csv" }, { "a.tsv", "csv" }, { "a.yaml", "yaml" },
+            { "a.toml", "yaml" }
+        };
+        for (size_t k = 0; k < sizeof(k_obt) / sizeof(k_obt[0]); k++) {
+            struct DataType *dt = ObtainDataTypeA(0, (APTR)k_obt[k].fn, NULL);
+            CHECK(dt != NULL && strcmp(dt->dtn_Header.dth_BaseName, k_obt[k].base) == 0, k_obt[k].fn);
+        }
+        static const char md_s[] = "# Title\n\nHello **world** [link](https://example.com)\n```c\nint x;\n```\n";
+        dt_object_t *dmd = dt_open_memory("doc.md", (const UBYTE *)md_s, (ULONG)(sizeof(md_s) - 1));
+        CHECK(dmd && dmd->dt_GroupID == GID_DOCUMENT && strcmp(dmd->dt_Type.dtn_Header.dth_BaseName, "markdown") == 0 &&
+              dmd->text_buf && strstr(dmd->text_buf, "headings=1") != NULL, "DT: Markdown");
+        if (dmd) DisposeDTObject(dmd);
+
+        static const char rtf_s[] = "{\\rtf1\\ansi{\\fonttbl\\f0 Courier;}Hello RTF\\par Line 2}";
+        dt_object_t *drtf = dt_open_memory("doc.rtf", (const UBYTE *)rtf_s, (ULONG)(sizeof(rtf_s) - 1));
+        CHECK(drtf && drtf->dt_GroupID == GID_DOCUMENT && strcmp(drtf->dt_Type.dtn_Header.dth_BaseName, "office") == 0 &&
+              drtf->text_buf && strstr(drtf->text_buf, "Hello RTF") != NULL, "DT: Office RTF");
+        if (drtf) DisposeDTObject(drtf);
+
+        static const char docx_xml[] = "<w:document><w:body><w:p><w:r><w:t>DOCX Hello</w:t></w:r></w:p></w:body></w:document>";
+        dt_pack_item_t dxi[1] = { { "word/document.xml", (const UBYTE *)docx_xml, (ULONG)(sizeof(docx_xml) - 1), FALSE } };
+        UBYTE *dxzip = NULL; ULONG dxlen = 0;
+        if (dt_archive_create("zip", dxi, 1, &dxzip, &dxlen) == 0 && dxzip) {
+            dt_object_t *ddx = dt_open_memory("doc.docx", dxzip, dxlen);
+            CHECK(ddx && ddx->dt_GroupID == GID_DOCUMENT && strcmp(ddx->dt_Type.dtn_Header.dth_BaseName, "office") == 0 &&
+                  ddx->text_buf && strstr(ddx->text_buf, "DOCX Hello") != NULL, "DT: Office DOCX");
+            if (ddx) DisposeDTObject(ddx);
+            free(dxzip);
+        } else {
+            CHECK(0, "DT: Office DOCX zip create");
+        }
+
+        UBYTE sq_hdr[512];
+        memset(sq_hdr, 0, sizeof(sq_hdr));
+        memcpy(sq_hdr, "SQLite format 3\0", 16);
+        sq_hdr[16] = 0x02; sq_hdr[17] = 0x00; /* page size 512 */
+        sq_hdr[31] = 1; /* 1 page */
+        sq_hdr[47] = 4; /* schema format 4 */
+        sq_hdr[59] = 1; /* UTF-8 */
+        sq_hdr[100] = 0x0D; /* leaf table b-tree */
+        dt_object_t *dsq = dt_open_memory("test.sqlite", sq_hdr, (ULONG)sizeof(sq_hdr));
+        CHECK(dsq && dsq->dt_GroupID == GID_DOCUMENT && strcmp(dsq->dt_Type.dtn_Header.dth_BaseName, "sqlite") == 0 &&
+              dsq->text_buf && strstr(dsq->text_buf, "Page Size: 512") != NULL, "DT: SQLite");
+        if (dsq) DisposeDTObject(dsq);
+
+        static const char csv_s[] = "a,b,c\n1,2,3\n4,5,6\n";
+        dt_object_t *dcsv = dt_open_memory("tbl.csv", (const UBYTE *)csv_s, (ULONG)(sizeof(csv_s) - 1));
+        CHECK(dcsv && dcsv->dt_GroupID == GID_TEXT && strcmp(dcsv->dt_Type.dtn_Header.dth_BaseName, "csv") == 0 &&
+              dcsv->text_buf && strstr(dcsv->text_buf, "3 row(s), 3 col(s)") != NULL, "DT: CSV");
+        if (dcsv) DisposeDTObject(dcsv);
+
+        static const char yml_s[] = "[cfg]\nkey: value\nnum: 42\n";
+        dt_object_t *dyml = dt_open_memory("cfg.yaml", (const UBYTE *)yml_s, (ULONG)(sizeof(yml_s) - 1));
+        CHECK(dyml && dyml->dt_GroupID == GID_TEXT && strcmp(dyml->dt_Type.dtn_Header.dth_BaseName, "yaml") == 0 &&
+              dyml->text_buf && strstr(dyml->text_buf, "2 key(s)") != NULL, "DT: YAML");
+        if (dyml) DisposeDTObject(dyml);
+
+        static const char j_ok[] = "{\"a\":[1,2],\"b\":{\"c\":true}}";
+        dt_object_t *dj1 = dt_open_memory("ok.json", (const UBYTE *)j_ok, (ULONG)(sizeof(j_ok) - 1));
+        CHECK(dj1 && dj1->text_buf && strstr(dj1->text_buf, "JSON VALID") != NULL, "DT: JSON VALID");
+        if (dj1) DisposeDTObject(dj1);
+
+        static const char j_bad[] = "{\"a\":[1,2}";
+        dt_object_t *dj2 = dt_open_memory("bad.json", (const UBYTE *)j_bad, (ULONG)(sizeof(j_bad) - 1));
+        CHECK(dj2 && dj2->text_buf && strstr(dj2->text_buf, "JSON INVALID") != NULL, "DT: JSON INVALID");
+        if (dj2) DisposeDTObject(dj2);
+
         /* 22n. DownloadsPrefs IFF FORM PREF / DNLD persistence round-trip */
         {
             struct {

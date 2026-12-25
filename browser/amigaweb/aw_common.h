@@ -5,33 +5,51 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#define AW_MAX_TABS        8
-#define AW_MAX_HISTORY    16
-#define AW_MAX_URL       512
-#define AW_MAX_TITLE     128
-#define AW_MAX_CONSOLE    64
-#define AW_MAX_NETLOG     48
-#define AW_MAX_DOWNLOADS  16
-#define AW_MAX_BOOKMARKS   8
-#define AW_MAX_BOXES     512
-#define AW_MAX_LINKS     128
-#define AW_MAX_IMAGES     32
-#define AW_MAX_SCRIPTS    24
-#define AW_MAX_STYLES     16
-#define AW_MAX_RULES     256
-#define AW_MAX_DOM_NODES 512
+#define AW_MAX_TABS          8
+#define AW_MAX_HISTORY      16
+#define AW_MAX_URL         512
+#define AW_MAX_TITLE       128
+#define AW_MAX_CONSOLE      64
+#define AW_MAX_NETLOG       48
+#define AW_MAX_DOWNLOADS    16
+#define AW_MAX_BOOKMARKS    12
+#define AW_MAX_BOXES       512
+#define AW_MAX_LINKS       128
+#define AW_MAX_RULES       256
+#define AW_MAX_DOM_NODES   512
+#define AW_IMG_CACHE_SLOTS  32
+#define AW_IMG_CACHE_DEF   (4U * 1024U * 1024U)
+#define AW_IMG_CACHE_LOW   (1U * 1024U * 1024U)
+#define AW_IMG_MAX_W       860
+#define AW_IMG_MAX_H       600
 
-#define AW_DEFAULT_W     900
-#define AW_DEFAULT_H     600
-#define AW_TABBAR_H       30
-#define AW_NAVBAR_H       38
-#define AW_CHROME_TOP     (AW_TABBAR_H + AW_NAVBAR_H)
-#define AW_SHELF_H        34
-#define AW_DEVTOOLS_H    170
+#define AW_DEFAULT_W       900
+#define AW_DEFAULT_H       600
+#define AW_TABBAR_H         30
+#define AW_NAVBAR_H         38
+#define AW_CHROME_TOP       (AW_TABBAR_H + AW_NAVBAR_H)
+#define AW_SHELF_H          34
+#define AW_DEVTOOLS_H      170
 
-typedef struct aw_color {
-    uint8_t r, g, b, a;
-} aw_color_t;
+#define AW_STR(p) ((p) ? (p) : "")
+
+/* Slab arena for compact O(slabs) document/layout string ownership */
+typedef struct aw_arena_slab {
+    struct aw_arena_slab *next;
+    size_t used;
+    size_t cap;
+    uint8_t data[];
+} aw_arena_slab_t;
+
+typedef struct aw_arena {
+    aw_arena_slab_t *head;
+    size_t total_bytes;
+} aw_arena_t;
+
+void *aw_arena_alloc(aw_arena_t *a, size_t n);
+char *aw_arena_strdup_n(aw_arena_t *a, const char *s, size_t len);
+char *aw_arena_strdup(aw_arena_t *a, const char *s);
+void  aw_arena_free(aw_arena_t *a);
 
 static inline uint32_t aw_argb(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
     return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
@@ -43,7 +61,7 @@ typedef struct aw_net_resp {
     char     content_type[96];
     char     content_enc[32];
     char     final_url[AW_MAX_URL];
-    char     err[160];
+    char     err[256];
     uint8_t *body;
     size_t   body_len;
     uint32_t elapsed_ms;
@@ -73,117 +91,170 @@ typedef struct aw_download_entry {
     char status[48];
 } aw_download_entry_t;
 
+/* Compact CSS style (36 B vs previous 72 B) */
+#define AW_CSS_HAS_BG       (1U << 0)
+#define AW_CSS_HAS_FG       (1U << 1)
+#define AW_CSS_HAS_BORDER   (1U << 2)
+#define AW_CSS_BOLD         (1U << 3)
+#define AW_CSS_ITALIC       (1U << 4)
+#define AW_CSS_DISPLAY_NONE (1U << 5)
+#define AW_CSS_IS_BLOCK     (1U << 6)
+#define AW_CSS_MONO         (1U << 7)
+
 typedef struct aw_css_style {
-    bool has_bg;      uint32_t bg;
-    bool has_fg;      uint32_t fg;
-    bool has_border;  uint32_t border_color; int border_w;
-    int  font_size;   /* px, 0 = inherit */
-    bool bold;
-    bool italic;
-    int  margin_top, margin_bottom, margin_left, margin_right;
-    int  pad_top, pad_bottom, pad_left, pad_right;
-    bool display_none;
-    bool is_block;
+    uint32_t bg;
+    uint32_t fg;
+    uint32_t border_color;
+    uint16_t flags;
+    int16_t  border_w;
+    int16_t  font_size;
+    int16_t  margin_top, margin_bottom, margin_left, margin_right;
+    int16_t  pad_top, pad_bottom, pad_left, pad_right;
 } aw_css_style_t;
 
+/* Compact CSS rule (40 B on m68k vs previous 152 B) */
 typedef struct aw_css_rule {
-    char selector[80];
+    const char    *selector; /* doc_arena */
     aw_css_style_t st;
 } aw_css_rule_t;
 
+/* Compact DOM node (84 B on m68k vs previous 1,096 B) */
 typedef struct aw_dom_node {
-    int  id_num;
-    int  parent;
-    int  first_child;
-    int  next_sibling;
-    bool is_text;
-    char tag[24];
-    char id_attr[48];
-    char class_attr[96];
-    char href[256];
-    char src[256];
-    char style_attr[256];
-    char script_type[48];
-    char *text;
-    size_t text_len;
+    int16_t  id_num;
+    int16_t  parent;
+    int16_t  first_child;
+    int16_t  next_sibling;
+    uint8_t  is_text;
+    uint8_t  pad[3];
+    uint32_t text_len;
+    const char *tag;         /* doc_arena */
+    const char *id_attr;     /* doc_arena, nullable */
+    const char *class_attr;  /* doc_arena, nullable */
+    const char *href;        /* doc_arena, nullable */
+    const char *src;         /* doc_arena, nullable */
+    const char *style_attr;  /* doc_arena, nullable */
+    const char *script_type; /* doc_arena, nullable */
+    const char *text;        /* doc_arena, nullable */
     aw_css_style_t comp;
 } aw_dom_node_t;
 
+/* Compact layout box (44 B on m68k vs previous 824 B) */
+#define AW_BOX_HAS_BG     (1U << 0)
+#define AW_BOX_HAS_BORDER (1U << 1)
+#define AW_BOX_BOLD       (1U << 2)
+#define AW_BOX_IS_LINK    (1U << 3)
+#define AW_BOX_IS_IMAGE   (1U << 4)
+#define AW_BOX_MONO       (1U << 5)
+
 typedef struct aw_layout_box {
-    int x, y, w, h;
-    int node_idx;
-    bool has_bg;      uint32_t bg;
-    bool has_border;  uint32_t border_color; int border_w;
+    int32_t  x, y, w, h;
+    int16_t  node_idx;
+    int16_t  img_idx; /* index into app->img_cache[] */
+    uint16_t flags;
+    uint8_t  border_w;
+    uint8_t  font_size;
+    uint32_t bg;
+    uint32_t border_color;
     uint32_t fg;
-    int font_size;
-    bool bold;
-    bool is_link;
-    bool is_image;
-    int img_idx;
-    char text[512];
-    char href[256];
+    const char *text; /* layout_arena, nullable */
+    const char *href; /* layout_arena, nullable */
 } aw_layout_box_t;
 
-typedef struct aw_img_cache {
-    char url[256];
+/* Shared LRU image cache entry on aw_app_t */
+typedef struct aw_img_entry {
+    char     *key;
     uint32_t *argb;
-    int w, h;
-} aw_img_cache_t;
+    int       w, h;
+    size_t    bytes;
+    uint32_t  last_tick;
+} aw_img_entry_t;
 
+/* Dynamic tab (< 1 KiB vs previous 1,039,704 B) */
 typedef struct aw_tab {
-    bool used;
-    char url[AW_MAX_URL];
-    char title[AW_MAX_TITLE];
-    char history[AW_MAX_HISTORY][AW_MAX_URL];
-    int  hist_len;
-    int  hist_pos;
-    int  scroll_y;
-    int  content_h;
-    bool is_tls;
-    long last_status;
-    char http_ver[16];
-    char status_msg[128];
+    bool     used;
+    bool     is_tls;
+    bool     layout_valid;
+    char     url[AW_MAX_URL];
+    char     title[AW_MAX_TITLE];
+    char   **history;
+    int      hist_len;
+    int      hist_pos;
+    int      hist_cap;
+    int      scroll_y;
+    int      content_h;
+    long     last_status;
+    char     http_ver[16];
+    char     status_msg[128];
 
-    char *raw_html;
-    size_t raw_len;
+    aw_arena_t doc_arena;
+    aw_arena_t layout_arena;
 
-    aw_dom_node_t  nodes[AW_MAX_DOM_NODES];
-    int            node_count;
-    aw_css_rule_t  rules[AW_MAX_RULES];
-    int            rule_count;
-    aw_layout_box_t boxes[AW_MAX_BOXES];
-    int            box_count;
-    aw_img_cache_t images[AW_MAX_IMAGES];
-    int            image_count;
+    aw_dom_node_t   *nodes;
+    int              node_count;
+    int              node_cap;
+    aw_css_rule_t   *rules;
+    int              rule_count;
+    int              rule_cap;
+    aw_layout_box_t *boxes;
+    int              box_count;
+    int              box_cap;
 } aw_tab_t;
 
+typedef struct aw_mem_stats {
+    size_t   app_struct_bytes;
+    size_t   arena_doc_bytes;
+    size_t   arena_layout_bytes;
+    size_t   array_bytes;
+    size_t   img_cache_bytes;
+    size_t   heap_used;
+    size_t   heap_free;
+    size_t   mmap_bytes;
+    int      total_nodes;
+    int      total_rules;
+    int      total_boxes;
+    int      img_slots_used;
+    uint32_t img_hits;
+    uint32_t img_evictions;
+    int      inactive_shed;
+} aw_mem_stats_t;
+
 typedef struct aw_app {
-    int win_w, win_h;
-    int wb_win;
+    int       win_w, win_h;
+    int       wb_win;
     uint32_t *fb;
 
-    aw_tab_t tabs[AW_MAX_TABS];
-    int tab_count;
-    int active_tab;
+    aw_tab_t  tabs[AW_MAX_TABS];
+    int       tab_count;
+    int       active_tab;
+
+    aw_img_entry_t img_cache[AW_IMG_CACHE_SLOTS];
+    size_t         img_cache_bytes;
+    size_t         img_cache_budget;
+    uint32_t       img_cache_tick;
+    uint32_t       img_cache_hits;
+    uint32_t       img_cache_evictions;
 
     bool url_focused;
     char url_edit[AW_MAX_URL];
     bool show_devtools;
-    int  devtools_tab; /* 0 = Console, 1 = Network */
+    int  devtools_tab; /* 0 = Console, 1 = Network, 2 = Memory */
     bool show_bookmarks;
     bool insecure_tls;
+    bool low_mem;
+    bool mem_stats;
+    bool no_spawn;
     bool headless;
     bool running;
     bool dirty;
     char ready_marker[96];
     int  hold_ms;
 
-    aw_console_entry_t console[AW_MAX_CONSOLE];
-    int console_count;
-    aw_netlog_entry_t  netlog[AW_MAX_NETLOG];
-    int netlog_count;
+    aw_console_entry_t  console[AW_MAX_CONSOLE];
+    int                 console_count;
+    aw_netlog_entry_t   netlog[AW_MAX_NETLOG];
+    int                 netlog_count;
     aw_download_entry_t downloads[AW_MAX_DOWNLOADS];
-    int download_count;
+    int                 download_count;
 
     char bookmarks[AW_MAX_BOOKMARKS][2][160];
     int  bookmark_count;
@@ -191,12 +262,15 @@ typedef struct aw_app {
     char downloads_dir_posix[192];
 } aw_app_t;
 
-/* Logging helpers (aw_main.c) */
+/* Logging, memory & helpers (aw_main.c) */
 void aw_log_console(aw_app_t *app, char level, const char *msg);
 void aw_log_net(aw_app_t *app, const char *method, const char *url,
                 long status, const char *proto, const char *enc, size_t bytes, uint32_t ms);
 void aw_refresh_downloads_dir(aw_app_t *app);
 void aw_resolve_url(const char *base, const char *rel, char *out, size_t cap);
+void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st);
+void aw_trim_memory(aw_app_t *app, bool clear_images);
+void aw_print_mem_stats(aw_app_t *app);
 
 /* Network (aw_net.c) */
 int  aw_net_init(void);
@@ -206,9 +280,12 @@ int  aw_net_fetch(aw_app_t *app, const char *url, const char *method,
 void aw_net_resp_free(aw_net_resp_t *r);
 int  aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap, size_t *out_bytes);
 int  aw_net_ws_roundtrip(aw_app_t *app, const char *ws_url, const char *msg, char *reply, size_t cap);
+void aw_map_local_path(const char *url, char *out, size_t cap);
 
 /* DOM / CSS / Layout (aw_dom_css.c) */
 void aw_tab_clear_doc(aw_tab_t *tab);
+void aw_tab_shed_layout(aw_tab_t *tab);
+void aw_tab_free_all(aw_tab_t *tab);
 int  aw_dom_parse_html(aw_app_t *app, aw_tab_t *tab, const char *html, size_t len);
 int  aw_dom_find_by_id(aw_tab_t *tab, const char *id);
 int  aw_dom_find_selector(aw_tab_t *tab, const char *sel);
@@ -218,12 +295,24 @@ void aw_dom_dump(aw_tab_t *tab);
 void aw_css_parse_sheet(aw_tab_t *tab, const char *css, size_t len);
 void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w);
 
+/* Document & Protocol Formatters (aw_doc_formats.c) */
+char *aw_markdown_to_html(const char *md, size_t len, const char *title);
+char *aw_json_to_html(const char *json, size_t len, const char *title);
+char *aw_csv_to_html(const char *csv, size_t len, char delim, const char *title);
+char *aw_pdf_to_html(aw_app_t *app, const uint8_t *pdf, size_t len, const char *url);
+char *aw_ftp_listing_to_html(const char *base_url, const char *listing, size_t len);
+char *aw_dir_to_html(const char *display_url, const char *posix_dir);
+char *aw_about_page_html(aw_app_t *app, const char *page);
+
 /* Scripting: QuickJS-NG + Wasm3 + Lua 5.4 (aw_script.c) */
 void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab);
 
-/* Rendering: FreeType 2 + libpng + libjpeg + libwebp + NanoSVG + DataType fallback (aw_render.c) */
+/* Rendering & Shared LRU Image Cache (aw_render.c) */
 int  aw_render_init(void);
 void aw_render_shutdown(void);
+int  aw_img_cache_get(aw_app_t *app, const char *key);
+int  aw_img_cache_put(aw_app_t *app, const char *key, uint32_t *argb, int w, int h);
+void aw_img_cache_clear(aw_app_t *app);
 int  aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
                            uint32_t **out_argb, int *out_w, int *out_h);
 int  aw_decode_svg_bytes(const char *svg_text, uint32_t **out_argb, int *out_w, int *out_h);
@@ -233,6 +322,7 @@ const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy);
 /* Tab management (aw_main.c) */
 int  aw_tab_new(aw_app_t *app, const char *url);
 void aw_tab_close(aw_app_t *app, int idx);
+void aw_tab_switch(aw_app_t *app, int idx);
 int  aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist);
 
 #endif /* AMIGAWEB_COMMON_H */

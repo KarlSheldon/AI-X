@@ -1295,6 +1295,14 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "MOUNTGDRIVE") == 0)    return cmd_mountgdrive(args);
     if (k68_stricmp(cmd, "DOWNLOADS") == 0)    return cmd_downloads(args);
     if (k68_stricmp(cmd, "AMIGAWEB") == 0)     return cmd_amigaweb(args);
+    if (k68_stricmp(cmd, "AMIGAWEBIRC") == 0)  { extern int cmd_amigawebirc(const char *); return cmd_amigawebirc(args); }
+    if (k68_stricmp(cmd, "AMITELNET") == 0)    { extern int cmd_amitelnet(const char *); return cmd_amitelnet(args); }
+    if (k68_stricmp(cmd, "AMIGAFTP60") == 0)   { extern int cmd_amigaftp60(const char *); return cmd_amigaftp60(args); }
+    if (k68_stricmp(cmd, "AMIJS") == 0)        { extern int cmd_amijs(const char *); return cmd_amijs(args); }
+    if (k68_stricmp(cmd, "AMIWORK") == 0)      { extern int cmd_amiwork(const char *); return cmd_amiwork(args); }
+    if (k68_stricmp(cmd, "AMIGAMARKDOWN") == 0){ extern int cmd_amigamarkdown(const char *); return cmd_amigamarkdown(args); }
+    if (k68_stricmp(cmd, "AMIGAJSON") == 0)    { extern int cmd_amigajson(const char *); return cmd_amigajson(args); }
+    if (k68_stricmp(cmd, "AMIGAPDF") == 0)     { extern int cmd_amigapdf(const char *); return cmd_amigapdf(args); }
     if (k68_stricmp(cmd, "BP7IDE") == 0 || k68_stricmp(cmd, "BP") == 0) return cmd_bp7ide(args);
     if (k68_stricmp(cmd, "FP") == 0)           return exec_any_binary("/usr/bin/fp", (args && args[0]) ? args : "");
     if (k68_stricmp(cmd, "BPC") == 0)          return cmd_bpc(args);

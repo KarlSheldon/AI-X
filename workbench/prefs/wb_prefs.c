@@ -3704,4 +3704,38 @@ int cmd_tpc(const char *args) {
 int cmd_fpc(const char *args) {
     return exec_any_binary("/usr/bin/fpc", (args && args[0]) ? args : "");
 }
+
+static void wb_launch_aw_app(const char *bin, const char *arg) {
+    char cmd[320];
+    if (arg && arg[0]) wb_snprintf(cmd, sizeof(cmd), "%s \"%s\"", bin, arg);
+    else wb_strcpy(cmd, bin);
+    wb_desktop_run_command(cmd);
+}
+
+void wb_app_amigawebirc(const char *arg)   { wb_launch_aw_app("/usr/bin/amigawebirc", arg); }
+void wb_app_amitelnet(const char *arg)     { wb_launch_aw_app("/usr/bin/amitelnet", arg); }
+void wb_app_amigaftp60(const char *arg)    { wb_launch_aw_app("/usr/bin/amigaftp60", arg); }
+void wb_app_amijs(const char *arg)         { wb_launch_aw_app("/usr/bin/amijs", arg); }
+void wb_app_amiwork(const char *arg)       { wb_launch_aw_app("/usr/bin/amiwork", arg); }
+void wb_app_amigamarkdown(const char *f)   { wb_launch_aw_app("/usr/bin/amigamarkdown", f); }
+void wb_app_amigajson(const char *f)       { wb_launch_aw_app("/usr/bin/amigajson", f); }
+void wb_app_amigapdf(const char *f)        { wb_launch_aw_app("/usr/bin/amigapdf", f); }
+
+int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
+int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
+int cmd_amigaftp60(const char *args)    { return exec_any_binary("/usr/bin/amigaftp60", (args && args[0]) ? args : ""); }
+int cmd_amijs(const char *args)         { return exec_any_binary("/usr/bin/amijs", (args && args[0]) ? args : ""); }
+int cmd_amiwork(const char *args)       { return exec_any_binary("/usr/bin/amiwork", (args && args[0]) ? args : ""); }
+int cmd_amigamarkdown(const char *args) { return exec_any_binary("/usr/bin/amigamarkdown", (args && args[0]) ? args : ""); }
+int cmd_amigajson(const char *args)     { return exec_any_binary("/usr/bin/amigajson", (args && args[0]) ? args : ""); }
+int cmd_amigapdf(const char *args)      { return exec_any_binary("/usr/bin/amigapdf", (args && args[0]) ? args : ""); }
+#else
+void wb_app_amigawebirc(const char *arg)   { (void)arg; }
+void wb_app_amitelnet(const char *arg)     { (void)arg; }
+void wb_app_amigaftp60(const char *arg)    { (void)arg; }
+void wb_app_amijs(const char *arg)         { (void)arg; }
+void wb_app_amiwork(const char *arg)       { (void)arg; }
+void wb_app_amigamarkdown(const char *f)   { (void)f; }
+void wb_app_amigajson(const char *f)       { (void)f; }
+void wb_app_amigapdf(const char *f)        { (void)f; }
 #endif

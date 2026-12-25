@@ -148,10 +148,14 @@ def main():
             print(f"FAIL: NSLookup example.com missing IPv4 Address: {out_dns!r}")
             return 1
 
-        # 2. Strict TLS curl https://example.com (NO -k!)
+        # 2. Strict TLS curl https://example.com (NO -k!; HTTP/1.1 fallback if Cloudflare edge drops HTTP/2)
         ts = time.time()
         send_line(p, "/usr/bin/curl -sS --max-time 180 -I https://example.com")
         out_ex, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
+        if hit and not re.search(r"HTTP/(?:1\.1|2)\s+200", out_ex) and any(c in out_ex for c in ("curl: (16)", "curl: (35)", "curl: (55)", "curl: (56)")):
+            print("\n[RETRY] curl hit transient TLS/HTTP2 error; retrying once with strict TLS --http1.1...")
+            send_line(p, "/usr/bin/curl --http1.1 -sS --max-time 180 -I https://example.com")
+            out_ex, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
         print(f"\n[TIMING] curl https://example.com: {time.time() - ts:.1f}s")
         if not hit or not re.search(r"HTTP/(?:1\.1|2)\s+200", out_ex):
             print(f"FAIL: strict curl https://example.com did not return 200: {out_ex!r}")
@@ -167,6 +171,9 @@ def main():
             return 1
         tail_aw, hit_tail = read_until(p, "\n", 10, log_buf=full_log)
         ready_line = out_aw[out_aw.rfind("[AMIGAWEB-READY]"):] + tail_aw
+        if "TypeError" in (out_aw + tail_aw) or "[AW-CON E]" in (out_aw + tail_aw):
+            print(f"FAIL: AmigaWeb logged JS console error on example.com: {(out_aw + tail_aw)!r}")
+            return 1
         for must in ["tab='Example Domain'", "status=200", "tls=1"]:
             if must not in ready_line:
                 print(f"FAIL: AmigaWeb ready line missing {must!r}: {ready_line!r}")
@@ -182,6 +189,10 @@ def main():
         ts = time.time()
         send_line(p, "/usr/bin/curl -sS --max-time 180 -I https://www.google.com")
         out_gg, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
+        if hit and not re.search(r"HTTP/(?:1\.1|2)\s+200", out_gg) and any(c in out_gg for c in ("curl: (16)", "curl: (35)", "curl: (55)", "curl: (56)")):
+            print("\n[RETRY] curl hit transient TLS/HTTP2 error; retrying once with strict TLS --http1.1...")
+            send_line(p, "/usr/bin/curl --http1.1 -sS --max-time 180 -I https://www.google.com")
+            out_gg, hit = read_until(p, "1.SYS:>", 200, log_buf=full_log)
         print(f"\n[TIMING] curl https://www.google.com: {time.time() - ts:.1f}s")
         if not hit or not re.search(r"HTTP/(?:1\.1|2)\s+200", out_gg):
             print(f"FAIL: strict curl https://www.google.com did not return 200: {out_gg!r}")

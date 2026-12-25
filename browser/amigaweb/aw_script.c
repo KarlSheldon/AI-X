@@ -5,12 +5,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <malloc.h>
 #include <quickjs.h>
 #include <wasm3/wasm3.h>
 #include <wasm3/m3_env.h>
 #include <lua.h>
 #include <lualib.h>
 #include <lauxlib.h>
+
+#define AW_MAX_SCRIPT_BYTES (256U * 1024U)
 
 typedef struct aw_js_ctx {
     aw_app_t *app;
@@ -66,12 +69,51 @@ static JSValue js_el_get_text(JSContext *ctx, JSValueConst this_val, int argc, J
     JSValue iv = JS_GetPropertyStr(ctx, this_val, "__nodeIdx");
     JS_ToInt32(ctx, &idx, iv);
     JS_FreeValue(ctx, iv);
-    char buf[512] = "";
+    char buf[1024] = "";
     if (sc && sc->tab && idx >= 0) aw_dom_get_text(sc->tab, idx, buf, sizeof(buf));
     return JS_NewString(ctx, buf);
 }
 
-static JSValue js_make_element(JSContext *ctx, int node_idx) {
+static JSValue js_noop(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)ctx; (void)this_val; (void)argc; (void)argv;
+    return JS_UNDEFINED;
+}
+
+static JSValue js_noop_false(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)ctx; (void)this_val; (void)argc; (void)argv;
+    return JS_FALSE;
+}
+
+static JSValue js_el_return_arg0(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc >= 1) return JS_DupValue(ctx, argv[0]);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_el_get_attr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int32_t idx = -1;
+    JSValue iv = JS_GetPropertyStr(ctx, this_val, "__nodeIdx");
+    JS_ToInt32(ctx, &idx, iv);
+    JS_FreeValue(ctx, iv);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count || argc < 1) return JS_NULL;
+    const char *an = JS_ToCString(ctx, argv[0]);
+    if (!an) return JS_NULL;
+    aw_dom_node_t *dn = &sc->tab->nodes[idx];
+    const char *val = NULL;
+    if (strcasecmp(an, "id") == 0) val = dn->id_attr;
+    else if (strcasecmp(an, "class") == 0) val = dn->class_attr;
+    else if (strcasecmp(an, "href") == 0) val = dn->href;
+    else if (strcasecmp(an, "src") == 0) val = dn->src;
+    else if (strcasecmp(an, "style") == 0) val = dn->style_attr;
+    JS_FreeCString(ctx, an);
+    return val ? JS_NewString(ctx, val) : JS_NULL;
+}
+
+static JSValue js_doc_query(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_doc_query_all(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+
+static JSValue js_make_element_d(JSContext *ctx, int node_idx, int depth) {
     JSValue el = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, el, "__nodeIdx", JS_NewInt32(ctx, node_idx));
     JSAtom a_tc = JS_NewAtom(ctx, "textContent");
@@ -86,7 +128,46 @@ static JSValue js_make_element(JSContext *ctx, int node_idx) {
         JS_NewCFunction(ctx, js_el_set_text, "set_innerHTML", 1),
         JS_PROP_CONFIGURABLE);
     JS_FreeAtom(ctx, a_ih);
+    JSValue ch = JS_NewArray(ctx);
+    if (depth > 0 && node_idx >= 0) {
+        aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+        if (sc && sc->tab && node_idx < sc->tab->node_count) {
+            int ci = sc->tab->nodes[node_idx].first_child;
+            uint32_t out_i = 0;
+            while (ci >= 0 && ci < sc->tab->node_count && out_i < 16) {
+                if (!sc->tab->nodes[ci].is_text) {
+                    JS_SetPropertyUint32(ctx, ch, out_i++, js_make_element_d(ctx, ci, depth - 1));
+                }
+                ci = sc->tab->nodes[ci].next_sibling;
+            }
+        }
+    }
+    JS_SetPropertyStr(ctx, el, "children", JS_DupValue(ctx, ch));
+    JS_SetPropertyStr(ctx, el, "childNodes", ch);
+    JS_SetPropertyStr(ctx, el, "style", JS_NewObject(ctx));
+    JS_SetPropertyStr(ctx, el, "dataset", JS_NewObject(ctx));
+    JSValue cl = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, cl, "add", JS_NewCFunction(ctx, js_noop, "add", 1));
+    JS_SetPropertyStr(ctx, cl, "remove", JS_NewCFunction(ctx, js_noop, "remove", 1));
+    JS_SetPropertyStr(ctx, cl, "toggle", JS_NewCFunction(ctx, js_noop, "toggle", 1));
+    JS_SetPropertyStr(ctx, cl, "contains", JS_NewCFunction(ctx, js_noop_false, "contains", 1));
+    JS_SetPropertyStr(ctx, el, "classList", cl);
+    JS_SetPropertyStr(ctx, el, "appendChild", JS_NewCFunction(ctx, js_el_return_arg0, "appendChild", 1));
+    JS_SetPropertyStr(ctx, el, "removeChild", JS_NewCFunction(ctx, js_noop, "removeChild", 1));
+    JS_SetPropertyStr(ctx, el, "insertAdjacentHTML", JS_NewCFunction(ctx, js_noop, "insertAdjacentHTML", 2));
+    JS_SetPropertyStr(ctx, el, "prepend", JS_NewCFunction(ctx, js_noop, "prepend", 1));
+    JS_SetPropertyStr(ctx, el, "append", JS_NewCFunction(ctx, js_noop, "append", 1));
+    JS_SetPropertyStr(ctx, el, "remove", JS_NewCFunction(ctx, js_noop, "remove", 0));
+    JS_SetPropertyStr(ctx, el, "querySelector", JS_NewCFunction(ctx, js_doc_query, "querySelector", 1));
+    JS_SetPropertyStr(ctx, el, "querySelectorAll", JS_NewCFunction(ctx, js_doc_query_all, "querySelectorAll", 1));
+    JS_SetPropertyStr(ctx, el, "addEventListener", JS_NewCFunction(ctx, js_noop, "addEventListener", 2));
+    JS_SetPropertyStr(ctx, el, "getAttribute", JS_NewCFunction(ctx, js_el_get_attr, "getAttribute", 1));
+    JS_SetPropertyStr(ctx, el, "setAttribute", JS_NewCFunction(ctx, js_noop, "setAttribute", 2));
     return el;
+}
+
+static JSValue js_make_element(JSContext *ctx, int node_idx) {
+    return js_make_element_d(ctx, node_idx, 1);
 }
 
 static JSValue js_doc_get_by_id(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -109,6 +190,24 @@ static JSValue js_doc_query(JSContext *ctx, JSValueConst this_val, int argc, JSV
     int idx = aw_dom_find_selector(sc->tab, sel);
     JS_FreeCString(ctx, sel);
     return (idx >= 0) ? js_make_element(ctx, idx) : JS_NULL;
+}
+
+static JSValue js_doc_query_all(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    JSValue arr = JS_NewArray(ctx);
+    if (!sc || !sc->tab || argc < 1) return arr;
+    const char *sel = JS_ToCString(ctx, argv[0]);
+    if (!sel) return arr;
+    int idx = aw_dom_find_selector(sc->tab, sel);
+    JS_FreeCString(ctx, sel);
+    if (idx >= 0) JS_SetPropertyUint32(ctx, arr, 0, js_make_element(ctx, idx));
+    return arr;
+}
+
+static JSValue js_doc_create_el(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return js_make_element(ctx, -1);
 }
 
 static JSValue js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -153,7 +252,6 @@ static JSValue js_downloads_dir(JSContext *ctx, JSValueConst this_val, int argc,
     return JS_NewString(ctx, sc->app->downloads_dir_amiga);
 }
 
-/* WebAssembly.runI32(bytesArray, funcName, a, b) backed by real Wasm3 interpreter */
 static JSValue js_wasm_run_i32(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
     aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
@@ -207,13 +305,17 @@ static JSValue js_wasm_run_i32(JSContext *ctx, JSValueConst this_val, int argc, 
     return JS_NewInt32(ctx, out_val);
 }
 
-static void aw_run_js(aw_app_t *app, aw_tab_t *tab, const char *code, size_t len) {
+static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc, JSContext **out_ctx) {
     JSRuntime *rt = JS_NewRuntime();
-    if (!rt) return;
+    if (!rt) return NULL;
+    JS_SetMemoryLimit(rt, (app && app->low_mem) ? (2U * 1024U * 1024U) : (4U * 1024U * 1024U));
+    JS_SetGCThreshold(rt, 256U * 1024U);
+    JS_SetMaxStackSize(rt, 256U * 1024U);
     JSContext *ctx = JS_NewContext(rt);
-    if (!ctx) { JS_FreeRuntime(rt); return; }
-    aw_js_ctx_t sc = { app, tab };
-    JS_SetContextOpaque(ctx, &sc);
+    if (!ctx) { JS_FreeRuntime(rt); return NULL; }
+    sc->app = app;
+    sc->tab = tab;
+    JS_SetContextOpaque(ctx, sc);
 
     JSValue g = JS_GetGlobalObject(ctx);
     JSValue con = JS_NewObject(ctx);
@@ -226,6 +328,18 @@ static void aw_run_js(aw_app_t *app, aw_tab_t *tab, const char *code, size_t len
     JS_SetPropertyStr(ctx, doc, "title", JS_NewString(ctx, tab->title));
     JS_SetPropertyStr(ctx, doc, "getElementById", JS_NewCFunction(ctx, js_doc_get_by_id, "getElementById", 1));
     JS_SetPropertyStr(ctx, doc, "querySelector", JS_NewCFunction(ctx, js_doc_query, "querySelector", 1));
+    JS_SetPropertyStr(ctx, doc, "querySelectorAll", JS_NewCFunction(ctx, js_doc_query_all, "querySelectorAll", 1));
+    JS_SetPropertyStr(ctx, doc, "getElementsByTagName", JS_NewCFunction(ctx, js_doc_query_all, "getElementsByTagName", 1));
+    JS_SetPropertyStr(ctx, doc, "getElementsByClassName", JS_NewCFunction(ctx, js_doc_query_all, "getElementsByClassName", 1));
+    JS_SetPropertyStr(ctx, doc, "createElement", JS_NewCFunction(ctx, js_doc_create_el, "createElement", 1));
+    JS_SetPropertyStr(ctx, doc, "createTextNode", JS_NewCFunction(ctx, js_doc_create_el, "createTextNode", 1));
+    JS_SetPropertyStr(ctx, doc, "addEventListener", JS_NewCFunction(ctx, js_noop, "addEventListener", 2));
+    int body_idx = aw_dom_find_selector(tab, "body");
+    int head_idx = aw_dom_find_selector(tab, "head");
+    JS_SetPropertyStr(ctx, doc, "body", js_make_element(ctx, body_idx));
+    JS_SetPropertyStr(ctx, doc, "head", js_make_element(ctx, head_idx));
+    JS_SetPropertyStr(ctx, doc, "documentElement", js_make_element(ctx, 0));
+    JS_SetPropertyStr(ctx, doc, "readyState", JS_NewString(ctx, "complete"));
     JS_SetPropertyStr(ctx, g, "document", doc);
 
     JS_SetPropertyStr(ctx, g, "fetch", JS_NewCFunction(ctx, js_fetch, "fetch", 1));
@@ -241,7 +355,10 @@ static void aw_run_js(aw_app_t *app, aw_tab_t *tab, const char *code, size_t len
 
     static const char k_boot[] =
         "var window=globalThis,self=globalThis;"
-        "var navigator={userAgent:'AmigaWeb/1.0 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
+        "var navigator={userAgent:'AmigaWeb/1.1 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
+        "var location={href:'',hostname:'',pathname:'/',protocol:'https:'};"
+        "window.addEventListener=function(){};"
+        "window.matchMedia=function(){return{matches:false,addListener:function(){},removeListener:function(){}};};"
         "function WebSocket(u){this.url=u;this.onmessage=null;this.onopen=null;}"
         "WebSocket.prototype.send=function(m){var r=amigaWsEcho(this.url,String(m));"
         "if(this.onmessage)this.onmessage({data:r});return r;};"
@@ -252,7 +369,12 @@ static void aw_run_js(aw_app_t *app, aw_tab_t *tab, const char *code, size_t len
         "obj.then=function(cb){return cb(obj);};return obj;};";
     JSValue br = JS_Eval(ctx, k_boot, sizeof(k_boot) - 1, "<boot>", JS_EVAL_TYPE_GLOBAL);
     JS_FreeValue(ctx, br);
+    JS_FreeValue(ctx, g);
+    *out_ctx = ctx;
+    return rt;
+}
 
+static void aw_eval_js(JSRuntime *rt, JSContext *ctx, aw_app_t *app, const char *code, size_t len) {
     JSValue res = JS_Eval(ctx, code, len, "<script>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(res)) {
         JSValue exc = JS_GetException(ctx);
@@ -264,9 +386,7 @@ static void aw_run_js(aw_app_t *app, aw_tab_t *tab, const char *code, size_t len
         JS_FreeValue(ctx, exc);
     }
     JS_FreeValue(ctx, res);
-    JS_FreeValue(ctx, g);
-    JS_FreeContext(ctx);
-    JS_FreeRuntime(rt);
+    JS_RunGC(rt);
 }
 
 /* ==================== Lua 5.4 Bindings ==================== */
@@ -322,28 +442,44 @@ static void aw_run_lua(aw_app_t *app, aw_tab_t *tab, const char *code) {
 }
 
 void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
+    if (!app || !tab) return;
+    JSRuntime *js_rt = NULL;
+    JSContext *js_ctx = NULL;
+    aw_js_ctx_t sc = { app, tab };
+    char *code = NULL;
+
     for (int i = 0; i < tab->node_count; i++) {
         aw_dom_node_t *n = &tab->nodes[i];
-        if (n->is_text || strcasecmp(n->tag, "script") != 0) continue;
-        char code[8192];
+        if (n->is_text || !n->tag || strcasecmp(n->tag, "script") != 0) continue;
+        if (!code) {
+            code = (char *)malloc(AW_MAX_SCRIPT_BYTES);
+            if (!code) break;
+        }
         code[0] = 0;
-        if (n->src[0]) {
+        if (n->src && n->src[0]) {
             char full[AW_MAX_URL];
             aw_resolve_url(tab->url, n->src, full, sizeof(full));
             aw_net_resp_t resp;
             if (aw_net_fetch(app, full, "GET", NULL, 0, &resp) == 0 && resp.body) {
-                snprintf(code, sizeof(code), "%s", (const char *)resp.body);
+                size_t cl = resp.body_len < AW_MAX_SCRIPT_BYTES - 1 ? resp.body_len : AW_MAX_SCRIPT_BYTES - 1;
+                memcpy(code, resp.body, cl);
+                code[cl] = 0;
             }
             aw_net_resp_free(&resp);
         } else {
-            aw_dom_get_text(tab, i, code, sizeof(code));
+            aw_dom_get_text(tab, i, code, AW_MAX_SCRIPT_BYTES);
         }
         if (!code[0]) continue;
-        if (strcasecmp(n->script_type, "text/lua") == 0 ||
-            strcasecmp(n->script_type, "application/lua") == 0) {
+        const char *st = n->script_type ? n->script_type : "";
+        if (strcasecmp(st, "text/lua") == 0 || strcasecmp(st, "application/lua") == 0) {
             aw_run_lua(app, tab, code);
         } else {
-            aw_run_js(app, tab, code, strlen(code));
+            if (!js_rt) js_rt = aw_js_create_env(app, tab, &sc, &js_ctx);
+            if (js_rt && js_ctx) aw_eval_js(js_rt, js_ctx, app, code, strlen(code));
         }
     }
+    free(code);
+    if (js_ctx) JS_FreeContext(js_ctx);
+    if (js_rt) JS_FreeRuntime(js_rt);
+    malloc_trim(0);
 }

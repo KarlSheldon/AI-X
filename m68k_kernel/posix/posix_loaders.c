@@ -5296,7 +5296,7 @@ static void wb_ext_win_close_slot(int h) {
     wb_ext_win_t *ew = &g_ext_wins[h];
     if (!ew->used) return;
     if (ew->win) { CloseWindow(ew->win); ew->win = NULL; }
-    if (ew->buf) { k68_free(ew->buf); ew->buf = NULL; }
+    if (ew->buf) { exec_free_vec(ew->buf); ew->buf = NULL; }
     k68_memset(ew, 0, sizeof(*ew));
 }
 
@@ -8648,7 +8648,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ew->owner_pid = p->tgid;
                 ew->w = req_w;
                 ew->h = req_h;
-                ew->buf = (ULONG *)k68_malloc((size_t)(req_w * req_h * 4U));
+                ew->buf = (ULONG *)exec_alloc_vec(req_w * req_h * 4U, MEMF_PUBLIC);
                 if (!ew->buf) { ew->used = false; res = -ENOMEM; break; }
                 k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
                 struct TagItem wt[8];
@@ -8661,7 +8661,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 wt[6].ti_Tag = WA_IDCMP;  wt[6].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE;
                 wt[7].ti_Tag = TAG_DONE;  wt[7].ti_Data = 0;
                 ew->win = OpenWindowTagList(NULL, wt);
-                if (!ew->win) { k68_free(ew->buf); ew->buf = NULL; ew->used = false; res = -ENOMEM; break; }
+                if (!ew->win) { exec_free_vec(ew->buf); ew->buf = NULL; ew->used = false; res = -ENOMEM; break; }
                 ew->win->UserData = ew;
                 ew->win->OnRedraw = ext_win_on_redraw;
                 ew->win->OnEvent  = ext_win_on_event;
@@ -8677,9 +8677,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ULONG bw = d4, bh = d5;
                 if (!d3 || bw == 0 || bh == 0 || bw > 1280U || bh > 1024U) { res = -EINVAL; break; }
                 if (bw != ew->w || bh != ew->h || !ew->buf) {
-                    ULONG *nb = (ULONG *)k68_malloc((size_t)(bw * bh * 4U));
+                    ULONG *nb = (ULONG *)exec_alloc_vec(bw * bh * 4U, MEMF_PUBLIC);
                     if (!nb) { res = -ENOMEM; break; }
-                    if (ew->buf) k68_free(ew->buf);
+                    if (ew->buf) exec_free_vec(ew->buf);
                     ew->buf = nb; ew->w = bw; ew->h = bh;
                 }
                 ULONG row_bytes = bw * 4U;

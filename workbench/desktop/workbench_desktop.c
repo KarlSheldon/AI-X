@@ -769,6 +769,14 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
     if (wb_stricmp(base, "GDrive") == 0 || wb_stricmp(base, "GDrivePrefs") == 0) { wb_app_prefs_gdrive(); return; }
     if (wb_stricmp(base, "AmigaWeb") == 0) { wb_app_amigaweb(NULL); return; }
+    if (wb_stricmp(base, "AmigaWebIRC") == 0) { wb_app_amigawebirc(NULL); return; }
+    if (wb_stricmp(base, "AmiTelnet") == 0) { wb_app_amitelnet(NULL); return; }
+    if (wb_stricmp(base, "AmigaFTP60") == 0) { wb_app_amigaftp60(NULL); return; }
+    if (wb_stricmp(base, "AmiJS") == 0) { wb_app_amijs(NULL); return; }
+    if (wb_stricmp(base, "AmiWork") == 0) { wb_app_amiwork(NULL); return; }
+    if (wb_stricmp(base, "AmigaMarkdown") == 0) { wb_app_amigamarkdown(NULL); return; }
+    if (wb_stricmp(base, "AmigaJSON") == 0) { wb_app_amigajson(NULL); return; }
+    if (wb_stricmp(base, "AmigaPDF") == 0) { wb_app_amigapdf(NULL); return; }
     if (wb_stricmp(base, "BP7IDE") == 0 || wb_stricmp(base, "BP") == 0) { wb_app_bp7ide(NULL); return; }
     if (wb_stricmp(base, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(base, "MUI") == 0 || wb_stricmp(base, "MUIPrefs") == 0) { wb_app_prefs_mui(); return; }
@@ -906,6 +914,14 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "PSI") == 0) { wb_app_mui_psi(); return; }
     if (wb_stricmp(app_name, "Memory") == 0 || wb_stricmp(app_name, "MemPrefs") == 0) { wb_app_prefs_memory(); return; }
     if (wb_stricmp(app_name, "AmigaWeb") == 0) { wb_app_amigaweb(arg); return; }
+    if (wb_stricmp(app_name, "AmigaWebIRC") == 0) { wb_app_amigawebirc(arg); return; }
+    if (wb_stricmp(app_name, "AmiTelnet") == 0) { wb_app_amitelnet(arg); return; }
+    if (wb_stricmp(app_name, "AmigaFTP60") == 0) { wb_app_amigaftp60(arg); return; }
+    if (wb_stricmp(app_name, "AmiJS") == 0) { wb_app_amijs(arg); return; }
+    if (wb_stricmp(app_name, "AmiWork") == 0) { wb_app_amiwork(arg); return; }
+    if (wb_stricmp(app_name, "AmigaMarkdown") == 0) { wb_app_amigamarkdown(arg); return; }
+    if (wb_stricmp(app_name, "AmigaJSON") == 0) { wb_app_amigajson(arg); return; }
+    if (wb_stricmp(app_name, "AmigaPDF") == 0) { wb_app_amigapdf(arg); return; }
     if (wb_stricmp(app_name, "BP7IDE") == 0 || wb_stricmp(app_name, "BP") == 0) { wb_app_bp7ide(arg); return; }
     wb_desktop_open_file(app_name);
 }
@@ -1287,6 +1303,8 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"KeyShow", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Colors", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Find...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaWebIRC...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmiWork...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ResetWB", NULL, 0, 0, NULL },
     { NM_END, 0, NULL, NULL, 0, 0, NULL }
 };
@@ -1474,7 +1492,9 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 23) wb_app_keyshow();
         else if (it == 24) wb_app_colors();
         else if (it == 25) wb_app_find();
-        else if (it == 26) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 26) wb_app_amigawebirc(NULL);
+        else if (it == 27) wb_app_amiwork(NULL);
+        else if (it == 28) { populate_desktop_icons(); intuition_redraw_all(); }
     }
 }
 

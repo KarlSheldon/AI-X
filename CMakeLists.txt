@@ -550,11 +550,13 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         add_custom_command(
             OUTPUT ${AMIGAWEB_BIN}
             COMMAND ${M68K_GCC} -m68060 -O2 -g0 -std=gnu11 -Wall
+                    -ffunction-sections -fdata-sections
                     -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
                     -D__AMIGAOS68K_POSIX__ -Dd_m3HasWASI=0 -Dd_m3HasUVWASI=0 -Dd_m3HasMetaWASI=0
                     --sysroot=${AW_SYSROOT}
                     -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
                     -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -Wl,--gc-sections
                     -isystem ${AW_SYSROOT}/usr/include
                     -I${AW_SYSROOT}/usr/include/freetype2
                     -I${CMAKE_SOURCE_DIR}/ndk/include_ext
@@ -562,7 +564,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     ${AW_SRCS} ${NDK_LIBAMIGA_ELF}
                     -Wl,--start-group
                     -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
-                    -lbrotlidec -lbrotlienc -lbrotlicommon
+                    -lbrotlidec -lbrotlicommon
                     -llexbor_static -lqjs -lm3 -llua
                     -lfreetype -lpng16 -ljpeg -lwebp -lsharpyuv -lz
                     -Wl,--end-group
@@ -570,7 +572,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -o ${AMIGAWEB_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAWEB_BIN} ${AMIGAWEB_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAWEB_BIN}.unstripped
-            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${NDK_LIBAMIGA_ELF}
+            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_url.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amigaweb_m68k ALL DEPENDS ${AMIGAWEB_BIN})
 
@@ -671,18 +673,160 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             DEPENDS ${CMAKE_SOURCE_DIR}/pascal/ide/bp_ide.c ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(bp_ide_m68k ALL DEPENDS ${BP_IDE_BIN})
+
+        # AmigaWork incorporated & adapted native MC68060 apps
+        find_program(M68K_CXX m68k-linux-gnu-g++ REQUIRED)
+        set(AW_C_FLAGS -m68060 -Os -g0 -std=gnu11 -Wall -ffunction-sections -fdata-sections
+            -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+            -D__AMIGAOS68K_POSIX__
+            --sysroot=${AW_SYSROOT}
+            -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+            -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+            -Wl,--gc-sections
+            -isystem ${AW_SYSROOT}/usr/include
+            -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+            -I${CMAKE_SOURCE_DIR}/pascal/ide)
+
+        set(AWIRC_BIN ${CMAKE_BINARY_DIR}/amigawebirc)
+        add_custom_command(
+            OUTPUT ${AWIRC_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigawebirc/amigawebirc.c ${NDK_LIBAMIGA_ELF}
+                    -Wl,--start-group -lmbedtls -lmbedx509 -lmbedcrypto -Wl,--end-group
+                    -lpthread -latomic -ldl
+                    -o ${AWIRC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AWIRC_BIN} ${AWIRC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AWIRC_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amigawebirc/amigawebirc.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigawebirc_m68k ALL DEPENDS ${AWIRC_BIN})
+
+        set(AMITELNET_BIN ${CMAKE_BINARY_DIR}/amitelnet)
+        add_custom_command(
+            OUTPUT ${AMITELNET_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/main.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.c
+                    -o ${AMITELNET_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMITELNET_BIN} ${AMITELNET_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMITELNET_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/main.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amitelnet/telnet.h
+        )
+        add_custom_target(amitelnet_m68k ALL DEPENDS ${AMITELNET_BIN})
+
+        set(AMIGAFTP60_BIN ${CMAKE_BINARY_DIR}/amigaftp60)
+        set(AMIGAFTP60_SRCS
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/client.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/common.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/files.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/main.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/net.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/server.cpp
+            ${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src/transfer.cpp
+        )
+        add_custom_command(
+            OUTPUT ${AMIGAFTP60_BIN}
+            COMMAND ${M68K_CXX} -m68060 -Os -g0 -std=c++17 -Wall -ffunction-sections -fdata-sections
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -Wl,--gc-sections
+                    -isystem ${AW_SYSROOT}/usr/include/c++/13
+                    -isystem ${AW_SYSROOT}/usr/include/c++/13/m68k-linux-gnu
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/apps/amigawork/amigaftp60/src
+                    ${AMIGAFTP60_SRCS}
+                    -o ${AMIGAFTP60_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAFTP60_BIN} ${AMIGAFTP60_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAFTP60_BIN}.unstripped
+            DEPENDS ${AMIGAFTP60_SRCS}
+        )
+        add_custom_target(amigaftp60_m68k ALL DEPENDS ${AMIGAFTP60_BIN})
+
+        set(AMIJS_BIN ${CMAKE_BINARY_DIR}/amijs)
+        add_custom_command(
+            OUTPUT ${AMIJS_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS} -Wno-unused-function -Wno-misleading-indentation
+                    -I${CMAKE_SOURCE_DIR}/apps/amigawork/amijs
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/one.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/main.c
+                    -lm
+                    -o ${AMIJS_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIJS_BIN} ${AMIJS_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIJS_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/one.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/main.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/mujs.h
+        )
+        add_custom_target(amijs_m68k ALL DEPENDS ${AMIJS_BIN})
+
+        set(AMIWORK_BIN ${CMAKE_BINARY_DIR}/amiwork)
+        add_custom_command(
+            OUTPUT ${AMIWORK_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/amiwork.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/github.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/editor.c
+                    -Wl,--start-group -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${AMIWORK_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIWORK_BIN} ${AMIWORK_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIWORK_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/amiwork.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/github.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amiwork/editor.c
+        )
+        add_custom_target(amiwork_m68k ALL DEPENDS ${AMIWORK_BIN})
+
+        set(AMIGAMARKDOWN_BIN ${CMAKE_BINARY_DIR}/amigamarkdown)
+        add_custom_command(
+            OUTPUT ${AMIGAMARKDOWN_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigamarkdown/amigamarkdown.c ${NDK_LIBAMIGA_ELF}
+                    -o ${AMIGAMARKDOWN_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAMARKDOWN_BIN} ${AMIGAMARKDOWN_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAMARKDOWN_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amigamarkdown/amigamarkdown.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigamarkdown_m68k ALL DEPENDS ${AMIGAMARKDOWN_BIN})
+
+        set(AMIGAJSON_BIN ${CMAKE_BINARY_DIR}/amigajson)
+        add_custom_command(
+            OUTPUT ${AMIGAJSON_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigajson/amigajson.c ${NDK_LIBAMIGA_ELF}
+                    -o ${AMIGAJSON_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAJSON_BIN} ${AMIGAJSON_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAJSON_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amigajson/amigajson.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigajson_m68k ALL DEPENDS ${AMIGAJSON_BIN})
+
+        set(AMIGAPDF_BIN ${CMAKE_BINARY_DIR}/amigapdf)
+        add_custom_command(
+            OUTPUT ${AMIGAPDF_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/amigapdf.c ${NDK_LIBAMIGA_ELF}
+                    -o ${AMIGAPDF_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAPDF_BIN} ${AMIGAPDF_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAPDF_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/amigapdf.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigapdf_m68k ALL DEPENDS ${AMIGAPDF_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")
         set(BP7_RTL_POSIX "")
         set(BPC_BIN "")
         set(BP_IDE_BIN "")
+        set(AMIGAWORK_BINS "")
     endif()
 
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BPC_BIN} ${BP_IDE_BIN} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

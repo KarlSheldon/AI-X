@@ -236,6 +236,15 @@ def main():
             shutil.copy2(aw_bin, aw_dst)
             os.chmod(aw_dst, 0o755)
             print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
+        for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
+                       "amigamarkdown", "amigajson", "amigapdf"):
+            sp = os.path.join(build_dir, aw_app)
+            if os.path.isfile(sp):
+                dp = os.path.join(sys_dir, "usr", "bin", aw_app)
+                os.makedirs(os.path.dirname(dp), exist_ok=True)
+                shutil.copy2(sp, dp)
+                os.chmod(dp, 0o755)
+                print(f"[mkusbimg] Staged /usr/bin/{aw_app} ({os.path.getsize(dp) // 1024} KiB)")
         gd_bin = os.path.join(build_dir, "gdrived")
         if os.path.isfile(gd_bin):
             gd_dst = os.path.join(sys_dir, "usr", "sbin", "gdrived")
