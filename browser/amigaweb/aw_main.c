@@ -227,8 +227,10 @@ static bool aw_ext_is(const char *url, const char *ext) {
     return ul >= el && strcasecmp(url + ul - el, ext) == 0;
 }
 
-int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
+static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist,
+                          const char *method, const char *post_body, size_t post_len) {
     if (!tab || !url || !url[0]) return -1;
+    bool is_post = (method && strcasecmp(method, "POST") == 0);
     char norm_url[AW_MAX_URL];
     if (!strstr(url, "://") &&
         strncasecmp(url, "SYS:", 4) != 0 &&
@@ -246,7 +248,7 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
         url = norm_url;
     }
     snprintf(tab->url, sizeof(tab->url), "%s", url);
-    if (push_hist) aw_tab_push_hist(tab, url);
+    if (push_hist && !is_post) aw_tab_push_hist(tab, url);
 
     /* Internal about: pages */
     if (strncasecmp(url, "about:", 6) == 0) {
@@ -322,7 +324,7 @@ int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
     }
 
     aw_net_resp_t resp;
-    int rc = aw_net_fetch(app, url, "GET", NULL, 0, &resp);
+    int rc = aw_net_fetch(app, url, is_post ? "POST" : "GET", post_body, post_len, &resp);
     tab->last_status = resp.status;
     if (rc != 0 || !resp.body || (strcasestr(url, "aminet.com") != NULL && resp.status == 403)) {
         fprintf(stderr, "[AMIGAWEB-ERR] fetch '%s' failed: status=%ld err='%s'\n",
@@ -468,9 +470,14 @@ static void aw_url_encode(const char *src, char *out, size_t cap) {
     out[o] = 0;
 }
 
+int aw_navigate(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist) {
+    return aw_navigate_ex(app, tab, url, push_hist, "GET", NULL, 0);
+}
+
 static void aw_submit_form(aw_app_t *app, aw_tab_t *tab, int field_idx) {
     if (!tab || !tab->forms || field_idx < 0 || field_idx >= tab->form_count) return;
     int form_node = tab->forms[field_idx].form_node;
+    bool is_post = (strcasecmp(tab->forms[field_idx].method, "POST") == 0);
     char base_action[AW_MAX_URL];
     aw_resolve_url(tab->url, tab->forms[field_idx].action[0] ? tab->forms[field_idx].action : "", base_action, sizeof(base_action));
     char query[AW_MAX_URL];
@@ -486,10 +493,16 @@ static void aw_submit_form(aw_app_t *app, aw_tab_t *tab, int field_idx) {
         snprintf(query + ql, sizeof(query) - ql, "%s%s=%s", first ? "" : "&", ff->name, ev);
         first = false;
     }
+    tab->focused_field = -1;
+    if (is_post) {
+        fprintf(stderr, "[AMIGAWEB-POST] url='%s' bytes=%lu\n", base_action, (unsigned long)strlen(query));
+        fflush(stderr);
+        aw_navigate_ex(app, tab, base_action, true, "POST", query, strlen(query));
+        return;
+    }
     char target[AW_MAX_URL];
     snprintf(target, sizeof(target), "%.250s%s%.250s", base_action,
              strchr(base_action, '?') ? "&" : "?", query);
-    tab->focused_field = -1;
     aw_navigate(app, tab, target, true);
 }
 
@@ -807,7 +820,10 @@ int main(int argc, char **argv) {
                 aw_handle_click(app, ev.x, ev.y);
             } else if (ev.type == AMIGA_WB_EV_KEY && app->url_focused) {
                 size_t ul = strlen(app->url_edit);
-                if (ev.code == '\r' || ev.code == '\n') {
+                if (ev.code == 27) {
+                    app->url_focused = false;
+                    app->dirty = true;
+                } else if (ev.code == '\r' || ev.code == '\n') {
                     app->url_focused = false;
                     aw_navigate(app, &app->tabs[app->active_tab], app->url_edit, true);
                 } else if (ev.code == 8 || ev.code == 127) {
@@ -820,7 +836,22 @@ int main(int argc, char **argv) {
                 }
             } else if (ev.type == AMIGA_WB_EV_KEY && !app->url_focused) {
                 aw_tab_t *at = &app->tabs[app->active_tab];
-                if (at->forms && at->focused_field >= 0 && at->focused_field < at->form_count) {
+                int vh = app->win_h - AW_CHROME_TOP - (app->show_devtools ? AW_DEVTOOLS_H : 0) - ((app->download_count > 0) ? AW_SHELF_H : 0);
+                int max_s = (at->content_h > vh) ? (at->content_h - vh) : 0;
+                if (ev.code == 27) {
+                    at->focused_field = -1;
+                    app->dirty = true;
+                } else if (ev.code == '\t' && at->forms && at->form_count > 0) {
+                    int start = (at->focused_field >= 0 && at->focused_field < at->form_count) ? at->focused_field : -1;
+                    for (int step = 1; step <= at->form_count; step++) {
+                        int cand = (start + step) % at->form_count;
+                        if (!at->forms[cand].is_submit && strcasecmp(at->forms[cand].input_type, "hidden") != 0) {
+                            at->focused_field = cand;
+                            app->dirty = true;
+                            break;
+                        }
+                    }
+                } else if (at->forms && at->focused_field >= 0 && at->focused_field < at->form_count) {
                     aw_form_field_t *ff = &at->forms[at->focused_field];
                     size_t vl = strlen(ff->value);
                     if (ev.code == '\r' || ev.code == '\n') {
@@ -834,11 +865,35 @@ int main(int argc, char **argv) {
                         app->dirty = true;
                     }
                 } else if (ev.code == 'j' || ev.code == 'J') {
-                    if (at->scroll_y + 60 < at->content_h) { at->scroll_y += 60; app->dirty = true; }
+                    if (at->scroll_y < max_s) { at->scroll_y += 60; if (at->scroll_y > max_s) at->scroll_y = max_s; app->dirty = true; }
                 } else if (ev.code == 'k' || ev.code == 'K') {
                     at->scroll_y = at->scroll_y > 60 ? at->scroll_y - 60 : 0; app->dirty = true;
                 } else if (ev.code == ' ') {
-                    if (at->scroll_y + 240 < at->content_h) { at->scroll_y += 240; app->dirty = true; }
+                    if (at->scroll_y < max_s) { at->scroll_y += 240; if (at->scroll_y > max_s) at->scroll_y = max_s; app->dirty = true; }
+                } else if (ev.code == 'g') {
+                    if (at->scroll_y != 0) { at->scroll_y = 0; app->dirty = true; }
+                } else if (ev.code == 'G') {
+                    if (at->scroll_y != max_s) { at->scroll_y = max_s; app->dirty = true; }
+                } else if (ev.code == '/') {
+                    app->url_focused = true;
+                    snprintf(app->url_edit, sizeof(app->url_edit), "%s", at->url);
+                    app->dirty = true;
+                } else if (ev.code == 'b' || ev.code == 'B') {
+                    if (at->hist_pos > 1) { at->hist_pos--; aw_navigate(app, at, at->history[at->hist_pos - 1], false); }
+                } else if (ev.code == 'r' || ev.code == 'R') {
+                    aw_navigate(app, at, at->url, false);
+                }
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY && !app->url_focused) {
+                aw_tab_t *at = &app->tabs[app->active_tab];
+                if (at->focused_field < 0) {
+                    int vh = app->win_h - AW_CHROME_TOP - (app->show_devtools ? AW_DEVTOOLS_H : 0) - ((app->download_count > 0) ? AW_SHELF_H : 0);
+                    int max_s = (at->content_h > vh) ? (at->content_h - vh) : 0;
+                    if (ev.code == 0x4C) { at->scroll_y = at->scroll_y > 60 ? at->scroll_y - 60 : 0; app->dirty = true; }
+                    else if (ev.code == 0x4D) { if (at->scroll_y < max_s) { at->scroll_y += 60; if (at->scroll_y > max_s) at->scroll_y = max_s; app->dirty = true; } }
+                    else if (ev.code == 0x48) { at->scroll_y = at->scroll_y > 240 ? at->scroll_y - 240 : 0; app->dirty = true; }
+                    else if (ev.code == 0x49) { if (at->scroll_y < max_s) { at->scroll_y += 240; if (at->scroll_y > max_s) at->scroll_y = max_s; app->dirty = true; } }
+                    else if (ev.code == 0x70) { if (at->scroll_y != 0) { at->scroll_y = 0; app->dirty = true; } }
+                    else if (ev.code == 0x71) { if (at->scroll_y != max_s) { at->scroll_y = max_s; app->dirty = true; } }
                 }
             }
         }

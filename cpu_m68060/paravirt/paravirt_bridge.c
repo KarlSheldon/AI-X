@@ -661,10 +661,14 @@ void m68060_boot_and_run(const BootInfo *bi) {
     g_pv.ext = (uint8_t *)(uintptr_t)ext_phys;
 
     uint64_t post_free = pmm_free_bytes();
+    uint64_t sys_total = mm_total_ram_bytes();
     if (post_free > (64ULL * 1024ULL * 1024ULL)) {
         uint32_t slots = PV_BLK_CACHE_SLOTS; /* 16 MiB default */
-        if (post_free >= (4096ULL * 1024ULL * 1024ULL)) slots = 16384U;     /* 64 MiB on 4+ GiB */
-        else if (post_free >= (1536ULL * 1024ULL * 1024ULL)) slots = 8192U; /* 32 MiB on 2+ GiB */
+        if (sys_total >= (3800ULL * 1024ULL * 1024ULL) && post_free >= (256ULL * 1024ULL * 1024ULL)) {
+            slots = 16384U; /* 64 MiB on 4+ GiB systems */
+        } else if (sys_total >= (1800ULL * 1024ULL * 1024ULL) && post_free >= (128ULL * 1024ULL * 1024ULL)) {
+            slots = 8192U;  /* 32 MiB on 2+ GiB systems */
+        }
         uint64_t data_phys = pmm_alloc_pages(slots);
         uint32_t tag_pages = (uint32_t)((slots * sizeof(pv_blk_tag_t) + 4095U) / 4096U);
         uint64_t tag_phys  = pmm_alloc_pages(tag_pages);

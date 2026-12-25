@@ -506,7 +506,7 @@ static void load_file(ide_t *st, const char *path) {
     while (fgets(buf, sizeof(buf), fp) && st->line_cnt < st->max_lines) {
         size_t l = strlen(buf);
         while (l > 0 && (buf[l - 1] == '\n' || buf[l - 1] == '\r')) buf[--l] = '\0';
-        snprintf(st->lines[st->line_cnt++], MAX_LINE_LEN, "%s", buf);
+        snprintf(st->lines[st->line_cnt++], MAX_LINE_LEN, "%.239s", buf);
     }
     fclose(fp);
     if (st->line_cnt == 0) { st->lines[0][0] = '\0'; st->line_cnt = 1; }
@@ -714,7 +714,7 @@ static void load_options_file(ide_t *st) {
         else if (strncmp(buf, "TARGET=", 7) == 0) st->target_posix = (strcasecmp(buf + 7, "POSIX") == 0);
         else if (strncmp(buf, "USE_GCC=", 8) == 0) st->use_gcc = (atoi(buf + 8) != 0);
         else if (strncmp(buf, "PRIMARY=", 8) == 0) snprintf(st->primary_file, sizeof(st->primary_file), "%s", buf + 8);
-        else if (strncmp(buf, "PARAMS=", 7) == 0) snprintf(st->run_params, sizeof(st->run_params), "%s", buf + 7);
+        else if (strncmp(buf, "PARAMS=", 7) == 0) snprintf(st->run_params, sizeof(st->run_params), "%.159s", buf + 7);
     }
     fclose(fp);
 }
@@ -1305,7 +1305,7 @@ static void execute_cmd(ide_t *st, int cmd) {
             break;
         case CMD_TOOL_MEM: {
             char ml[80];
-            snprintf(ml, sizeof(ml), "Buffer: %d/%d lines (%lu KiB) | %s",
+            snprintf(ml, sizeof(ml), "Buffer: %d/%d lines (%lu KiB) | %.31s",
                      st->line_cnt, st->max_lines,
                      (unsigned long)(((size_t)st->max_lines * MAX_LINE_LEN) / 1024U),
                      st->mem_label);
@@ -1424,7 +1424,7 @@ static void submit_dialog(ide_t *st) {
             save_file(st);
         }
     } else if (k == DLG_FIND) {
-        snprintf(st->find_text, sizeof(st->find_text), "%s", st->dlg_input);
+        snprintf(st->find_text, sizeof(st->find_text), "%.127s", st->dlg_input);
         find_next(st, st->find_text);
     } else if (k == DLG_REPLACE) {
         char *eq = strchr(st->dlg_input, '=');
@@ -1459,10 +1459,10 @@ static void submit_dialog(ide_t *st) {
             ensure_cursor_visible(st);
         }
     } else if (k == DLG_PARAMS) {
-        snprintf(st->run_params, sizeof(st->run_params), "%s", st->dlg_input);
+        snprintf(st->run_params, sizeof(st->run_params), "%.159s", st->dlg_input);
     } else if (k == DLG_EVAL) {
         char m[128];
-        snprintf(m, sizeof(m), "Eval '%s' => line=%d col=%d mode=%s target=%s",
+        snprintf(m, sizeof(m), "Eval '%.40s' => line=%d col=%d mode=%s target=%s",
                  st->dlg_input, st->cur_line + 1, st->cur_col + 1,
                  st->mode_objfpc ? "OBJFPC" : "TP7",
                  st->target_posix ? "POSIX" : "AMIGA");
@@ -1646,7 +1646,7 @@ static void handle_key(ide_t *st, uint32_t code, uint32_t qual, bool raw) {
             char *prev = st->lines[st->cur_line - 1];
             int pl = (int)strlen(prev);
             push_undo(st, st->cur_line, 0, 2, ln);
-            strncat(prev, ln, MAX_LINE_LEN - 1 - (size_t)pl);
+            { size_t rem = (pl < MAX_LINE_LEN - 1) ? (size_t)(MAX_LINE_LEN - 1 - pl) : 0; size_t ll = strlen(ln); if (ll > rem) ll = rem; if (ll > 0) memcpy(prev + pl, ln, ll); prev[pl + (int)ll] = '\0'; }
             memmove(&st->lines[st->cur_line], &st->lines[st->cur_line + 1],
                     (size_t)(st->line_cnt - st->cur_line - 1) * MAX_LINE_LEN);
             st->line_cnt--;

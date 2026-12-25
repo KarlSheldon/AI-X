@@ -186,7 +186,9 @@ typedef struct aw_form_field {
     char    name[48];
     char    value[192];
     char    input_type[24];
+    char    method[8];
     bool    is_submit;
+    bool    is_password;
 } aw_form_field_t;
 
 /* Compact layout box */

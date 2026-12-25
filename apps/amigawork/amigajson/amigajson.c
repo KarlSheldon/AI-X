@@ -232,11 +232,43 @@ static void draw_str(uint32_t *fb, int fw, int fh, int x, int y, const char *s, 
     }
 }
 
+static void draw_json_line(uint32_t *fb, int fw, int fh, int x, int y, const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n && x + (int)i * 8 + 8 <= fw) {
+        char c = s[i];
+        if (c == '"') {
+            size_t j = i + 1;
+            while (j < n && s[j] != '"') { if (s[j] == '\\' && j + 1 < n) j++; j++; }
+            if (j < n) j++;
+            size_t k = j;
+            while (k < n && (s[k] == ' ' || s[k] == '\t')) k++;
+            uint32_t col = (k < n && s[k] == ':') ? 0xFF63B3EDU : 0xFF9AE6B4U;
+            draw_str(fb, fw, fh, x + (int)i * 8, y, s + i, j - i, col);
+            i = j;
+        } else if (isdigit((unsigned char)c) || (c == '-' && i + 1 < n && isdigit((unsigned char)s[i + 1]))) {
+            size_t j = i + 1;
+            while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '.' || s[j] == '+' || s[j] == '-')) j++;
+            draw_str(fb, fw, fh, x + (int)i * 8, y, s + i, j - i, 0xFFF6E05EU);
+            i = j;
+        } else if ((n - i >= 4 && memcmp(s + i, "true", 4) == 0) ||
+                   (n - i >= 4 && memcmp(s + i, "null", 4) == 0)) {
+            draw_str(fb, fw, fh, x + (int)i * 8, y, s + i, 4, 0xFFF6E05EU);
+            i += 4;
+        } else if (n - i >= 5 && memcmp(s + i, "false", 5) == 0) {
+            draw_str(fb, fw, fh, x + (int)i * 8, y, s + i, 5, 0xFFF6E05EU);
+            i += 5;
+        } else {
+            draw_str(fb, fw, fh, x + (int)i * 8, y, s + i, 1, 0xFFE2E8F0U);
+            i++;
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     const char *file = NULL, *query = NULL;
     int do_val = 0, do_pretty = 0, do_min = 0, do_stats = 0, hold_ms = 0;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--version") == 0) { puts("AmigaJSON 1.0 (MC68060, AmigaOS68k)"); return 0; }
+        if (strcmp(argv[i], "--version") == 0) { puts("AmigaJSON 1.1 (MC68060, AmigaOS68k)"); return 0; }
         else if (strcmp(argv[i], "--validate") == 0) do_val = 1;
         else if (strcmp(argv[i], "--pretty") == 0) do_pretty = 1;
         else if (strcmp(argv[i], "--minify") == 0) do_min = 1;
@@ -270,29 +302,58 @@ int main(int argc, char **argv) {
     }
 
     const int W = 720, H = 420;
-    int win = amiga_wb_win_open("AmigaJSON 1.0", W, H, 0);
+    int win = amiga_wb_win_open("AmigaJSON 1.1", W, H, 0);
     if (win < 0) { if (ok) json_pretty(js, len); free(js); return ok ? 0 : 1; }
     uint32_t *fb = (uint32_t *)calloc((size_t)(W * H), 4);
     if (!fb) { amiga_wb_win_close(win); free(js); return 1; }
-    for (int i = 0; i < W * H; i++) fb[i] = 0xFF101824U;
-    for (int y = 0; y < 24; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF1D3557U;
     char hdr[160];
     snprintf(hdr, sizeof(hdr), "%s  [%s | keys=%d depth=%d]", file, ok ? "VALID" : "INVALID", jp.keys, jp.max_depth);
-    draw_str(fb, W, H, 8, 5, hdr, strlen(hdr), ok ? 0xFF9AE6B4U : 0xFFFC8181U);
-    int y = 32; size_t pos = 0;
-    while (pos < len && y + 14 < H) {
-        const char *nl = (const char *)memchr(js + pos, '\n', len - pos);
-        size_t ll = nl ? (size_t)(nl - (js + pos)) : (len - pos);
-        draw_str(fb, W, H, 10, y, js + pos, ll, 0xFFE2E8F0U);
-        y += 16;
-        pos = nl ? (size_t)(nl + 1 - js) : len;
-    }
-    amiga_wb_win_blit(win, fb, W, H);
+
+    int scroll = 0, dirty = 1, running = 1, total_lines = 0, printed_ready = 0;
+    for (size_t i = 0; i < len; i++) if (js[i] == '\n') total_lines++;
+    total_lines++;
     uint32_t t0 = j_now_ms();
-    int running = 1;
     while (running) {
+        if (dirty) {
+            for (int i = 0; i < W * H; i++) fb[i] = 0xFF101824U;
+            for (int y = 0; y < 24; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF1D3557U;
+            draw_str(fb, W, H, 8, 5, hdr, strlen(hdr), ok ? 0xFF9AE6B4U : 0xFFFC8181U);
+
+            size_t pos = 0; int ln = 0;
+            while (pos < len) {
+                const char *nl = (const char *)memchr(js + pos, '\n', len - pos);
+                size_t ll = nl ? (size_t)(nl - (js + pos)) : (len - pos);
+                if (ll > 0 && js[pos + ll - 1] == '\r') ll--;
+                int dy = 32 + (ln - scroll) * 16;
+                ln++;
+                if (dy >= 26 && dy + 16 < H - 22) draw_json_line(fb, W, H, 10, dy, js + pos, ll);
+                pos = nl ? (size_t)(nl + 1 - js) : len;
+            }
+            for (int y = H - 22; y < H; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF0C121CU;
+            char ft[128];
+            snprintf(ft, sizeof(ft), "Lines: %d  Top: %d  |  j/k:Scroll  q/Esc:Quit", total_lines, scroll + 1);
+            draw_str(fb, W, H, 8, H - 19, ft, strlen(ft), 0xFFA0AEC0U);
+            amiga_wb_win_blit(win, fb, W, H);
+            dirty = 0;
+            if (!printed_ready) {
+                printed_ready = 1;
+                puts("[AMIGAJSON-READY]");
+                fflush(stdout);
+                t0 = j_now_ms();
+            }
+        }
         amiga_wb_event_t ev;
-        if (amiga_wb_win_poll_event(win, &ev, 50) > 0 && ev.type == AMIGA_WB_EV_CLOSE) running = 0;
+        if (amiga_wb_win_poll_event(win, &ev, 50) > 0) {
+            if (ev.type == AMIGA_WB_EV_CLOSE) running = 0;
+            else if (ev.type == AMIGA_WB_EV_KEY) {
+                if (ev.code == 'q' || ev.code == 'Q' || ev.code == 27) running = 0;
+                else if ((ev.code == 'j' || ev.code == 'J') && scroll + 1 < total_lines) { scroll += 2; dirty = 1; }
+                else if ((ev.code == 'k' || ev.code == 'K') && scroll > 0) { scroll = scroll > 2 ? scroll - 2 : 0; dirty = 1; }
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
+                if (ev.code == 0x4D && scroll + 1 < total_lines) { scroll += 2; dirty = 1; }
+                else if (ev.code == 0x4C && scroll > 0) { scroll = scroll > 2 ? scroll - 2 : 0; dirty = 1; }
+            }
+        }
         if (hold_ms > 0 && (int)(j_now_ms() - t0) >= hold_ms) running = 0;
     }
     amiga_wb_win_close(win);

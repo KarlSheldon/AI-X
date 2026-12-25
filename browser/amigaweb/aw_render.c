@@ -758,6 +758,16 @@ void aw_render_frame(aw_app_t *app) {
         if (b->flags & AW_BOX_IS_INPUT) {
             const char *val = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
                               ? tab->forms[b->img_idx].value : "";
+            bool is_pw = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
+                         && tab->forms[b->img_idx].is_password;
+            char mask[192];
+            if (is_pw) {
+                size_t ml = strlen(val);
+                if (ml >= sizeof(mask)) ml = sizeof(mask) - 1;
+                memset(mask, '*', ml);
+                mask[ml] = 0;
+                val = mask;
+            }
             int tw_px = aw_draw_text(fb, W, H, b->x + 8, dy + 19, val, 13, b->fg, false, b->w - 16, vy0, vy1);
             if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + 22 < vy1) {
                 aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 6, 2, 16, 0xFF1A202CU);
@@ -782,6 +792,26 @@ void aw_render_frame(aw_app_t *app) {
             }
             aw_draw_text_wrap(fb, W, H, tx_draw, dy, b->text, fs,
                               b->fg, (b->flags & AW_BOX_MONO) != 0, b->w - (tx_draw - b->x), vy0, vy1);
+        }
+    }
+
+    /* Proportional vertical scrollbar when content overflows viewport */
+    {
+        int vh = vy1 - vy0;
+        if (vh > 16 && tab->content_h > vh) {
+            int track_x = W - 8;
+            int track_y = vy0 + 2;
+            int track_h = vh - 4;
+            aw_fill_rect(fb, W, H, track_x, track_y, 6, track_h, 0xFF2A3140U);
+            int thumb_h = (int)(((int64_t)track_h * (int64_t)vh) / (int64_t)tab->content_h);
+            if (thumb_h < 20) thumb_h = 20;
+            if (thumb_h > track_h) thumb_h = track_h;
+            int max_scroll = tab->content_h - vh;
+            int sy = tab->scroll_y;
+            if (sy < 0) sy = 0;
+            if (sy > max_scroll) sy = max_scroll;
+            int thumb_y = track_y + (max_scroll > 0 ? (int)(((int64_t)(track_h - thumb_h) * (int64_t)sy) / (int64_t)max_scroll) : 0);
+            aw_fill_rect(fb, W, H, track_x + 1, thumb_y, 4, thumb_h, 0xFF63B3EDU);
         }
     }
 

@@ -508,6 +508,57 @@ int main(void) {
         CHECK(g_tx_seen == tx_before + 1U, "Gateway ARP entry was not evicted by external IPs");
     }
 
+    /* 14. bsdsocket SetErrnoPtr, WaitSelect, and SocketBaseTagList */
+    {
+        int my_errno = -1;
+        bsd_set_errno_ptr(&my_errno, 4);
+        CHECK(bsd_close_socket(999) == -1 && my_errno == 9, "SetErrnoPtr mirrors EBADF on invalid close");
+        int s1 = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, 0);
+        int s2 = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, 0);
+        CHECK(s1 >= 0 && s2 >= 0 && my_errno == 0, "SetErrnoPtr mirrors 0 on valid socket");
+        uint8_t addr[16]; memset(addr, 0, sizeof(addr));
+        wr16(addr + 0, K68_AF_INET); wr16(addr + 2, 19090); wr32(addr + 4, 0x7F000001U);
+        CHECK(bsd_bind(s1, addr, sizeof(addr)) == 0, "WaitSelect bind loopback");
+        CHECK(bsd_listen(s1, 2) == 0, "WaitSelect listen loopback");
+        CHECK(bsd_connect(s2, addr, sizeof(addr)) == 0, "WaitSelect connect loopback");
+        uint32_t clen = sizeof(addr);
+        int sc = bsd_accept(s1, addr, &clen);
+        CHECK(sc >= 0, "WaitSelect accept loopback");
+
+        uint32_t rfds[2] = {0, 0}, wfds[2] = {0, 0}, tv[2] = {0, 0};
+        rfds[sc >> 5] |= (1U << (sc & 31));
+        CHECK(bsd_wait_select(sc + 1, rfds, NULL, NULL, tv, NULL) == 0 && rfds[sc >> 5] == 0,
+              "WaitSelect timeout returns 0 and clears rfds");
+        wfds[s2 >> 5] |= (1U << (s2 & 31));
+        CHECK(bsd_wait_select(s2 + 1, NULL, wfds, NULL, tv, NULL) == 1 && (wfds[s2 >> 5] & (1U << (s2 & 31))),
+              "WaitSelect reports write-ready on loopback TCP");
+        CHECK(bsd_send(s2, "PING", 4, 0) == 4, "WaitSelect send PING");
+        rfds[0] = rfds[1] = 0;
+        rfds[sc >> 5] |= (1U << (sc & 31));
+        CHECK(bsd_wait_select(sc + 1, rfds, NULL, NULL, tv, NULL) == 1 && (rfds[sc >> 5] & (1U << (sc & 31))),
+              "WaitSelect reports read-ready after loopback send");
+        char rb[16]; memset(rb, 0, sizeof(rb));
+        CHECK(bsd_recv(sc, rb, sizeof(rb) - 1, 0) == 4 && strcmp(rb, "PING") == 0, "WaitSelect recv PING");
+
+        uint32_t tags_set[4] = {
+            0x80000001U | (6U << 1), 42U, /* SET SBTC_ERRNO = 42 */
+            0U, 0U
+        };
+        CHECK(bsd_socket_base_tag_list(tags_set) == 0, "SocketBaseTagList returns 0");
+        CHECK(bsd_errno() == 42 && my_errno == 42 && bsd_getdtablesize() == 64, "SocketBaseTagList SET errno & dtablesize");
+#if UINTPTR_MAX == 0xFFFFFFFFU
+        uint32_t dtab = 0, eno = 0;
+        uint32_t tags_get[6] = {
+            0x80000000U | (15U << 1), (uint32_t)(uintptr_t)&dtab,
+            0x80000000U | (6U << 1),  (uint32_t)(uintptr_t)&eno,
+            0U, 0U
+        };
+        CHECK(bsd_socket_base_tag_list(tags_get) == 0 && dtab == 64U && eno == 42U, "SocketBaseTagList GET dtablesize & errno");
+#endif
+        bsd_set_errno_ptr(NULL, 0);
+        bsd_close_socket(sc); bsd_close_socket(s2); bsd_close_socket(s1);
+    }
+
     printf("[TCPIP-TEST] %d checks, %d failed (tx_frames=%u)\n", g_checks, g_fails, g_tx_seen);
     return g_fails ? 1 : 0;
 }

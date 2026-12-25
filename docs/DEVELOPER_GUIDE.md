@@ -18,13 +18,14 @@ Clean-room multitasking MC68060 AmigaOS 3.1 / 3.2 + POSIX / glibc 2.39 operating
 |   (58 types incl. Web + markdown/office/sqlite/csv/yaml),            |
 |   icon, diskfont, bullet (CGI2/TTF/OTF/WOFF), gadtools, asl,         |
 |   commodities, amigaguide, locale, keymap, iffparse, workbench,      |
-|   rexxsyslib, bsdsocket, cybergraphics v41, Picasso96API v2/PicassoIV, |
+|   rexxsyslib, bsdsocket v4.307 (WaitSelect/SetErrnoPtr/TagList),       |
+|   cybergraphics v41, Picasso96API v2/PicassoIV,                      |
 |   rtg.library v40, ahi.device v6.6 (intelhda.audio), printer PDF 1.4,  |
 |   camd.library v40.1, midi.device v40.1 (USB-MIDI 1.0),                |
 |   scanner.device v40.1 (Canon/HP/Epson USB+WiFi, 10 encoders),         |
 |   muimaster.library v20.68060 (MUI 3.8/5, 16 built-in MCCs),           |
 |   ReAction classes (window/requester/arexx/gadgets/glyph),             |
-|   reqtools v38, openurl v7, resource v44,                              |
+|   reqtools v38 (ASL file/font/screenmode), openurl v7, resource v44,   |
 |   highmem.library v1.0 (PV_HMEM >4 GiB, 2032 MiB bank switch, RAD:)    |
 +----------------------------------------------------------------------+
 |  Multi-FS & Container VFS (PFS3, OFS/FFS, ISO9660+Joliet/RR, FAT,    |

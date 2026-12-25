@@ -460,22 +460,25 @@ typedef struct aw_parse_ctx {
     size_t      svg_cursor;
     int         cur_form_node;
     char        cur_form_action[AW_MAX_URL];
+    char        cur_form_method[8];
 } aw_parse_ctx_t;
 
-static void aw_register_form_field(aw_parse_ctx_t *pc, int node_idx, const char *tag,
-                                   const char *name, const char *val, const char *itype) {
+static int aw_register_form_field(aw_parse_ctx_t *pc, int node_idx, const char *tag,
+                                  const char *name, const char *val, const char *itype) {
     aw_tab_t *tab = pc->tab;
-    if (pc->cur_form_node < 0) return;
+    if (pc->cur_form_node < 0) return -1;
     if (!tab->forms) {
         tab->forms = (aw_form_field_t *)calloc(AW_MAX_FORM_FIELDS, sizeof(aw_form_field_t));
-        if (!tab->forms) return;
+        if (!tab->forms) return -1;
     }
-    if (tab->form_count >= AW_MAX_FORM_FIELDS) return;
-    aw_form_field_t *ff = &tab->forms[tab->form_count++];
+    if (tab->form_count >= AW_MAX_FORM_FIELDS) return -1;
+    int fi = tab->form_count++;
+    aw_form_field_t *ff = &tab->forms[fi];
     memset(ff, 0, sizeof(*ff));
     ff->form_node = (int16_t)pc->cur_form_node;
     ff->field_node = (int16_t)node_idx;
     snprintf(ff->action, sizeof(ff->action), "%s", pc->cur_form_action);
+    snprintf(ff->method, sizeof(ff->method), "%s", pc->cur_form_method[0] ? pc->cur_form_method : "GET");
     snprintf(ff->name, sizeof(ff->name), "%s", name ? name : "");
     snprintf(ff->value, sizeof(ff->value), "%s", val ? val : "");
     snprintf(ff->input_type, sizeof(ff->input_type), "%s", itype && itype[0] ? itype : "text");
@@ -484,6 +487,10 @@ static void aw_register_form_field(aw_parse_ctx_t *pc, int node_idx, const char 
         strcasecmp(ff->input_type, "button") == 0) {
         ff->is_submit = true;
     }
+    if (strcasecmp(ff->input_type, "password") == 0) {
+        ff->is_password = true;
+    }
+    return fi;
 }
 
 static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
@@ -599,15 +606,72 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
             } else if (strcasecmp(tag, "form") == 0) {
                 int saved_fn = pc->cur_form_node;
                 char saved_act[AW_MAX_URL];
+                char saved_meth[8];
                 snprintf(saved_act, sizeof(saved_act), "%s", pc->cur_form_action);
+                snprintf(saved_meth, sizeof(saved_meth), "%s", pc->cur_form_method);
                 pc->cur_form_node = idx;
                 snprintf(pc->cur_form_action, sizeof(pc->cur_form_action), "%s", dn->action_attr ? dn->action_attr : "");
+                size_t mlen = 0;
+                const lxb_char_t *mv = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"method", 6, &mlen);
+                if (mv && mlen == 4 && strncasecmp((const char *)mv, "POST", 4) == 0) {
+                    strcpy(pc->cur_form_method, "POST");
+                } else {
+                    strcpy(pc->cur_form_method, "GET");
+                }
                 aw_walk_lexbor(pc, ch, idx);
                 pc->cur_form_node = saved_fn;
                 snprintf(pc->cur_form_action, sizeof(pc->cur_form_action), "%s", saved_act);
+                snprintf(pc->cur_form_method, sizeof(pc->cur_form_method), "%s", saved_meth);
                 continue;
             } else if (strcasecmp(tag, "input") == 0 || strcasecmp(tag, "button") == 0) {
                 aw_register_form_field(pc, idx, tag, dn->name_attr, dn->value_attr, dn->script_type);
+            } else if (strcasecmp(tag, "textarea") == 0) {
+                int fi = aw_register_form_field(pc, idx, tag, dn->name_attr, dn->value_attr, "textarea");
+                aw_walk_lexbor(pc, ch, idx);
+                if (fi >= 0 && tab->forms && !tab->forms[fi].value[0]) {
+                    aw_dom_get_text(tab, idx, tab->forms[fi].value, sizeof(tab->forms[fi].value));
+                }
+                continue;
+            } else if (strcasecmp(tag, "select") == 0) {
+                int fi = aw_register_form_field(pc, idx, tag, dn->name_attr, "", "select");
+                aw_walk_lexbor(pc, ch, idx);
+                if (fi >= 0 && tab->forms) {
+                    bool found_sel = false;
+                    char first_val[192] = "";
+                    for (lxb_dom_node_t *opt = ch->first_child; opt; opt = opt->next) {
+                        if (opt->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+                        lxb_dom_element_t *oel = lxb_dom_interface_element(opt);
+                        size_t onl = 0;
+                        const lxb_char_t *onm = lxb_dom_element_local_name(oel, &onl);
+                        if (!onm || onl != 6 || strncasecmp((const char *)onm, "option", 6) != 0) continue;
+                        size_t ovl = 0, osl = 0, otl = 0;
+                        const lxb_char_t *ov = lxb_dom_element_get_attribute(oel, (const lxb_char_t *)"value", 5, &ovl);
+                        const lxb_char_t *os = lxb_dom_element_get_attribute(oel, (const lxb_char_t *)"selected", 8, &osl);
+                        char val_buf[192] = "";
+                        if (ov && ovl > 0) {
+                            size_t cpy = ovl < sizeof(val_buf) - 1 ? ovl : sizeof(val_buf) - 1;
+                            memcpy(val_buf, ov, cpy);
+                            val_buf[cpy] = 0;
+                        } else {
+                            const lxb_char_t *ot = lxb_dom_node_text_content(opt, &otl);
+                            if (ot && otl > 0) {
+                                size_t cpy = otl < sizeof(val_buf) - 1 ? otl : sizeof(val_buf) - 1;
+                                memcpy(val_buf, ot, cpy);
+                                val_buf[cpy] = 0;
+                            }
+                        }
+                        if (!first_val[0] && val_buf[0]) snprintf(first_val, sizeof(first_val), "%s", val_buf);
+                        if (os != NULL) {
+                            snprintf(tab->forms[fi].value, sizeof(tab->forms[fi].value), "%s", val_buf);
+                            found_sel = true;
+                            break;
+                        }
+                    }
+                    if (!found_sel && first_val[0]) {
+                        snprintf(tab->forms[fi].value, sizeof(tab->forms[fi].value), "%s", first_val);
+                    }
+                }
+                continue;
             } else if (strcasecmp(tag, "svg") == 0) {
                 if (pc->raw_html && pc->svg_cursor < pc->raw_len) {
                     const char *sp = strcasestr(pc->raw_html + pc->svg_cursor, "<svg");
@@ -861,6 +925,8 @@ static bool aw_has_block_or_ctrl(aw_tab_t *t, int nidx, int depth) {
         if (aw_is_block_tag(cn->tag) ||
             strcasecmp(cn->tag, "input") == 0 ||
             strcasecmp(cn->tag, "button") == 0 ||
+            strcasecmp(cn->tag, "textarea") == 0 ||
+            strcasecmp(cn->tag, "select") == 0 ||
             strcasecmp(cn->tag, "img") == 0 ||
             strcasecmp(cn->tag, "svg") == 0) {
             return true;
@@ -934,8 +1000,9 @@ static void aw_layout_node(aw_lay_ctx_t *lc, int nidx, int x, int w,
     bool centered = ((st.flags & AW_CSS_ALIGN_CENTER) != 0) || inh_center;
     const char *href = (strcasecmp(tag, "a") == 0 && n->href && n->href[0]) ? n->href : inh_href;
 
-    /* Form controls (<input>, <button>) */
-    if (strcasecmp(tag, "input") == 0 || strcasecmp(tag, "button") == 0) {
+    /* Form controls (<input>, <button>, <textarea>, <select>) */
+    if (strcasecmp(tag, "input") == 0 || strcasecmp(tag, "button") == 0 ||
+        strcasecmp(tag, "textarea") == 0 || strcasecmp(tag, "select") == 0) {
         int fi = aw_find_form_field(t, nidx);
         if (fi >= 0) {
             aw_form_field_t *ff = &t->forms[fi];
@@ -966,9 +1033,10 @@ static void aw_layout_node(aw_lay_ctx_t *lc, int nidx, int x, int w,
                     lc->cur_y = b->y + b->h + 6;
                 } else {
                     int iw = w > 380 ? 380 : w;
+                    int ih = (strcasecmp(tag, "textarea") == 0) ? 48 : 28;
                     b->x = centered ? x + (w - iw) / 2 : x;
                     b->y = lc->cur_y + 4;
-                    b->w = iw; b->h = 28;
+                    b->w = iw; b->h = ih;
                     b->flags = AW_BOX_IS_INPUT | AW_BOX_HAS_BG | AW_BOX_HAS_BORDER;
                     b->bg = 0xFFFFFFFFU;
                     b->border_color = 0xFF718096U;

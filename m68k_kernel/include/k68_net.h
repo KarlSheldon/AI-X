@@ -79,6 +79,11 @@ int      bsd_accept_nb(int s, void *addr, uint32_t *addrlen);
 int      bsd_recvfrom_nb(int s, void *buf, uint32_t len, uint32_t flags, void *from, uint32_t *fromlen);
 int      bsd_set_nonblock(int s, bool nb);
 int      bsd_bytes_avail(int s);
+int      bsd_wait_select(int nfds, void *rfds, void *wfds, void *efds, void *timeout, uint32_t *sigmask);
+void     bsd_set_socket_signals(uint32_t intmask, uint32_t iomask, uint32_t urgmask);
+int      bsd_getdtablesize(void);
+void     bsd_set_errno_ptr(int *errno_p, int size);
+int      bsd_socket_base_tag_list(void *tags);
 
 /* AmigaDOS networking CLI commands */
 int cmd_ifconfig(const char *args);

@@ -1282,6 +1282,7 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"Calculator", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"MultiView", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"TextEdit", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Pascal IDE (BP7)...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"FontViewer", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Exchange", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Font Prefs", NULL, 0, 0, NULL },
@@ -1292,8 +1293,6 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"MIDI Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Scanner...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Scanner Prefs", NULL, 0, 0, NULL },
-    { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
-    { NM_ITEM,  0, (STRPTR)"Downloads Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"MUI Prefs", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"MUI PSI", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Memory Prefs", NULL, 0, 0, NULL },
@@ -1303,9 +1302,19 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"KeyShow", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Colors", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Find...", NULL, 0, 0, NULL },
-    { NM_ITEM,  0, (STRPTR)"AmigaWebIRC...", NULL, 0, 0, NULL },
-    { NM_ITEM,  0, (STRPTR)"AmiWork...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaMarkdown...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaJSON...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaPDF...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ResetWB", NULL, 0, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"Internet", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaWebIRC...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmiTelnet...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaFTP60...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmiWork Hub...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"GDrive Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Downloads Prefs", NULL, 0, 0, NULL },
     { NM_END, 0, NULL, NULL, 0, 0, NULL }
 };
 
@@ -1471,30 +1480,38 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 2) wb_app_calculator();
         else if (it == 3) wb_app_multiview(NULL);
         else if (it == 4) wb_app_textedit("SYS:Samples/readme.txt");
-        else if (it == 5) wb_app_fontviewer();
-        else if (it == 6) wb_app_exchange();
-        else if (it == 7) wb_app_prefs_font();
-        else if (it == 8) wb_app_prefs_palette();
-        else if (it == 9) wb_app_printfiles(NULL);
-        else if (it == 10) wb_app_prefs_printer();
-        else if (it == 11) wb_app_print_preview(NULL, NULL, NULL, 0, 0);
-        else if (it == 12) wb_app_prefs_midi();
-        else if (it == 13) wb_app_scanner();
-        else if (it == 14) wb_app_prefs_scanner();
-        else if (it == 15) wb_app_amigaweb(NULL);
-        else if (it == 16) wb_app_prefs_downloads();
-        else if (it == 17) wb_app_prefs_mui();
-        else if (it == 18) wb_app_mui_psi();
-        else if (it == 19) wb_app_prefs_memory();
-        else if (it == 20) wb_app_showconfig();
-        else if (it == 21) wb_app_prefs_screenmode();
-        else if (it == 22) wb_app_prefs_overscan();
-        else if (it == 23) wb_app_keyshow();
-        else if (it == 24) wb_app_colors();
-        else if (it == 25) wb_app_find();
-        else if (it == 26) wb_app_amigawebirc(NULL);
-        else if (it == 27) wb_app_amiwork(NULL);
+        else if (it == 5) wb_app_bp7ide(NULL);
+        else if (it == 6) wb_app_fontviewer();
+        else if (it == 7) wb_app_exchange();
+        else if (it == 8) wb_app_prefs_font();
+        else if (it == 9) wb_app_prefs_palette();
+        else if (it == 10) wb_app_printfiles(NULL);
+        else if (it == 11) wb_app_prefs_printer();
+        else if (it == 12) wb_app_print_preview(NULL, NULL, NULL, 0, 0);
+        else if (it == 13) wb_app_prefs_midi();
+        else if (it == 14) wb_app_scanner();
+        else if (it == 15) wb_app_prefs_scanner();
+        else if (it == 16) wb_app_prefs_mui();
+        else if (it == 17) wb_app_mui_psi();
+        else if (it == 18) wb_app_prefs_memory();
+        else if (it == 19) wb_app_showconfig();
+        else if (it == 20) wb_app_prefs_screenmode();
+        else if (it == 21) wb_app_prefs_overscan();
+        else if (it == 22) wb_app_keyshow();
+        else if (it == 23) wb_app_colors();
+        else if (it == 24) wb_app_find();
+        else if (it == 25) wb_app_amigamarkdown(NULL);
+        else if (it == 26) wb_app_amigajson(NULL);
+        else if (it == 27) wb_app_amigapdf(NULL);
         else if (it == 28) { populate_desktop_icons(); intuition_redraw_all(); }
+    } else if (m == 4) { /* Internet */
+        if (it == 0) wb_app_amigaweb(NULL);
+        else if (it == 1) wb_app_amigawebirc(NULL);
+        else if (it == 2) wb_app_amitelnet(NULL);
+        else if (it == 3) wb_app_amigaftp60(NULL);
+        else if (it == 4) wb_app_amiwork(NULL);
+        else if (it == 5) wb_app_prefs_gdrive();
+        else if (it == 6) wb_app_prefs_downloads();
     }
 }
 

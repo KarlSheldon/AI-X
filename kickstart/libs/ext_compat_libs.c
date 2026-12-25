@@ -127,7 +127,25 @@ ULONG rtGetLongA(LONG *longptr, const char *title, APTR reqinfo, const struct Ta
 }
 
 ULONG rtFontRequestA(APTR fontreq, const char *title, const struct TagItem *taglist) {
-    (void)fontreq; (void)title; (void)taglist;
+    (void)title; (void)taglist;
+#ifdef PFS3_FREESTANDING
+    APTR ar = AllocAslRequest(ASL_FontRequest, NULL);
+    if (ar) {
+        BOOL ok = AslRequest(ar, NULL);
+        if (ok && fontreq) {
+            struct FontRequester *fo = (struct FontRequester *)ar;
+            rt_req_hdr_t *h = ((rt_req_hdr_t *)fontreq) - 1;
+            if (h->magic == 0x52545131U) {
+                wb_strncpy(h->title, fo->fo_Attr.ta_Name ? fo->fo_Attr.ta_Name : "", sizeof(h->title) - 1);
+                h->title[sizeof(h->title) - 1] = '\0';
+            }
+        }
+        FreeAslRequest(ar);
+        return ok ? 1U : 0U;
+    }
+#else
+    (void)fontreq;
+#endif
     return 0U;
 }
 
