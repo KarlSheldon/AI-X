@@ -679,65 +679,302 @@ const char *aw_hit_test_link(aw_tab_t *tab, int vx, int vy) {
     return NULL;
 }
 
+/* ==================== Modern Vector Icon & Rounded Primitives ==================== */
+static inline void aw_px(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H) fb[y * W + x] = col;
+}
+
+static void aw_fill_rrect(uint32_t *fb, int W, int H, int x, int y, int w, int h, uint32_t col) {
+    if (w <= 2 || h <= 2) { aw_fill_rect(fb, W, H, x, y, w, h, col); return; }
+    aw_fill_rect(fb, W, H, x + 1, y, w - 2, 1, col);
+    aw_fill_rect(fb, W, H, x, y + 1, w, h - 2, col);
+    aw_fill_rect(fb, W, H, x + 1, y + h - 1, w - 2, 1, col);
+}
+
+static void aw_draw_rrect(uint32_t *fb, int W, int H, int x, int y, int w, int h, uint32_t col) {
+    if (w <= 2 || h <= 2) { aw_draw_rect(fb, W, H, x, y, w, h, 1, col); return; }
+    aw_fill_rect(fb, W, H, x + 1, y, w - 2, 1, col);
+    aw_fill_rect(fb, W, H, x + 1, y + h - 1, w - 2, 1, col);
+    aw_fill_rect(fb, W, H, x, y + 1, 1, h - 2, col);
+    aw_fill_rect(fb, W, H, x + w - 1, y + 1, 1, h - 2, col);
+}
+
+static void aw_draw_line_px(uint32_t *fb, int W, int H, int x0, int y0, int x1, int y1, uint32_t col) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        aw_px(fb, W, H, x0, y0, col);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+/* 16x16 centered icons (cx, cy = top-left of 16x16 box) */
+static void aw_icon_back(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_fill_rect(fb, W, H, x + 4, y + 7, 9, 2, col);
+    aw_draw_line_px(fb, W, H, x + 3, y + 7, x + 8, y + 2, col);
+    aw_draw_line_px(fb, W, H, x + 4, y + 7, x + 8, y + 3, col);
+    aw_draw_line_px(fb, W, H, x + 3, y + 8, x + 8, y + 13, col);
+    aw_draw_line_px(fb, W, H, x + 4, y + 8, x + 8, y + 12, col);
+}
+
+static void aw_icon_fwd(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_fill_rect(fb, W, H, x + 3, y + 7, 9, 2, col);
+    aw_draw_line_px(fb, W, H, x + 12, y + 7, x + 7, y + 2, col);
+    aw_draw_line_px(fb, W, H, x + 11, y + 7, x + 7, y + 3, col);
+    aw_draw_line_px(fb, W, H, x + 12, y + 8, x + 7, y + 13, col);
+    aw_draw_line_px(fb, W, H, x + 11, y + 8, x + 7, y + 12, col);
+}
+
+static void aw_icon_reload(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_fill_rect(fb, W, H, x + 5, y + 2, 6, 2, col);
+    aw_fill_rect(fb, W, H, x + 5, y + 12, 6, 2, col);
+    aw_fill_rect(fb, W, H, x + 2, y + 5, 2, 6, col);
+    aw_fill_rect(fb, W, H, x + 12, y + 7, 2, 4, col);
+    aw_px(fb, W, H, x + 4, y + 4, col); aw_px(fb, W, H, x + 4, y + 11, col);
+    aw_px(fb, W, H, x + 11, y + 11, col);
+    /* Top-right arrowhead */
+    aw_fill_rect(fb, W, H, x + 9, y + 5, 5, 2, col);
+    aw_fill_rect(fb, W, H, x + 11, y + 1, 2, 5, col);
+}
+
+static void aw_icon_home(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_draw_line_px(fb, W, H, x + 7, y + 2, x + 1, y + 8, col);
+    aw_draw_line_px(fb, W, H, x + 8, y + 2, x + 14, y + 8, col);
+    aw_draw_line_px(fb, W, H, x + 7, y + 3, x + 2, y + 8, col);
+    aw_draw_line_px(fb, W, H, x + 8, y + 3, x + 13, y + 8, col);
+    aw_fill_rect(fb, W, H, x + 3, y + 8, 2, 6, col);
+    aw_fill_rect(fb, W, H, x + 11, y + 8, 2, 6, col);
+    aw_fill_rect(fb, W, H, x + 3, y + 12, 10, 2, col);
+    aw_fill_rect(fb, W, H, x + 6, y + 9, 4, 3, col);
+}
+
+static void aw_icon_lock(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    /* Shackle */
+    aw_fill_rect(fb, W, H, x + 3, y + 1, 4, 1, col);
+    aw_fill_rect(fb, W, H, x + 2, y + 2, 1, 3, col);
+    aw_fill_rect(fb, W, H, x + 7, y + 2, 1, 3, col);
+    /* Body */
+    aw_fill_rrect(fb, W, H, x + 1, y + 5, 8, 6, col);
+    aw_px(fb, W, H, x + 4, y + 7, 0xFF15803DU);
+    aw_px(fb, W, H, x + 5, y + 7, 0xFF15803DU);
+    aw_px(fb, W, H, x + 4, y + 8, 0xFF15803DU);
+    aw_px(fb, W, H, x + 5, y + 8, 0xFF15803DU);
+}
+
+static void aw_icon_globe(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_draw_rrect(fb, W, H, x + 1, y + 1, 8, 9, col);
+    aw_fill_rect(fb, W, H, x + 1, y + 5, 8, 1, col);
+    aw_fill_rect(fb, W, H, x + 4, y + 1, 1, 9, col);
+    aw_px(fb, W, H, x + 2, y + 3, col); aw_px(fb, W, H, x + 7, y + 3, col);
+    aw_px(fb, W, H, x + 2, y + 7, col); aw_px(fb, W, H, x + 7, y + 7, col);
+}
+
+static void aw_icon_star(uint32_t *fb, int W, int H, int x, int y, uint32_t col, bool filled) {
+    static const uint16_t mask_full[11] = {
+        0x0040, 0x00E0, 0x00E0, 0x01F0,
+        0x3FFC, 0x1FF8, 0x0FF0, 0x07E0,
+        0x0E70, 0x1C38, 0x300C
+    };
+    static const uint16_t mask_out[11] = {
+        0x0040, 0x00A0, 0x00A0, 0x0110,
+        0x3E7C, 0x1008, 0x0810, 0x0420,
+        0x0A50, 0x1818, 0x300C
+    };
+    const uint16_t *m = filled ? mask_full : mask_out;
+    for (int r = 0; r < 11; r++) {
+        for (int c = 0; c < 14; c++) {
+            if (m[r] & (1U << (13 - c))) aw_px(fb, W, H, x + c, y + r, col);
+        }
+    }
+}
+
+static void aw_icon_favourites(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_fill_rect(fb, W, H, x + 3, y + 2, 10, 2, col);
+    aw_fill_rect(fb, W, H, x + 3, y + 4, 2, 10, col);
+    aw_fill_rect(fb, W, H, x + 11, y + 4, 2, 10, col);
+    aw_draw_line_px(fb, W, H, x + 3, y + 13, x + 7, y + 9, col);
+    aw_draw_line_px(fb, W, H, x + 12, y + 13, x + 8, y + 9, col);
+    aw_fill_rect(fb, W, H, x + 5, y + 4, 6, 4, col);
+}
+
+static void aw_icon_save(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_draw_rrect(fb, W, H, x + 2, y + 2, 12, 12, col);
+    aw_fill_rect(fb, W, H, x + 4, y + 2, 7, 4, col);
+    aw_fill_rect(fb, W, H, x + 5, y + 8, 6, 5, col);
+    aw_px(fb, W, H, x + 9, y + 3, 0xFF263042U);
+}
+
+static void aw_icon_print(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_fill_rect(fb, W, H, x + 4, y + 2, 8, 3, col);      /* top paper */
+    aw_fill_rrect(fb, W, H, x + 1, y + 5, 14, 6, col);    /* printer body */
+    aw_fill_rect(fb, W, H, x + 4, y + 9, 8, 5, 0xFFE2E8F0U); /* output sheet */
+    aw_draw_rect(fb, W, H, x + 4, y + 9, 8, 5, 1, col);
+    aw_px(fb, W, H, x + 12, y + 7, 0xFF22C55EU);          /* status LED */
+}
+
+static void aw_icon_downloads(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_fill_rect(fb, W, H, x + 7, y + 2, 2, 7, col);
+    aw_draw_line_px(fb, W, H, x + 4, y + 6, x + 7, y + 9, col);
+    aw_draw_line_px(fb, W, H, x + 11, y + 6, x + 8, y + 9, col);
+    aw_draw_line_px(fb, W, H, x + 4, y + 7, x + 7, y + 10, col);
+    aw_draw_line_px(fb, W, H, x + 11, y + 7, x + 8, y + 10, col);
+    aw_fill_rect(fb, W, H, x + 2, y + 11, 2, 3, col);
+    aw_fill_rect(fb, W, H, x + 12, y + 11, 2, 3, col);
+    aw_fill_rect(fb, W, H, x + 2, y + 12, 12, 2, col);
+}
+
+static void aw_icon_devtools(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+    aw_draw_line_px(fb, W, H, x + 5, y + 4, x + 1, y + 8, col);
+    aw_draw_line_px(fb, W, H, x + 1, y + 8, x + 5, y + 12, col);
+    aw_draw_line_px(fb, W, H, x + 10, y + 4, x + 14, y + 8, col);
+    aw_draw_line_px(fb, W, H, x + 14, y + 8, x + 10, y + 12, col);
+    aw_draw_line_px(fb, W, H, x + 9, y + 3, x + 6, y + 13, col);
+}
+
+static void aw_draw_shadow(uint32_t *fb, int W, int H, int x, int y, int w, int h) {
+    aw_fill_rect(fb, W, H, x + 4, y + h, w, 4, 0xFF0A0E14U);
+    aw_fill_rect(fb, W, H, x + w, y + 4, 4, h, 0xFF0A0E14U);
+}
+
 void aw_render_frame(aw_app_t *app) {
     if (!app || !app->fb) return;
     uint32_t t_r0 = aw_ren_now_ms();
     uint32_t *fb = app->fb;
     int W = app->win_w, H = app->win_h;
     aw_tab_t *tab = &app->tabs[app->active_tab];
+    static const char *const menu_titles[AW_MENU_COUNT] = {
+        "File", "Edit", "View", "Favourites", "Tools", "Help"
+    };
 
-    /* 1. Chrome Top: Tab Strip */
-    aw_fill_rect(fb, W, H, 0, 0, W, AW_TABBAR_H, 0xFF1E222AU);
-    int tx = 6, tw = 152;
+    /* 0. Modern Top Menu Bar */
+    aw_fill_rect(fb, W, H, 0, 0, W, AW_MENUBAR_H, 0xFF121722U);
+    aw_fill_rect(fb, W, H, 0, AW_MENUBAR_H - 1, W, 1, 0xFF273247U);
+    for (int m = 0; m < AW_MENU_COUNT; m++) {
+        bool act = (app->open_menu == m);
+        if (act) aw_fill_rrect(fb, W, H, AW_MENU_X[m], 2, AW_MENU_W[m], AW_MENUBAR_H - 4, 0xFF2563EBU);
+        aw_draw_text(fb, W, H, AW_MENU_X[m] + 8, 16, menu_titles[m], 11,
+                     act ? 0xFFFFFFFFU : 0xFFCBD5E1U, false, AW_MENU_W[m] - 8, 0, AW_MENUBAR_H);
+    }
+    {
+        char mright[96];
+        snprintf(mright, sizeof(mright), "Search: %s  |  AmigaWeb 1.5", aw_search_engine_name(app->search_engine));
+        aw_draw_text(fb, W, H, W - 220, 16, mright, 10, 0xFF94A3B8U, false, 212, 0, AW_MENUBAR_H);
+    }
+
+    /* 1. Modern Tab Strip */
+    int ty0 = AW_MENUBAR_H;
+    aw_fill_rect(fb, W, H, 0, ty0, W, AW_TABBAR_H, 0xFF1A202CU);
+    int tx = 6, tw = 156;
     for (int i = 0; i < app->tab_count; i++) {
         bool act = (i == app->active_tab);
-        aw_fill_rect(fb, W, H, tx, 4, tw - 4, AW_TABBAR_H - 4, act ? 0xFF2D333EU : 0xFF252A33U);
-        if (act) aw_fill_rect(fb, W, H, tx, 4, tw - 4, 2, 0xFF63B3EDU);
-        aw_draw_text(fb, W, H, tx + 8, 21, app->tabs[i].title[0] ? app->tabs[i].title : "New Tab",
-                     11, act ? 0xFFFFFFFFU : 0xFFA0AEC0U, false, tw - 34, 0, AW_TABBAR_H);
-        aw_draw_text(fb, W, H, tx + tw - 20, 20, "x", 11, 0xFFA0AEC0U, true, 16, 0, AW_TABBAR_H);
+        aw_fill_rrect(fb, W, H, tx, ty0 + 4, tw - 4, AW_TABBAR_H - 4, act ? 0xFF263042U : 0xFF1E2533U);
+        if (act) aw_fill_rect(fb, W, H, tx + 1, ty0 + 4, tw - 6, 2, 0xFF38BDF8U);
+        uint32_t dot = app->tabs[i].is_tls ? 0xFF22C55EU : 0xFF64748BU;
+        aw_fill_rrect(fb, W, H, tx + 7, ty0 + 13, 6, 6, dot);
+        aw_draw_text(fb, W, H, tx + 17, ty0 + 21, app->tabs[i].title[0] ? app->tabs[i].title : "New Tab",
+                     11, act ? 0xFFFFFFFFU : 0xFF94A3B8U, false, tw - 42, ty0, ty0 + AW_TABBAR_H);
+        aw_draw_text(fb, W, H, tx + tw - 20, ty0 + 20, "x", 11, 0xFF94A3B8U, true, 16, ty0, ty0 + AW_TABBAR_H);
         tx += tw;
     }
-    aw_fill_rect(fb, W, H, tx + 2, 6, 24, 20, 0xFF2D333EU);
-    aw_draw_text(fb, W, H, tx + 9, 21, "+", 14, 0xFFE2E8F0U, true, 16, 0, AW_TABBAR_H);
+    aw_fill_rrect(fb, W, H, tx + 2, ty0 + 6, 24, 20, 0xFF263042U);
+    aw_draw_text(fb, W, H, tx + 9, ty0 + 21, "+", 14, 0xFFE2E8F0U, true, 16, ty0, ty0 + AW_TABBAR_H);
 
-    /* 2. Navigation Bar */
-    aw_fill_rect(fb, W, H, 0, AW_TABBAR_H, W, AW_NAVBAR_H, 0xFF2D333EU);
-    static const char *nav_lbl[] = { "<", ">", "R", "H" };
+    /* 2. Modern Icon Toolbar */
+    int ny0 = AW_MENUBAR_H + AW_TABBAR_H;
+    aw_fill_rect(fb, W, H, 0, ny0, W, AW_NAVBAR_H, 0xFF263042U);
+    aw_fill_rect(fb, W, H, 0, AW_CHROME_TOP - 1, W, 1, 0xFF3B4861U);
+
+    bool can_back = (tab->hist_pos > 1);
+    bool can_fwd  = (tab->hist_pos < tab->hist_len);
     for (int i = 0; i < 4; i++) {
-        int bx = 6 + i * 28;
-        aw_fill_rect(fb, W, H, bx, AW_TABBAR_H + 6, 24, 26, 0xFF394150U);
-        aw_draw_text(fb, W, H, bx + 7, AW_TABBAR_H + 24, nav_lbl[i], 12, 0xFFE2E8F0U, true, 18, AW_TABBAR_H, AW_CHROME_TOP);
+        int bx = AW_NAV_BTN_X(i), by = AW_TB_BTN_Y;
+        aw_fill_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, 0xFF334155U);
+        aw_draw_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, 0xFF475569U);
+        uint32_t ic = 0xFFE2E8F0U;
+        if (i == 0) { if (!can_back) ic = 0xFF64748BU; aw_icon_back(fb, W, H, bx + 6, by + 6, ic); }
+        else if (i == 1) { if (!can_fwd) ic = 0xFF64748BU; aw_icon_fwd(fb, W, H, bx + 6, by + 6, ic); }
+        else if (i == 2) aw_icon_reload(fb, W, H, bx + 6, by + 6, ic);
+        else aw_icon_home(fb, W, H, bx + 6, by + 6, ic);
     }
-    int ux = 122, uw = W - 122 - 196;
-    if (uw < 160) uw = 160;
-    aw_fill_rect(fb, W, H, ux, AW_TABBAR_H + 5, uw, 28, 0xFF191C22U);
-    aw_draw_rect(fb, W, H, ux, AW_TABBAR_H + 5, uw, 28, 1, app->url_focused ? 0xFF63B3EDU : 0xFF4A5568U);
-    const char *badge = tab->is_tls ? "TLS" :
-                        (strncasecmp(tab->url, "ftp://", 6) == 0 ? "FTP" :
-                         (strncasecmp(tab->url, "http://", 7) == 0 ? "HTTP" :
-                          (strncasecmp(tab->url, "about:", 6) == 0 ? "SYS" : "FILE")));
-    uint32_t bcol = tab->is_tls ? 0xFF2F855AU :
-                    (strncasecmp(tab->url, "ftp://", 6) == 0 ? 0xFF2B6CB0U : 0xFF4A5568U);
-    aw_fill_rect(fb, W, H, ux + 4, AW_TABBAR_H + 9, 36, 20, bcol);
-    aw_draw_text(fb, W, H, ux + 8, AW_TABBAR_H + 23, badge, 10, 0xFFFFFFFFU, true, 32, AW_TABBAR_H, AW_CHROME_TOP);
-    aw_draw_text(fb, W, H, ux + 46, AW_TABBAR_H + 23,
-                 app->url_focused ? app->url_edit : tab->url,
-                 12, 0xFFE2E8F0U, true, uw - 54, AW_TABBAR_H, AW_CHROME_TOP);
 
-    static const char *rb[] = { "BM", "DL", "Dev" };
-    for (int i = 0; i < 3; i++) {
-        int bx = W - 186 + i * 60;
-        bool hi = (i == 2 && app->show_devtools) || (i == 0 && app->show_bookmarks);
-        aw_fill_rect(fb, W, H, bx, AW_TABBAR_H + 6, 54, 26, hi ? 0xFF2B6CB0U : 0xFF394150U);
-        aw_draw_text(fb, W, H, bx + 12, AW_TABBAR_H + 23, rb[i], 11, 0xFFFFFFFFU, true, 44, AW_TABBAR_H, AW_CHROME_TOP);
+    /* Center Modern Omnibox (Protocol Badge | Search Engine Pill | URL/Search | Star) */
+    int ux = AW_OMNI_X, uw = AW_OMNI_W(W), uy = AW_TB_BTN_Y;
+    aw_fill_rrect(fb, W, H, ux, uy, uw, AW_TB_BTN_S, 0xFF121722U);
+    aw_draw_rrect(fb, W, H, ux, uy, uw, AW_TB_BTN_S, app->url_focused ? 0xFF38BDF8U : 0xFF475569U);
+
+    bool is_ftp = (strncasecmp(tab->url, "ftp://", 6) == 0);
+    bool is_http = (strncasecmp(tab->url, "http://", 7) == 0);
+    bool is_about = (strncasecmp(tab->url, "about:", 6) == 0);
+    const char *badge = tab->is_tls ? "TLS" : (is_ftp ? "FTP" : (is_http ? "WEB" : (is_about ? "SYS" : "FILE")));
+    uint32_t bcol = tab->is_tls ? 0xFF15803DU : (is_ftp ? 0xFF2563EBU : 0xFF334155U);
+    aw_fill_rrect(fb, W, H, ux + 4, uy + 4, AW_OMNI_PROTO_W, 20, bcol);
+    if (tab->is_tls) aw_icon_lock(fb, W, H, ux + 7, uy + 8, 0xFFBBF7D0U);
+    else aw_icon_globe(fb, W, H, ux + 7, uy + 9, 0xFFCBD5E1U);
+    aw_draw_text(fb, W, H, ux + 20, uy + 18, badge, 9, 0xFFFFFFFFU, true, 30, uy, uy + AW_TB_BTN_S);
+
+    static const uint32_t eng_cols[AW_SEARCH_COUNT] = {
+        0xFF2563EBU, /* Google */
+        0xFFD97706U, /* DuckDuckGo */
+        0xFF7C3AEDU, /* Aminet */
+        0xFF475569U  /* Wikipedia */
+    };
+    int se = (app->search_engine >= 0 && app->search_engine < AW_SEARCH_COUNT) ? app->search_engine : 0;
+    aw_fill_rrect(fb, W, H, ux + AW_OMNI_ENG_OFF, uy + 4, AW_OMNI_ENG_W, 20, eng_cols[se]);
+    const char *etag = aw_search_engine_tag(se);
+    aw_draw_text(fb, W, H, ux + AW_OMNI_ENG_OFF + ((int)strlen(etag) == 1 ? 13 : 6), uy + 18,
+                 etag, 10, 0xFFFFFFFFU, true, AW_OMNI_ENG_W - 6, uy, uy + AW_TB_BTN_S);
+
+    int text_x = ux + AW_OMNI_ENG_OFF + AW_OMNI_ENG_W + 8;
+    int text_w = uw - (AW_OMNI_ENG_OFF + AW_OMNI_ENG_W + 8) - AW_OMNI_STAR_W - 4;
+    if (app->url_focused && !app->url_edit[0]) {
+        aw_draw_text(fb, W, H, text_x, uy + 19, "Search or enter web address...", 11,
+                     0xFF64748BU, false, text_w, uy, uy + AW_TB_BTN_S);
+        aw_fill_rect(fb, W, H, text_x, uy + 6, 2, 16, 0xFF38BDF8U);
+    } else {
+        const char *ot = app->url_focused ? app->url_edit : tab->url;
+        int tw_px = aw_draw_text(fb, W, H, text_x, uy + 19, ot, 12,
+                                 0xFFE2E8F0U, true, text_w, uy, uy + AW_TB_BTN_S);
+        if (app->url_focused) aw_fill_rect(fb, W, H, text_x + tw_px + 1, uy + 6, 2, 16, 0xFF38BDF8U);
+    }
+
+    /* Inline Favourite Star */
+    bool is_fav = aw_is_favourite(app, tab->url);
+    aw_icon_star(fb, W, H, ux + uw - 20, uy + 8, is_fav ? 0xFFFACC15U : 0xFF94A3B8U, is_fav);
+
+    /* Right 5 Action Icon Buttons: Favourites | Save | Print | Downloads | DevTools */
+    for (int i = 0; i < 5; i++) {
+        int bx = AW_ACT_BTN_X(W, i), by = AW_TB_BTN_Y;
+        bool hi = (i == 0 && app->show_bookmarks) ||
+                  (i == 3 && app->show_downloads) ||
+                  (i == 4 && app->show_devtools);
+        aw_fill_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, hi ? 0xFF2563EBU : 0xFF334155U);
+        aw_draw_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, hi ? 0xFF60A5FAU : 0xFF475569U);
+        uint32_t ic = hi ? 0xFFFFFFFFU : 0xFFE2E8F0U;
+        if (i == 0) aw_icon_favourites(fb, W, H, bx + 6, by + 6, ic);
+        else if (i == 1) aw_icon_save(fb, W, H, bx + 6, by + 6, ic);
+        else if (i == 2) aw_icon_print(fb, W, H, bx + 6, by + 6, ic);
+        else if (i == 3) {
+            aw_icon_downloads(fb, W, H, bx + 6, by + 6, ic);
+            if (app->download_count > 0) {
+                char nb[8];
+                snprintf(nb, sizeof(nb), "%d", app->download_count > 9 ? 9 : app->download_count);
+                aw_fill_rrect(fb, W, H, bx + 16, by - 2, 14, 13, 0xFF16A34AU);
+                aw_draw_text(fb, W, H, bx + 20, by + 8, nb, 9, 0xFFFFFFFFU, true, 12, by - 2, by + 12);
+            }
+        } else {
+            aw_icon_devtools(fb, W, H, bx + 6, by + 6, ic);
+        }
     }
 
     /* 3. Viewport (respects page's body background color!) */
     int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
     int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
     int vy0 = AW_CHROME_TOP;
-    int vy1 = H - dt_h - sh_h;
+    int vy1 = H - dt_h - sh_h - AW_STATUS_H;
     uint32_t vbg = tab->page_bg ? tab->page_bg : 0xFF101C2EU;
     aw_fill_rect(fb, W, H, 0, vy0, W, vy1 - vy0, vbg);
 
@@ -752,7 +989,7 @@ void aw_render_frame(aw_app_t *app) {
         }
         if (b->flags & AW_BOX_HAS_BORDER) {
             uint32_t bc = b->border_color;
-            if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF3182CEU;
+            if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF38BDF8U;
             aw_draw_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_w > 0 ? b->border_w : 1, bc);
         }
         if (b->flags & AW_BOX_IS_INPUT) {
@@ -795,13 +1032,11 @@ void aw_render_frame(aw_app_t *app) {
         }
     }
 
-    /* Proportional vertical scrollbar when content overflows viewport */
+    /* Proportional vertical scrollbar */
     {
         int vh = vy1 - vy0;
         if (vh > 16 && tab->content_h > vh) {
-            int track_x = W - 8;
-            int track_y = vy0 + 2;
-            int track_h = vh - 4;
+            int track_x = W - 8, track_y = vy0 + 2, track_h = vh - 4;
             aw_fill_rect(fb, W, H, track_x, track_y, 6, track_h, 0xFF2A3140U);
             int thumb_h = (int)(((int64_t)track_h * (int64_t)vh) / (int64_t)tab->content_h);
             if (thumb_h < 20) thumb_h = 20;
@@ -811,55 +1046,60 @@ void aw_render_frame(aw_app_t *app) {
             if (sy < 0) sy = 0;
             if (sy > max_scroll) sy = max_scroll;
             int thumb_y = track_y + (max_scroll > 0 ? (int)(((int64_t)(track_h - thumb_h) * (int64_t)sy) / (int64_t)max_scroll) : 0);
-            aw_fill_rect(fb, W, H, track_x + 1, thumb_y, 4, thumb_h, 0xFF63B3EDU);
+            aw_fill_rect(fb, W, H, track_x + 1, thumb_y, 4, thumb_h, 0xFF38BDF8U);
         }
     }
 
-    /* Optional Bookmarks dropdown */
-    if (app->show_bookmarks && app->bookmark_count > 0) {
-        int bw = 240, bh = app->bookmark_count * 22 + 8;
-        int bx = W - 260, by = vy0 + 2;
-        aw_fill_rect(fb, W, H, bx, by, bw, bh, 0xFF1E222AU);
-        aw_draw_rect(fb, W, H, bx, by, bw, bh, 1, 0xFF63B3EDU);
-        for (int i = 0; i < app->bookmark_count; i++) {
-            aw_draw_text(fb, W, H, bx + 10, by + 18 + i * 22, app->bookmarks[i][0],
-                         12, 0xFFE2E8F0U, false, bw - 20, by, by + bh);
-        }
+    /* 3b. Bottom Status Bar */
+    {
+        int sty = vy1;
+        aw_fill_rect(fb, W, H, 0, sty, W, AW_STATUS_H, 0xFF161C28U);
+        aw_fill_rect(fb, W, H, 0, sty, W, 1, 0xFF2D3748U);
+        bool show_toast = (app->toast_msg[0] && aw_ren_now_ms() < app->toast_until_ms);
+        const char *lmsg = show_toast ? app->toast_msg : (tab->url[0] ? tab->url : "Ready");
+        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10,
+                     show_toast ? 0xFF4ADE80U : 0xFF94A3B8U, false, W - 300, sty, sty + AW_STATUS_H);
+        char rmsg[128];
+        snprintf(rmsg, sizeof(rmsg), "Zoom: %d%%  |  Search: %s  |  %s",
+                 app->zoom_pct ? app->zoom_pct : 100,
+                 aw_search_engine_name(app->search_engine),
+                 app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"));
+        aw_draw_text(fb, W, H, W - 280, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 272, sty, sty + AW_STATUS_H);
     }
 
     /* 4. Downloads Shelf */
     if (sh_h > 0) {
-        int sy = vy1;
-        aw_fill_rect(fb, W, H, 0, sy, W, sh_h, 0xFF252A33U);
-        aw_fill_rect(fb, W, H, 0, sy, W, 1, 0xFF4A5568U);
+        int sy = vy1 + AW_STATUS_H;
+        aw_fill_rect(fb, W, H, 0, sy, W, sh_h, 0xFF1E2533U);
+        aw_fill_rect(fb, W, H, 0, sy, W, 1, 0xFF3B4861U);
         aw_download_entry_t *dl = &app->downloads[app->download_count - 1];
         char dtxt[192];
-        snprintf(dtxt, sizeof(dtxt), "Downloaded: %s (%lu B) [%s]", dl->filename, (unsigned long)dl->bytes, dl->status);
-        aw_draw_text(fb, W, H, 10, sy + 21, dtxt, 11, 0xFF9AE6B4U, true, W - 200, sy, sy + sh_h);
-        aw_fill_rect(fb, W, H, W - 160, sy + 6, 68, 22, 0xFF2B6CB0U);
-        aw_draw_text(fb, W, H, W - 144, sy + 21, "Open", 11, 0xFFFFFFFFU, true, 56, sy, sy + sh_h);
-        aw_fill_rect(fb, W, H, W - 82, sy + 6, 74, 22, 0xFF4A5568U);
-        aw_draw_text(fb, W, H, W - 68, sy + 21, "Folder", 11, 0xFFFFFFFFU, true, 64, sy, sy + sh_h);
+        snprintf(dtxt, sizeof(dtxt), "Latest: %s (%lu B) [%s]", dl->filename, (unsigned long)dl->bytes, dl->status);
+        aw_draw_text(fb, W, H, 10, sy + 21, dtxt, 11, 0xFF4ADE80U, true, W - 200, sy, sy + sh_h);
+        aw_fill_rrect(fb, W, H, W - 160, sy + 6, 68, 22, 0xFF2563EBU);
+        aw_draw_text(fb, W, H, W - 142, sy + 21, "Open", 11, 0xFFFFFFFFU, true, 56, sy, sy + sh_h);
+        aw_fill_rrect(fb, W, H, W - 82, sy + 6, 74, 22, 0xFF475569U);
+        aw_draw_text(fb, W, H, W - 66, sy + 21, "List", 11, 0xFFFFFFFFU, true, 64, sy, sy + sh_h);
     }
 
-    /* 5. Collapsible DevTools Drawer (Console | Network | Memory + [Trim]) */
+    /* 5. Collapsible DevTools Drawer */
     if (dt_h > 0) {
         int dy = H - dt_h;
-        aw_fill_rect(fb, W, H, 0, dy, W, dt_h, 0xFF181B20U);
-        aw_fill_rect(fb, W, H, 0, dy, W, 24, 0xFF232730U);
-        aw_fill_rect(fb, W, H, 0, dy, W, 1, 0xFF4A5568U);
+        aw_fill_rect(fb, W, H, 0, dy, W, dt_h, 0xFF121722U);
+        aw_fill_rect(fb, W, H, 0, dy, W, 24, 0xFF1E2533U);
+        aw_fill_rect(fb, W, H, 0, dy, W, 1, 0xFF3B4861U);
 
         static const char *dt_tabs[] = { "Console", "Network", "Memory" };
         for (int i = 0; i < 3; i++) {
             int dx = 6 + i * 78;
-            aw_fill_rect(fb, W, H, dx, dy + 2, 74, 20, app->devtools_tab == i ? 0xFF2B6CB0U : 0xFF2D333EU);
+            aw_fill_rrect(fb, W, H, dx, dy + 2, 74, 20, app->devtools_tab == i ? 0xFF2563EBU : 0xFF2D3748U);
             aw_draw_text(fb, W, H, dx + 12, dy + 16, dt_tabs[i], 11, 0xFFFFFFFFU, true, 62, dy, dy + 24);
         }
-        aw_fill_rect(fb, W, H, W - 70, dy + 2, 62, 20, 0xFF2F855AU);
+        aw_fill_rrect(fb, W, H, W - 70, dy + 2, 62, 20, 0xFF15803DU);
         aw_draw_text(fb, W, H, W - 56, dy + 16, "Trim", 11, 0xFFFFFFFFU, true, 50, dy, dy + 24);
         char info[192];
-        snprintf(info, sizeof(info), "AmigaWeb 1.4 | DL: %s", app->downloads_dir_amiga);
-        aw_draw_text(fb, W, H, 248, dy + 16, info, 11, 0xFFA0AEC0U, true, W - 328, dy, dy + 24);
+        snprintf(info, sizeof(info), "AmigaWeb 1.5 | DL: %s", app->downloads_dir_amiga);
+        aw_draw_text(fb, W, H, 248, dy + 16, info, 11, 0xFF94A3B8U, true, W - 328, dy, dy + 24);
 
         int ry = dy + 40;
         if (app->devtools_tab == 0) {
@@ -913,12 +1153,13 @@ void aw_render_frame(aw_app_t *app) {
                      (unsigned long)(ms.exec_free_bytes / 1024U),
                      (unsigned)ms.hmem_free_mib, (unsigned)ms.hmem_total_mib,
                      (unsigned)ms.rad_count, app->tab_count, AW_MAX_TABS);
-            snprintf(lines[6], sizeof(lines[6]), "Profile    : %s | JS=%s (%luMiB) | CA=%s | [Trim] flushes caches",
+            snprintf(lines[6], sizeof(lines[6]), "Profile    : %s | JS=%s (%luMiB) | CA=%s | Search=%s | [Trim]",
                      app->low_mem ? "LOW-MEM" : (app->high_mem ? "HIGH-MEM" : "STANDARD"),
                      app->js_engine == AW_JS_ENGINE_MUJS ? "MuJS" :
                      (app->js_engine == AW_JS_ENGINE_OFF ? "OFF" : "QuickJS"),
                      (unsigned long)(app->js_mem_limit >> 20),
-                     app->use_full_ca ? "full" : "fast");
+                     app->use_full_ca ? "full" : "fast",
+                     aw_search_engine_name(app->search_engine));
             for (int i = 0; i < 7 && ry < H - 4; i++) {
                 aw_draw_text(fb, W, H, 10, ry, lines[i], 11,
                              i == 0 ? 0xFF9AE6B4U : (i == 4 || i == 5 ? 0xFF63B3EDU : 0xFFE2E8F0U),
@@ -926,5 +1167,136 @@ void aw_render_frame(aw_app_t *app) {
                 ry += 17;
             }
         }
+    }
+
+    /* 6. Floating Favourites List Panel */
+    if (app->show_bookmarks) {
+        int px = W - AW_FAV_PANEL_W - 10, py = AW_CHROME_TOP + 4;
+        int ph = 36 + (app->bookmark_count > 0 ? app->bookmark_count : 1) * AW_FAV_ROW_H + 8;
+        if (ph > AW_FAV_PANEL_MAX_H) ph = AW_FAV_PANEL_MAX_H;
+        aw_draw_shadow(fb, W, H, px, py, AW_FAV_PANEL_W, ph);
+        aw_fill_rrect(fb, W, H, px, py, AW_FAV_PANEL_W, ph, 0xFF1A2232U);
+        aw_draw_rrect(fb, W, H, px, py, AW_FAV_PANEL_W, ph, 0xFF38BDF8U);
+        aw_fill_rect(fb, W, H, px + 1, py + 1, AW_FAV_PANEL_W - 2, 30, 0xFF243044U);
+        aw_icon_star(fb, W, H, px + 10, py + 10, 0xFFFACC15U, true);
+        char fh[64];
+        snprintf(fh, sizeof(fh), "Favourites (%d)", app->bookmark_count);
+        aw_draw_text(fb, W, H, px + 28, py + 20, fh, 12, 0xFFFFFFFFU, false, 160, py, py + 31);
+        aw_fill_rrect(fb, W, H, px + AW_FAV_PANEL_W - 88, py + 6, 54, 20, 0xFF15803DU);
+        aw_draw_text(fb, W, H, px + AW_FAV_PANEL_W - 80, py + 20, "+ Add", 10, 0xFFFFFFFFU, true, 46, py, py + 31);
+        aw_fill_rrect(fb, W, H, px + AW_FAV_PANEL_W - 28, py + 6, 22, 20, 0xFF475569U);
+        aw_draw_text(fb, W, H, px + AW_FAV_PANEL_W - 20, py + 20, "X", 10, 0xFFFFFFFFU, true, 16, py, py + 31);
+
+        int fy = py + 35;
+        if (app->bookmark_count == 0) {
+            aw_draw_text(fb, W, H, px + 14, fy + 16, "No favourites yet. Click + Add or Star.", 11,
+                         0xFF94A3B8U, false, AW_FAV_PANEL_W - 28, py, py + ph);
+        } else {
+            for (int i = 0; i < app->bookmark_count && fy + AW_FAV_ROW_H <= py + ph - 2; i++) {
+                if (i & 1) aw_fill_rect(fb, W, H, px + 4, fy, AW_FAV_PANEL_W - 8, AW_FAV_ROW_H - 1, 0xFF1F293BU);
+                aw_icon_star(fb, W, H, px + 10, fy + 7, 0xFFFACC15U, true);
+                aw_draw_text(fb, W, H, px + 28, fy + 12, app->bookmarks[i][0], 11,
+                             0xFFF1F5F9U, false, AW_FAV_PANEL_W - 64, py + 31, py + ph);
+                aw_draw_text(fb, W, H, px + 28, fy + 23, app->bookmarks[i][1], 9,
+                             0xFF64748BU, true, AW_FAV_PANEL_W - 64, py + 31, py + ph);
+                aw_fill_rrect(fb, W, H, px + AW_FAV_PANEL_W - 28, fy + 4, 20, 18, 0xFF7F1D1DU);
+                aw_draw_text(fb, W, H, px + AW_FAV_PANEL_W - 21, fy + 17, "x", 10, 0xFFFCA5A5U, true, 14, fy, fy + AW_FAV_ROW_H);
+                fy += AW_FAV_ROW_H;
+            }
+        }
+    }
+
+    /* 7. Floating Downloads List Panel */
+    if (app->show_downloads) {
+        int px = W - AW_DL_PANEL_W - 10, py = AW_CHROME_TOP + 4;
+        int rows = app->download_count > 0 ? app->download_count : 1;
+        int ph = 36 + rows * AW_DL_ROW_H + 8;
+        if (ph > AW_DL_PANEL_MAX_H) ph = AW_DL_PANEL_MAX_H;
+        aw_draw_shadow(fb, W, H, px, py, AW_DL_PANEL_W, ph);
+        aw_fill_rrect(fb, W, H, px, py, AW_DL_PANEL_W, ph, 0xFF1A2232U);
+        aw_draw_rrect(fb, W, H, px, py, AW_DL_PANEL_W, ph, 0xFF38BDF8U);
+        aw_fill_rect(fb, W, H, px + 1, py + 1, AW_DL_PANEL_W - 2, 30, 0xFF243044U);
+        aw_icon_downloads(fb, W, H, px + 8, py + 7, 0xFF38BDF8U);
+        char dh[64];
+        snprintf(dh, sizeof(dh), "Downloads (%d)", app->download_count);
+        aw_draw_text(fb, W, H, px + 28, py + 20, dh, 12, 0xFFFFFFFFU, false, 160, py, py + 31);
+        aw_fill_rrect(fb, W, H, px + AW_DL_PANEL_W - 140, py + 6, 54, 20, 0xFF2563EBU);
+        aw_draw_text(fb, W, H, px + AW_DL_PANEL_W - 133, py + 20, "Folder", 10, 0xFFFFFFFFU, true, 48, py, py + 31);
+        aw_fill_rrect(fb, W, H, px + AW_DL_PANEL_W - 82, py + 6, 48, 20, 0xFF475569U);
+        aw_draw_text(fb, W, H, px + AW_DL_PANEL_W - 73, py + 20, "Clear", 10, 0xFFFFFFFFU, true, 42, py, py + 31);
+        aw_fill_rrect(fb, W, H, px + AW_DL_PANEL_W - 28, py + 6, 22, 20, 0xFF475569U);
+        aw_draw_text(fb, W, H, px + AW_DL_PANEL_W - 20, py + 20, "X", 10, 0xFFFFFFFFU, true, 16, py, py + 31);
+
+        int dy = py + 35;
+        if (app->download_count == 0) {
+            aw_draw_text(fb, W, H, px + 14, dy + 17, "No downloads yet - Save a page or download a file.", 11,
+                         0xFF94A3B8U, false, AW_DL_PANEL_W - 28, py, py + ph);
+        } else {
+            for (int i = app->download_count - 1; i >= 0 && dy + AW_DL_ROW_H <= py + ph - 2; i--) {
+                aw_download_entry_t *dl = &app->downloads[i];
+                if ((app->download_count - 1 - i) & 1) {
+                    aw_fill_rect(fb, W, H, px + 4, dy, AW_DL_PANEL_W - 8, AW_DL_ROW_H - 1, 0xFF1F293BU);
+                }
+                char sz[32];
+                if (dl->bytes >= 1048576U) snprintf(sz, sizeof(sz), "%.1f MiB", (double)dl->bytes / 1048576.0);
+                else if (dl->bytes >= 1024U) snprintf(sz, sizeof(sz), "%.1f KiB", (double)dl->bytes / 1024.0);
+                else snprintf(sz, sizeof(sz), "%lu B", (unsigned long)dl->bytes);
+                char meta[96];
+                snprintf(meta, sizeof(meta), "%s  -  %s", sz, dl->status);
+                aw_draw_text(fb, W, H, px + 12, dy + 13, dl->filename, 11, 0xFFF1F5F9U, false, AW_DL_PANEL_W - 122, py + 31, py + ph);
+                aw_draw_text(fb, W, H, px + 12, dy + 25, meta, 9, dl->ok ? 0xFF4ADE80U : 0xFFFC8181U, true, AW_DL_PANEL_W - 122, py + 31, py + ph);
+                aw_fill_rrect(fb, W, H, px + AW_DL_PANEL_W - 102, dy + 5, 46, 18, dl->ok ? 0xFF15803DU : 0xFF475569U);
+                aw_draw_text(fb, W, H, px + AW_DL_PANEL_W - 94, dy + 18, dl->ok ? "OK" : "ERR", 9, 0xFFFFFFFFU, true, 36, dy, dy + AW_DL_ROW_H);
+                aw_fill_rrect(fb, W, H, px + AW_DL_PANEL_W - 52, dy + 5, 44, 18, 0xFF2563EBU);
+                aw_draw_text(fb, W, H, px + AW_DL_PANEL_W - 44, dy + 18, "Open", 9, 0xFFFFFFFFU, true, 38, dy, dy + AW_DL_ROW_H);
+                dy += AW_DL_ROW_H;
+            }
+        }
+    }
+
+    /* 8. Open Top Dropdown Menu */
+    if (app->open_menu >= 0 && app->open_menu < AW_MENU_COUNT) {
+        int m = app->open_menu;
+        int cnt = aw_menu_item_count(app, m);
+        int mx = AW_MENU_X[m], my = AW_MENUBAR_H;
+        if (mx + AW_MENU_W_DROP > W - 4) mx = W - AW_MENU_W_DROP - 4;
+        int mh = cnt * AW_MENU_ROW_H + 8;
+        aw_draw_shadow(fb, W, H, mx, my, AW_MENU_W_DROP, mh);
+        aw_fill_rrect(fb, W, H, mx, my, AW_MENU_W_DROP, mh, 0xFF1A2232U);
+        aw_draw_rrect(fb, W, H, mx, my, AW_MENU_W_DROP, mh, 0xFF38BDF8U);
+        for (int i = 0; i < cnt; i++) {
+            char lbuf[96];
+            const char *lbl = aw_menu_item_label(app, m, i, lbuf, sizeof(lbuf));
+            int ry = my + 4 + i * AW_MENU_ROW_H;
+            if (strcmp(lbl, "-") == 0) {
+                aw_fill_rect(fb, W, H, mx + 8, ry + AW_MENU_ROW_H / 2, AW_MENU_W_DROP - 16, 1, 0xFF334155U);
+            } else {
+                aw_draw_text(fb, W, H, mx + 12, ry + 16, lbl, 11, 0xFFE2E8F0U, false, AW_MENU_W_DROP - 20, my, my + mh);
+            }
+        }
+    }
+
+    /* 9. About AmigaWeb 1.5 Modal Card */
+    if (app->show_about) {
+        int mw = 420, mh = 196;
+        int mx = (W - mw) / 2, my = (H - mh) / 2;
+        aw_draw_shadow(fb, W, H, mx, my, mw, mh);
+        aw_fill_rrect(fb, W, H, mx, my, mw, mh, 0xFF1A2232U);
+        aw_draw_rrect(fb, W, H, mx, my, mw, mh, 0xFF38BDF8U);
+        aw_fill_rect(fb, W, H, mx + 1, my + 1, mw - 2, 34, 0xFF243044U);
+        aw_icon_globe(fb, W, H, mx + 14, my + 12, 0xFF38BDF8U);
+        aw_draw_text(fb, W, H, mx + 32, my + 23, "About AmigaWeb 1.5", 13, 0xFFFFFFFFU, false, mw - 48, my, my + 35);
+        char a1[128], a2[128], a3[128];
+        snprintf(a1, sizeof(a1), "Native MC68060 Web Browser (libcurl / mbedTLS / Lexbor / FreeType)");
+        snprintf(a2, sizeof(a2), "Profile: %s  |  Search: %s  |  TLS CA: %s",
+                 app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
+                 aw_search_engine_name(app->search_engine),
+                 app->use_full_ca ? "full" : "fast");
+        snprintf(a3, sizeof(a3), "Engine: QuickJS-NG / MuJS / Wasm3 / Lua 5.4  |  Print: LVO op 26");
+        aw_draw_text(fb, W, H, mx + 18, my + 62, a1, 11, 0xFFE2E8F0U, false, mw - 36, my, my + mh);
+        aw_draw_text(fb, W, H, mx + 18, my + 88, a2, 11, 0xFF9AE6B4U, false, mw - 36, my, my + mh);
+        aw_draw_text(fb, W, H, mx + 18, my + 114, a3, 11, 0xFF94A3B8U, false, mw - 36, my, my + mh);
+        aw_fill_rrect(fb, W, H, mx + mw / 2 - 44, my + mh - 42, 88, 28, 0xFF2563EBU);
+        aw_draw_text(fb, W, H, mx + mw / 2 - 10, my + mh - 23, "OK", 12, 0xFFFFFFFFU, true, 40, my, my + mh);
     }
 }

@@ -85,7 +85,7 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 
 ## Public Extension Headers (`NDK:Include_H/amigaos68k/`)
 
-- `amiga_lvo.h` — `__amiga_lvo_call()`, `amiga_dt_info_t`, `amiga_wb_event_t`, hybrid helpers including `SYS_AMIGA_LVO` ops `7..15` (`amiga_wb_win_open/blit/poll_event/set_title/close`, `amiga_wb_open_file/drawer`, `amiga_downloads_get_dir/set_dir`, `amiga_dt_decode_argb`)
+- `amiga_lvo.h` — `__amiga_lvo_call()`, `amiga_dt_info_t`, `amiga_wb_event_t`, hybrid helpers including `SYS_AMIGA_LVO` ops `7..15` (`amiga_wb_win_open/blit/poll_event/set_title/close`, `amiga_wb_open_file/drawer`, `amiga_downloads_get_dir/set_dir`, `amiga_dt_decode_argb`) and ops `24..26` (`amiga_mem_query`, `amiga_dt_decode_text`, `amiga_wb_print_window`, `amiga_wb_print_file`)
 - `datatypes_ext.h` — `GID_ARCHIVE`, `GID_DISKIMAGE`, `DIDTA_*`, `MDTA_Midi*`
 - `mount_container.h` — Container mount CLI & `FS_TYPE_ARCHIVE` (`16`)
 - `printer_pdf.h` — `amiga_prn_prefs_t`, paper/color/dither constants
@@ -96,7 +96,7 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 - `kmod.h` — Host x86_64 `.kmod` module descriptor ABI
 - `vesa.h` — VESA (`0x5001xxxx`), RTG (`0x5000xxxx`), PAL/NTSC/Multiscan/A2024 ModeIDs
 - `highmem.h` — `PV_HMEM` (`0xFF00C000`), `highmem.library` v1.0 bank switching, 64-bit extents, Exec Fast RAM, and `RAD:` RAM drive API
-- `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes (`0..23`, including `gdrive_ipc.h` `16..23`)
+- `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes (`0..26`, including `gdrive_ipc.h` `16..23`, `amiga_mem_query` `24`, `amiga_dt_decode_text` `25`, and `amiga_wb_print_window`/`amiga_wb_print_file` `26`)
 
 See `docs/WEB_BROWSER_AND_SCRIPTING.md` for `AmigaWeb`, the 13 upstream C web/scripting library ports (`mbedTLS`, `Brotli`, `nghttp2`, `libcurl`, `Lexbor`, `libpng`, `libjpeg-turbo`, `libwebp`, `FreeType 2`, `QuickJS-NG`, `Wasm3`, `Lua 5.4`, `NanoSVG`), the 13 Web Format DataTypes, and `DownloadsPrefs`.
 

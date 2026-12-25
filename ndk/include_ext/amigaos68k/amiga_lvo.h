@@ -70,6 +70,8 @@ typedef struct amiga_mem_info {
 int   amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t *out_argb, unsigned long max_bytes);
 int   amiga_mem_query(amiga_mem_info_t *out);
 int   amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes);
+int   amiga_wb_print_window(int handle, const char *job_title, unsigned long y_off, unsigned long crop_h);
+int   amiga_wb_print_file(const char *path);
 #endif
 
 #ifdef __cplusplus

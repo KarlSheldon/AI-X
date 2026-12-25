@@ -646,18 +646,19 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         aw_mem_stats_t ms;
         aw_collect_mem_stats(app, &ms);
         sb_doc_head(&sb, "about:memory");
-        sb_puts(&sb, "<h1>AmigaWeb 1.4 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.5 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
         sb_puts(&sb, "<tr><th>Metric</th><th>Current</th><th>Notes</th></tr>");
         char row[320];
         snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums | Blit: %ums</td></tr>",
                  (unsigned long)ms.app_struct_bytes, (unsigned)ms.last_render_ms, (unsigned)ms.last_blit_ms);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>Dynamic profile</td><td>%s</td><td>nodes=%d boxes=%d rules=%d js=%lu MiB</td></tr>",
+        snprintf(row, sizeof(row), "<tr><td>Dynamic profile</td><td>%s</td><td>nodes=%d boxes=%d rules=%d js=%lu MiB | search=%s</td></tr>",
                  (app && app->low_mem) ? "LOW-MEM" : ((app && app->high_mem) ? "HIGH-MEM" : "STANDARD"),
                  app ? app->max_nodes : AW_MAX_NODES_DEF,
                  app ? app->max_boxes : AW_MAX_BOXES_DEF,
                  app ? app->max_rules : AW_MAX_RULES_DEF,
-                 app ? (unsigned long)(app->js_mem_limit >> 20) : 16UL);
+                 app ? (unsigned long)(app->js_mem_limit >> 20) : 16UL,
+                 aw_search_engine_name(app ? app->search_engine : 0));
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>Doc slab arenas</td><td>%lu B</td><td>%d nodes, %d CSS rules</td></tr>",
                  (unsigned long)ms.arena_doc_bytes, ms.total_nodes, ms.total_rules);
@@ -693,7 +694,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
 
     if (page && strcasecmp(page, "plugins") == 0) {
         sb_doc_head(&sb, "about:plugins");
-        sb_puts(&sb, "<h1>AmigaWeb 1.4 Plugins, DataTypes &amp; Volumes</h1>");
+        sb_puts(&sb, "<h1>AmigaWeb 1.5 Plugins, DataTypes &amp; Volumes</h1>");
         sb_puts(&sb, "<h2>AMPL OS Plugins (SYS:Plugins/)</h2><table><tr><th>Plugin</th><th>Kind</th><th>Command</th><th>Version</th></tr>");
         DIR *dp = opendir("/sys/Plugins");
         int pcnt = 0;
@@ -744,7 +745,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
     sb_doc_head(&sb, "about:apps");
     sb_puts(&sb, "<h1>AmigaWork Suite &amp; Web Apps</h1>");
     sb_puts(&sb, "<table><tr><th>Application</th><th>Binary / Scheme</th><th>Role</th></tr>");
-    sb_puts(&sb, "<tr><td>AmigaWeb 1.4</td><td>/usr/bin/amigaweb</td><td>Dynamic-RAM, UTF-8, forms/tables, HTTP/2 + TLS 1.3 browser</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaWeb 1.5</td><td>/usr/bin/amigaweb</td><td>Modern icon toolbar, menus, favourites, downloads, search, save, print, TLS 1.3</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaWebIRC</td><td>irc:// / ircs://</td><td>IRC client with mbedTLS 3.6.2 &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmiTelnet</td><td>telnet://</td><td>Telnet client with IAC, NAWS, ANSI &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaFTP60</td><td>ftp://</td><td>C++17 FTP client/server with dual-pane Workbench GUI</td></tr>");

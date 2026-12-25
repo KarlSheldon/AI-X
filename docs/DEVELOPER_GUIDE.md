@@ -147,8 +147,11 @@ fpc -Tposix /usr/share/bp7/examples/fpc_modern.pas -o /tmp/fpc_modern
 /tmp/fpc_modern
 bp /usr/share/bp7/examples/hello_bp7.pas
 
-# Launch AmigaWeb 1.3 browser (strict-TLS ca-fast.crt, RAD-CACHE, fast Kickstart opaque blits, SYS_AMIGA_LVO ops 24-25)
+# Launch AmigaWeb 1.5 browser (icon toolbar, menus, favourites, downloads list, save/print op 26, search engines, strict-TLS ca-fast.crt)
 AmigaWeb --url https://example.com/
+AmigaWeb --search-engine google --search "amiga 68060"
+AmigaWeb --save-page --open-downloads --url SYS:Samples/welcome_web.html
+AmigaWeb --print-page --url SYS:Samples/welcome_web.html
 AmigaWeb --http2 --full-ca --url https://example.com/
 AmigaWeb --low-mem --mem-stats --perf-stats --devtools-memory --url about:memory
 AmigaWeb --url about:plugins

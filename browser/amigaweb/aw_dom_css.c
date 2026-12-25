@@ -995,6 +995,11 @@ static void aw_layout_node(aw_lay_ctx_t *lc, int nidx, int x, int w,
 
     uint32_t fg = (st.flags & AW_CSS_HAS_FG) ? st.fg : inh_fg;
     int fs = st.font_size ? st.font_size : inh_fs;
+    if (lc->app && lc->app->zoom_pct > 0 && lc->app->zoom_pct != 100) {
+        fs = (fs * lc->app->zoom_pct) / 100;
+        if (fs < 9) fs = 9;
+        if (fs > 28) fs = 28;
+    }
     bool bold = ((st.flags & AW_CSS_BOLD) != 0) || inh_bold;
     bool mono = ((st.flags & AW_CSS_MONO) != 0) || inh_mono;
     bool centered = ((st.flags & AW_CSS_ALIGN_CENTER) != 0) || inh_center;

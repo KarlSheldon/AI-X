@@ -46,11 +46,43 @@
 
 #define AW_DEFAULT_W       900
 #define AW_DEFAULT_H       600
+#define AW_MENUBAR_H        24
 #define AW_TABBAR_H         30
-#define AW_NAVBAR_H         38
-#define AW_CHROME_TOP       (AW_TABBAR_H + AW_NAVBAR_H)
+#define AW_NAVBAR_H         40
+#define AW_CHROME_TOP       (AW_MENUBAR_H + AW_TABBAR_H + AW_NAVBAR_H) /* 94 */
+#define AW_STATUS_H         22
 #define AW_SHELF_H          34
 #define AW_DEVTOOLS_H      170
+
+#define AW_SEARCH_GOOGLE     0
+#define AW_SEARCH_DUCKDUCKGO 1
+#define AW_SEARCH_AMINET     2
+#define AW_SEARCH_WIKIPEDIA  3
+#define AW_SEARCH_COUNT      4
+
+#define AW_MENU_COUNT        6
+#define AW_MENU_W_DROP     232
+#define AW_MENU_ROW_H       24
+static const int AW_MENU_X[AW_MENU_COUNT] = { 8, 56, 104, 158, 250, 306 };
+static const int AW_MENU_W[AW_MENU_COUNT] = { 44, 44, 50, 88, 52, 48 };
+
+#define AW_TB_BTN_Y         (AW_MENUBAR_H + AW_TABBAR_H + 6)
+#define AW_TB_BTN_S         28
+#define AW_NAV_BTN_X(i)     (8 + (i) * 32)
+#define AW_OMNI_X           140
+#define AW_OMNI_W(win_w)    (((win_w) - 140 - 178) < 160 ? 160 : ((win_w) - 140 - 178))
+#define AW_OMNI_PROTO_W     48
+#define AW_OMNI_ENG_OFF     56
+#define AW_OMNI_ENG_W       34
+#define AW_OMNI_STAR_W      24
+#define AW_ACT_BTN_X(w, i)  ((w) - 170 + (i) * 33)
+
+#define AW_FAV_PANEL_W      330
+#define AW_FAV_PANEL_MAX_H  360
+#define AW_FAV_ROW_H        26
+#define AW_DL_PANEL_W       390
+#define AW_DL_PANEL_MAX_H   360
+#define AW_DL_ROW_H         28
 
 #define AW_STR(p) ((p) ? (p) : "")
 
@@ -356,6 +388,13 @@ typedef struct aw_app {
     bool show_devtools;
     int  devtools_tab; /* 0 = Console, 1 = Network, 2 = Memory */
     bool show_bookmarks;
+    int  open_menu;      /* -1 none, 0=File 1=Edit 2=View 3=Favourites 4=Tools 5=Help */
+    bool show_downloads; /* Floating Downloads List panel */
+    bool show_about;     /* About AmigaWeb 1.5 modal card */
+    int  search_engine;  /* AW_SEARCH_* (default 0 = Google) */
+    int  zoom_pct;       /* 80..150, default 100 */
+    char     toast_msg[128];
+    uint32_t toast_until_ms;
     bool insecure_tls;
     bool use_full_ca;
     bool use_http2;
@@ -393,6 +432,13 @@ void aw_resolve_url(const char *base, const char *rel, char *out, size_t cap);
 void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st);
 void aw_trim_memory(aw_app_t *app, bool clear_images);
 void aw_print_mem_stats(aw_app_t *app);
+const char *aw_search_engine_name(int idx);
+const char *aw_search_engine_tag(int idx);
+bool        aw_is_favourite(const aw_app_t *app, const char *url);
+int         aw_menu_item_count(const aw_app_t *app, int m);
+const char *aw_menu_item_label(const aw_app_t *app, int m, int item, char *buf, size_t cap);
+int         aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_bytes);
+int         aw_print_current_page(aw_app_t *app);
 
 /* Network & Bounded HTTP Cache (aw_net.c) */
 int  aw_net_init(void);

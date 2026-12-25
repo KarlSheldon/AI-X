@@ -484,7 +484,7 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 30L : 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 15L : 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.4 (AmigaOS68k MC68060) libcurl/8.11.1");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (AmigaOS68k MC68060) libcurl/8.11.1");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
@@ -646,7 +646,7 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.4 (AmigaOS68k MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (AmigaOS68k MC68060)");
     if (strncasecmp(url, "ftp://", 6) == 0) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);

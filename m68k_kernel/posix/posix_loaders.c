@@ -8685,7 +8685,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 }
                 ULONG total_bytes = bw * bh * 4U;
                 if (u_copy_from(p, ew->buf, d3, (size_t)total_bytes) != 0) { res = -EFAULT; break; }
-                intuition_redraw_window(ew->win);
+                if (ew->win->WScreen && ew->win->WScreen->FirstWindow != ew->win) {
+                    intuition_redraw_all();
+                } else {
+                    intuition_redraw_window(ew->win);
+                }
                 gfx_present();
                 res = 0;
             } else if (d1 == 9) {
@@ -8831,6 +8835,41 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 }
                 DisposeDTObject(dto);
                 res = rrc;
+            } else if (d1 == 26) {
+                extern void wb_app_print_requester(const char *src_path, const ULONG *src_argb,
+                                                   ULONG src_w, ULONG src_h,
+                                                   const char *job_title, const void *prefs_override,
+                                                   BOOL is_testpage, BOOL already_printed);
+                int slot = (int)(int32_t)d2;
+                if (slot >= 0) {
+                    if (slot >= MAX_EXT_WINS || !g_ext_wins[slot].used || !g_ext_wins[slot].buf) {
+                        res = -EBADF;
+                        break;
+                    }
+                    wb_ext_win_t *ew = &g_ext_wins[slot];
+                    char title[128];
+                    title[0] = '\0';
+                    if (d3) {
+                        if (u_copy_str(p, title, d3, sizeof(title)) < 0) { res = -EFAULT; break; }
+                    }
+                    if (!title[0]) k68_strcpy(title, "AmigaWeb Page");
+                    ULONG y0 = (ULONG)d4;
+                    ULONG ch = (ULONG)d5;
+                    if (y0 >= ew->h) y0 = 0;
+                    if (ch == 0 || y0 + ch > ew->h) ch = ew->h - y0;
+                    wb_app_print_requester(NULL, ew->buf + (size_t)y0 * (size_t)ew->w,
+                                           ew->w, ch, title, NULL, FALSE, FALSE);
+                    gfx_present();
+                    res = 0;
+                } else {
+                    char path[256];
+                    path[0] = '\0';
+                    if (!d3 || u_copy_str(p, path, d3, sizeof(path)) < 0) { res = -EFAULT; break; }
+                    if (!path[0]) { res = -EINVAL; break; }
+                    wb_app_print_requester(path, NULL, 0, 0, NULL, NULL, FALSE, FALSE);
+                    gfx_present();
+                    res = 0;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

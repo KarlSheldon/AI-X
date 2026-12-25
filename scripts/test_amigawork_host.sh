@@ -273,6 +273,7 @@ int aw_img_cache_put(aw_app_t *app, const char *url, uint32_t *px, int w, int h)
 void aw_collect_mem_stats(aw_app_t *app, aw_mem_stats_t *st) {
     (void)app; memset(st, 0, sizeof(*st));
 }
+const char *aw_search_engine_name(int idx) { (void)idx; return "Google"; }
 
 int main(void) {
     const char *md = "# Heading\n\nSome **bold** and `code` with [link](https://example.com)\n";

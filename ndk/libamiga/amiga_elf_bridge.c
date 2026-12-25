@@ -112,3 +112,11 @@ int amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_
     return (int)amiga_sys5(25, (long)(uintptr_t)path, (long)(uintptr_t)out_info,
                            (long)(uintptr_t)out_text, (long)max_bytes);
 }
+
+int amiga_wb_print_window(int handle, const char *job_title, unsigned long y_off, unsigned long crop_h) {
+    return (int)amiga_sys5(26, (long)handle, (long)(uintptr_t)job_title, (long)y_off, (long)crop_h);
+}
+
+int amiga_wb_print_file(const char *path) {
+    return (int)amiga_sys5(26, -1L, (long)(uintptr_t)path, 0, 0);
+}
