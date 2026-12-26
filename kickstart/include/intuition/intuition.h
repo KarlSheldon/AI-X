@@ -640,6 +640,35 @@ void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id);
 BOOL intuition_has_userport_windows(void);
 void intuition_set_scroll(struct Window *win, LONG content_w, LONG content_h, LONG scroll_x, LONG scroll_y);
 
+/* 13 Selectable System Theme Presets */
+#define THEME_WB13        0
+#define THEME_WB20        1
+#define THEME_WB31        2
+#define THEME_WB4         3
+#define THEME_MAC7        4
+#define THEME_MAC_AQUA    5
+#define THEME_MAC_CURRENT 6
+#define THEME_WIN95       7
+#define THEME_WINXP       8
+#define THEME_WIN11       9
+#define THEME_BEOS        10
+#define THEME_NEXT        11
+#define THEME_GEM         12
+#define THEME_COUNT       13
+
+/* Window Chrome / Titlebar Layouts */
+#define CHROME_AMIGA      0  /* Left close, right depth/zoom/iconify */
+#define CHROME_WB4        1  /* Amiga layout with glossy sapphire titlebar */
+#define CHROME_MAC7       2  /* 6 horizontal pinstripes, left square close, double frame */
+#define CHROME_MAC_AQUA   3  /* Glossy pinstripe bar, left Red/Yellow/Green gel lights */
+#define CHROME_MAC_CUR    4  /* Flat-light modern macOS, matte traffic lights */
+#define CHROME_WIN95      5  /* Navy bar, right beveled _ [] X, 2px 3D silver frame */
+#define CHROME_WINXP      6  /* Luna blue gradient bar, red X close button */
+#define CHROME_WIN11      7  /* Fluent light chrome, hairline border, flat _ [] X */
+#define CHROME_BEOS       8  /* Yellow left-aligned partial-width tab titlebar */
+#define CHROME_NEXT       9  /* Pure black centered bar, left mini & right close squares */
+#define CHROME_GEM        10 /* Double black frame, dotted titlebar, square corner boxes */
+
 /* Unified live Intuition/ReAction visual theme (host + ROM portable) */
 typedef struct rx_theme {
     int   style;          /* 0=Classic 3.1, 1=Bevel 3.2, 2=Modern Flat */
@@ -656,6 +685,25 @@ typedef struct rx_theme {
     ULONG pat_c0;         /* harmonized pattern primary ARGB */
     ULONG pat_c1;         /* harmonized pattern secondary ARGB */
     ULONG palette[8];     /* active 8-pen ARGB palette */
+    /* Extended 13-theme engine fields */
+    int   theme_id;       /* THEME_* (0..12) */
+    UBYTE chrome_style;   /* CHROME_* */
+    UBYTE button_style;   /* 0=bevel, 1=flat, 2=aqua, 3=fluent, 4=win95, 5=winxp, 6=beos, 7=next, 8=gem */
+    UBYTE has_ext_colors; /* TRUE when preset colors are populated */
+    UBYTE _pad_ext;
+    ULONG title_active_top;
+    ULONG title_active_bot;
+    ULONG title_inactive;
+    ULONG title_text_active;
+    ULONG title_text_inactive;
+    ULONG menu_bg;
+    ULONG menu_fg;
+    ULONG menu_hi_bg;
+    ULONG menu_hi_fg;
+    ULONG desktop_bg;
+    ULONG desktop_pat_c1;
+    int   desktop_pattern;
+    char  name[24];
 } rx_theme_t;
 
 void rx_set_theme(const rx_theme_t *theme);
@@ -664,5 +712,18 @@ void intuition_theme_bevel_colors(ULONG base_argb, ULONG *out_shine, ULONG *out_
 void intuition_draw_window_bg(struct Window *win, struct RastPort *rp);
 ULONG intuition_theme_text_argb(const struct RastPort *rp);
 ULONG intuition_theme_accent_argb(const struct RastPort *rp);
+
+/* 13-theme engine API (m68k_kernel/gui/theme_engine.c) */
+int         theme_count(void);
+const char *theme_get_name(int id);
+const char *theme_get_slug(int id);
+int         theme_find_by_name(const char *name);
+BOOL        theme_build_preset(int id, rx_theme_t *out);
+int         theme_get_active_id(void);
+void        theme_set_active_id(int id);
+BOOL        theme_draw_window_chrome(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h,
+                                     LONG th_px, LONG bl, LONG br, LONG bb, BOOL act,
+                                     const char *title, ULONG flags);
+void        theme_draw_preview(struct RastPort *rp, LONG px, LONG py, LONG pw, LONG ph, int theme_id);
 
 #endif

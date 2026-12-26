@@ -89,6 +89,225 @@ char *readline(const char *prompt)
 
 #define PS1 "> "
 
+#ifdef __AMIGAOS68K_POSIX__
+#include <stdint.h>
+#include <time.h>
+#include <amigaos68k/amiga_lvo.h>
+#include "bp_font_cp437.h"
+
+#define AMIJS_W 720
+#define AMIJS_H 480
+
+static uint32_t g_js_fb[AMIJS_W * AMIJS_H];
+static char g_js_editor[4096];
+static int  g_js_ed_len = 0;
+static char g_js_out[4096];
+static int  g_js_out_len = 0;
+static int  g_js_gui_active = 0;
+
+static uint32_t js_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
+static void js_out_append(const char *s) {
+    if (!s) return;
+    while (*s) {
+        if (g_js_out_len >= (int)sizeof(g_js_out) - 2) {
+            memmove(g_js_out, g_js_out + 1024, (size_t)(g_js_out_len - 1024));
+            g_js_out_len -= 1024;
+        }
+        g_js_out[g_js_out_len++] = *s++;
+    }
+    g_js_out[g_js_out_len] = 0;
+}
+
+static void js_rect(int x, int y, int w, int h, uint32_t col) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > AMIJS_W) w = AMIJS_W - x;
+    if (y + h > AMIJS_H) h = AMIJS_H - y;
+    for (int yy = 0; yy < h; yy++) {
+        uint32_t *row = g_js_fb + (y + yy) * AMIJS_W + x;
+        for (int xx = 0; xx < w; xx++) row[xx] = col;
+    }
+}
+
+static void js_draw_str(int x, int y, const char *s, uint32_t col, int max_chars) {
+    int n = 0;
+    while (*s && (max_chars < 0 || n < max_chars)) {
+        unsigned char c = (unsigned char)*s++;
+        if (c >= 32 && c <= 126) {
+            const uint8_t *g = g_bp_ascii_8x16[c - 32];
+            for (int r = 0; r < 16; r++) {
+                int py = y + r;
+                if (py < 0 || py >= AMIJS_H) continue;
+                uint8_t bits = g[r];
+                for (int b = 0; b < 8; b++) {
+                    if (bits & (0x80U >> b)) {
+                        int px = x + b;
+                        if (px >= 0 && px < AMIJS_W) g_js_fb[py * AMIJS_W + px] = col;
+                    }
+                }
+            }
+        }
+        x += 8; n++;
+    }
+}
+
+static void js_draw_text_box(int x, int y, int w, int h, const char *txt, uint32_t bg, uint32_t fg) {
+    js_rect(x, y, w, h, 0xFF5A6575U);
+    js_rect(x + 1, y + 1, w - 2, h - 2, bg);
+    int maxc = (w - 16) / 8;
+    int maxr = (h - 10) / 16;
+    const char *p = txt;
+    int row = 0;
+    while (*p && row < maxr) {
+        const char *eol = strchr(p, '\n');
+        int len = eol ? (int)(eol - p) : (int)strlen(p);
+        if (len > maxc) len = maxc;
+        js_draw_str(x + 8, y + 5 + row * 16, p, fg, len);
+        row++;
+        if (!eol) break;
+        p = eol + 1;
+    }
+}
+
+static void js_gui_render(int win) {
+    js_rect(0, 0, AMIJS_W, AMIJS_H, 0xFFE6EAF0U);
+    js_draw_str(12, 8, "Script Editor (ES5 JavaScript) — Ctrl+R / Toolbar Run:", 0xFF1A3568U, 86);
+    js_draw_text_box(10, 28, AMIJS_W - 20, 224, g_js_editor, 0xFFFFFFFFU, 0xFF111111U);
+    js_draw_str(12, 260, "REPL / Console Output:", 0xFF1A3568U, 86);
+    js_draw_text_box(10, 280, AMIJS_W - 20, 168, g_js_out, 0xFF121822U, 0xFF88EE99U);
+    js_rect(0, AMIJS_H - 24, AMIJS_W, 24, 0xFFD0D6E0U);
+    js_draw_str(12, AMIJS_H - 20, "AmiJS / MuJS ES5  |  [New] [Run] [Clear] [GC] [Sample]  |  ESC/Close to exit", 0xFF222222U, 86);
+    amiga_wb_win_blit(win, g_js_fb, AMIJS_W, AMIJS_H);
+}
+
+static void js_gui_run_script(js_State *J) {
+    js_out_append(">>> Running script...\n");
+    if (js_ploadstring(J, "[editor]", g_js_editor)) {
+        js_out_append("ERROR: ");
+        js_out_append(js_trystring(J, -1, "SyntaxError"));
+        js_out_append("\n");
+        js_pop(J, 1);
+        return;
+    }
+    js_pushundefined(J);
+    if (js_pcall(J, 0)) {
+        js_out_append("ERROR: ");
+        js_out_append(js_trystring(J, -1, "RuntimeError"));
+        js_out_append("\n");
+        js_pop(J, 1);
+        return;
+    }
+    if (js_isdefined(J, -1)) {
+        js_out_append("=> ");
+        js_out_append(js_tryrepr(J, -1, "[object]"));
+        js_out_append("\n");
+    }
+    js_pop(J, 1);
+}
+
+static void js_gui_load_sample(void) {
+    const char *smp =
+        "// AmiJS ES5 Sample Script\n"
+        "function fib(n) {\n"
+        "  return n <= 1 ? n : fib(n - 1) + fib(n - 2);\n"
+        "}\n"
+        "print('Ai XBench 64 v0.7 JavaScript Engine Ready!');\n"
+        "for (var i = 0; i <= 8; i++) print('fib(' + i + ') = ' + fib(i));\n";
+    strncpy(g_js_editor, smp, sizeof(g_js_editor) - 1);
+    g_js_editor[sizeof(g_js_editor) - 1] = 0;
+    g_js_ed_len = (int)strlen(g_js_editor);
+}
+
+static int run_amijs_gui(js_State *J, uint32_t hold_ms) {
+    int win = amiga_wb_win_open("AmiJS - JavaScript ES5 IDE & REPL", AMIJS_W, AMIJS_H, AMIGA_WB_WIN_MENU);
+    if (win < 0) return 1;
+    amiga_wb_menu_spec_t ms;
+    memset(&ms, 0, sizeof(ms));
+    ms.attach_to_win = 1;
+    ms.menu_count = 4;
+    strcpy(ms.menu_titles[0], "File");
+    strcpy(ms.menu_titles[1], "Edit");
+    strcpy(ms.menu_titles[2], "Run");
+    strcpy(ms.menu_titles[3], "Help");
+    ms.item_count = 6;
+    ms.items[0].menu_idx = 0; strcpy(ms.items[0].label, "New");
+    ms.items[1].menu_idx = 0; strcpy(ms.items[1].label, "Load Sample");
+    ms.items[2].menu_idx = 0; strcpy(ms.items[2].label, "Quit");
+    ms.items[3].menu_idx = 1; strcpy(ms.items[3].label, "Clear Output");
+    ms.items[4].menu_idx = 2; strcpy(ms.items[4].label, "Run Script");
+    ms.items[5].menu_idx = 2; strcpy(ms.items[5].label, "Garbage Collect");
+    (void)amiga_wb_win_chrome(win, 0, &ms, 1);
+
+    amiga_wb_tb_strip_spec_t tb;
+    memset(&tb, 0, sizeof(tb));
+    tb.dock_edge = 0; tb.tile_w = 56; tb.tile_h = 28; tb.pad = 4; tb.gap = 4; tb.count = 5;
+    tb.tiles[0].tile_id = 1; tb.tiles[0].menu_code = 0xFFFF; tb.tiles[0].flags = 0x0010; tb.tiles[0].gfx_type = 3; tb.tiles[0].gfx_ptr = 1; strcpy(tb.tiles[0].label, "New");
+    tb.tiles[1].tile_id = 2; tb.tiles[1].menu_code = 0xFFFF; tb.tiles[1].flags = 0x0010; tb.tiles[1].gfx_type = 3; tb.tiles[1].gfx_ptr = 15; strcpy(tb.tiles[1].label, "Run");
+    tb.tiles[2].tile_id = 3; tb.tiles[2].menu_code = 0xFFFF; tb.tiles[2].flags = 0x0010; tb.tiles[2].gfx_type = 3; tb.tiles[2].gfx_ptr = 8; strcpy(tb.tiles[2].label, "Clear");
+    tb.tiles[3].tile_id = 4; tb.tiles[3].menu_code = 0xFFFF; tb.tiles[3].flags = 0x0010; tb.tiles[3].gfx_type = 3; tb.tiles[3].gfx_ptr = 14; strcpy(tb.tiles[3].label, "GC");
+    tb.tiles[4].tile_id = 5; tb.tiles[4].menu_code = 0xFFFF; tb.tiles[4].flags = 0x0010; tb.tiles[4].gfx_type = 3; tb.tiles[4].gfx_ptr = 2; strcpy(tb.tiles[4].label, "Sample");
+    (void)amiga_wb_win_chrome(win, 1, &tb, 0);
+
+    g_js_gui_active = 1;
+    g_js_out[0] = 0; g_js_out_len = 0;
+    js_gui_load_sample();
+    js_gui_run_script(J);
+    js_gui_render(win);
+
+    uint32_t start_ms = js_now_ms();
+    int running = 1;
+    while (running) {
+        if (hold_ms > 0 && (js_now_ms() - start_ms) >= hold_ms) break;
+        amiga_wb_event_t ev;
+        if (amiga_wb_win_poll_event(win, &ev, 25) > 0) {
+            if (ev.type == AMIGA_WB_EV_CLOSE) { running = 0; }
+            else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
+                if (ev.code == 1) { g_js_editor[0] = 0; g_js_ed_len = 0; }
+                else if (ev.code == 2) { js_gui_run_script(J); }
+                else if (ev.code == 3) { g_js_out[0] = 0; g_js_out_len = 0; }
+                else if (ev.code == 4) { js_gc(J, 0); js_out_append("[GC complete]\n"); }
+                else if (ev.code == 5) { js_gui_load_sample(); }
+                js_gui_render(win);
+            } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
+                uint16_t mn = (uint16_t)(ev.code & 0x1F);
+                uint16_t it = (uint16_t)((ev.code >> 5) & 0x3F);
+                if (mn == 0 && it == 0) { g_js_editor[0] = 0; g_js_ed_len = 0; }
+                else if (mn == 0 && it == 1) { js_gui_load_sample(); }
+                else if (mn == 0 && it == 2) { running = 0; }
+                else if (mn == 1 && it == 0) { g_js_out[0] = 0; g_js_out_len = 0; }
+                else if (mn == 2 && it == 0) { js_gui_run_script(J); }
+                else if (mn == 2 && it == 1) { js_gc(J, 0); js_out_append("[GC complete]\n"); }
+                js_gui_render(win);
+            } else if (ev.type == AMIGA_WB_EV_KEY) {
+                unsigned char ch = (unsigned char)ev.code;
+                if (ch == 0x1B) { running = 0; }
+                else if (ch == 18) { js_gui_run_script(J); js_gui_render(win); }
+                else if ((ch == 8 || ch == 127) && g_js_ed_len > 0) {
+                    g_js_editor[--g_js_ed_len] = 0; js_gui_render(win);
+                } else if (ch == '\r' || ch == '\n') {
+                    if (g_js_ed_len < (int)sizeof(g_js_editor) - 2) {
+                        g_js_editor[g_js_ed_len++] = '\n'; g_js_editor[g_js_ed_len] = 0;
+                    }
+                    js_gui_render(win);
+                } else if (ch >= 32 && ch <= 126 && g_js_ed_len < (int)sizeof(g_js_editor) - 2) {
+                    g_js_editor[g_js_ed_len++] = (char)ch; g_js_editor[g_js_ed_len] = 0;
+                    js_gui_render(win);
+                }
+            }
+        }
+    }
+    g_js_gui_active = 0;
+    amiga_wb_win_close(win);
+    return 0;
+}
+#endif
+
+
 static void jsB_gc(js_State *J)
 {
 	int report = js_toboolean(J, 1);
@@ -120,10 +339,20 @@ static void jsB_print(js_State *J)
 	int i, top = js_gettop(J);
 	for (i = 1; i < top; ++i) {
 		const char *s = js_tostring(J, i);
-		if (i > 1) putchar(' ');
+		if (i > 1) { putchar(' ');
+#ifdef __AMIGAOS68K_POSIX__
+			if (g_js_gui_active) js_out_append(" ");
+#endif
+		}
 		fputs(s, stdout);
+#ifdef __AMIGAOS68K_POSIX__
+		if (g_js_gui_active) js_out_append(s);
+#endif
 	}
 	putchar('\n');
+#ifdef __AMIGAOS68K_POSIX__
+	if (g_js_gui_active) js_out_append("\n");
+#endif
 	js_pushundefined(J);
 }
 
@@ -302,6 +531,12 @@ main(int argc, char **argv)
 	int memlimit = 0;
 	const char *eval_code = NULL;
 	int i, c;
+	int gui_mode = 0;
+	unsigned long hold_ms = 0;
+	for (i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--gui") == 0) gui_mode = 1;
+		else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) { hold_ms = strtoul(argv[++i], NULL, 10); }
+	}
 
 	if (argc >= 2 && strcmp(argv[1], "--version") == 0) {
 		printf("AmiJS / MuJS %d.%d.%d\n",
@@ -309,7 +544,7 @@ main(int argc, char **argv)
 		return 0;
 	}
 
-	while ((c = xgetopt(argc, argv, "ise:R:M:")) != -1) {
+	if (!gui_mode) while ((c = xgetopt(argc, argv, "ise:R:M:")) != -1) {
 		switch (c) {
 		default: usage(); break;
 		case 'i': interactive = 1; break;
@@ -356,6 +591,13 @@ main(int argc, char **argv)
 	js_dostring(J, require_js);
 	js_dostring(J, stacktrace_js);
 	js_dostring(J, console_js);
+
+#ifdef __AMIGAOS68K_POSIX__
+	if (gui_mode || (argc == 1 && !eval_code && isatty(0))) {
+		int grc = run_amijs_gui(J, (uint32_t)hold_ms);
+		js_gc(J, 0); js_freestate(J); return grc;
+	}
+#endif
 
 	if (eval_code) {
 		js_setlimit(J, runlimit, memlimit);

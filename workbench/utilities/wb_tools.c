@@ -1631,53 +1631,150 @@ void wb_app_printfiles(const char *p) {
     /* Always show Print Preview & Output Settings requester BEFORE printing */
     wb_app_print_requester(chosen, NULL, 0, 0, prn_basename(chosen), NULL, FALSE, FALSE);
 }
-void wb_app_cmd(void) {
-    bool redir = prn_toggle_cmd_redirect();
-    uint32_t tb = 0, jb = 0;
-    prn_get_stats(&tb, &jb, NULL);
-    char msg[160];
-    wb_snprintf(msg, sizeof(msg), "Redirection: %s (jobs=%u, kmod bytes=%u)",
-                redir ? "Capture-to-file ONLY" : "Spooler + PV_PRN", jb, tb);
-    info_tool_req("CMD", msg);
+/* ==================== Persistent Status/Toggle Utility Windows ==================== */
+typedef struct tool_stat_st {
+    int kind; /* 0=CMD, 1=InitPrinter, 2=PrepCard, 3=Lacer, 4=KModCtl */
+    char lines[16][88];
+    int nlines;
+    struct Gadget *glist;
+} tool_stat_st_t;
+
+static void ts_populate(tool_stat_st_t *st, BOOL do_action) {
+    st->nlines = 0;
+    if (st->kind == 0) { /* CMD */
+        bool redir = do_action ? prn_toggle_cmd_redirect() : FALSE;
+        uint32_t tb = 0, jb = 0;
+        prn_get_stats(&tb, &jb, NULL);
+        if (!do_action) {
+            redir = prn_toggle_cmd_redirect();
+            redir = prn_toggle_cmd_redirect();
+        }
+        wb_snprintf(st->lines[st->nlines++], 88, "Parallel/Printer CMD Capture Monitor");
+        wb_snprintf(st->lines[st->nlines++], 88, "Mode: %s", redir ? "Capture-to-file ONLY" : "Spooler + PV_PRN");
+        wb_snprintf(st->lines[st->nlines++], 88, "Queued Jobs: %u  |  Spooler Bytes: %u", jb, tb);
+        wb_snprintf(st->lines[st->nlines++], 88, "Click Toggle to redirect parallel output.");
+    } else if (st->kind == 1) { /* InitPrinter */
+        char msg[128];
+        if (do_action) prn_reset(msg, sizeof(msg));
+        else wb_strcpy(msg, "Printer ready. Click Reset to send init sequence.");
+        wb_snprintf(st->lines[st->nlines++], 88, "Printer Initialization & Reset Tool");
+        wb_snprintf(st->lines[st->nlines++], 88, "Status: %s", msg);
+        uint32_t tb = 0, jb = 0;
+        prn_get_stats(&tb, &jb, NULL);
+        wb_snprintf(st->lines[st->nlines++], 88, "Active Jobs: %u  |  Buffer Bytes: %u", jb, tb);
+    } else if (st->kind == 2) { /* PrepCard */
+        int n = k68_blk_count();
+        wb_snprintf(st->lines[st->nlines++], 88, "PCMCIA / Removable Storage Manager");
+        wb_snprintf(st->lines[st->nlines++], 88, "Removable PCMCIA cards: 0 present");
+        wb_snprintf(st->lines[st->nlines++], 88, "Discovered block device(s): %d", n);
+        for (int i = 0; i < n && st->nlines < 14; i++) {
+            k68_disk_t *dk = k68_blk_get(i);
+            if (!dk) continue;
+            wb_snprintf(st->lines[st->nlines++], 88, "  [%d] %s  (%s)", i, dk->name, dk->model);
+        }
+    } else if (st->kind == 3) { /* Lacer */
+        ULONG mid = 0, mw = 0, mh = 0, mf = 0; UBYTE md = 32; WORD ox = 0, oy = 0;
+        gfx_get_active_mode(&mid, &mw, &mh, &md, &mf, &ox, &oy);
+        ULONG want = GFX_MF_INTERLACE | GFX_MF_SCANLINES;
+        if (do_action) {
+            if ((mf & want) == 0) mf |= want; else mf &= ~want;
+            wb_reconfigure_screen(mid, mw, mh, md, mf, ox, oy);
+        }
+        BOOL on = (mf & want) != 0;
+        wb_snprintf(st->lines[st->nlines++], 88, "Display Interlace / Scanline Controller");
+        wb_snprintf(st->lines[st->nlines++], 88, "Mode: %s (%ux%u %u-bit)", gfx_active_monitor_name(), (unsigned)mw, (unsigned)mh, (unsigned)md);
+        wb_snprintf(st->lines[st->nlines++], 88, "Interlace + Scanlines: %s  (flags=0x%X)", on ? "ON" : "OFF (Progressive)", (unsigned)mf);
+    } else if (st->kind == 4) { /* KModCtl */
+#ifdef PFS3_FREESTANDING
+        uint32_t cnt = pv_r32(KPV_SYS_BASE + 0x18);
+        wb_snprintf(st->lines[st->nlines++], 88, "Loaded x86_64 Microkernel .kmod Drivers (%u):", cnt);
+        char info[88];
+        for (uint32_t i = 0; i < cnt && st->nlines < 15; i++) {
+            wb_memset(info, 0, sizeof(info));
+            pv_w32(KPV_SYS_BASE + 0x24, i);
+            pv_w32(KPV_SYS_BASE + 0x28, (uint32_t)(uintptr_t)info);
+            pv_w32(KPV_SYS_BASE + 0x20, 3);
+            wb_snprintf(st->lines[st->nlines++], 88, "  [%u] %s", i, info);
+        }
+#else
+        wb_snprintf(st->lines[st->nlines++], 88, "Loaded x86_64 Microkernel .kmod Drivers (host sim):");
+        wb_snprintf(st->lines[st->nlines++], 88, "  [0] sample_drv.kmod   (ready)");
+        wb_snprintf(st->lines[st->nlines++], 88, "  [1] gfx_rtg.kmod      (active)");
+        wb_snprintf(st->lines[st->nlines++], 88, "  [2] printer_spool.kmod (active)");
+#endif
+    }
 }
+
+static void ts_close(struct Window *w) {
+    tool_stat_st_t *st = (tool_stat_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void ts_draw(struct Window *w, struct RastPort *rp) {
+    tool_stat_st_t *st = (tool_stat_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    gfx_fill_rect_argb(rp, 10, 10, iw - 20, ih - 50, 0xFF606060U);
+    gfx_fill_rect_argb(rp, 11, 11, iw - 22, ih - 52, 0xFFFFFFFFU);
+    for (int i = 0; i < st->nlines; i++) {
+        gfx_draw_text_argb(rp, 16, 26 + i * 15, st->lines[i], -1, (i == 0 ? 0xFF003388U : 0xFF000000U), 0, FALSE);
+    }
+}
+static void ts_ev(struct Window *w, struct IntuiMessage *m) {
+    tool_stat_st_t *st = (tool_stat_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { ts_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        if (gid == 1) { ts_populate(st, TRUE); intuition_redraw_window(w); }
+        else if (gid == 2) { ts_populate(st, FALSE); intuition_redraw_window(w); }
+        else if (gid == 3) { ts_close(w); }
+    }
+}
+static void ts_open(int kind, const char *title, const char *act_label, LONG ww, LONG wh) {
+    tool_stat_st_t *st = (tool_stat_st_t *)wb_zalloc(sizeof(tool_stat_st_t));
+    if (!st) return;
+    st->kind = kind;
+    ts_populate(st, FALSE);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    LONG by = wh - 56;
+    if (act_label) {
+        struct NewGadget n1 = { 12, (WORD)by, 110, 22, (STRPTR)act_label, NULL, 1, 0, NULL, NULL };
+        g = CreateGadgetA(BUTTON_KIND, g, &n1, NULL);
+    }
+    struct NewGadget n2 = { (WORD)(act_label ? 132 : 12), (WORD)by, 90, 22, (STRPTR)"Refresh", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { (WORD)(ww - 116), (WORD)by, 90, 22, (STRPTR)"Close", NULL, 3, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 210 + kind * 18 }, { WA_Top, 130 + kind * 16 },
+        { WA_Width, (ULONG)ww }, { WA_Height, (ULONG)wh },
+        { WA_Title, (IPTR)title },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = ts_draw; w->OnEvent = ts_ev; w->OnClose = ts_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+void wb_app_cmd(void) { ts_open(0, "CMD - Printer Redirect", "Toggle", 440, 170); }
 void wb_app_graphicdump(void) {
     ULONG w = 0, h = 0;
     const ULONG *px = gfx_get_screen_pixels(&w, &h);
     /* Always show Print Preview & Output Settings requester BEFORE printing */
     wb_app_print_requester(NULL, px, w, h, "Screen GraphicDump", NULL, FALSE, FALSE);
 }
-void wb_app_initprinter(void) {
-    char msg[160];
-    prn_reset(msg, sizeof(msg));
-    info_tool_req("InitPrinter", msg);
-}
-void wb_app_prepcard(void) {
-    char msg[192];
-    int n = k68_blk_count();
-    wb_snprintf(msg, sizeof(msg), "No removable PCMCIA cards present.\nDiscovered %d fixed/USB block device(s):\n", n);
-    for (int i = 0; i < n && wb_strlen(msg) < 160; i++) {
-        k68_disk_t *dk = k68_blk_get(i);
-        if (!dk) continue;
-        size_t l = wb_strlen(msg);
-        wb_snprintf(msg + l, sizeof(msg) - l, "  %s (%s)\n", dk->name, dk->model);
-    }
-    info_tool_req("PrepCard", msg);
-}
-
-void wb_app_lacer(void) {
-    ULONG mid = 0, mw = 0, mh = 0, mf = 0; UBYTE md = 32; WORD ox = 0, oy = 0;
-    gfx_get_active_mode(&mid, &mw, &mh, &md, &mf, &ox, &oy);
-    ULONG want = GFX_MF_INTERLACE | GFX_MF_SCANLINES;
-    BOOL turn_on = (mf & want) == 0;
-    if (turn_on) mf |= want;
-    else mf &= ~want;
-    wb_reconfigure_screen(mid, mw, mh, md, mf, ox, oy);
-    char msg[128];
-    wb_snprintf(msg, sizeof(msg), "Lacer: %s (%s %ux%u, flags=0x%X).",
-                turn_on ? "Interlace + Scanlines ON" : "Progressive output ON",
-                gfx_active_monitor_name(), (unsigned)mw, (unsigned)mh, (unsigned)mf);
-    info_tool_req("Lacer", msg);
-}
+void wb_app_initprinter(void) { ts_open(1, "InitPrinter", "Reset Printer", 440, 160); }
+void wb_app_prepcard(void) { ts_open(2, "PrepCard - Storage", NULL, 460, 240); }
+void wb_app_lacer(void) { ts_open(3, "Lacer - Scanlines", "Toggle Lacer", 440, 160); }
+void wb_app_kmodctl(void) { ts_open(4, "KModCtl - Kernel Drivers", NULL, 520, 290); }
 
 void wb_app_colors(void) { wb_app_prefs_palette(); }
 

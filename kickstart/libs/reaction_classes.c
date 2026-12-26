@@ -226,7 +226,11 @@ static rx_theme_t g_rx_theme = {
     0xFFB4B6BAU,
     0xFFA2A4A8U,
     { 0xFFB4B6BAU, 0xFF10141AU, 0xFFFFFFFFU, 0xFF2E69B5U,
-      0xFFD9413BU, 0xFF3AA65DU, 0xFFF0B429U, 0xFF6E737BU }
+      0xFFD9413BU, 0xFF3AA65DU, 0xFFF0B429U, 0xFF6E737BU },
+    THEME_WB31, CHROME_AMIGA, 0, 0, 0,
+    0, 0, 0, 0, 0,
+    0, 0, 0, 0,
+    0, 0, 0, "Workbench 3.1/3.2"
 };
 
 void rx_set_theme(const rx_theme_t *theme) {
@@ -242,6 +246,10 @@ void rx_set_theme(const rx_theme_t *theme) {
     if (t.pat_c0 == 0) t.pat_c0 = t.palette[0] ? t.palette[0] : 0xFFB4B6BAU;
     if (t.pat_c1 == 0) t.pat_c1 = gfx_argb_shade(t.pat_c0, -18);
     g_rx_theme = t;
+    {
+        extern void mui_sync_from_rx_theme(const rx_theme_t *th);
+        mui_sync_from_rx_theme(&t);
+    }
 }
 
 void rx_get_theme(rx_theme_t *out) {

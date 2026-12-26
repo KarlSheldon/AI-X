@@ -317,6 +317,8 @@ void wb_prefs_init_defaults(wb_prefs_state_t *st) {
     st->prn_port = 0;
     st->prn_unit_num = 0;
     put_str((UBYTE *)st->prn_device_name, sizeof(st->prn_device_name), "parallel.device");
+    /* Theme Engine default: Workbench 3.1/3.2 */
+    st->theme_id = 2;
 }
 
 int wb_pref_has_valid_prhd(const char *path, ULONG expected_chunk_id, ULONG min_chunk_sz) {
@@ -1385,6 +1387,39 @@ int wb_pref_load_reaction(const char *path, wb_prefs_state_t *st) {
         if (read_single_chunk(path, MAKE_ID('R','E','A','C'), ex, 8) == 8) {
             st->reaction_style = (int)get_be32(ex + 0);
             st->title_gradient = ex[4] != 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* ==================== 18. THEME (theme.prefs: THME 32B) ==================== */
+int wb_pref_save_theme(const char *path, const wb_prefs_state_t *st) {
+    UBYTE buf[WB_SZ_THME];
+    struct IFFHandle *iff;
+    int rc;
+    if (!st) return -1;
+    pf_memset(buf, 0, sizeof(buf));
+    put_be32(buf + 0, (ULONG)(st->theme_id >= 0 && st->theme_id < 13 ? st->theme_id : 2));
+    put_be32(buf + 4, (ULONG)(st->title_gradient ? 1 : 0));
+    put_be32(buf + 8, (ULONG)st->reac_bevel);
+    put_be32(buf + 12, (ULONG)st->reac_spacing);
+    iff = pref_open_write(path);
+    if (!iff) return -1;
+    rc = pref_write_chunk(iff, WB_ID_THME, buf, WB_SZ_THME);
+    pref_close_write(iff);
+    return rc;
+}
+
+int wb_pref_load_theme(const char *path, wb_prefs_state_t *st) {
+    UBYTE buf[WB_SZ_THME];
+    LONG got;
+    if (!st) return -1;
+    got = read_single_chunk(path, WB_ID_THME, buf, WB_SZ_THME);
+    if (got >= 4) {
+        ULONG tid = get_be32(buf + 0);
+        if (tid < 13U) {
+            st->theme_id = (int)tid;
             return 0;
         }
     }

@@ -4253,4 +4253,76 @@ int dcmd_cls(const char *args) {
     return 0;
 }
 
+static void theme_tok_next(const char **pp, char *out, int cap) {
+    const char *p = *pp;
+    int i = 0;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '"') {
+        p++;
+        while (*p && *p != '"' && i + 1 < cap) out[i++] = *p++;
+        if (*p == '"') p++;
+    } else {
+        while (*p && *p != ' ' && *p != '\t' && i + 1 < cap) out[i++] = *p++;
+    }
+    out[i] = '\0';
+    *pp = p;
+}
 
+int dcmd_theme(const char *args) {
+    extern int theme_count(void);
+    extern const char *theme_get_name(int id);
+    extern const char *theme_get_slug(int id);
+    extern int theme_find_by_name(const char *name);
+    extern int theme_get_active_id(void);
+    extern int wb_apply_theme_id(int theme_id, BOOL save_env, BOOL save_envarc);
+    char sub[32], arg[64], opt[32];
+    const char *p = args ? args : "";
+    sub[0] = '\0'; arg[0] = '\0'; opt[0] = '\0';
+    theme_tok_next(&p, sub, (int)sizeof(sub));
+    theme_tok_next(&p, arg, (int)sizeof(arg));
+    theme_tok_next(&p, opt, (int)sizeof(opt));
+
+    if (!sub[0] || k68_stricmp(sub, "SHOW") == 0) {
+        int cur = theme_get_active_id();
+        kcon_printf("Active theme: [%d] %s (%s)\n", cur, theme_get_slug(cur), theme_get_name(cur));
+        return 0;
+    }
+    if (k68_stricmp(sub, "LIST") == 0) {
+        int cur = theme_get_active_id();
+        int n = theme_count();
+        kcon_printf("Available Themes (%d):\n", n);
+        for (int i = 0; i < n; i++) {
+            kcon_printf("  %c [%2d] %-8s  %s\n", (i == cur ? '*' : ' '), i,
+                        theme_get_slug(i), theme_get_name(i));
+        }
+        return 0;
+    }
+    if (k68_stricmp(sub, "SET") == 0 && arg[0]) {
+        int id = -1;
+        BOOL is_num = TRUE;
+        for (int i = 0; arg[i]; i++) {
+            if (arg[i] < '0' || arg[i] > '9') { is_num = FALSE; break; }
+        }
+        if (is_num) {
+            id = (int)k68_strtol(arg, NULL, 10);
+            if (id < 0 || id >= theme_count()) id = -1;
+        } else {
+            id = theme_find_by_name(arg);
+        }
+        if (id < 0) {
+            kcon_printf("THEME: unknown theme '%s'. Run THEME LIST.\n", arg);
+            return 10;
+        }
+        BOOL save_perm = (k68_stricmp(opt, "SAVE") == 0);
+        if (wb_apply_theme_id(id, TRUE, save_perm) != 0) {
+            kcon_puts("THEME: failed to apply theme.\n");
+            return 20;
+        }
+        kcon_printf("THEME: switched to [%d] %s (%s)%s\n",
+                    id, theme_get_slug(id), theme_get_name(id),
+                    save_perm ? " [saved]" : "");
+        return 0;
+    }
+    kcon_puts("Usage: THEME [LIST | SHOW | SET <name|slug|id> [SAVE]]\n");
+    return 5;
+}

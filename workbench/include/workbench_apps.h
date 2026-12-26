@@ -107,6 +107,8 @@ void wb_app_prefs_serial(void);
 void wb_app_prefs_asl(void);
 void wb_app_prefs_workbench(void);
 void wb_app_prefs_reaction(void);
+void wb_app_prefs_themes(void);
+int  wb_apply_theme_id(int theme_id, BOOL save_env, BOOL save_envarc);
 void wb_app_prefs_ahi(void);
 void wb_app_prefs_midi(void);
 void wb_app_prefs_scanner(void);
@@ -116,6 +118,11 @@ void wb_app_prefs_picasso96mode(void);
 void wb_app_prefs_mui(void);
 void wb_app_mui_psi(void);
 void wb_app_prefs_memory(void);
+void wb_app_kmodctl(void);
+void wb_app_hdinstall(void);
+void wb_app_rexxmast(void);
+void wb_app_aminetsearch(const char *arg);
+void wb_app_aixdev(const char *arg);
 void wb_app_amigaweb(const char *url);
 void wb_app_bp7ide(const char *file);
 void wb_app_amigawebirc(const char *arg);
@@ -275,6 +282,8 @@ typedef struct wb_prefs_state {
     UBYTE prn_port;            /* 0=Parallel, 1=Serial, 2=USB, 3=WiFi */
     UWORD prn_unit_num;        /* 0 */
     char  prn_device_name[32]; /* "parallel.device" */
+    /* Ai XBench 13-Theme Engine (THME) */
+    int   theme_id;            /* THEME_WB13 (0) .. THEME_GEM (12), default THEME_WB31 (2) */
 } wb_prefs_state_t;
 
 extern wb_prefs_state_t g_wb_prefs;

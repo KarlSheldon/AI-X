@@ -101,6 +101,27 @@ void mui_prefs_set(const mui_prefs_t *in) {
     g_mui_prefs = *in;
 }
 
+static ULONG argb_shade(ULONG c, int delta);
+
+void mui_sync_from_rx_theme(const rx_theme_t *th) {
+    if (!th) return;
+    mui_ensure_prefs();
+    ULONG bg = th->palette[0];
+    ULONG fg = th->palette[1];
+    ULONG acc = th->palette[3];
+    ULONG aluma = (((acc >> 16) & 0xFFU) * 3U + ((acc >> 8) & 0xFFU) * 6U + (acc & 0xFFU)) / 10U;
+    g_mui_prefs.pens[MPEN_BACKGROUND] = bg;
+    g_mui_prefs.pens[MPEN_TEXT]       = fg;
+    g_mui_prefs.pens[MPEN_FILL]       = acc;
+    g_mui_prefs.pens[MPEN_MARK]       = acc;
+    g_mui_prefs.pens[MPEN_MARKTEXT]   = (aluma >= 145U) ? 0xFF000000U : 0xFFFFFFFFU;
+    g_mui_prefs.pens[MPEN_SHINE]      = argb_shade(bg, 48);
+    g_mui_prefs.pens[MPEN_HALFSHINE]  = argb_shade(bg, 22);
+    g_mui_prefs.pens[MPEN_HALFSHADOW] = argb_shade(bg, -38);
+    g_mui_prefs.pens[MPEN_SHADOW]     = argb_shade(bg, -80);
+    g_mui_prefs.frame_style = (th->style >= 1) ? 1 : 0;
+}
+
 ULONG mui_pen_argb(int mpen) {
     mui_ensure_prefs();
     if (mpen < 0 || mpen >= MPEN_COUNT) mpen = MPEN_TEXT;

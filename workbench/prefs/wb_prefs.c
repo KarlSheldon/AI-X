@@ -169,6 +169,26 @@ void wb_prefs_apply_all(void) {
     pref_load_pair("printerps.prefs", wb_pref_load_printerps);
     pref_load_pair("asl.prefs", wb_pref_load_asl);
     pref_load_pair("reaction.prefs", wb_pref_load_reaction);
+    pref_load_pair("theme.prefs", wb_pref_load_theme);
+    if (g_wb_prefs.theme_id >= 0 && g_wb_prefs.theme_id < theme_count()) {
+        rx_theme_t th;
+        if (theme_build_preset(g_wb_prefs.theme_id, &th)) {
+            theme_set_active_id(g_wb_prefs.theme_id);
+            rx_set_theme(&th);
+            for (int i = 0; i < 8; i++) g_wb_prefs.palette[i] = th.palette[i];
+            g_wb_prefs.wb_pattern = th.desktop_pattern;
+            g_wb_prefs.wb_pat_c0 = th.desktop_bg;
+            g_wb_prefs.wb_pat_c1 = th.desktop_pat_c1;
+            g_wb_prefs.reaction_style = th.style;
+            g_wb_prefs.reac_bevel = th.bevel;
+            g_wb_prefs.reac_glyph = th.glyph;
+            g_wb_prefs.reac_spacing = th.spacing;
+            g_wb_prefs.title_gradient = th.title_gradient;
+            g_wb_prefs.reac_3d_prop = th.prop_3d;
+            g_wb_prefs.reac_3d_label = th.label_3d;
+            g_wb_prefs.reac_3d_look = th.look_3d;
+        }
+    }
 
     (void)ahi_load_prefs();
 
@@ -2522,6 +2542,142 @@ void wb_app_prefs_reaction(void) {
     intuition_redraw_all();
 }
 
+/* ==================== 13-Theme Engine Preferences (SYS:Prefs/Themes) ==================== */
+int wb_apply_theme_id(int theme_id, BOOL save_env, BOOL save_envarc) {
+    rx_theme_t th;
+    if (theme_id < 0 || theme_id >= theme_count()) return -1;
+    if (!theme_build_preset(theme_id, &th)) return -1;
+    g_wb_prefs.theme_id = theme_id;
+    g_wb_prefs.reaction_style = th.style;
+    g_wb_prefs.reac_bevel = th.bevel;
+    g_wb_prefs.reac_glyph = th.glyph;
+    g_wb_prefs.reac_spacing = th.spacing;
+    g_wb_prefs.title_gradient = th.title_gradient;
+    g_wb_prefs.reac_3d_prop = th.prop_3d;
+    g_wb_prefs.reac_3d_label = th.label_3d;
+    g_wb_prefs.reac_3d_look = th.look_3d;
+    g_wb_prefs.wb_pattern = th.desktop_pattern;
+    g_wb_prefs.wb_pat_c0 = th.desktop_bg;
+    g_wb_prefs.wb_pat_c1 = th.desktop_pat_c1;
+    for (int i = 0; i < 8; i++) g_wb_prefs.palette[i] = th.palette[i];
+    theme_set_active_id(theme_id);
+    rx_set_theme(&th);
+    if (save_env || save_envarc) {
+        pref_save_pair("theme.prefs", save_envarc, wb_pref_save_theme);
+    }
+    wb_desktop_apply_prefs();
+    intuition_redraw_all();
+    return 0;
+}
+
+typedef struct theme_pref_st {
+    int orig_id;
+    int sel_id;
+    struct Gadget *glist;
+} theme_pref_st_t;
+
+static void theme_pref_close(struct Window *w) {
+    theme_pref_st_t *st = (theme_pref_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+
+static void theme_pref_draw(struct Window *w, struct RastPort *rp) {
+    theme_pref_st_t *st = (theme_pref_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    gfx_draw_text_argb(rp, 12, 20, "Select Theme (13 Presets):", -1, intuition_theme_text_argb(rp), 0, FALSE);
+    /* Left theme list box (x=12, y=28, w=196, h=212) */
+    gfx_fill_rect_argb(rp, 12, 28, 196, 212, 0xFF606060U);
+    gfx_fill_rect_argb(rp, 13, 29, 194, 210, 0xFFFFFFFFU);
+    int cnt = theme_count();
+    for (int i = 0; i < cnt && i < 13; i++) {
+        LONG ry = 31 + i * 16;
+        BOOL sel = (i == st->sel_id);
+        if (sel) gfx_fill_rect_argb(rp, 14, ry, 192, 15, intuition_theme_accent_argb(rp));
+        const char *nm = theme_get_name(i);
+        gfx_draw_text_argb(rp, 18, ry + 11, nm, -1, sel ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+    }
+    /* Right live preview box (x=220, y=28, w=iw-232, h=180) */
+    LONG pw = iw - 232;
+    if (pw < 160) pw = 160;
+    gfx_fill_rect_argb(rp, 218, 26, pw + 4, 184, 0xFF404040U);
+    theme_draw_preview(rp, 220, 28, pw, 180, st->sel_id);
+    /* Metadata line */
+    char info[96];
+    rx_theme_t pth;
+    theme_build_preset(st->sel_id, &pth);
+    wb_snprintf(info, sizeof(info), "Preset: %s (%s)  |  Chrome #%d  |  Active: %s",
+                pth.name, theme_get_slug(st->sel_id), (int)pth.chrome_style,
+                theme_get_name(theme_get_active_id()));
+    gfx_draw_text_argb(rp, 220, 226, info, -1, intuition_theme_text_argb(rp), 0, FALSE);
+}
+
+static void theme_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    theme_pref_st_t *st = (theme_pref_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) {
+        (void)wb_apply_theme_id(st->orig_id, FALSE, FALSE);
+        theme_pref_close(w);
+        return;
+    }
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        LONG ix = m->MouseX - w->BorderLeft, iy = m->MouseY - w->BorderTop;
+        if (ix >= 14 && ix < 206 && iy >= 31 && iy < 31 + 13 * 16) {
+            int row = (int)((iy - 31) / 16);
+            if (row >= 0 && row < theme_count()) {
+                st->sel_id = row;
+                (void)wb_apply_theme_id(st->sel_id, FALSE, FALSE);
+                intuition_redraw_all();
+            }
+        }
+        return;
+    }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { /* Save */
+            (void)wb_apply_theme_id(st->sel_id, TRUE, TRUE);
+            theme_pref_close(w);
+        } else if (g->GadgetID == 2) { /* Use */
+            (void)wb_apply_theme_id(st->sel_id, TRUE, FALSE);
+            theme_pref_close(w);
+        } else if (g->GadgetID == 3) { /* Cancel */
+            (void)wb_apply_theme_id(st->orig_id, FALSE, FALSE);
+            theme_pref_close(w);
+        }
+    }
+}
+
+void wb_app_prefs_themes(void) {
+    theme_pref_st_t *st = (theme_pref_st_t *)wb_zalloc(sizeof(theme_pref_st_t));
+    if (!st) return;
+    st->orig_id = st->sel_id = theme_get_active_id();
+    if (st->sel_id < 0 || st->sel_id >= theme_count()) st->sel_id = THEME_WB31;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 12,  254, 120, 24, (STRPTR)"Save",   NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n1, NULL);
+    struct NewGadget n2 = { 196, 254, 120, 24, (STRPTR)"Use",    NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 380, 254, 120, 24, (STRPTR)"Cancel", NULL, 3, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 180 }, { WA_Top, 110 }, { WA_Width, 580 }, { WA_Height, 314 },
+        { WA_Title, (IPTR)"Themes Preferences (Ai XBench 64 v0.7)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = theme_pref_draw; w->OnEvent = theme_pref_ev; w->OnClose = theme_pref_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
 /* ==================== AHI v6.6 Preferences ==================== */
 static const char *const g_ahi_units[6] = { "Music Unit", "Unit 0", "Unit 1", "Unit 2", "Unit 3", NULL };
 static const char *const g_ahi_freqs[6] = { "8000 Hz", "11025 Hz", "22050 Hz", "44100 Hz", "48000 Hz", NULL };
@@ -4211,6 +4367,8 @@ void wb_app_amigajson(const char *f)       { wb_launch_aw_app("/usr/bin/amigajso
 void wb_app_amigapdf(const char *f)        { wb_launch_aw_app("/usr/bin/amigapdf", f); }
 void wb_app_amidock(const char *arg)       { wb_launch_aw_app("/usr/bin/amidock", arg); }
 void wb_app_sysspeed(const char *arg)      { wb_launch_aw_app("/usr/bin/sysspeed", arg); }
+void wb_app_aminetsearch(const char *arg)  { wb_launch_aw_app("/usr/bin/aminetsearch", arg); }
+void wb_app_aixdev(const char *arg)        { wb_launch_aw_app("/usr/bin/aixdev", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4222,6 +4380,8 @@ int cmd_amigajson(const char *args)     { return exec_any_binary("/usr/bin/amiga
 int cmd_amigapdf(const char *args)      { return exec_any_binary("/usr/bin/amigapdf", (args && args[0]) ? args : ""); }
 int cmd_amidock(const char *args)       { return exec_any_binary("/usr/bin/amidock", (args && args[0]) ? args : ""); }
 int cmd_sysspeed(const char *args)      { return exec_any_binary("/usr/bin/sysspeed", (args && args[0]) ? args : ""); }
+int cmd_aminetsearch(const char *args)  { return exec_any_binary("/usr/bin/aminetsearch", (args && args[0]) ? args : ""); }
+int cmd_aixdev(const char *args)        { return exec_any_binary("/usr/bin/aixdev", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4233,6 +4393,8 @@ void wb_app_amigajson(const char *f)       { (void)f; }
 void wb_app_amigapdf(const char *f)        { (void)f; }
 void wb_app_amidock(const char *arg)       { (void)arg; }
 void wb_app_sysspeed(const char *arg)      { (void)arg; }
+void wb_app_aminetsearch(const char *arg)  { (void)arg; }
+void wb_app_aixdev(const char *arg)        { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */
@@ -4276,6 +4438,7 @@ static const pref_cli_desc_t g_pref_cli_table[] = {
     { "serial",     "serial.prefs",     wb_pref_load_serial,     wb_pref_save_serial,     wb_app_prefs_serial },
     { "asl",        "asl.prefs",        wb_pref_load_asl,        wb_pref_save_asl,        wb_app_prefs_asl },
     { "reaction",   "reaction.prefs",   wb_pref_load_reaction,   wb_pref_save_reaction,   wb_app_prefs_reaction },
+    { "themes",     "theme.prefs",      wb_pref_load_theme,      wb_pref_save_theme,      wb_app_prefs_themes },
     { "printer",    "printer.prefs",    NULL,                    NULL,                    wb_app_prefs_printer },
     { NULL, NULL, NULL, NULL, NULL }
 };

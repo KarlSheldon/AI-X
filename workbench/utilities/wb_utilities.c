@@ -929,27 +929,165 @@ void wb_app_help(const char *topic) {
 }
 
 static BOOL g_nofast_active = FALSE;
-void wb_app_nofastmem(void) {
-    g_nofast_active = !g_nofast_active;
-    char msg[160];
-    wb_snprintf(msg, sizeof(msg), "NoFastMem mode: %s\nExec Pool free: %u KiB / %u KiB\nPOSIX RAM free: %u MiB",
-                g_nofast_active ? "ACTIVE (legacy Chip-RAM hint)" : "OFF (all memory available)",
-                (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U), (unsigned)(exec_avail_mem(MEMF_TOTAL) / 1024U),
-                (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
-    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"NoFastMem", (STRPTR)msg, (STRPTR)"OK" };
-    EasyRequestArgs(NULL, &es, NULL, NULL);
+
+typedef struct util_gui_st {
+    int kind; /* 0=Memory Policy, 1=RexxMast, 2=HDInstall */
+    int sel_disk;
+    char boot_disk[32];
+    char status[96];
+    struct Gadget *glist;
+} util_gui_st_t;
+
+static void ug_find_boot(char out[32]) {
+    out[0] = '\0';
+    for (int i = 0; i < vfs_mount_count(); i++) {
+        k68_mount_t *mt = vfs_get_mount(i);
+        if (mt && mt->is_sys) { wb_strncpy(out, mt->disk_name, 31); out[31] = '\0'; break; }
+    }
+}
+static void ug_close(struct Window *w) {
+    util_gui_st_t *st = (util_gui_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void ug_draw(struct Window *w, struct RastPort *rp) {
+    util_gui_st_t *st = (util_gui_st_t *)w->UserData;
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    gfx_fill_rect_argb(rp, 10, 10, iw - 20, ih - 52, 0xFF606060U);
+    gfx_fill_rect_argb(rp, 11, 11, iw - 22, ih - 54, 0xFFFFFFFFU);
+    char buf[96];
+    if (st->kind == 0) {
+        wb_snprintf(buf, sizeof(buf), "NoFastMem mode: %s", g_nofast_active ? "ACTIVE (Chip-RAM hint)" : "OFF (FastMemFirst)");
+        gfx_draw_text_argb(rp, 16, 28, buf, -1, 0xFF003388U, 0, FALSE);
+        wb_snprintf(buf, sizeof(buf), "Exec Pool free: %u KiB / %u KiB",
+                    (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U), (unsigned)(exec_avail_mem(MEMF_TOTAL) / 1024U));
+        gfx_draw_text_argb(rp, 16, 48, buf, -1, 0xFF000000U, 0, FALSE);
+        wb_snprintf(buf, sizeof(buf), "POSIX RAM free: %u MiB",
+                    (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
+        gfx_draw_text_argb(rp, 16, 66, buf, -1, 0xFF000000U, 0, FALSE);
+        if (st->status[0]) gfx_draw_text_argb(rp, 16, 90, st->status, -1, 0xFF006600U, 0, FALSE);
+    } else if (st->kind == 1) {
+#ifdef PFS3_FREESTANDING
+        BOOL up = (exec_find_port("REXX") != NULL);
+        gfx_draw_text_argb(rp, 16, 28, up ? "ARexx Server (RexxMast): ACTIVE" : "ARexx Server: STOPPED",
+                           -1, up ? 0xFF006600U : 0xFF880000U, 0, FALSE);
+        gfx_draw_text_argb(rp, 16, 48, "Registered Message Ports:", -1, 0xFF003388U, 0, FALSE);
+        int row = 0;
+        if (g_sysbase) {
+            struct Node *n = g_sysbase->PortList.lh_Head;
+            while (n && n->ln_Succ && row < 8) {
+                wb_snprintf(buf, sizeof(buf), "  - %s", n->ln_Name ? n->ln_Name : "(unnamed)");
+                gfx_draw_text_argb(rp, 16, 66 + row * 15, buf, -1, 0xFF000000U, 0, FALSE);
+                row++;
+                n = n->ln_Succ;
+            }
+        }
+#else
+        gfx_draw_text_argb(rp, 16, 28, "ARexx Server (RexxMast): ACTIVE (host sim)", -1, 0xFF006600U, 0, FALSE);
+        gfx_draw_text_argb(rp, 16, 48, "  - REXX   - WORKBENCH", -1, 0xFF000000U, 0, FALSE);
+#endif
+        if (st->status[0]) gfx_draw_text_argb(rp, 16, ih - 50, st->status, -1, 0xFF333333U, 0, FALSE);
+    } else if (st->kind == 2) {
+        gfx_draw_text_argb(rp, 16, 26, "Select target disk for GPT ESP + PFS3 install:", -1, 0xFF003388U, 0, FALSE);
+        int n = k68_blk_count();
+        for (int i = 0; i < n && i < 8; i++) {
+            k68_disk_t *dk = k68_blk_get(i);
+            if (!dk) continue;
+            BOOL is_boot = (st->boot_disk[0] && wb_stricmp(dk->name, st->boot_disk) == 0);
+            LONG ry = 36 + i * 18;
+            if (i == st->sel_disk) gfx_fill_rect_argb(rp, 14, ry, iw - 28, 17, is_boot ? 0xFF884444U : 0xFF0055AAU);
+            wb_snprintf(buf, sizeof(buf), "%s  (%s)  %s", dk->name, dk->model, is_boot ? "[BOOT SOURCE]" : "[TARGET]");
+            gfx_draw_text_argb(rp, 18, ry + 13, buf, -1, (i == st->sel_disk) ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+        }
+        gfx_draw_text_argb(rp, 16, ih - 50, st->status[0] ? st->status : "WARNING: Installing erases the target disk.", -1, 0xFF880000U, 0, FALSE);
+    }
+}
+static void ug_ev(struct Window *w, struct IntuiMessage *m) {
+    util_gui_st_t *st = (util_gui_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { ug_close(w); return; }
+    if (st->kind == 2 && m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        LONG iy = m->MouseY - w->BorderTop;
+        if (iy >= 36 && iy < 36 + 8 * 18) {
+            int row = (int)((iy - 36) / 18);
+            if (row >= 0 && row < k68_blk_count()) { st->sel_disk = row; intuition_redraw_window(w); }
+        }
+        return;
+    }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        if (gid == 4) { ug_close(w); return; }
+        if (st->kind == 0) {
+            if (gid == 1) { g_nofast_active = !g_nofast_active; wb_strcpy(st->status, g_nofast_active ? "NoFastMem enabled." : "NoFastMem disabled."); }
+            else if (gid == 2) { g_nofast_active = FALSE; wb_strcpy(st->status, "FastMemFirst applied."); }
+            intuition_redraw_window(w);
+        } else if (st->kind == 1) {
+#ifdef PFS3_FREESTANDING
+            if (gid == 1) { arexx_init(); wb_strcpy(st->status, "RexxMast started (port REXX online)."); }
+            else if (gid == 2) { wb_strcpy(st->status, exec_find_port("REXX") ? "Port REXX responded: OK" : "Port REXX not running."); }
+#endif
+            intuition_redraw_window(w);
+        } else if (st->kind == 2) {
+            if (gid == 1) {
+                k68_disk_t *dk = k68_blk_get(st->sel_disk);
+                if (!dk) { wb_strcpy(st->status, "No disk selected."); }
+                else if (st->boot_disk[0] && wb_stricmp(dk->name, st->boot_disk) == 0) {
+                    wb_strcpy(st->status, "Cannot install onto active boot disk.");
+                } else {
+                    char msg[128];
+                    wb_snprintf(msg, sizeof(msg), "Erase '%s' and install Ai XBench 64 v0.7?", dk->name);
+                    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"Confirm HDInstall", (STRPTR)msg, (STRPTR)"Install|Cancel" };
+                    if (EasyRequestArgs(w, &es, NULL, NULL) == 1) {
+                        char cmd[64];
+                        wb_snprintf(cmd, sizeof(cmd), "TARGET %s AUTO", dk->name);
+                        int rc = cmd_hdinstall(cmd);
+                        wb_snprintf(st->status, sizeof(st->status), "HDInstall finished (rc=%d).", rc);
+                    }
+                }
+            } else if (gid == 2) {
+                ug_find_boot(st->boot_disk);
+                wb_strcpy(st->status, "Disk list refreshed.");
+            }
+            intuition_redraw_window(w);
+        }
+    }
+}
+static void ug_open(int kind, const char *title, const char *b1, const char *b2, LONG ww, LONG wh) {
+    util_gui_st_t *st = (util_gui_st_t *)wb_zalloc(sizeof(util_gui_st_t));
+    if (!st) return;
+    st->kind = kind;
+    if (kind == 2) ug_find_boot(st->boot_disk);
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    LONG by = wh - 56;
+    struct NewGadget n1 = { 12,  (WORD)by, 126, 22, (STRPTR)b1, NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n1, NULL);
+    struct NewGadget n2 = { 146, (WORD)by, 118, 22, (STRPTR)b2, NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { (WORD)(ww - 110), (WORD)by, 84, 22, (STRPTR)"Close", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 200 + kind * 22 }, { WA_Top, 130 + kind * 18 },
+        { WA_Width, (ULONG)ww }, { WA_Height, (ULONG)wh },
+        { WA_Title, (IPTR)title },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = ug_draw; w->OnEvent = ug_ev; w->OnClose = ug_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
 }
 
-void wb_app_fastmemfirst(void) {
-    g_nofast_active = FALSE;
-    char msg[192];
-    wb_snprintf(msg, sizeof(msg),
-                "FastMemFirst active: Fast/HighMem RAM prioritized\nahead of Chip RAM for all allocations.\nExec Pool free: %u KiB / %u KiB\nPOSIX RAM free: %u MiB",
-                (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U), (unsigned)(exec_avail_mem(MEMF_TOTAL) / 1024U),
-                (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
-    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"FastMemFirst", (STRPTR)msg, (STRPTR)"OK" };
-    EasyRequestArgs(NULL, &es, NULL, NULL);
-}
+void wb_app_nofastmem(void) { g_nofast_active = !g_nofast_active; ug_open(0, "Memory Policy (NoFastMem)", "Toggle NoFast", "FastMemFirst", 440, 170); }
+void wb_app_fastmemfirst(void) { g_nofast_active = FALSE; ug_open(0, "Memory Policy (FastMemFirst)", "Toggle NoFast", "FastMemFirst", 440, 170); }
+void wb_app_rexxmast(void) { ug_open(1, "RexxMast - ARexx Server", "Start REXX", "Test RX", 440, 260); }
+void wb_app_hdinstall(void) { ug_open(2, "HDInstall - Install to Disk", "Install Selected", "Refresh", 500, 260); }
 
 /* ==================== DiskDoctor v47 (Volume Validator) ==================== */
 #define DD_MAX_LINES 32

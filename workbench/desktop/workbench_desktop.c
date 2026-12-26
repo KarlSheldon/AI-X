@@ -370,21 +370,30 @@ void wb_desktop_apply_prefs(void) {
     /* Push unified live theme to Intuition & ReAction */
     {
         rx_theme_t th;
-        th.style = g_wb_prefs.reaction_style;
-        th.bevel = g_wb_prefs.reac_bevel;
-        th.glyph = g_wb_prefs.reac_glyph;
-        th.spacing = g_wb_prefs.reac_spacing;
-        th.title_gradient = g_wb_prefs.title_gradient;
-        th.prop_3d = g_wb_prefs.reac_3d_prop;
-        th.label_3d = g_wb_prefs.reac_3d_label;
-        th.look_3d = g_wb_prefs.reac_3d_look;
-        th.simple_refresh = g_wb_prefs.reac_simple_refresh;
-        th.wb_borderless = g_wb_prefs.wb_borderless;
-        th.win_pattern = g_wb_prefs.win_pattern;
-        th.pat_c0 = g_wb_prefs.palette[0];
-        th.pat_c1 = gfx_argb_shade(th.pat_c0, gfx_argb_luma(th.pat_c0) < 110 ? 22 : -18);
-        for (int i = 0; i < 8; i++) th.palette[i] = g_wb_prefs.palette[i];
-        rx_set_theme(&th);
+        rx_get_theme(&th);
+        if (!th.has_ext_colors) {
+            th.style = g_wb_prefs.reaction_style;
+            th.bevel = g_wb_prefs.reac_bevel;
+            th.glyph = g_wb_prefs.reac_glyph;
+            th.spacing = g_wb_prefs.reac_spacing;
+            th.title_gradient = g_wb_prefs.title_gradient;
+            th.prop_3d = g_wb_prefs.reac_3d_prop;
+            th.label_3d = g_wb_prefs.reac_3d_label;
+            th.look_3d = g_wb_prefs.reac_3d_look;
+            th.simple_refresh = g_wb_prefs.reac_simple_refresh;
+            th.wb_borderless = g_wb_prefs.wb_borderless;
+            th.win_pattern = g_wb_prefs.win_pattern;
+            th.pat_c0 = g_wb_prefs.palette[0];
+            th.pat_c1 = gfx_argb_shade(th.pat_c0, gfx_argb_luma(th.pat_c0) < 110 ? 22 : -18);
+            for (int i = 0; i < 8; i++) th.palette[i] = g_wb_prefs.palette[i];
+            rx_set_theme(&th);
+        } else {
+            g_wb_scr->WBPatternID = th.desktop_pattern;
+            g_wb_scr->WBPatternC0 = th.desktop_bg;
+            g_wb_scr->WBPatternC1 = th.desktop_pat_c1;
+            for (int i = 0; i < 8; i++) g_wb_scr->RastPort.ColorMap->ColorTable[i] = th.palette[i];
+            rx_set_theme(&th);
+        }
     }
 
     if (g_icon_tf) CloseFont(g_icon_tf);
@@ -877,7 +886,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Help") == 0) { wb_app_help(NULL); return; }
     if (wb_stricmp(base, "UnArc") == 0) { wb_app_unarc(NULL); return; }
     if (wb_stricmp(base, "Installer") == 0) { wb_app_installer(NULL); return; }
-    if (wb_stricmp(base, "RexxMast") == 0) { wb_desktop_run_command("RexxMast"); return; }
+    if (wb_stricmp(base, "RexxMast") == 0) { wb_app_rexxmast(); return; }
     if (wb_stricmp(base, "Calculator") == 0) { wb_app_calculator(); return; }
     if (wb_stricmp(base, "IconEdit") == 0) { wb_app_iconedit(NULL); return; }
     if (wb_stricmp(base, "TextEdit") == 0 || wb_stricmp(base, "MEmacs") == 0 || wb_stricmp(base, "EditPad") == 0) {
@@ -926,6 +935,11 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "ASL") == 0) { wb_app_prefs_asl(); return; }
     if (wb_stricmp(base, "Workbench") == 0) { wb_app_prefs_workbench(); return; }
     if (wb_stricmp(base, "ReAction") == 0) { wb_app_prefs_reaction(); return; }
+    if (wb_stricmp(base, "Themes") == 0 || wb_stricmp(base, "Theme") == 0) { wb_app_prefs_themes(); return; }
+    if (wb_stricmp(base, "KModCtl") == 0) { wb_app_kmodctl(); return; }
+    if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
+    if (wb_stricmp(base, "AminetSearch") == 0) { wb_app_aminetsearch(NULL); return; }
+    if (wb_stricmp(base, "AiXDev") == 0) { wb_app_aixdev(NULL); return; }
     if (wb_stricmp(base, "PrintPreview") == 0) { wb_app_print_preview(NULL, NULL, NULL, 0, 0); return; }
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
     if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }

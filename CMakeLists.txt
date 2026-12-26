@@ -122,6 +122,7 @@ if(BUILD_HOST_TESTS)
         m68k_kernel/gui/win_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/classact_ext.c
+        m68k_kernel/gui/theme_engine.c
         workbench/prefs/wb_prefs_iff.c
         tests/workbench/test_workbench_subsystems.c
     )
@@ -322,6 +323,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/gui/win_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/classact_ext.c
+        m68k_kernel/gui/theme_engine.c
         kickstart/libs/boopsi_core.c
         kickstart/libs/mui_core.c
         kickstart/libs/mui_layout_draw.c
@@ -939,13 +941,15 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             OUTPUT ${AMIJS_BIN}
             COMMAND ${M68K_GCC} ${AW_C_FLAGS} -Wno-unused-function -Wno-misleading-indentation
                     -I${CMAKE_SOURCE_DIR}/apps/amigawork/amijs
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/one.c
                     ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/main.c
+                    ${NDK_LIBAMIGA_ELF}
                     -lm
                     -o ${AMIJS_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIJS_BIN} ${AMIJS_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIJS_BIN}.unstripped
-            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/one.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/main.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/mujs.h
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/one.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/main.c ${CMAKE_SOURCE_DIR}/apps/amigawork/amijs/mujs.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amijs_m68k ALL DEPENDS ${AMIJS_BIN})
 
@@ -1027,7 +1031,59 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(sysspeed_m68k ALL DEPENDS ${SYSSPEED_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN})
+        set(AMINETSEARCH_BIN ${CMAKE_BINARY_DIR}/aminetsearch)
+        add_custom_command(
+            OUTPUT ${AMINETSEARCH_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aminetsearch/aminetsearch.c ${NDK_LIBAMIGA_ELF}
+                    -Wl,--start-group -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${AMINETSEARCH_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMINETSEARCH_BIN} ${AMINETSEARCH_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMINETSEARCH_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aminetsearch/aminetsearch.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aminetsearch_m68k ALL DEPENDS ${AMINETSEARCH_BIN})
+
+        set(AIXDEV_BIN ${CMAKE_BINARY_DIR}/aixdev)
+        add_custom_command(
+            OUTPUT ${AIXDEV_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aixdev
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_syntax.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_converter.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_project.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${AIXDEV_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIXDEV_BIN} ${AIXDEV_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIXDEV_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev.h
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_syntax.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_converter.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_project.c
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aixdev_m68k ALL DEPENDS ${AIXDEV_BIN})
+
+        set(AMIGACONV_BIN ${CMAKE_BINARY_DIR}/amigaconv)
+        add_custom_command(
+            OUTPUT ${AMIGACONV_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS} -DAMIGACONV_STANDALONE
+                    -I${CMAKE_SOURCE_DIR}/apps/aixdev
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_converter.c
+                    -o ${AMIGACONV_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGACONV_BIN} ${AMIGACONV_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGACONV_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev.h
+                    ${CMAKE_SOURCE_DIR}/apps/aixdev/aixdev_converter.c
+        )
+        add_custom_target(amigaconv_m68k ALL DEPENDS ${AMIGACONV_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

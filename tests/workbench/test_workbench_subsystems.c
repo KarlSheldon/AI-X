@@ -5010,6 +5010,34 @@ int main(int argc, char **argv) {
         FreeGBuffers(&ob, &brp, TRUE);
     }
 
+    /* Wave B: 13-Theme Engine & theme.prefs (FORM PREF THME) round-trip */
+    {
+        CHECK(theme_count() == 13, "theme_count() == 13 presets");
+        for (int ti = 0; ti < 13; ti++) {
+            rx_theme_t th;
+            memset(&th, 0, sizeof(th));
+            CHECK(theme_build_preset(ti, &th) == TRUE, "theme_build_preset succeeds");
+            CHECK(th.has_ext_colors != 0 && th.name[0] != '\0', "theme preset populates colors & name");
+            CHECK(theme_find_by_name(theme_get_slug(ti)) == ti, "theme_find_by_name matches slug");
+            CHECK(theme_find_by_name(theme_get_name(ti)) == ti, "theme_find_by_name matches display name");
+        }
+        CHECK(theme_find_by_name("aqua") == THEME_MAC_AQUA, "aqua slug maps to THEME_MAC_AQUA");
+        CHECK(theme_find_by_name("gem") == THEME_GEM, "gem slug maps to THEME_GEM");
+        CHECK(theme_find_by_name("wb13") == THEME_WB13, "wb13 slug maps to THEME_WB13");
+        {
+            wb_prefs_state_t st_s, st_l;
+            const char *tf = "/tmp/test_theme.prefs";
+            wb_prefs_init_defaults(&st_s);
+            wb_prefs_init_defaults(&st_l);
+            CHECK(st_s.theme_id == THEME_WB31, "default theme_id is THEME_WB31");
+            st_s.theme_id = THEME_BEOS;
+            CHECK(wb_pref_save_theme(tf, &st_s) == 0, "wb_pref_save_theme writes FORM PREF THME");
+            CHECK(wb_pref_load_theme(tf, &st_l) == 0, "wb_pref_load_theme reads FORM PREF THME");
+            CHECK(st_l.theme_id == THEME_BEOS, "theme.prefs round-trip preserved THEME_BEOS");
+            remove(tf);
+        }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

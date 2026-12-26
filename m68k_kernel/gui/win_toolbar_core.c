@@ -488,6 +488,14 @@ static void tb_draw_win_menubar(struct Window *win, struct RastPort *rp) {
     ULONG acc = gfx_pen_to_argb(rp, 3);
     ULONG hi_bg = acc;
     ULONG hi_fg = tb_contrast_fg(acc);
+    rx_theme_t th;
+    rx_get_theme(&th);
+    if (th.has_ext_colors) {
+        bg = th.menu_bg;
+        fg = th.menu_fg;
+        hi_bg = th.menu_hi_bg;
+        hi_fg = th.menu_hi_fg;
+    }
     ULONG dis = gfx_argb_shade(bg, (gfx_argb_luma(bg) < 128) ? 60 : -65);
     ULONG shine = 0, shadow = 0;
     tb_bevel_cols(bg, &shine, &shadow);
