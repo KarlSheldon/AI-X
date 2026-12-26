@@ -63,12 +63,12 @@
 #define TCP_ACK 0x10U
 
 #define MAX_SOCKS     64
-#define SOCK_RX_CAP   65536U
-#define TCP_TX_CAP    16384U
-#define TCP_OOO_SLOTS 8
-#define ACCEPT_Q_CAP  4
+#define SOCK_RX_CAP   131072U
+#define TCP_TX_CAP    65536U
+#define TCP_OOO_SLOTS 32
+#define ACCEPT_Q_CAP  8
 #define ARP_CACHE_SZ  16
-#define DNS_CACHE_SZ  16
+#define DNS_CACHE_SZ  64
 
 /* Explicit endian-safe BE helpers (identical behavior on m68k BE & x86_64 LE) */
 static inline uint16_t n_rd16(const uint8_t *p) {
@@ -127,9 +127,11 @@ typedef struct {
 
 typedef struct {
     bool     valid;
-    char     host[64];
+    bool     neg;
+    char     host[192];
     uint32_t ip;
     uint64_t exp_ms;
+    uint64_t last_hit;
 } dns_cache_t;
 
 typedef struct {
@@ -152,6 +154,8 @@ typedef struct {
     uint64_t last_tx_ms64;
     uint64_t tw_expire_ms;
     int      syn_retries;
+    uint8_t  dup_acks;
+    uint8_t  rx_unacked;
     bool     syn_nb;
     bool     peer_fin;
     bool     peer_rst;
@@ -740,46 +744,62 @@ static uint32_t dns_skip_name(const uint8_t *msg, uint32_t len, uint32_t off) {
     return len;
 }
 
-static void dns_cache_put(const char *host, uint32_t ip, uint32_t ttl_s) {
-    if (!host || !*host || !ip) return;
-    if (ttl_s < 30U) ttl_s = 30U;
+static uint64_t g_dns_hit_seq = 1;
+static void dns_cache_put(const char *host, uint32_t ip, uint32_t ttl_s, bool neg) {
+    if (!host || !*host || (!neg && !ip)) return;
+    if (ttl_s < 15U) ttl_s = 15U;
     if (ttl_s > 3600U) ttl_s = 3600U;
     uint64_t exp = net_now_ms() + (uint64_t)ttl_s * 1000ULL;
     int slot = -1;
+    int lru = 0;
+    uint64_t min_hit = g_dns_cache[0].last_hit;
     for (int i = 0; i < DNS_CACHE_SZ; i++) {
         if (g_dns_cache[i].valid && k68_stricmp(g_dns_cache[i].host, host) == 0) {
             slot = i; break;
         }
         if (!g_dns_cache[i].valid && slot < 0) slot = i;
+        if (g_dns_cache[i].last_hit < min_hit) { min_hit = g_dns_cache[i].last_hit; lru = i; }
     }
-    if (slot < 0) slot = 0;
+    if (slot < 0) slot = lru;
     g_dns_cache[slot].valid = true;
+    g_dns_cache[slot].neg = neg;
     k68_strncpy(g_dns_cache[slot].host, host, sizeof(g_dns_cache[slot].host) - 1);
     g_dns_cache[slot].host[sizeof(g_dns_cache[slot].host) - 1] = '\0';
     g_dns_cache[slot].ip = ip;
     g_dns_cache[slot].exp_ms = exp;
+    g_dns_cache[slot].last_hit = g_dns_hit_seq++;
 }
 
-static bool dns_cache_get(const char *host, uint32_t *out_ip) {
+static int dns_cache_get(const char *host, uint32_t *out_ip) {
     uint64_t now = net_now_ms();
     for (int i = 0; i < DNS_CACHE_SZ; i++) {
         if (g_dns_cache[i].valid && k68_stricmp(g_dns_cache[i].host, host) == 0) {
             if (now < g_dns_cache[i].exp_ms) {
+                g_dns_cache[i].last_hit = g_dns_hit_seq++;
+                if (g_dns_cache[i].neg) return -1;
                 if (out_ip) *out_ip = g_dns_cache[i].ip;
-                return true;
+                return 1;
             }
             g_dns_cache[i].valid = false;
         }
     }
-    return false;
+    return 0;
 }
 
 static void handle_dns_rx(const uint8_t *p, uint32_t len) {
     if (!g_dns_wait || len < 12U) return;
     if (n_rd16(p + 0) != g_dns_id) return;
-    if (!(n_rd16(p + 2) & 0x8000U)) return; /* must be response */
+    uint16_t flags = n_rd16(p + 2);
+    if (!(flags & 0x8000U)) return; /* must be response */
+    uint16_t rcode = flags & 0x000FU;
     uint16_t qd = n_rd16(p + 4);
     uint16_t an = n_rd16(p + 6);
+    if (rcode != 0 || an == 0) {
+        g_dns_result_ip = 0;
+        g_dns_result_ttl = 30U;
+        g_dns_got = true;
+        return;
+    }
     uint32_t off = 12U;
     for (uint16_t i = 0; i < qd && off < len; i++) {
         off = dns_skip_name(p, len, off);
@@ -803,6 +823,9 @@ static void handle_dns_rx(const uint8_t *p, uint32_t len) {
         /* CNAME (type 5) and other RRs are skipped cleanly so subsequent A record is picked up */
         off += rdlen;
     }
+    g_dns_result_ip = 0;
+    g_dns_result_ttl = 30U;
+    g_dns_got = true;
 }
 
 static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, uint32_t len) {
@@ -876,6 +899,8 @@ static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, 
             s->snd_wnd = wnd ? wnd : 8192U;
             s->so_error = 0;
             s->syn_nb = false;
+            s->dup_acks = 0;
+            s->rx_unacked = 0;
             s->state = TCP_ESTABLISHED;
             send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                          s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
@@ -901,10 +926,21 @@ static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, 
     }
 
     if (flags & TCP_ACK) {
-        if ((int32_t)(ack - s->snd_una) >= 0) {
+        int32_t adiff = (int32_t)(ack - s->snd_una);
+        if (adiff > 0) {
             s->snd_una = ack;
+            s->dup_acks = 0;
             tcp_tx_ack(s, ack);
             s->last_tx_ms64 = net_now_ms();
+        } else if (adiff == 0 && dlen == 0 && s->tx_buf && s->tx_len > 0) {
+            if (++s->dup_acks >= 3) {
+                /* RFC 5681 Fast Retransmit */
+                uint32_t rlen = s->tx_len > 1400U ? 1400U : s->tx_len;
+                send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                             s->tx_base_seq, s->rcv_nxt, TCP_ACK | TCP_PSH, s->tx_buf, rlen, tcp_rx_win(s));
+                s->last_tx_ms64 = net_now_ms();
+                s->dup_acks = 0;
+            }
         }
         if (wnd > 0) s->snd_wnd = wnd;
     }
@@ -919,13 +955,17 @@ static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, 
                 s->rcv_nxt += take;
                 tcp_ooo_drain(s);
             }
-            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
-                         s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+            if (++s->rx_unacked >= 2 || (flags & TCP_FIN)) {
+                send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                             s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+                s->rx_unacked = 0;
+            }
         } else if (sdiff > 0 && dlen <= 1460U) {
-            /* Out-of-order segment: buffer lazily and emit dup-ACK */
+            /* Out-of-order segment: buffer lazily and emit immediate dup-ACK */
             tcp_ooo_store(s, seq, data, dlen, (flags & TCP_FIN) != 0);
             send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                          s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+            s->rx_unacked = 0;
         } else if (sdiff < 0) {
             /* Duplicate or overlapping tail: copy novel suffix if any, re-ACK */
             uint32_t skip = (uint32_t)(-sdiff);
@@ -941,11 +981,13 @@ static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, 
             }
             send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                          s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+            s->rx_unacked = 0;
         }
     } else if (!(flags & (TCP_SYN | TCP_FIN | TCP_RST)) && (int32_t)(seq - s->rcv_nxt) < 0) {
         /* Keepalive / zero-window probe: reply with pure ACK */
         send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                      s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+        s->rx_unacked = 0;
     }
 
     if (flags & TCP_FIN) {
@@ -955,6 +997,7 @@ static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, 
             s->peer_fin = true;
             send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                          s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+            s->rx_unacked = 0;
             if (s->state == TCP_ESTABLISHED) s->state = TCP_CLOSE_WAIT;
             else if (s->state == TCP_FIN_WAIT1 || s->state == TCP_FIN_WAIT2) {
                 s->state = TCP_TIME_WAIT;
@@ -968,14 +1011,16 @@ static void handle_tcp_rx(uint32_t src_ip, uint32_t dst_ip, const uint8_t *seg, 
     }
 }
 
+static uint8_t g_poll_local[1520];
+
 void net_poll(void) {
     if (!g_net.present) return;
-    for (int iter = 0; iter < 32; iter++) {
+    for (int iter = 0; iter < 128; iter++) {
         uint8_t *f = g_rx_frame;
         int n = net_hw_recv(f, 1518U);
         if (n <= 14) break;
-        /* Copy locally before any nested TX/poll overwrites g_rx_frame */
-        uint8_t local[1520];
+        /* Copy to static buffer before any nested TX overwrites g_rx_frame */
+        uint8_t *local = g_poll_local;
         k68_memcpy(local, f, (uint32_t)n);
 
         uint16_t etype = n_rd16(local + 12);
@@ -1004,7 +1049,6 @@ void net_poll(void) {
             if (proto == IP_PROTO_ICMP && plen >= 8U) {
                 uint8_t itype = pay[0];
                 if (itype == 8 && g_net.ip_be && dst_ip == g_net.ip_be) {
-                    /* ICMP Echo Reply */
                     uint8_t rep[1480];
                     uint32_t rl = plen < sizeof(rep) ? plen : sizeof(rep);
                     k68_memcpy(rep, pay, rl);
@@ -1040,13 +1084,23 @@ void net_poll(void) {
             }
         }
     }
+    /* Flush any coalesced ACKs at end of poll batch */
+    for (int i = 0; i < MAX_SOCKS; i++) {
+        k68_sock_t *s = &g_socks[i];
+        if (s->used && s->type == K68_SOCK_STREAM && !s->is_loopback && s->rx_unacked > 0 &&
+            (s->state == TCP_ESTABLISHED || s->state == TCP_CLOSE_WAIT)) {
+            send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
+                         s->snd_nxt, s->rcv_nxt, TCP_ACK, NULL, 0, tcp_rx_win(s));
+            s->rx_unacked = 0;
+        }
+    }
 #ifndef K68_NET_HOST_TEST
-    /* Periodic TCP SYN retries, unacked TX retransmits, and TIME_WAIT expiry */
+    /* Periodic TCP SYN retries, unacked TX retransmits (300 ms base), and TIME_WAIT expiry */
     uint64_t now = net_now_ms();
     for (int i = 0; i < MAX_SOCKS; i++) {
         k68_sock_t *s = &g_socks[i];
         if (!s->used || s->type != K68_SOCK_STREAM || s->is_loopback) continue;
-        if (s->state == TCP_SYN_SENT && s->syn_nb && (now - s->last_tx_ms64) >= 600ULL) {
+        if (s->state == TCP_SYN_SENT && s->syn_nb && (now - s->last_tx_ms64) >= 400ULL) {
             if (s->syn_retries < 8) {
                 send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                              s->snd_nxt, 0, TCP_SYN, NULL, 0, tcp_rx_win(s));
@@ -1059,7 +1113,7 @@ void net_poll(void) {
                 s->state = TCP_CLOSED;
             }
         } else if ((s->state == TCP_ESTABLISHED || s->state == TCP_CLOSE_WAIT || s->state == TCP_FIN_WAIT1) &&
-                   s->tx_buf && s->tx_len > 0 && (now - s->last_tx_ms64) >= 600ULL) {
+                   s->tx_buf && s->tx_len > 0 && (now - s->last_tx_ms64) >= 300ULL) {
             uint32_t rlen = s->tx_len > 1400U ? 1400U : s->tx_len;
             send_tcp_seg(s->local_ip, s->local_port, s->remote_ip, s->remote_port,
                          s->tx_base_seq, s->rcv_nxt, TCP_ACK | TCP_PSH, s->tx_buf, rlen, tcp_rx_win(s));
@@ -1261,7 +1315,9 @@ int net_dns_resolve(const char *host, uint32_t *out_ip_be) {
 #ifndef K68_NET_HOST_TEST
     if (hosts_lookup(host, out_ip_be)) return 0;
 #endif
-    if (dns_cache_get(host, out_ip_be)) return 0;
+    int cr = dns_cache_get(host, out_ip_be);
+    if (cr > 0) return 0;
+    if (cr < 0) return -1;
     if (!g_net.present || !g_net.dns_be || !g_net.ip_be) return -1;
 
     uint8_t q[280];
@@ -1310,7 +1366,11 @@ int net_dns_resolve(const char *host, uint32_t *out_ip_be) {
     }
     g_dns_wait = false;
     if (g_dns_got) {
-        dns_cache_put(host, g_dns_result_ip, g_dns_result_ttl);
+        if (g_dns_result_ip == 0) {
+            dns_cache_put(host, 0, g_dns_result_ttl ? g_dns_result_ttl : 30U, true);
+            return -1;
+        }
+        dns_cache_put(host, g_dns_result_ip, g_dns_result_ttl, false);
         *out_ip_be = g_dns_result_ip;
         return 0;
     }
@@ -1621,7 +1681,6 @@ int bsd_sendto(int sid, const void *buf, uint32_t len, uint32_t flags,
         s->last_tx_ms64 = net_now_ms();
         s->snd_nxt += ch;
         sent += ch;
-        net_poll();
     }
     bsd_mirror_errno(sent > 0 ? 0 : 5);
     return sent > 0 ? (int)sent : -1;

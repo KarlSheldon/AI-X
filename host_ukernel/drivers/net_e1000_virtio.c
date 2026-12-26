@@ -41,7 +41,7 @@ const uk_net_ops_t *uk_net_get(void) {
 #define E1000_CTRL_RST   (1U << 26)
 #define E1000_STAT_LU    (1U << 1)
 
-#define E1000_RING_SZ    32
+#define E1000_RING_SZ    128
 #define E1000_BUF_SZ     2048
 
 typedef struct __attribute__((packed)) {
@@ -119,6 +119,10 @@ static int e1_send(const void *frame, uint32_t len) {
     if (!g_e1000.mmio || !frame || len == 0 || len > 1518U) return -1;
     uint32_t idx = g_e1000.tx_cur;
     e1000_tx_desc_t *td = &g_e1000.tx_ring[idx];
+    for (int t = 0; t < 200000; t++) {
+        if ((*(volatile uint8_t *)&td->status) & 1U) break; /* DD ready for reuse */
+        cpu_pause();
+    }
     uint8_t *buf = g_e1000.tx_bufs + (size_t)idx * E1000_BUF_SZ;
     uint32_t tx_len = (len < 60U) ? 60U : len;
     if (tx_len > len) kmemset(buf + len, 0, tx_len - len);
@@ -134,12 +138,7 @@ static int e1_send(const void *frame, uint32_t len) {
 
     g_e1000.tx_cur = (idx + 1U) & (E1000_RING_SZ - 1U);
     e1_w32(E1000_REG_TDT, g_e1000.tx_cur);
-
-    for (int t = 0; t < 200000; t++) {
-        if ((*(volatile uint8_t *)&td->status) & 1U) return 0; /* DD */
-        cpu_pause();
-    }
-    return 0; /* queued */
+    return 0; /* pipelined */
 }
 
 static int e1_recv(void *buf, uint32_t max_len) {
@@ -284,7 +283,7 @@ static int e1000_probe(const pci_dev_t *d, bool is_e) {
 #define VIO_NET_MAC      0x14
 #define VIO_NET_F_MAC    (1U << 5)
 #define VIO_DESC_F_WRITE 2U
-#define VIO_MAX_Q        32
+#define VIO_MAX_Q        128
 
 typedef struct __attribute__((packed)) {
     uint64_t addr;
@@ -391,6 +390,23 @@ static void vio_poll(void) {
 static int vio_send(const void *frame, uint32_t len) {
     if (!g_vio.io || !frame || len == 0 || len > 1518U) return -1;
     vio_q_t *q = &g_vio.txq;
+
+    /* Reclaim completed TX descriptors; wait only when ring is full */
+    __sync_synchronize();
+    q->last_used = *(volatile uint16_t *)&q->used->idx;
+    uint16_t in_flight = (uint16_t)(q->avail->idx - q->last_used);
+    if (in_flight >= q->slot_cnt) {
+        for (int t = 0; t < 200000; t++) {
+            __sync_synchronize();
+            uint16_t uidx = *(volatile uint16_t *)&q->used->idx;
+            if (uidx != q->last_used) {
+                q->last_used = uidx;
+                break;
+            }
+            cpu_pause();
+        }
+    }
+
     uint16_t slot = q->tx_cur;
     q->tx_cur = (uint16_t)((slot + 1U) % q->slot_cnt);
 
@@ -411,17 +427,6 @@ static int vio_send(const void *frame, uint32_t len) {
     q->avail->idx = (uint16_t)(aidx + 1U);
     __sync_synchronize();
     outw((uint16_t)(g_vio.io + VIO_Q_NOTIFY), 1U);
-
-    uint16_t wait_target = (uint16_t)(q->last_used + 1U);
-    for (int t = 0; t < 200000; t++) {
-        __sync_synchronize();
-        uint16_t uidx = *(volatile uint16_t *)&q->used->idx;
-        if (uidx == wait_target || uidx != q->last_used) {
-            q->last_used = uidx;
-            return 0;
-        }
-        cpu_pause();
-    }
     return 0;
 }
 

@@ -426,9 +426,9 @@ int main(void) {
             CHECK(ro == (int)(l1 + l2) && strcmp(rbuf, "FIRST-PART-SECOND-PART") == 0,
                   "TCP OOO reassembly delivers seg1+seg2 in order");
         }
-        /* Check SO_RCVBUF reports 65536 */
+        /* Check SO_RCVBUF reports 131072 */
         ol = 4;
-        CHECK(bsd_getsockopt(nb, 1, 8, ov, &ol) == 0 && rd32(ov) == 65536U, "SO_RCVBUF == 65536");
+        CHECK(bsd_getsockopt(nb, 1, 8, ov, &ol) == 0 && rd32(ov) == 131072U, "SO_RCVBUF == 131072");
 
         /* Repeat bsd_connect on established socket returns EISCONN (106) without clobbering remote_port */
         wr16(sa + 2, 8089);

@@ -15,6 +15,8 @@
 #include <unistd.h>
 #include <amigaos68k/amiga_lvo.h>
 
+#define AW_HOME_URL "https://www.google.com/"
+
 static uint32_t g_monotonic_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -745,8 +747,8 @@ static void aw_favourites_save(const aw_app_t *app) {
 
 static void aw_favourites_load(aw_app_t *app) {
     static const char *const def_bm[][2] = {
-        { "Welcome",    "SYS:Samples/welcome_web.html" },
         { "Google",     "https://www.google.com/" },
+        { "Welcome",    "SYS:Samples/welcome_web.html" },
         { "Aminet",     "https://aminet.net/" },
         { "DuckDuckGo", "https://html.duckduckgo.com/html/" },
         { "SVG Demo",   "SYS:Samples/Web/sample.svg" },
@@ -1124,7 +1126,7 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
     app->dirty = true;
     switch (m) {
         case 0: /* File */
-            if (item == 0) aw_tab_new(app, "SYS:Samples/welcome_web.html");
+            if (item == 0) aw_tab_new(app, AW_HOME_URL);
             else if (item == 1) aw_tab_close(app, app->active_tab);
             else if (item == 3) aw_save_current_page(app, NULL, 0, NULL);
             else if (item == 4) aw_print_current_page(app);
@@ -1179,7 +1181,7 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
             else if (item == 10 && !app->no_spawn) aw_spawn_helper("/usr/bin/amigaftp60", NULL);
             break;
         case 5: /* Help */
-            if (item == 0) aw_navigate(app, tab, "SYS:Samples/welcome_web.html", true);
+            if (item == 0) aw_navigate(app, tab, AW_HOME_URL, true);
             else if (item == 1) aw_navigate(app, tab, "GDRIVE:", true);
             else if (item == 3) app->show_about = true;
             break;
@@ -1315,7 +1317,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
             }
             tx += tw;
         }
-        if (x >= tx && x < tx + 28) aw_tab_new(app, "SYS:Samples/welcome_web.html");
+        if (x >= tx && x < tx + 28) aw_tab_new(app, AW_HOME_URL);
         return;
     }
 
@@ -1335,7 +1337,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
                 } else if (i == 2) {
                     aw_navigate(app, tab, tab->url, false);
                 } else if (i == 3) {
-                    aw_navigate(app, tab, "SYS:Samples/welcome_web.html", true);
+                    aw_navigate(app, tab, AW_HOME_URL, true);
                 }
                 return;
             }
@@ -1446,7 +1448,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
 
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
-    const char *url = "SYS:Samples/welcome_web.html";
+    const char *url = AW_HOME_URL;
     const char *dl_url = NULL;
     const char *cli_search_query = NULL;
     int cli_search_eng = -1;
@@ -1638,7 +1640,7 @@ int main(int argc, char **argv) {
                     aw_navigate(app, rt, rt->url, false);
                     snprintf(rres, sizeof(rres), "OK");
                 } else if (strcasecmp(verb, "NEWTAB") == 0) {
-                    aw_tab_new(app, rp[0] ? rp : "SYS:Samples/welcome_web.html");
+                    aw_tab_new(app, rp[0] ? rp : AW_HOME_URL);
                     snprintf(rres, sizeof(rres), "OK %d", app->tab_count);
                 } else if (strcasecmp(verb, "CLOSETAB") == 0) {
                     aw_tab_close(app, app->active_tab);
@@ -1742,7 +1744,7 @@ int main(int argc, char **argv) {
                 int max_s = (at->content_h > vh) ? (at->content_h - vh) : 0;
 
                 if (ctrl && (ev.code == 0x14 || ev.code == 't' || ev.code == 'T')) {
-                    aw_tab_new(app, "SYS:Samples/welcome_web.html");
+                    aw_tab_new(app, AW_HOME_URL);
                 } else if (ctrl && (ev.code == 0x17 || ev.code == 'w' || ev.code == 'W')) {
                     aw_tab_close(app, app->active_tab);
                 } else if (ctrl && (ev.code == 0x13 || ev.code == 's' || ev.code == 'S')) {

@@ -631,7 +631,7 @@ int main(int argc, char **argv) {
         }
         if (win >= 0) {
             amiga_wb_event_t ev;
-            if (amiga_wb_win_poll_event(win, &ev, 40) > 0) {
+            if (amiga_wb_win_poll_event(win, &ev, 10) > 0) {
                 if (ev.type == AMIGA_WB_EV_CLOSE) break;
                 else if (ev.type == AMIGA_WB_EV_KEY) {
                     size_t il = strlen(g_input);

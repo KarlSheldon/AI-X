@@ -957,7 +957,7 @@ int main(int argc, char **argv) {
         CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_text == 1 && res.is_mono == 0, "PDF readme colour");
         CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
               prn_pdf_decode_preview(pbuf, plen, &res, NULL, NULL, NULL, &dec_txt, &dec_tlen) == 0 &&
-              dec_txt && strstr(dec_txt, "Welcome to AmigaOS68k") != NULL, "PDF readme colour text preview");
+              dec_txt && strstr(dec_txt, "Welcome to Ai XBench 64 v0.7") != NULL, "PDF readme colour text preview");
         free(dec_txt); dec_txt = NULL; free(pbuf); pbuf = NULL;
         if (!dump_dir) remove(op);
 

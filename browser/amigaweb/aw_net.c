@@ -479,12 +479,16 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 16384L);
-    curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
-    curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 120L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 30L : 240L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 15L : 120L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (AmigaOS68k MC68060) libcurl/8.11.1");
+    curl_easy_setopt(c, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    curl_easy_setopt(c, CURLOPT_TCP_NODELAY, 1L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 65536L);
+    curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
+    curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 600L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 25L : 45L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 10L : 15L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 15L);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (Ai XBench 64 v0.7; MC68060) libcurl/8.11.1");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
@@ -601,7 +605,12 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
         if (!out->err[0]) snprintf(out->err, sizeof(out->err), "%s", curl_easy_strerror(rc));
         return -1;
     }
-    if (is_get) aw_http_cache_store(app, url, out, true);
+    if (is_get) {
+        aw_http_cache_store(app, url, out, true);
+        if (out->final_url[0] && strcmp(out->final_url, url) != 0) {
+            aw_http_cache_store(app, out->final_url, out, false);
+        }
+    }
     return 0;
 }
 
@@ -642,10 +651,12 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 16384L);
-    curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 2L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 240L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 120L);
+    curl_easy_setopt(c, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    curl_easy_setopt(c, CURLOPT_TCP_NODELAY, 1L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 65536L);
+    curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (AmigaOS68k MC68060)");
     if (strncasecmp(url, "ftp://", 6) == 0) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);

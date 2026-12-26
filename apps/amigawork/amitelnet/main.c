@@ -425,7 +425,7 @@ static int run_gui(const char *init_host, unsigned long init_port, int force_ech
             }
         }
         amiga_wb_event_t ev;
-        if (amiga_wb_win_poll_event(win, &ev, 40) > 0) {
+        if (amiga_wb_win_poll_event(win, &ev, 10) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) g->running = false;
             else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 int x = ev.x, y = ev.y;
