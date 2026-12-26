@@ -8,6 +8,7 @@
 #include "k68_hmem.h"
 #include "rexx/storage.h"
 #include "libraries/scanner_vendors.h"
+#include "libraries/toolbar.h"
 
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
 extern void            exec_delete_port(struct MsgPort *mp);
@@ -5227,6 +5228,17 @@ static int32_t sysv_msgctl(proc_t *p, int msqid, int cmd, uint32_t buf_uva) {
 #define EXT_EV_KEY        5U
 #define EXT_EV_RAWKEY     6U
 #define EXT_EV_RESIZE     7U
+#define EXT_EV_MENUPICK   8U
+#define EXT_EV_TOOLBAR    9U
+
+typedef struct ext_win_chrome {
+    struct Menu     menus[8];
+    char            menu_titles[8][24];
+    struct MenuItem items[48];
+    char            item_labels[48][40];
+    APTR            tb_strips[4];
+    ULONG          *tb_gfx[4][24];
+} ext_win_chrome_t;
 
 typedef struct ext_wb_ev {
     uint32_t type;
@@ -5239,19 +5251,34 @@ typedef struct ext_wb_ev {
 } ext_wb_ev_t;
 
 typedef struct wb_ext_win {
-    bool           used;
-    uint32_t       owner_pid;
-    struct Window *win;
-    ULONG         *buf;
-    ULONG          w;
-    ULONG          h;
-    ext_wb_ev_t    evq[EXT_WIN_EV_CAP];
-    int            ev_h;
-    int            ev_t;
-    int            ev_cnt;
+    bool              used;
+    uint32_t          owner_pid;
+    struct Window    *win;
+    ULONG            *buf;
+    ULONG             w;
+    ULONG             h;
+    ext_win_chrome_t *chrome;
+    ext_wb_ev_t       evq[EXT_WIN_EV_CAP];
+    int               ev_h;
+    int               ev_t;
+    int               ev_cnt;
 } wb_ext_win_t;
 
 static wb_ext_win_t g_ext_wins[MAX_EXT_WINS];
+
+static void ext_win_free_tb_edge(ext_win_chrome_t *ch, ULONG edge) {
+    if (!ch || edge > 3U) return;
+    if (ch->tb_strips[edge]) {
+        win_tb_dispose(ch->tb_strips[edge]);
+        ch->tb_strips[edge] = NULL;
+    }
+    for (int i = 0; i < 24; i++) {
+        if (ch->tb_gfx[edge][i]) {
+            exec_free_vec(ch->tb_gfx[edge][i]);
+            ch->tb_gfx[edge][i] = NULL;
+        }
+    }
+}
 
 static void ext_win_push_ev(wb_ext_win_t *ew, const ext_wb_ev_t *ev) {
     if (!ew || !ew->used) return;
@@ -5290,6 +5317,10 @@ static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {
         ev.type = EXT_EV_RAWKEY;
     } else if (m->Class == IDCMP_NEWSIZE) {
         ev.type = EXT_EV_RESIZE;
+    } else if (m->Class == IDCMP_MENUPICK) {
+        ev.type = EXT_EV_MENUPICK;
+    } else if (m->Class == IDCMP_GADGETUP) {
+        ev.type = EXT_EV_TOOLBAR;
     } else {
         return;
     }
@@ -5310,6 +5341,11 @@ static void wb_ext_win_close_slot(int h) {
     wb_ext_win_t *ew = &g_ext_wins[h];
     if (!ew->used) return;
     if (ew->win) { CloseWindow(ew->win); ew->win = NULL; }
+    if (ew->chrome) {
+        for (ULONG e = 0; e < 4U; e++) ext_win_free_tb_edge(ew->chrome, e);
+        exec_free_vec(ew->chrome);
+        ew->chrome = NULL;
+    }
     if (ew->buf) { exec_free_vec(ew->buf); ew->buf = NULL; }
     k68_memset(ew, 0, sizeof(*ew));
 }
@@ -8734,17 +8770,19 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ew->buf = (ULONG *)exec_alloc_vec(req_w * req_h * 4U, MEMF_PUBLIC);
                 if (!ew->buf) { ew->used = false; res = -ENOMEM; break; }
                 k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
-                struct TagItem wt[8];
-                wt[0].ti_Tag = WA_Left;   wt[0].ti_Data = wx;
-                wt[1].ti_Tag = WA_Top;    wt[1].ti_Data = wy;
-                wt[2].ti_Tag = WA_Width;  wt[2].ti_Data = borderless ? req_w : (req_w + 22U);
-                wt[3].ti_Tag = WA_Height; wt[3].ti_Data = borderless ? req_h : (req_h + 36U);
-                wt[4].ti_Tag = WA_Title;  wt[4].ti_Data = (ULONG)(uintptr_t)title;
-                wt[5].ti_Tag = WA_Flags;  wt[5].ti_Data = borderless
+                struct TagItem wt[9];
+                int wti = 0;
+                wt[wti].ti_Tag = WA_Left;   wt[wti].ti_Data = wx; wti++;
+                wt[wti].ti_Tag = WA_Top;    wt[wti].ti_Data = wy; wti++;
+                wt[wti].ti_Tag = WA_Width;  wt[wti].ti_Data = borderless ? req_w : (req_w + 22U); wti++;
+                wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = borderless ? req_h : (req_h + 36U); wti++;
+                wt[wti].ti_Tag = WA_Title;  wt[wti].ti_Data = (ULONG)(uintptr_t)title; wti++;
+                wt[wti].ti_Tag = WA_Flags;  wt[wti].ti_Data = borderless
                     ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
-                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE);
-                wt[6].ti_Tag = WA_IDCMP;  wt[6].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE;
-                wt[7].ti_Tag = TAG_DONE;  wt[7].ti_Data = 0;
+                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE); wti++;
+                wt[wti].ti_Tag = WA_IDCMP;  wt[wti].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE | IDCMP_MENUPICK | IDCMP_GADGETUP; wti++;
+                if (d4 & 4U) { wt[wti].ti_Tag = WA_WindowMenu; wt[wti].ti_Data = 1; wti++; }
+                wt[wti].ti_Tag = TAG_DONE;  wt[wti].ti_Data = 0;
                 ew->win = OpenWindowTagList(NULL, wt);
                 if (!ew->win) { exec_free_vec(ew->buf); ew->buf = NULL; ew->used = false; res = -ENOMEM; break; }
                 ew->win->UserData = ew;
@@ -9253,6 +9291,196 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (!d2 || maxn == 0U) { res = 5; break; }
                 if (maxn > 5U) maxn = 5U;
                 res = (u_copy_to(p, d2, udevs, maxn * sizeof(struct usb_desc_min)) == 0) ? (int)maxn : -EFAULT;
+            } else if (d1 == 37) {
+                /* AMIGA_LVO_WB_WIN_CHROME: d2=handle, d3=subop, d4=arg1, d5=arg2 */
+                int slot = (int)d2;
+                int subop = (int)d3;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used || !g_ext_wins[slot].win) { res = -EBADF; break; }
+                wb_ext_win_t *ew = &g_ext_wins[slot];
+                if (ew->owner_pid != p->tgid) { res = -EPERM; break; }
+                if (!ew->chrome) {
+                    ew->chrome = (ext_win_chrome_t *)exec_alloc_vec(sizeof(ext_win_chrome_t), MEMF_PUBLIC);
+                    if (!ew->chrome) { res = -ENOMEM; break; }
+                    k68_memset(ew->chrome, 0, sizeof(ext_win_chrome_t));
+                }
+                ext_win_chrome_t *ch = ew->chrome;
+                if (subop == 0) {
+                    /* Set window-attached menu from amiga_wb_menu_spec_t */
+                    typedef struct {
+                        uint32_t attach_to_win;
+                        uint32_t menu_count;
+                        char     menu_titles[8][24];
+                        uint32_t item_count;
+                        struct {
+                            uint16_t menu_idx;
+                            uint16_t flags;
+                            uint8_t  shortcut;
+                            uint8_t  pad[3];
+                            char     label[40];
+                        } items[48];
+                    } menu_spec_k_t;
+                    if (!d4) {
+                        res = win_tb_set_window_menu(ew->win, NULL, d5 != 0) ? 0 : -EINVAL;
+                        break;
+                    }
+                    menu_spec_k_t *spec = (menu_spec_k_t *)exec_alloc_vec(sizeof(menu_spec_k_t), MEMF_PUBLIC);
+                    if (!spec) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, spec, d4, sizeof(*spec)) != 0) {
+                        exec_free_vec(spec);
+                        res = -EFAULT;
+                        break;
+                    }
+                    uint32_t mc = spec->menu_count > 8U ? 8U : spec->menu_count;
+                    uint32_t ic = spec->item_count > 48U ? 48U : spec->item_count;
+                    k68_memset(ch->menus, 0, sizeof(ch->menus));
+                    k68_memset(ch->items, 0, sizeof(ch->items));
+                    for (uint32_t m = 0; m < mc; m++) {
+                        k68_strncpy(ch->menu_titles[m], spec->menu_titles[m], 23);
+                        ch->menu_titles[m][23] = '\0';
+                        ch->menus[m].MenuName = ch->menu_titles[m];
+                        ch->menus[m].Flags = MENUENABLED;
+                        if (m + 1U < mc) ch->menus[m].NextMenu = &ch->menus[m + 1U];
+                    }
+                    for (uint32_t i = 0; i < ic; i++) {
+                        uint32_t mi = spec->items[i].menu_idx;
+                        if (mi >= mc) continue;
+                        struct MenuItem *it = &ch->items[i];
+                        k68_strncpy(ch->item_labels[i], spec->items[i].label, 39);
+                        ch->item_labels[i][39] = '\0';
+                        uint16_t fl = spec->items[i].flags;
+                        if (fl & 1U) {
+                            it->mi_Label = NM_BARLABEL;
+                            it->Flags = HIGHCOMP;
+                        } else {
+                            it->mi_Label = ch->item_labels[i];
+                            it->Flags = ITEMTEXT | HIGHCOMP | ((fl & 2U) ? 0U : ITEMENABLED);
+                            if (fl & 4U) it->Flags |= CHECKIT;
+                            if (fl & 8U) it->Flags |= CHECKED;
+                            if (fl & 16U) it->Flags |= MENUTOGGLE;
+                            if (spec->items[i].shortcut) {
+                                it->Flags |= COMMSEQ;
+                                it->Command = spec->items[i].shortcut;
+                            }
+                        }
+                        if (!ch->menus[mi].FirstItem) {
+                            ch->menus[mi].FirstItem = it;
+                        } else {
+                            struct MenuItem *tail = ch->menus[mi].FirstItem;
+                            while (tail->NextItem) tail = tail->NextItem;
+                            tail->NextItem = it;
+                        }
+                    }
+                    res = win_tb_set_window_menu(ew->win, mc ? &ch->menus[0] : NULL, spec->attach_to_win != 0) ? 0 : -EINVAL;
+                    exec_free_vec(spec);
+                } else if (subop == 1) {
+                    /* Create & attach docked toolbar strip from amiga_wb_tb_strip_spec_t */
+                    typedef struct {
+                        uint32_t dock_edge;
+                        uint16_t tile_w, tile_h, pad, gap;
+                        uint32_t bg_argb;
+                        uint32_t count;
+                        struct {
+                            uint16_t tile_id, menu_code, flags, gfx_type;
+                            uint32_t gfx_ptr;
+                            uint16_t gfx_w, gfx_h;
+                            uint32_t accent_argb;
+                            char     label[24];
+                            char     tooltip[48];
+                        } tiles[24];
+                    } strip_spec_k_t;
+                    if (!d4) { res = -EFAULT; break; }
+                    strip_spec_k_t *sspec = (strip_spec_k_t *)exec_alloc_vec(sizeof(strip_spec_k_t), MEMF_PUBLIC);
+                    if (!sspec) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, sspec, d4, sizeof(*sspec)) != 0) {
+                        exec_free_vec(sspec);
+                        res = -EFAULT;
+                        break;
+                    }
+                    if (sspec->dock_edge > TB_DOCK_RIGHT) {
+                        exec_free_vec(sspec);
+                        res = -EINVAL;
+                        break;
+                    }
+                    ext_win_free_tb_edge(ch, sspec->dock_edge);
+                    struct TagItem stags[8];
+                    int sti = 0;
+                    stags[sti].ti_Tag = TBA_DockEdge;   stags[sti].ti_Data = sspec->dock_edge; sti++;
+                    stags[sti].ti_Tag = TBA_TileWidth;  stags[sti].ti_Data = sspec->tile_w; sti++;
+                    stags[sti].ti_Tag = TBA_TileHeight; stags[sti].ti_Data = sspec->tile_h; sti++;
+                    stags[sti].ti_Tag = TBA_Padding;    stags[sti].ti_Data = sspec->pad; sti++;
+                    stags[sti].ti_Tag = TBA_Spacing;    stags[sti].ti_Data = sspec->gap; sti++;
+                    if (sspec->bg_argb) { stags[sti].ti_Tag = TBA_BgColor; stags[sti].ti_Data = sspec->bg_argb; sti++; }
+                    stags[sti].ti_Tag = TAG_DONE; stags[sti].ti_Data = 0;
+                    APTR strip = win_tb_create(stags);
+                    if (!strip) { exec_free_vec(sspec); res = -ENOMEM; break; }
+                    ch->tb_strips[sspec->dock_edge] = strip;
+                    uint32_t cnt = sspec->count > 24U ? 24U : sspec->count;
+                    for (uint32_t i = 0; i < cnt; i++) {
+                        struct ToolbarTile tt;
+                        k68_memset(&tt, 0, sizeof(tt));
+                        tt.tile_id     = sspec->tiles[i].tile_id;
+                        tt.menu_code   = sspec->tiles[i].menu_code;
+                        tt.flags       = sspec->tiles[i].flags;
+                        tt.gfx_type    = sspec->tiles[i].gfx_type;
+                        tt.gfx_w       = sspec->tiles[i].gfx_w;
+                        tt.gfx_h       = sspec->tiles[i].gfx_h;
+                        tt.accent_argb = sspec->tiles[i].accent_argb;
+                        tt.label       = sspec->tiles[i].label;
+                        tt.tooltip     = sspec->tiles[i].tooltip;
+                        if (tt.gfx_type == TBG_ARGB32 && sspec->tiles[i].gfx_ptr &&
+                            tt.gfx_w > 0 && tt.gfx_h > 0 && tt.gfx_w <= 96 && tt.gfx_h <= 96) {
+                            uint32_t bytes = (uint32_t)tt.gfx_w * (uint32_t)tt.gfx_h * 4U;
+                            ULONG *kpx = (ULONG *)exec_alloc_vec(bytes, MEMF_PUBLIC);
+                            if (kpx && u_copy_from(p, kpx, sspec->tiles[i].gfx_ptr, bytes) == 0) {
+                                ch->tb_gfx[sspec->dock_edge][i] = kpx;
+                                tt.gfx_data = kpx;
+                            } else if (kpx) {
+                                exec_free_vec(kpx);
+                                tt.gfx_type = TBG_NONE;
+                            }
+                        } else if (tt.gfx_type == TBG_BUILTIN) {
+                            tt.gfx_data = (APTR)(uintptr_t)sspec->tiles[i].gfx_ptr;
+                        }
+                        (void)win_tb_add_tile_struct(strip, &tt);
+                    }
+                    res = win_tb_attach(ew->win, strip, sspec->dock_edge) ? 0 : -EINVAL;
+                    exec_free_vec(sspec);
+                } else if (subop == 2) {
+                    uint32_t edge = (uint32_t)d5;
+                    if (edge > TB_DOCK_RIGHT) { res = -EINVAL; break; }
+                    (void)win_tb_detach(ew->win, edge);
+                    ext_win_free_tb_edge(ch, edge);
+                    res = 0;
+                } else if (subop == 3) {
+                    uint32_t edge = (uint32_t)d4;
+                    res = win_tb_set_visible(ew->win, edge, d5 != 0) ? 0 : -EINVAL;
+                } else if (subop == 4) {
+                    uint32_t edge = ((uint32_t)d4 >> 16) & 0xFFFFU;
+                    uint16_t tid  = (uint16_t)((uint32_t)d4 & 0xFFFFU);
+                    if (edge > TB_DOCK_RIGHT || !ch->tb_strips[edge]) { res = -EINVAL; break; }
+                    struct TagItem ut[2];
+                    ut[0].ti_Tag = TBT_Flags; ut[0].ti_Data = (ULONG)d5;
+                    ut[1].ti_Tag = TAG_DONE;  ut[1].ti_Data = 0;
+                    res = (int)win_tb_set_tile_attrs(ch->tb_strips[edge], tid, ut);
+                } else if (subop == 5) {
+                    uint32_t edge = (uint32_t)d4;
+                    uint16_t tid  = (uint16_t)d5;
+                    res = win_tb_trigger_tile(ew->win, edge, tid) ? 0 : -ENOENT;
+                } else if (subop == 6) {
+                    int menu_idx = (int)d5;
+                    intuition_open_win_menu(ew->win, menu_idx);
+                    res = 0;
+                } else if (subop == 7) {
+                    struct IBox bx;
+                    k68_memset(&bx, 0, sizeof(bx));
+                    BOOL ok = win_tb_get_strip_rect(ew->win, (ULONG)d5, &bx);
+                    int32_t out4[4];
+                    out4[0] = bx.Left; out4[1] = bx.Top; out4[2] = bx.Width; out4[3] = bx.Height;
+                    if (!d4 || u_copy_to(p, d4, out4, sizeof(out4)) != 0) { res = -EFAULT; break; }
+                    res = ok ? 0 : -ENOENT;
+                } else {
+                    res = -EINVAL;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

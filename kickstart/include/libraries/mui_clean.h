@@ -671,6 +671,11 @@ _Static_assert(offsetof(struct MUI_CustomClass, mcc_Class) == 24, "MUI_CustomCla
 #define MUIA_Window_TopEdge         0x80427c66U
 #define MUIA_Window_Width           0x8042dcaeU
 #define MUIA_Window_Window          0x80426a42U
+#define MUIA_Window_WindowMenu      0x8042F101U
+#define MUIA_Window_ToolbarTop      0x8042F102U
+#define MUIA_Window_ToolbarBottom   0x8042F103U
+#define MUIA_Window_ToolbarLeft     0x8042F104U
+#define MUIA_Window_ToolbarRight    0x8042F105U
 #define MUIV_Window_ActiveObject_Next (-1)
 #define MUIV_Window_ActiveObject_Prev (-2)
 #define MUIV_Window_LeftEdge_Centered (-1)

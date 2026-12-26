@@ -479,3 +479,20 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - `libbp7sdk_amiga.a` & `libbp7sdk_posix.a` (5 modules, `-ffunction-sections -fdata-sections`, 0 `elf2hunk` warnings).
   - **44 `.pas` units**, **13 `.inc` headers**, **13 example programs**, compiler `PAS_MAX_UNITS=96`, `-Fi` default include paths, `%a0` pointer return ABI, `const ShortString` literal conversion, and `S_ISREG()` directory filtering.
   - Audited by `scripts/audit_pascal_sdk.py`.
+
+## Window-Attached Menus & 4-Edge Docked Toolbars (`toolbar.library` v47.1)
+- **On-disk Hunk library:** `SYS:Libs/toolbar.library` (`libs/aminet/toolbar_lib.c`, 0 B ROM cost), NDK header `ndk/include_ext/libraries/toolbar.h`, kernel engine `m68k_kernel/gui/win_toolbar_core.c` (linked in `.text`).
+- **LVOs (routing through `intuition.library` `IntuitionControlA` LVO `-1212`):**
+  - `-30 TB_CreateA(a0=tags)`, `-36 TB_Dispose(a0=strip)`, `-42 TB_AddTileA(a0=strip, a1=tags)`, `-48 TB_AddTileStruct(a0=strip, a1=tile)`
+  - `-54 TB_AttachWindow(a0=win, a1=strip, d0=dockEdge)`, `-60 TB_DetachWindow(a0=win, d0=dockEdge)`
+  - `-66 TB_SetTileAttrsA(a0=strip, d0=tileID, a1=tags)`, `-72 TB_GetTileAttrsA(a0=strip, d0=tileID, a1=tags)`
+  - `-78 TB_SetWindowMenu(a0=win, a1=menu, d0=attachToWindow)`, `-84 TB_GetWindowMenuMode(a0=win)`
+  - `-90 TB_TriggerTile(a0=win, d0=dockEdge, d1=tileID)`, `-96 TB_GetStripRect(a0=win, d0=dockEdge, a1=outBox)`
+  - `-102 TB_SetVisible(a0=win, d0=dockEdge, d1=visible)`, `-108 TB_RefreshWindowChrome(a0=win)`
+- **Dock edges:** `TB_DOCK_TOP` (0), `TB_DOCK_BOTTOM` (1), `TB_DOCK_LEFT` (2), `TB_DOCK_RIGHT` (3), `TB_DOCK_MENUBAR` (4).
+- **Graphics & states:** `TBG_ARGB32` (alpha/scaled), `TBG_IMAGE` (`struct Image *`), `TBG_BUILTIN` (`TBI_NEW=1`..`TBI_FOLDER=24`), `TBF_SEPARATOR`, `TBF_DISABLED`, `TBF_TOGGLE`, `TBF_CHECKED`, `TBF_SHOWLABEL`, hover tooltip pills, and menu-equivalent `IDCMP_MENUPICK` dispatch.
+- **Intuition / ReAction / MUI Extensions:**
+  - Intuition: `WFLG_WINDOWMENU`, `WA_WindowMenu`, `WA_ToolbarTop..Right`, `SetWindowMenuMode(win, attach)`.
+  - ReAction `window.class`: `WINDOW_WindowMenu`, `WINDOW_ToolbarTop..Right`, `WMHI_MENUPICK`.
+  - MUI `MUIC_Window`: `MUIA_Window_WindowMenu`, `MUIA_Window_ToolbarTop..Right`.
+- **POSIX ELF Bridge (`SYS_AMIGA_LVO` op `37`):** `amiga_wb_win_chrome(handle, subop, arg1, arg2)`, `AMIGA_WB_WIN_MENU`, `AMIGA_WB_EV_MENUPICK` (8), `AMIGA_WB_EV_TOOLBAR` (9).

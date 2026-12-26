@@ -1515,6 +1515,8 @@ typedef struct mui_win_data {
     ULONG menu_action;
     APTR  root;
     APTR  menustrip;
+    UBYTE window_menu;
+    APTR  tb_strips[4];
     APTR  active_obj;
     APTR  default_obj;
     APTR  mouse_obj;
@@ -1719,17 +1721,23 @@ static void mui_win_open(APTR obj, mui_win_data_t *wd) {
                    (wd->close_gadget ? WFLG_CLOSEGADGET : 0) | (wd->size_gadget ? WFLG_SIZEGADGET : 0) |
                    (wd->borderless ? WFLG_BORDERLESS : 0) | (wd->backdrop ? WFLG_BACKDROP : 0) |
                    (wd->activate ? WFLG_ACTIVATE : 0) | WFLG_HASZOOM;
-        struct TagItem wt[10];
-        wt[0].ti_Tag = WA_Left; wt[0].ti_Data = (IPTR)lx;
-        wt[1].ti_Tag = WA_Top;  wt[1].ti_Data = (IPTR)ty;
-        wt[2].ti_Tag = WA_Width; wt[2].ti_Data = (IPTR)wd->width;
-        wt[3].ti_Tag = WA_Height; wt[3].ti_Data = (IPTR)wd->height;
-        wt[4].ti_Tag = WA_Title; wt[4].ti_Data = (IPTR)(uintptr_t)wd->title;
-        wt[5].ti_Tag = WA_Flags; wt[5].ti_Data = wf;
-        wt[6].ti_Tag = WA_IDCMP; wt[6].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE | IDCMP_MENUPICK;
-        wt[7].ti_Tag = WA_MinWidth; wt[7].ti_Data = 180;
-        wt[8].ti_Tag = WA_MinHeight; wt[8].ti_Data = 100;
-        wt[9].ti_Tag = TAG_DONE; wt[9].ti_Data = 0;
+        struct TagItem wt[15];
+        int wti = 0;
+        wt[wti].ti_Tag = WA_Left; wt[wti].ti_Data = (IPTR)lx; wti++;
+        wt[wti].ti_Tag = WA_Top;  wt[wti].ti_Data = (IPTR)ty; wti++;
+        wt[wti].ti_Tag = WA_Width; wt[wti].ti_Data = (IPTR)wd->width; wti++;
+        wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = (IPTR)wd->height; wti++;
+        wt[wti].ti_Tag = WA_Title; wt[wti].ti_Data = (IPTR)(uintptr_t)wd->title; wti++;
+        wt[wti].ti_Tag = WA_Flags; wt[wti].ti_Data = wf; wti++;
+        wt[wti].ti_Tag = WA_IDCMP; wt[wti].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE | IDCMP_MENUPICK | IDCMP_GADGETUP; wti++;
+        wt[wti].ti_Tag = WA_MinWidth; wt[wti].ti_Data = 180; wti++;
+        wt[wti].ti_Tag = WA_MinHeight; wt[wti].ti_Data = 100; wti++;
+        if (wd->window_menu) { wt[wti].ti_Tag = WA_WindowMenu; wt[wti].ti_Data = 1; wti++; }
+        if (wd->tb_strips[0]) { wt[wti].ti_Tag = WA_ToolbarTop; wt[wti].ti_Data = (IPTR)(uintptr_t)wd->tb_strips[0]; wti++; }
+        if (wd->tb_strips[1]) { wt[wti].ti_Tag = WA_ToolbarBottom; wt[wti].ti_Data = (IPTR)(uintptr_t)wd->tb_strips[1]; wti++; }
+        if (wd->tb_strips[2]) { wt[wti].ti_Tag = WA_ToolbarLeft; wt[wti].ti_Data = (IPTR)(uintptr_t)wd->tb_strips[2]; wti++; }
+        if (wd->tb_strips[3]) { wt[wti].ti_Tag = WA_ToolbarRight; wt[wti].ti_Data = (IPTR)(uintptr_t)wd->tb_strips[3]; wti++; }
+        wt[wti].ti_Tag = TAG_DONE; wt[wti].ti_Data = 0;
         wd->win = OpenWindowTagList(NULL, wt);
         if (wd->win) {
             wd->win->UserData = obj;
@@ -1812,6 +1820,11 @@ static IPTR win_dispatch(struct IClass *cl, APTR obj, Msg msg) {
                 case MUIA_Window_Backdrop:    wd->backdrop = v ? 1 : 0; break;
                 case MUIA_Window_Activate:    wd->activate = v ? 1 : 0; break;
                 case MUIA_Window_Menustrip:   wd->menustrip = (APTR)(uintptr_t)v; break;
+                case MUIA_Window_WindowMenu:  wd->window_menu = v ? 1 : 0; break;
+                case MUIA_Window_ToolbarTop:    wd->tb_strips[0] = (APTR)(uintptr_t)v; break;
+                case MUIA_Window_ToolbarBottom: wd->tb_strips[1] = (APTR)(uintptr_t)v; break;
+                case MUIA_Window_ToolbarLeft:   wd->tb_strips[2] = (APTR)(uintptr_t)v; break;
+                case MUIA_Window_ToolbarRight:  wd->tb_strips[3] = (APTR)(uintptr_t)v; break;
                 case MUIA_Window_DefaultObject: wd->default_obj = (APTR)(uintptr_t)v; break;
                 case MUIA_Window_RootObject:
                     wd->root = (APTR)(uintptr_t)v;
@@ -1838,6 +1851,32 @@ static IPTR win_dispatch(struct IClass *cl, APTR obj, Msg msg) {
                     if (v) mui_win_open(obj, wd);
                     else mui_win_close(obj, wd);
                     break;
+                case MUIA_Window_WindowMenu:
+                    wd->window_menu = v ? 1 : 0;
+#ifdef PFS3_FREESTANDING
+                    if (wd->win) {
+                        SetWindowMenuMode(wd->win, wd->window_menu ? TRUE : FALSE);
+                        mui_win_layout_root(obj, wd);
+                    }
+#endif
+                    break;
+                case MUIA_Window_ToolbarTop:
+                case MUIA_Window_ToolbarBottom:
+                case MUIA_Window_ToolbarLeft:
+                case MUIA_Window_ToolbarRight: {
+                    ULONG edge = (ULONG)(ti->ti_Tag - MUIA_Window_ToolbarTop);
+                    wd->tb_strips[edge] = (APTR)(uintptr_t)v;
+#ifdef PFS3_FREESTANDING
+                    if (wd->win) {
+                        extern BOOL win_tb_attach(struct Window *w, APTR s, ULONG e);
+                        extern BOOL win_tb_detach(struct Window *w, ULONG e);
+                        if (v) win_tb_attach(wd->win, (APTR)(uintptr_t)v, edge);
+                        else win_tb_detach(wd->win, edge);
+                        mui_win_layout_root(obj, wd);
+                    }
+#endif
+                    break;
+                }
                 case MUIA_Window_Title:
                     if (v) {
                         wb_strncpy(wd->title, (const char *)(uintptr_t)v, 95);
@@ -1868,6 +1907,11 @@ static IPTR win_dispatch(struct IClass *cl, APTR obj, Msg msg) {
                 case MUIA_Window_Title:      *og->opg_Storage = (IPTR)(uintptr_t)wd->title; return 1;
                 case MUIA_Window_RootObject: *og->opg_Storage = (IPTR)(uintptr_t)wd->root; return 1;
                 case MUIA_Window_Window:     *og->opg_Storage = (IPTR)(uintptr_t)wd->win; return 1;
+                case MUIA_Window_WindowMenu: *og->opg_Storage = (IPTR)wd->window_menu; return 1;
+                case MUIA_Window_ToolbarTop:    *og->opg_Storage = (IPTR)(uintptr_t)wd->tb_strips[0]; return 1;
+                case MUIA_Window_ToolbarBottom: *og->opg_Storage = (IPTR)(uintptr_t)wd->tb_strips[1]; return 1;
+                case MUIA_Window_ToolbarLeft:   *og->opg_Storage = (IPTR)(uintptr_t)wd->tb_strips[2]; return 1;
+                case MUIA_Window_ToolbarRight:  *og->opg_Storage = (IPTR)(uintptr_t)wd->tb_strips[3]; return 1;
                 case MUIA_Window_LeftEdge:   *og->opg_Storage = (IPTR)(wd->win ? wd->win->LeftEdge : wd->left); return 1;
                 case MUIA_Window_TopEdge:    *og->opg_Storage = (IPTR)(wd->win ? wd->win->TopEdge : wd->top); return 1;
                 case MUIA_Window_Width:      *og->opg_Storage = (IPTR)(wd->win ? wd->win->Width : wd->width); return 1;

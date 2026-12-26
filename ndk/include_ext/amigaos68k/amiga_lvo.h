@@ -30,6 +30,8 @@ typedef struct amiga_dt_info {
 #define AMIGA_WB_EV_KEY        5U
 #define AMIGA_WB_EV_RAWKEY     6U
 #define AMIGA_WB_EV_RESIZE     7U
+#define AMIGA_WB_EV_MENUPICK   8U
+#define AMIGA_WB_EV_TOOLBAR    9U
 
 typedef struct amiga_wb_event {
     uint32_t type;
@@ -41,6 +43,46 @@ typedef struct amiga_wb_event {
     uint32_t h;
 } amiga_wb_event_t;
 
+typedef struct amiga_wb_menu_item_spec {
+    uint16_t menu_idx;
+    uint16_t flags;       /* bit0=sep, bit1=disabled, bit2=checkit, bit3=checked, bit4=toggle */
+    uint8_t  shortcut;
+    uint8_t  pad[3];
+    char     label[40];
+} amiga_wb_menu_item_spec_t;
+
+typedef struct amiga_wb_menu_spec {
+    uint32_t attach_to_win;
+    uint32_t menu_count;
+    char     menu_titles[8][24];
+    uint32_t item_count;
+    amiga_wb_menu_item_spec_t items[48];
+} amiga_wb_menu_spec_t;
+
+typedef struct amiga_wb_tb_tile_spec {
+    uint16_t tile_id;
+    uint16_t menu_code;   /* 0xFFFF = none (emit AMIGA_WB_EV_TOOLBAR) */
+    uint16_t flags;       /* TBF_* */
+    uint16_t gfx_type;    /* TBG_* */
+    uint32_t gfx_ptr;     /* user-space ARGB32 ptr for TBG_ARGB32, or TBI_* for TBG_BUILTIN */
+    uint16_t gfx_w;
+    uint16_t gfx_h;
+    uint32_t accent_argb;
+    char     label[24];
+    char     tooltip[48];
+} amiga_wb_tb_tile_spec_t;
+
+typedef struct amiga_wb_tb_strip_spec {
+    uint32_t dock_edge;   /* 0=TOP, 1=BOTTOM, 2=LEFT, 3=RIGHT */
+    uint16_t tile_w;
+    uint16_t tile_h;
+    uint16_t pad;
+    uint16_t gap;
+    uint32_t bg_argb;     /* 0 = themed default */
+    uint32_t count;
+    amiga_wb_tb_tile_spec_t tiles[24];
+} amiga_wb_tb_strip_spec_t;
+
 #ifdef __AMIGAOS68K_POSIX__
 void *amiga_sysbase(void);
 void *amiga_open_library(const char *name, unsigned long version);
@@ -50,6 +92,7 @@ int   amiga_unmount_container(const char *dev_or_path);
 int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 #define AMIGA_WB_WIN_BORDERLESS 0x0001UL
 #define AMIGA_WB_WIN_POS        0x0002UL
+#define AMIGA_WB_WIN_MENU       0x0004UL
 
 typedef struct amiga_cpu_info {
     uint32_t profile;
@@ -69,6 +112,7 @@ int   amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsig
 int   amiga_wb_win_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
 int   amiga_wb_win_set_title(int handle, const char *title);
 int   amiga_wb_win_close(int handle);
+int   amiga_wb_win_chrome(int handle, int subop, void *arg1, unsigned long arg2);
 int   amiga_wb_open_file(const char *path);
 int   amiga_wb_open_drawer(const char *path);
 int   amiga_downloads_get_dir(char *out_buf, unsigned long cap, int posix_mode);

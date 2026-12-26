@@ -3,6 +3,20 @@
 #include <string.h>
 #include <assert.h>
 #include "wb_port.h"
+#include "libraries/toolbar.h"
+
+static ULONG g_tb_ev_cls;
+static UWORD g_tb_ev_code;
+static int   g_tb_ev_cnt;
+static int   g_tb_menu_open_idx = -1;
+static void tb_host_ev_cb(struct Window *w, ULONG cls, UWORD code, UWORD qual) {
+    (void)w; (void)qual;
+    g_tb_ev_cls = cls; g_tb_ev_code = code; g_tb_ev_cnt++;
+}
+static void tb_host_menu_cb(struct Window *w, int menu_idx) {
+    (void)w;
+    g_tb_menu_open_idx = menu_idx;
+}
 #include "utility/tagitem.h"
 #include "utility/date.h"
 #include "utility/hooks.h"
@@ -4664,6 +4678,173 @@ int main(int argc, char **argv) {
         int nonzero = 0;
         for (ULONG i = 0; i < got; i++) if (cap[i] != 0) nonzero++;
         CHECK(got == sizeof(cap) && nonzero > 16, "PS3 ahi_capture_pcm non-silent sine fallback");
+    }
+
+    /* Window-Attached Menus & 4-Edge Docked Icon/Tile Toolbars */
+    {
+        g_tb_ev_cls = 0; g_tb_ev_code = 0; g_tb_ev_cnt = 0; g_tb_menu_open_idx = -1;
+        win_tb_set_host_event_sink(tb_host_ev_cb, tb_host_menu_cb);
+        struct Window tw;
+        struct Menu m0, m1;
+        struct MenuItem it0, it1;
+        memset(&tw, 0, sizeof(tw));
+        memset(&m0, 0, sizeof(m0));
+        memset(&m1, 0, sizeof(m1));
+        memset(&it0, 0, sizeof(it0));
+        memset(&it1, 0, sizeof(it1));
+        m0.NextMenu = &m1; m0.Flags = MENUENABLED; m0.MenuName = "File"; m0.FirstItem = &it0;
+        m1.Flags = MENUENABLED; m1.MenuName = "Edit"; m1.FirstItem = &it1;
+        it0.Flags = ITEMTEXT | ITEMENABLED | HIGHCOMP; it0.mi_Label = "New";
+        it1.Flags = ITEMTEXT | ITEMENABLED | HIGHCOMP; it1.mi_Label = "Copy";
+
+        tw.LeftEdge = 10; tw.TopEdge = 24; tw.Width = 640; tw.Height = 400;
+        tw.BaseBorderLeft = 4; tw.BaseBorderTop = 20; tw.BaseBorderRight = 18; tw.BaseBorderBottom = 16;
+        tw.Flags = WFLG_DRAGBAR | WFLG_SIZEGADGET;
+        CHECK(win_tb_set_window_menu(&tw, &m0, TRUE), "TB win_tb_set_window_menu TRUE");
+        CHECK(win_tb_get_window_menu(&tw) == TRUE, "TB win_tb_get_window_menu TRUE");
+
+        /* Create 4 strips with distinct x/y pixel sizes via IntuitionControlA dispatch */
+        struct TagItem ct_top[] = { { TBA_DockEdge, TB_DOCK_TOP }, { TBA_TileWidth, 36 }, { TBA_TileHeight, 32 }, { TAG_DONE, 0 } };
+        struct TagItem ct_bot[] = { { TBA_DockEdge, TB_DOCK_BOTTOM }, { TBA_TileWidth, 48 }, { TBA_TileHeight, 24 }, { TAG_DONE, 0 } };
+        struct TagItem ct_lft[] = { { TBA_DockEdge, TB_DOCK_LEFT }, { TBA_TileWidth, 32 }, { TBA_TileHeight, 32 }, { TAG_DONE, 0 } };
+        struct TagItem ct_rgt[] = { { TBA_DockEdge, TB_DOCK_RIGHT }, { TBA_TileWidth, 28 }, { TBA_TileHeight, 28 }, { TAG_DONE, 0 } };
+        ULONG ic_out = 0;
+        struct TagItem ic_chk[] = { { TB_ICTRL_OP, TB_OP_GETWINMENU }, { TB_ICTRL_ARG0, (IPTR)&tw }, { TB_ICTRL_OUT, (IPTR)&ic_out }, { TAG_DONE, 0 } };
+        CHECK(win_tb_ictrl_dispatch(NULL, ic_chk) == 1 && ic_out == 1, "TB IntuitionControlA bridge TB_OP_GETWINMENU");
+        APTR s_top = win_tb_create(ct_top);
+        APTR s_bot = win_tb_create(ct_bot);
+        APTR s_lft = win_tb_create(ct_lft);
+        APTR s_rgt = win_tb_create(ct_rgt);
+        CHECK(s_top && s_bot && s_lft && s_rgt, "TB created all 4 edge strips");
+
+        ULONG custom_px[16 * 16];
+        for (int i = 0; i < 256; i++) custom_px[i] = 0xFF2890EEU;
+        UWORD mc_f0 = FULLMENUNUM(0, 0, NOSUB);
+        UWORD mc_e0 = FULLMENUNUM(1, 0, NOSUB);
+        struct ToolbarTile tt;
+        memset(&tt, 0, sizeof(tt));
+        tt.tile_id = 1; tt.menu_code = mc_f0; tt.gfx_type = TBG_ARGB32; tt.gfx_data = custom_px; tt.gfx_w = 16; tt.gfx_h = 16; tt.tooltip = "New";
+        CHECK(win_tb_add_tile_struct(s_top, &tt), "TB add ARGB32 tile TOP");
+        memset(&tt, 0, sizeof(tt));
+        tt.tile_id = 2; tt.menu_code = mc_e0; tt.flags = TBF_TOGGLE; tt.gfx_type = TBG_BUILTIN; tt.gfx_data = (APTR)(uintptr_t)TBI_SAVE;
+        CHECK(win_tb_add_tile_struct(s_top, &tt), "TB add toggle tile TOP");
+        memset(&tt, 0, sizeof(tt));
+        tt.flags = TBF_SEPARATOR;
+        CHECK(win_tb_add_tile_struct(s_top, &tt), "TB add separator TOP");
+        memset(&tt, 0, sizeof(tt));
+        tt.tile_id = 3; tt.menu_code = mc_f0; tt.flags = TBF_DISABLED; tt.gfx_type = TBG_BUILTIN; tt.gfx_data = (APTR)(uintptr_t)TBI_PRINT;
+        CHECK(win_tb_add_tile_struct(s_top, &tt), "TB add disabled tile TOP");
+        memset(&tt, 0, sizeof(tt));
+        tt.tile_id = 4; tt.menu_code = mc_e0; tt.flags = TBF_SHOWLABEL; tt.gfx_type = TBG_BUILTIN; tt.gfx_data = (APTR)(uintptr_t)TBI_HOME; tt.label = "Home";
+        CHECK(win_tb_add_tile_struct(s_bot, &tt), "TB add labeled tile BOTTOM");
+        memset(&tt, 0, sizeof(tt));
+        tt.tile_id = 5; tt.menu_code = MENUNULL; tt.gfx_type = TBG_BUILTIN; tt.gfx_data = (APTR)(uintptr_t)TBI_RUN;
+        CHECK(win_tb_add_tile_struct(s_lft, &tt), "TB add gadget tile LEFT");
+        memset(&tt, 0, sizeof(tt));
+        tt.tile_id = 6; tt.menu_code = mc_e0; tt.gfx_type = TBG_BUILTIN; tt.gfx_data = (APTR)(uintptr_t)TBI_HELP;
+        CHECK(win_tb_add_tile_struct(s_rgt, &tt), "TB add builtin tile RIGHT");
+
+        CHECK(win_tb_attach(&tw, s_top, TB_DOCK_TOP), "TB attach TOP");
+        CHECK(win_tb_attach(&tw, s_bot, TB_DOCK_BOTTOM), "TB attach BOTTOM");
+        CHECK(win_tb_attach(&tw, s_lft, TB_DOCK_LEFT), "TB attach LEFT");
+        CHECK(win_tb_attach(&tw, s_rgt, TB_DOCK_RIGHT), "TB attach RIGHT");
+
+        /* Exact border math: L=4+38=42, R=18+34=52, T=20+20+38=78, B=16+30=46 */
+        CHECK(tw.BorderLeft == 42 && tw.BorderRight == 52 && tw.BorderTop == 78 && tw.BorderBottom == 46,
+              "TB exact 4-edge + window-menu BorderLeft/Right/Top/Bottom");
+        CHECK(tw.GZZWidth == (640 - 42 - 52) && tw.GZZHeight == (400 - 78 - 46),
+              "TB exact GZZWidth/GZZHeight");
+
+        /* Verify all 5 rects non-empty and non-overlapping */
+        struct IBox bx[5];
+        for (ULONG e = 0; e < 5U; e++) {
+            CHECK(win_tb_get_strip_rect(&tw, e, &bx[e]) && bx[e].Width > 0 && bx[e].Height > 0, "TB rect non-empty");
+        }
+        CHECK(bx[TB_DOCK_MENUBAR].Top + bx[TB_DOCK_MENUBAR].Height == bx[TB_DOCK_TOP].Top, "TB menubar sits flush above TOP");
+        CHECK(bx[TB_DOCK_TOP].Top + bx[TB_DOCK_TOP].Height == bx[TB_DOCK_LEFT].Top, "TB LEFT starts below TOP");
+        CHECK(bx[TB_DOCK_LEFT].Top + bx[TB_DOCK_LEFT].Height == bx[TB_DOCK_BOTTOM].Top, "TB LEFT ends flush above BOTTOM");
+        CHECK(bx[TB_DOCK_RIGHT].Left == 640 - 18 - 34, "TB RIGHT flush against outer right border");
+
+        /* Offscreen ARGB32 render check across menu bar + all 4 toolbars */
+        static ULONG tb_fb[660 * 440];
+        memset(tb_fb, 0, sizeof(tb_fb));
+        struct BitMap tb_bm;
+        struct RastPort tb_rp;
+        memset(&tb_bm, 0, sizeof(tb_bm));
+        memset(&tb_rp, 0, sizeof(tb_rp));
+        tb_bm.BytesPerRow = 660 * 4;
+        tb_bm.Rows = 440;
+        tb_bm.Depth = 32;
+        tb_bm.Flags = BMF_RTG_ARGB32;
+        tb_bm.bm_Width = 660;
+        tb_bm.bm_Height = 440;
+        tb_bm.bm_ARGB = tb_fb;
+        tb_bm.bm_Stride = 660;
+        InitRastPort(&tb_rp);
+        tb_rp.BitMap = &tb_bm;
+        win_chrome_draw(&tw, &tb_rp);
+        for (ULONG e = 0; e < 5U; e++) {
+            int sx = tw.LeftEdge + bx[e].Left + 4;
+            int sy = tw.TopEdge + bx[e].Top + 4;
+            CHECK(tb_fb[sy * 660 + sx] != 0U, "TB rendered non-zero pixels in chrome region");
+        }
+
+        /* Trigger toggle tile, disabled tile, and menu-bound / gadget-bound tiles */
+        CHECK(win_tb_trigger_tile(&tw, TB_DOCK_TOP, 2), "TB trigger toggle tile");
+        CHECK(g_tb_ev_cls == IDCMP_MENUPICK && g_tb_ev_code == mc_e0, "TB trigger dispatched exact IDCMP_MENUPICK");
+        ULONG chk = 0;
+        struct TagItem gchk[] = { { TBT_Checked, (IPTR)&chk }, { TAG_DONE, 0 } };
+        CHECK(win_tb_get_tile_attrs(s_top, 2, gchk) == 1 && chk == 1, "TB toggle flipped TBF_CHECKED");
+        int prev_cnt = g_tb_ev_cnt;
+        CHECK(!win_tb_trigger_tile(&tw, TB_DOCK_TOP, 3), "TB disabled tile does not fire");
+        CHECK(g_tb_ev_cnt == prev_cnt, "TB disabled tile emitted zero events");
+        CHECK(win_tb_trigger_tile(&tw, TB_DOCK_LEFT, 5), "TB gadget tile fires");
+        CHECK(g_tb_ev_cls == IDCMP_GADGETUP && g_tb_ev_code == 5, "TB gadget tile dispatched IDCMP_GADGETUP");
+
+        /* Mouse click in window-attached menu bar opens menu 0 */
+        CHECK(win_chrome_handle_click(&tw, m0.LeftEdge + 4, m0.TopEdge + 4, 0), "TB click window menu bar consumed");
+        CHECK(g_tb_menu_open_idx == 0, "TB click window menu bar opened menu 0");
+        /* Mouse click+release on TOP tile 1 dispatches mc_f0 */
+        g_tb_ev_cls = 0; g_tb_ev_code = 0;
+        LONG cx = tw.LeftEdge + bx[TB_DOCK_TOP].Left + 10;
+        LONG cy = tw.TopEdge + bx[TB_DOCK_TOP].Top + 10;
+        CHECK(win_chrome_handle_click(&tw, cx, cy, 0), "TB click tile 1 consumed");
+        CHECK(win_chrome_handle_release(cx, cy, 0), "TB release tile 1 consumed");
+        CHECK(g_tb_ev_cls == IDCMP_MENUPICK && g_tb_ev_code == mc_f0, "TB click+release dispatched mc_f0");
+
+        /* ReAction window.class & MUI MUIC_Window chrome tags */
+        {
+            extern struct IClass *reaction_get_class(int idx);
+            struct IClass *rx_wc = reaction_get_class(0);
+            CHECK(rx_wc != NULL, "TB ReAction window.class ready");
+            APTR rw = NewObjectA(rx_wc, NULL, NULL);
+            if (rw) {
+                struct TagItem rset[] = { { WINDOW_WindowMenu, 1 }, { WINDOW_ToolbarTop, (IPTR)s_top }, { TAG_DONE, 0 } };
+                SetAttrsA(rw, rset);
+                IPTR wm = 0, tt_p = 0;
+                struct opGet og1 = { OM_GET, WINDOW_WindowMenu, &wm };
+                struct opGet og2 = { OM_GET, WINDOW_ToolbarTop, &tt_p };
+                DoMethodA(rw, (Msg)&og1);
+                DoMethodA(rw, (Msg)&og2);
+                CHECK(wm == 1 && tt_p == (IPTR)s_top, "TB ReAction WINDOW_WindowMenu/ToolbarTop round-trip");
+                DisposeObject(rw);
+            }
+            APTR mw = mui_new_obj(MUIC_Window, MUIA_Window_WindowMenu, 1, MUIA_Window_ToolbarTop, (IPTR)s_top, TAG_DONE);
+            if (mw) {
+                IPTR mwm = 0, mtt = 0;
+                mui_get(mw, MUIA_Window_WindowMenu, &mwm);
+                mui_get(mw, MUIA_Window_ToolbarTop, &mtt);
+                CHECK(mwm == 1 && mtt == (IPTR)s_top, "TB MUI MUIA_Window_WindowMenu/ToolbarTop round-trip");
+                DisposeObject(mw);
+            }
+        }
+
+        win_tb_dispose(s_top);
+        win_tb_dispose(s_bot);
+        win_tb_dispose(s_lft);
+        win_tb_dispose(s_rgt);
+        win_chrome_on_window_close(&tw);
+        CHECK(tw.BorderLeft == 4 && tw.BorderTop == 40, "TB dispose detached strips cleanly (menubar remains)");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

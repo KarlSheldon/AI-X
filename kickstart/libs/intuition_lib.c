@@ -7,6 +7,7 @@
 #include "libraries/commodities.h"
 #include "libraries/keymap.h"
 #include "graphics/layers.h"
+#include "libraries/toolbar.h"
 
 /* Clean-room AmigaOS intuition.library v47.20 (OS 3.1/3.2 look & feel):
  *  - Authentic 3D beveled windows: Close, Dragbar, Iconify (3.2), Zoom/Zip, Depth,
@@ -119,6 +120,7 @@ static LONG g_scroll_grab_off = 0;
 /* Pull-down menu state */
 static BOOL g_menu_open = FALSE;
 static struct Menu *g_open_menu_strip = NULL;
+static struct Window *g_menu_win = NULL;
 static int g_sel_menu = -1, g_sel_item = -1, g_sel_sub = -1;
 
 /* Active pressed gadget */
@@ -940,7 +942,7 @@ static void draw_screen_bar(struct Screen *scr) {
     LONG ty = (bh + (LONG)rp->TxBaseline) / 2;
     if (ty > bh - 3) ty = bh - 3;
 
-    if (g_menu_open && g_open_menu_strip) {
+    if (g_menu_open && g_open_menu_strip && !g_menu_win) {
         LONG mx = 10;
         int mi = 0;
         ULONG hi_bg = (th.style == 0) ? bar_fg : acc;
@@ -998,6 +1000,12 @@ static void draw_open_menus(struct Screen *scr) {
     if (!m || !(m->Flags & MENUENABLED)) return;
 
     LONG bh = scr->BarHeight ? scr->BarHeight : 20;
+    if (g_menu_win) {
+        LONG mrx = 0, mry = 0, mrw = 0, mrh = 0;
+        if (win_chrome_get_rect(g_menu_win, TB_DOCK_MENUBAR, &mrx, &mry, &mrw, &mrh)) {
+            bh = g_menu_win->TopEdge + mry + mrh;
+        }
+    }
     LONG maxw = 140, totalh = 4;
     for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem) {
         const char *lbl = it->mi_Label ? it->mi_Label : "";
@@ -1008,6 +1016,8 @@ static void draw_open_menus(struct Screen *scr) {
     }
     LONG mx = m->LeftEdge;
     if (mx + maxw > scr->Width - 2) mx = scr->Width - maxw - 2;
+    if (bh + totalh > scr->Height - 2) bh = scr->Height - totalh - 2;
+    if (bh < 20) bh = 20;
     /* Drop shadow + themed menu box */
     gfx_fill_rect_argb(rp, mx + 2, bh + 2, maxw, totalh, 0xFF222222U);
     gfx_fill_rect_argb(rp, mx, bh, maxw, totalh, bg);
@@ -1146,10 +1156,13 @@ static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
     BOOL act = (win == g_active_win);
     LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
     if (win->Flags & WFLG_VSCROLL) {
-        LONG bx = x + w - win->BorderRight;
-        LONG by = y + win->BorderTop;
-        LONG bw = win->BorderRight - 1;
-        LONG bh = h - win->BorderTop - win->BorderBottom;
+        LONG bl_r = win->BaseBorderRight ? win->BaseBorderRight : win->BorderRight;
+        LONG bl_t = win->BaseBorderTop ? win->BaseBorderTop : win->BorderTop;
+        LONG bl_b = win->BaseBorderBottom ? win->BaseBorderBottom : win->BorderBottom;
+        LONG bx = x + w - bl_r;
+        LONG by = y + bl_t;
+        LONG bw = bl_r - 1;
+        LONG bh = h - bl_t - bl_b;
         if (bh > 32) {
             intuition_draw_sys_image(rp, SYSIA_UpArrow, bx, by + bh - 28, bw, 14, FALSE);
             intuition_draw_sys_image(rp, SYSIA_DnArrow, bx, by + bh - 14, bw, 14, FALSE);
@@ -1177,10 +1190,13 @@ static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
         }
     }
     if (win->Flags & WFLG_HSCROLL) {
-        LONG bx = x + win->BorderLeft;
-        LONG by = y + h - win->BorderBottom;
-        LONG bw = w - win->BorderLeft - win->BorderRight;
-        LONG bh = win->BorderBottom - 1;
+        LONG bl_l = win->BaseBorderLeft ? win->BaseBorderLeft : win->BorderLeft;
+        LONG bl_r = win->BaseBorderRight ? win->BaseBorderRight : win->BorderRight;
+        LONG bl_b = win->BaseBorderBottom ? win->BaseBorderBottom : win->BorderBottom;
+        LONG bx = x + bl_l;
+        LONG by = y + h - bl_b;
+        LONG bw = w - bl_l - bl_r;
+        LONG bh = bl_b - 1;
         if (bw > 32) {
             intuition_draw_sys_image(rp, SYSIA_LtArrow, bx + bw - 28, by, 14, bh, FALSE);
             intuition_draw_sys_image(rp, SYSIA_RtArrow, bx + bw - 14, by, 14, bh, FALSE);
@@ -1221,8 +1237,11 @@ static void draw_window_frame_only(struct Window *win, struct RastPort *rp) {
                          : i_contrast_text(fill, gfx_pen_to_argb(rp, 1));
     LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
     if (!(win->Flags & WFLG_BORDERLESS)) {
+        LONG bl_l = win->BaseBorderLeft ? win->BaseBorderLeft : win->BorderLeft;
+        LONG bl_r = win->BaseBorderRight ? win->BaseBorderRight : win->BorderRight;
+        LONG bl_b = win->BaseBorderBottom ? win->BaseBorderBottom : win->BorderBottom;
         /* Titlebar */
-        LONG th_px = win->BorderTop ? win->BorderTop : 20;
+        LONG th_px = win->BaseBorderTop ? win->BaseBorderTop : (win->BorderTop ? win->BorderTop : 20);
         if (act && th.title_gradient && th.style != 2) {
             gfx_fill_gradient_v_argb(rp, x + 1, y + 1, w - 2, th_px - 1,
                                      gfx_argb_shade(acc, 26), gfx_argb_shade(acc, -18));
@@ -1234,9 +1253,9 @@ static void draw_window_frame_only(struct Window *win, struct RastPort *rp) {
         }
         gfx_fill_rect_argb(rp, x, y + th_px - 1, w, 1, shadow);
         /* Side/bottom active borders */
-        gfx_fill_rect_argb(rp, x + 1, y + th_px, win->BorderLeft - 1, h - th_px - 1, fill);
-        gfx_fill_rect_argb(rp, x + w - win->BorderRight, y + th_px, win->BorderRight - 1, h - th_px - 1, fill);
-        gfx_fill_rect_argb(rp, x + 1, y + h - win->BorderBottom, w - 2, win->BorderBottom - 1, fill);
+        gfx_fill_rect_argb(rp, x + 1, y + th_px, bl_l - 1, h - th_px - 1, fill);
+        gfx_fill_rect_argb(rp, x + w - bl_r, y + th_px, bl_r - 1, h - th_px - 1, fill);
+        gfx_fill_rect_argb(rp, x + 1, y + h - bl_b, w - 2, bl_b - 1, fill);
         /* Outer window bevel (Thick/Standard/Thin/Flat) */
         i_draw_themed_bevel(rp, x, y, w, h, FALSE,
                             (act && th.style == 1) ? gfx_argb_shade(acc, 48) : shine,
@@ -1272,10 +1291,12 @@ static void draw_window_frame_only(struct Window *win, struct RastPort *rp) {
         }
         draw_window_scrollbars(win, rp);
         if (win->Flags & WFLG_SIZEGADGET) {
-            intuition_draw_sys_image(rp, SYSIA_Size, x + w - win->BorderRight, y + h - win->BorderBottom,
-                                     win->BorderRight - 1, win->BorderBottom - 1, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_Size, x + w - bl_r, y + h - bl_b,
+                                     bl_r - 1, bl_b - 1, FALSE);
         }
     }
+    /* Window-attached menu bar & docked 4-edge icon/tile toolbars */
+    win_chrome_draw(win, rp);
 }
 
 static void redraw_window_raw(struct Window *win) {
@@ -1566,6 +1587,10 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
     if (wa_get_tag2(WA_IconifyGadget, 0, 0, tags))                    w->Flags |= WFLG_ICONIFY;
     if (wa_get_tag2(WA_VScroll, 0, 0, tags))                          w->Flags |= WFLG_VSCROLL;
     if (wa_get_tag2(WA_HScroll, 0, 0, tags))                          w->Flags |= WFLG_HSCROLL;
+    if (wa_get_tag2(WA_WindowMenu, 0, 0, tags)) {
+        w->Flags |= WFLG_WINDOWMENU;
+        w->WinMenuEnabled = TRUE;
+    }
     if (wa_get_tag2(WA_Borderless, NDK_WA_DUMMY + 0x25U, 0, tags))    w->Flags |= WFLG_BORDERLESS;
     if (wa_get_tag2(WA_Backdrop, NDK_WA_DUMMY + 0x22U, 0, tags))      w->Flags |= WFLG_BACKDROP;
     if (wa_get_tag2(WA_GimmeZeroZero, NDK_WA_DUMMY + 0x2EU, 0, tags)) w->Flags |= WFLG_GIMMEZEROZERO;
@@ -1577,12 +1602,17 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
     }
 
     if (w->Flags & WFLG_BORDERLESS) {
+        w->BaseBorderLeft = w->BaseBorderTop = w->BaseBorderRight = w->BaseBorderBottom = 0;
         w->BorderLeft = w->BorderTop = w->BorderRight = w->BorderBottom = 0;
     } else {
-        w->BorderLeft = 4;
-        w->BorderTop = 20;
-        w->BorderRight = (BYTE)((w->Flags & (WFLG_SIZEGADGET | WFLG_VSCROLL)) ? 18 : 4);
-        w->BorderBottom = (BYTE)((w->Flags & (WFLG_SIZEGADGET | WFLG_HSCROLL)) ? 16 : 4);
+        w->BaseBorderLeft = 4;
+        w->BaseBorderTop = 20;
+        w->BaseBorderRight = (WORD)((w->Flags & (WFLG_SIZEGADGET | WFLG_VSCROLL)) ? 18 : 4);
+        w->BaseBorderBottom = (WORD)((w->Flags & (WFLG_SIZEGADGET | WFLG_HSCROLL)) ? 16 : 4);
+        w->BorderLeft = (BYTE)w->BaseBorderLeft;
+        w->BorderTop = (BYTE)w->BaseBorderTop;
+        w->BorderRight = (BYTE)w->BaseBorderRight;
+        w->BorderBottom = (BYTE)w->BaseBorderBottom;
     }
 
     w->LeftEdge = (WORD)wa_get_tag2(WA_Left, NDK_WA_DUMMY + 0x01U, nw ? (IPTR)nw->LeftEdge : 60, tags);
@@ -1651,6 +1681,17 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
         scr->FirstWindow = w;
     }
     w->RPort->Layer = w->WLayer;
+    {
+        APTR tb_t = (APTR)(uintptr_t)wa_get_tag2(WA_ToolbarTop, 0, 0, tags);
+        APTR tb_b = (APTR)(uintptr_t)wa_get_tag2(WA_ToolbarBottom, 0, 0, tags);
+        APTR tb_l = (APTR)(uintptr_t)wa_get_tag2(WA_ToolbarLeft, 0, 0, tags);
+        APTR tb_r = (APTR)(uintptr_t)wa_get_tag2(WA_ToolbarRight, 0, 0, tags);
+        if (tb_t) win_tb_attach(w, tb_t, TB_DOCK_TOP);
+        if (tb_b) win_tb_attach(w, tb_b, TB_DOCK_BOTTOM);
+        if (tb_l) win_tb_attach(w, tb_l, TB_DOCK_LEFT);
+        if (tb_r) win_tb_attach(w, tb_r, TB_DOCK_RIGHT);
+        win_chrome_recalc_borders(w);
+    }
     intuition_sync_auto_scroll(w);
     w->NeedsRedraw = TRUE;
     if (w->Flags & WFLG_ACTIVATE) set_active_win_internal(w, !(w->Flags & WFLG_BACKDROP));
@@ -1701,6 +1742,8 @@ void CloseWindow(struct Window *w) {
     }
     if (g_drag_win == w) { g_drag_win = NULL; g_drag_mode = DRAG_NONE; }
     if (g_active_gad_win == w) { g_active_gad = NULL; g_active_gad_win = NULL; g_active_gad_req = NULL; }
+    if (g_menu_win == w) { g_menu_open = FALSE; g_menu_win = NULL; g_open_menu_strip = NULL; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1; }
+    win_chrome_on_window_close(w);
 #ifdef PFS3_FREESTANDING
     if (w->UserPort) {
         StripIntuiMessages(w->UserPort, w);
@@ -2131,8 +2174,61 @@ void RefreshGList(struct Gadget *g, struct Window *w, APTR r, LONG n) {
 void BeginRefresh(struct Window *w) { if (w && w->WLayer) BeginUpdate(w->WLayer); }
 void EndRefresh(struct Window *w, BOOL c) { if (w && w->WLayer) EndUpdate(w->WLayer, c); }
 
-BOOL SetMenuStrip(struct Window *w, struct Menu *m) { if (!w) return FALSE; w->MenuStrip = m; return TRUE; }
-void ClearMenuStrip(struct Window *w) { if (w) w->MenuStrip = NULL; }
+BOOL SetMenuStrip(struct Window *w, struct Menu *m) {
+    if (!w) return FALSE;
+    w->MenuStrip = m;
+    if (w->WinMenuEnabled) {
+        win_chrome_recalc_borders(w);
+        intuition_redraw_window(w);
+    }
+    return TRUE;
+}
+void ClearMenuStrip(struct Window *w) {
+    if (!w) return;
+    w->MenuStrip = NULL;
+    if (g_menu_win == w) { g_menu_open = FALSE; g_menu_win = NULL; g_open_menu_strip = NULL; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1; }
+    if (w->WinMenuEnabled) {
+        win_chrome_recalc_borders(w);
+        intuition_redraw_window(w);
+    }
+}
+BOOL SetWindowMenuMode(struct Window *w, BOOL attachToWindow) {
+    if (!w) return FALSE;
+    if (!attachToWindow && g_menu_win == w) {
+        g_menu_open = FALSE; g_menu_win = NULL; g_open_menu_strip = NULL;
+        g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
+    }
+    w->WinMenuEnabled = attachToWindow ? TRUE : FALSE;
+    if (attachToWindow) w->Flags |= WFLG_WINDOWMENU;
+    else w->Flags &= ~WFLG_WINDOWMENU;
+    win_chrome_recalc_borders(w);
+    intuition_redraw_window(w);
+    return TRUE;
+}
+BOOL intuition_is_win_menu_open(struct Window *w, int *out_sel_menu) {
+    if (!g_menu_open || !w || g_menu_win != w) return FALSE;
+    if (out_sel_menu) *out_sel_menu = g_sel_menu;
+    return TRUE;
+}
+void intuition_open_win_menu(struct Window *w, int menu_idx) {
+    if (!w || !w->MenuStrip || !w->WinMenuEnabled) return;
+    if (menu_idx < 0) {
+        if (g_menu_win == w) {
+            g_menu_open = FALSE; g_menu_win = NULL; g_open_menu_strip = NULL;
+            g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
+            intuition_redraw_all();
+        }
+        return;
+    }
+    if (g_active_win != w) set_active_win_internal(w, TRUE);
+    g_menu_open = TRUE;
+    g_menu_win = w;
+    g_open_menu_strip = w->MenuStrip;
+    g_sel_menu = menu_idx;
+    g_sel_item = -1;
+    g_sel_sub = -1;
+    intuition_redraw_all();
+}
 struct MenuItem *ItemAddress(struct Menu *strip, ULONG mn) {
     if (!strip || mn == MENUNULL) return NULL;
     int m = (int)MENUNUM(mn), it = (int)ITEMNUM(mn), sb = (int)SUBNUM(mn);
@@ -2385,9 +2481,17 @@ BOOL AutoRequest(struct Window *win, struct IntuiText *body, struct IntuiText *p
 /* ==================== Input Hit-Testing & Event Dispatch ==================== */
 static void update_menu_hover(struct Screen *scr, LONG mx, LONG my) {
     if (!g_menu_open || !g_open_menu_strip) return;
+    LONG bar_y0 = 0;
     LONG bh = scr->BarHeight ? scr->BarHeight : 20;
+    if (g_menu_win) {
+        LONG mrx = 0, mry = 0, mrw = 0, mrh = 0;
+        if (win_chrome_get_rect(g_menu_win, TB_DOCK_MENUBAR, &mrx, &mry, &mrw, &mrh)) {
+            bar_y0 = g_menu_win->TopEdge + mry;
+            bh = bar_y0 + mrh;
+        }
+    }
     int old_m = g_sel_menu, old_i = g_sel_item, old_s = g_sel_sub;
-    if (my < bh) {
+    if (my >= bar_y0 && my < bh) {
         int mi = 0;
         for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
             if (mx >= m->LeftEdge && mx < m->LeftEdge + m->Width) {
@@ -2400,17 +2504,22 @@ static void update_menu_hover(struct Screen *scr, LONG mx, LONG my) {
         struct Menu *m = g_open_menu_strip;
         for (int i = 0; i < g_sel_menu && m; i++) m = m->NextMenu;
         if (m && (m->Flags & MENUENABLED)) {
-            LONG maxw = 140;
+            LONG maxw = 140, totalh = 4;
             struct RastPort *rp = &scr->RastPort;
             for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem) {
-                if (it->mi_Label && it->mi_Label != NM_BARLABEL) {
+                if (it->mi_Label == NM_BARLABEL) { totalh += 7; continue; }
+                if (it->mi_Label) {
                     WORD tw = TextLength(rp, it->mi_Label, (ULONG)wb_strlen(it->mi_Label));
                     if (tw + 62 > maxw) maxw = tw + 62;
                 }
+                totalh += 18;
             }
             LONG dx = m->LeftEdge;
             if (dx + maxw > scr->Width - 2) dx = scr->Width - maxw - 2;
-            LONG y = bh + 2;
+            LONG dd_top = bh;
+            if (dd_top + totalh > scr->Height - 2) dd_top = scr->Height - totalh - 2;
+            if (dd_top < 20) dd_top = 20;
+            LONG y = dd_top + 2;
             int ii = 0, hit_item = -1, hit_sub = -1;
             for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem, ii++) {
                 LONG h = (it->mi_Label == NM_BARLABEL) ? 7 : 18;
@@ -2448,6 +2557,7 @@ static void update_menu_hover(struct Screen *scr, LONG mx, LONG my) {
 static void finish_menu_pick(void) {
     UWORD code = MENUNULL;
     struct Menu *picked_strip = g_open_menu_strip;
+    struct Window *target_win = g_menu_win ? g_menu_win : g_active_win;
     if (g_sel_menu >= 0 && g_sel_item >= 0) {
         struct Menu *cm = picked_strip;
         for (int i = 0; i < g_sel_menu && cm; i++) cm = cm->NextMenu;
@@ -2472,11 +2582,11 @@ static void finish_menu_pick(void) {
             }
         }
     }
-    g_menu_open = FALSE; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
+    g_menu_open = FALSE; g_menu_win = NULL; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
     intuition_redraw_all();
     if (code != MENUNULL) {
-        if (g_active_win && g_active_win->MenuStrip == picked_strip) {
-            intuition_post_msg(g_active_win, IDCMP_MENUPICK, code, g_cur_key_qual, NULL);
+        if (target_win && target_win->MenuStrip == picked_strip) {
+            intuition_post_msg(target_win, IDCMP_MENUPICK, code, g_cur_key_qual, NULL);
         } else if (g_default_menu_cb) {
             g_default_menu_cb(code);
         }
@@ -2674,6 +2784,7 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
         struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
         if (strip) {
             g_menu_open = TRUE;
+            g_menu_win = (g_active_win && g_active_win->WinMenuEnabled && g_active_win->MenuStrip == strip) ? g_active_win : NULL;
             g_open_menu_strip = strip;
             g_sel_menu = 0; g_sel_item = -1; g_sel_sub = -1;
             update_menu_hover(scr, g_mx, g_my);
@@ -2708,11 +2819,13 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
         }
         /* Screen bar click */
         if (g_my < scr->BarHeight) {
-            struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
+            struct Menu *strip = (g_active_win && g_active_win->MenuStrip && !g_active_win->WinMenuEnabled)
+                ? g_active_win->MenuStrip : g_default_menu;
             if (g_mx >= scr->Width - 24) {
                 if (scr->FirstWindow) { WindowToBack(scr->FirstWindow); intuition_redraw_all(); }
             } else if (strip) {
                 g_menu_open = TRUE;
+                g_menu_win = NULL;
                 g_open_menu_strip = strip;
                 g_sel_menu = 0; g_sel_item = -1; g_sel_sub = -1;
                 update_menu_hover(scr, g_mx, g_my);
@@ -2754,7 +2867,10 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             } else if (!was_active) set_active_win_internal(hit, bring_front);
             else if (bring_front && !(hit->Flags & WFLG_BACKDROP) && dbl) WindowToFront(hit);
             LONG lx = g_mx - hit->LeftEdge, ly = g_my - hit->TopEdge;
-            LONG th = hit->BorderTop ? hit->BorderTop : 20;
+            LONG bl_l = hit->BaseBorderLeft ? hit->BaseBorderLeft : hit->BorderLeft;
+            LONG bl_r = hit->BaseBorderRight ? hit->BaseBorderRight : hit->BorderRight;
+            LONG bl_b = hit->BaseBorderBottom ? hit->BaseBorderBottom : hit->BorderBottom;
+            LONG th = hit->BaseBorderTop ? hit->BaseBorderTop : (hit->BorderTop ? hit->BorderTop : 20);
 
             if (!(hit->Flags & WFLG_BORDERLESS) && ly < th) {
                 LONG rx = hit->Width - 21;
@@ -2807,7 +2923,7 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             }
             /* Bottom-right size gadget */
             if (!(hit->Flags & WFLG_BORDERLESS) && (hit->Flags & WFLG_SIZEGADGET) &&
-                lx >= hit->Width - hit->BorderRight && ly >= hit->Height - hit->BorderBottom) {
+                lx >= hit->Width - bl_r && ly >= hit->Height - bl_b) {
                 g_drag_mode = DRAG_WIN_SIZE;
                 g_drag_win = hit;
                 g_drag_ox = g_mx; g_drag_oy = g_my;
@@ -2824,8 +2940,8 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             }
             /* VScroll bar */
             if (!(hit->Flags & WFLG_BORDERLESS) && (hit->Flags & WFLG_VSCROLL) &&
-                lx >= hit->Width - hit->BorderRight && ly >= th && ly < hit->Height - hit->BorderBottom) {
-                LONG bh = hit->Height - th - hit->BorderBottom;
+                lx >= hit->Width - bl_r && ly >= th && ly < hit->Height - bl_b) {
+                LONG bh = hit->Height - th - bl_b;
                 LONG rel = ly - th;
                 ULONG body = hit->VScrollInfo.VertBody ? hit->VScrollInfo.VertBody : MAXBODY;
                 LONG step_arr = (LONG)(body / 6U); if (step_arr < 2048) step_arr = 2048;
@@ -2863,9 +2979,9 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             }
             /* HScroll bar */
             if (!(hit->Flags & WFLG_BORDERLESS) && (hit->Flags & WFLG_HSCROLL) &&
-                ly >= hit->Height - hit->BorderBottom && lx >= hit->BorderLeft && lx < hit->Width - hit->BorderRight) {
-                LONG bw = hit->Width - hit->BorderLeft - hit->BorderRight;
-                LONG rel = lx - hit->BorderLeft;
+                ly >= hit->Height - bl_b && lx >= bl_l && lx < hit->Width - bl_r) {
+                LONG bw = hit->Width - bl_l - bl_r;
+                LONG rel = lx - bl_l;
                 ULONG body = hit->HScrollInfo.HorizBody ? hit->HScrollInfo.HorizBody : MAXBODY;
                 LONG step_arr = (LONG)(body / 6U); if (step_arr < 2048) step_arr = 2048;
                 LONG step_pg  = (LONG)((body * 3U) / 4U); if (step_pg < 4096) step_pg = 4096;
@@ -2901,6 +3017,9 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
                 g_lmb = new_lmb; return;
             }
 
+            /* Window-attached menu bar & docked 4-edge toolbars */
+            if (win_chrome_handle_click(hit, g_mx, g_my, qual)) { g_lmb = new_lmb; return; }
+
             if (hit_gadget(hit, g_mx, g_my)) { g_lmb = new_lmb; return; }
             hit->ActiveStrGadget = NULL;
             UWORD code = dbl ? (UWORD)(SELECTDOWN | 0x8000U) : SELECTDOWN;
@@ -2926,6 +3045,7 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
 
     /* Left mouse button released */
     if (!new_lmb && g_lmb) {
+        if (win_chrome_handle_release(g_mx, g_my, qual)) { g_lmb = new_lmb; g_rmb = new_rmb; return; }
         if (g_active_gad && g_active_gad_win) {
             struct Gadget *ag = g_active_gad;
             struct Window *aw = g_active_gad_win;
@@ -3232,8 +3352,9 @@ void intuition_poll_input(void) {
             gfx_present();
             intuition_post_msg(g_drag_win, IDCMP_GADGETUP, g_active_gad->GadgetID, (UWORD)(sex ? sex->gt_Value : 0), g_active_gad);
         } else if (g_drag_mode == DRAG_VSCROLL && g_drag_win) {
-            LONG th = g_drag_win->BorderTop ? g_drag_win->BorderTop : 20;
-            LONG bh = g_drag_win->Height - th - g_drag_win->BorderBottom;
+            LONG th = g_drag_win->BaseBorderTop ? g_drag_win->BaseBorderTop : (g_drag_win->BorderTop ? g_drag_win->BorderTop : 20);
+            LONG bl_b = g_drag_win->BaseBorderBottom ? g_drag_win->BaseBorderBottom : g_drag_win->BorderBottom;
+            LONG bh = g_drag_win->Height - th - bl_b;
             if (bh > 32) {
                 ULONG body = g_drag_win->VScrollInfo.VertBody ? g_drag_win->VScrollInfo.VertBody : MAXBODY;
                 LONG inner = bh - 28 - 4;
@@ -3250,7 +3371,9 @@ void intuition_poll_input(void) {
                 gfx_present();
             }
         } else if (g_drag_mode == DRAG_HSCROLL && g_drag_win) {
-            LONG bw = g_drag_win->Width - g_drag_win->BorderLeft - g_drag_win->BorderRight;
+            LONG bl_l = g_drag_win->BaseBorderLeft ? g_drag_win->BaseBorderLeft : g_drag_win->BorderLeft;
+            LONG bl_r = g_drag_win->BaseBorderRight ? g_drag_win->BaseBorderRight : g_drag_win->BorderRight;
+            LONG bw = g_drag_win->Width - bl_l - bl_r;
             if (bw > 32) {
                 ULONG body = g_drag_win->HScrollInfo.HorizBody ? g_drag_win->HScrollInfo.HorizBody : MAXBODY;
                 LONG inner = bw - 28 - 4;
@@ -3258,7 +3381,7 @@ void intuition_poll_input(void) {
                 if (kw < 14) kw = 14;
                 if (kw > inner) kw = inner;
                 LONG travel = inner - kw;
-                LONG rel = g_mx - (g_drag_win->LeftEdge + g_drag_win->BorderLeft);
+                LONG rel = g_mx - (g_drag_win->LeftEdge + bl_l);
                 LONG p = (travel > 0) ? (((rel - 2 - g_scroll_grab_off) * (LONG)MAXPOT) / travel) : 0;
                 g_drag_win->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : (p > (LONG)MAXPOT ? MAXPOT : p));
                 intuition_sync_auto_scroll(g_drag_win);
@@ -3297,6 +3420,7 @@ void intuition_poll_input(void) {
         } else if (g_drag_mode == DRAG_DESKTOP && g_desktop_drag_move_cb) {
             g_desktop_drag_move_cb(g_mx, g_my);
         } else {
+            (void)win_chrome_handle_hover(g_mx, g_my);
             if (g_active_win && (g_active_win->Flags & WFLG_REPORTMOUSE)) {
                 intuition_post_msg(g_active_win, IDCMP_MOUSEMOVE, 0, g_cur_key_qual, NULL);
             }

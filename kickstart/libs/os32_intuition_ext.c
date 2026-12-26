@@ -311,6 +311,6 @@ void ShowWindow_v46(struct Window *win, struct Window *other) {
 }
 
 ULONG IntuitionControlA(APTR object, const struct TagItem *tags) {
-    (void)object; (void)tags;
-    return 0;
+    extern ULONG win_tb_ictrl_dispatch(APTR obj, const struct TagItem *tg);
+    return win_tb_ictrl_dispatch(object, tags);
 }

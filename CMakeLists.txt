@@ -118,6 +118,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/os32_gfx_ext.c
         kickstart/libs/os32_libs_ext.c
         kickstart/libs/narrator_synth.c
+        m68k_kernel/gui/win_toolbar_core.c
         workbench/prefs/wb_prefs_iff.c
         tests/workbench/test_workbench_subsystems.c
     )
@@ -296,6 +297,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/audio/ahi_device.c
         m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/intuition_lib.c
+        m68k_kernel/gui/win_toolbar_core.c
         kickstart/libs/boopsi_core.c
         kickstart/libs/mui_core.c
         kickstart/libs/mui_layout_draw.c
@@ -469,6 +471,7 @@ if(BUILD_M68K_OS)
         "warp3d.library:warp3d_lib.c:"
         "amigasoundfx.library:amigasoundfx_lib.c:"
         "poseidon.library:poseidon_lib.c:"
+        "toolbar.library:toolbar_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})

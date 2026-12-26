@@ -32,6 +32,11 @@
 #define RX_WINDOW_MENUSTRIP    (RX_WINDOW_DUMMY + 4U)
 #define RX_WINDOW_LAYOUT       (RX_WINDOW_DUMMY + 5U)
 #define RX_WINDOW_POSITION     (RX_WINDOW_DUMMY + 14U)
+#define RX_WINDOW_WINDOWMENU   (RX_WINDOW_DUMMY + 20U)
+#define RX_WINDOW_TOOLBAR_TOP  (RX_WINDOW_DUMMY + 21U)
+#define RX_WINDOW_TOOLBAR_BOT  (RX_WINDOW_DUMMY + 22U)
+#define RX_WINDOW_TOOLBAR_LEFT (RX_WINDOW_DUMMY + 23U)
+#define RX_WINDOW_TOOLBAR_RGHT (RX_WINDOW_DUMMY + 24U)
 #define RX_WINDOW_TITLE        (WA_Title)
 
 #define RX_NDK_WA_DUMMY        (TAG_USER + 99U)
@@ -49,6 +54,7 @@
 #define RX_WMHI_LASTMSG        0U
 #define RX_WMHI_CLOSEWINDOW    (1U << 16)
 #define RX_WMHI_GADGETUP       (2U << 16)
+#define RX_WMHI_MENUPICK       (3U << 16)
 #define RX_WMHI_ACTIVE         (4U << 16)
 #define RX_WMHI_RAWKEY         (11U << 16)
 #define RX_WMHI_VANILLAKEY     (12U << 16)
@@ -192,6 +198,9 @@ typedef struct rx_node {
     APTR            list_ptr;
     const char    **label_arr;
     APTR            active_str;
+    struct Menu    *menu_strip;
+    BOOL            win_menu;
+    APTR            tb_strips[4];
     BOOL            in_use;
 } rx_node_t;
 
@@ -345,6 +354,18 @@ static void rx_apply_tags(rx_node_t *n, const struct TagItem *tags) {
             if (cn) cn->child_label = (APTR)(uintptr_t)d;
         } else if (t == RX_WINDOW_LAYOUT) {
             n->root_layout = (APTR)(uintptr_t)d;
+        } else if (t == RX_WINDOW_MENUSTRIP) {
+            n->menu_strip = (struct Menu *)(uintptr_t)d;
+        } else if (t == RX_WINDOW_WINDOWMENU) {
+            n->win_menu = d ? TRUE : FALSE;
+        } else if (t == RX_WINDOW_TOOLBAR_TOP) {
+            n->tb_strips[0] = (APTR)(uintptr_t)d;
+        } else if (t == RX_WINDOW_TOOLBAR_BOT) {
+            n->tb_strips[1] = (APTR)(uintptr_t)d;
+        } else if (t == RX_WINDOW_TOOLBAR_LEFT) {
+            n->tb_strips[2] = (APTR)(uintptr_t)d;
+        } else if (t == RX_WINDOW_TOOLBAR_RGHT) {
+            n->tb_strips[3] = (APTR)(uintptr_t)d;
         } else if ((t == RX_WINDOW_TITLE || t == RX_NDK_WA_TITLE) && d) {
             wb_strncpy(n->title, (const char *)(uintptr_t)d, sizeof(n->title) - 1);
             n->title[sizeof(n->title) - 1] = '\0';
@@ -662,6 +683,8 @@ static void rx_win_event(struct Window *win, struct IntuiMessage *m) {
     if (!wn || !m) return;
     if (m->Class == IDCMP_CLOSEWINDOW) {
         rx_push_ev(wn, RX_WMHI_CLOSEWINDOW);
+    } else if (m->Class == IDCMP_MENUPICK) {
+        rx_push_ev(wn, RX_WMHI_MENUPICK | (ULONG)m->Code);
     } else if (m->Class == IDCMP_NEWSIZE) {
         intuition_redraw_window(win);
     } else if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTDOWN) {
@@ -1188,6 +1211,12 @@ static IPTR rx_dispatch(struct IClass *cl, APTR obj, Msg msg) {
                 *og->opg_Storage = (n->win && n->win->UserPort) ? (IPTR)(1UL << n->win->UserPort->mp_SigBit) : 0U;
                 return 1;
             }
+            if (t == RX_WINDOW_MENUSTRIP) { *og->opg_Storage = (IPTR)(uintptr_t)n->menu_strip; return 1; }
+            if (t == RX_WINDOW_WINDOWMENU) { *og->opg_Storage = (IPTR)(n->win_menu ? 1U : 0U); return 1; }
+            if (t >= RX_WINDOW_TOOLBAR_TOP && t <= RX_WINDOW_TOOLBAR_RGHT) {
+                *og->opg_Storage = (IPTR)(uintptr_t)n->tb_strips[t - RX_WINDOW_TOOLBAR_TOP];
+                return 1;
+            }
             if (t == RX_GA_ID) { *og->opg_Storage = (IPTR)n->ga_id; return 1; }
             if (t == RX_GA_SELECTED) { *og->opg_Storage = (IPTR)(n->selected ? 1U : 0U); return 1; }
             if (t == RX_STRINGA_TEXTVAL || t == RX_GA_TEXT || t == RX_LABEL_TEXT) { *og->opg_Storage = (IPTR)n->text; return 1; }
@@ -1206,20 +1235,29 @@ static IPTR rx_dispatch(struct IClass *cl, APTR obj, Msg msg) {
         WORD wy = (WORD)((sh - n->req_h) / 2);
         if (wx < 12) wx = 12;
         if (wy < 24) wy = 24;
-        struct TagItem wt[] = {
-            { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy },
-            { WA_Width, (IPTR)n->req_w }, { WA_Height, (IPTR)n->req_h },
-            { WA_MinWidth, 240 }, { WA_MinHeight, 140 },
-            { WA_Title, (IPTR)(n->title[0] ? n->title : "ReAction Window") },
-            { WA_IDCMP, (IPTR)(IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE) },
-            { WA_Flags, (IPTR)(WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_SIZEGADGET | WFLG_ACTIVATE) },
-            { TAG_DONE, 0 }
-        };
+        struct TagItem wt[16];
+        int wti = 0;
+        wt[wti].ti_Tag = WA_Left; wt[wti].ti_Data = (IPTR)wx; wti++;
+        wt[wti].ti_Tag = WA_Top; wt[wti].ti_Data = (IPTR)wy; wti++;
+        wt[wti].ti_Tag = WA_Width; wt[wti].ti_Data = (IPTR)n->req_w; wti++;
+        wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = (IPTR)n->req_h; wti++;
+        wt[wti].ti_Tag = WA_MinWidth; wt[wti].ti_Data = 240; wti++;
+        wt[wti].ti_Tag = WA_MinHeight; wt[wti].ti_Data = 140; wti++;
+        wt[wti].ti_Tag = WA_Title; wt[wti].ti_Data = (IPTR)(n->title[0] ? n->title : "ReAction Window"); wti++;
+        wt[wti].ti_Tag = WA_IDCMP; wt[wti].ti_Data = (IPTR)(IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE | IDCMP_MENUPICK | IDCMP_GADGETUP); wti++;
+        wt[wti].ti_Tag = WA_Flags; wt[wti].ti_Data = (IPTR)(WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_SIZEGADGET | WFLG_ACTIVATE); wti++;
+        if (n->win_menu) { wt[wti].ti_Tag = WA_WindowMenu; wt[wti].ti_Data = 1; wti++; }
+        if (n->tb_strips[0]) { wt[wti].ti_Tag = WA_ToolbarTop; wt[wti].ti_Data = (IPTR)(uintptr_t)n->tb_strips[0]; wti++; }
+        if (n->tb_strips[1]) { wt[wti].ti_Tag = WA_ToolbarBottom; wt[wti].ti_Data = (IPTR)(uintptr_t)n->tb_strips[1]; wti++; }
+        if (n->tb_strips[2]) { wt[wti].ti_Tag = WA_ToolbarLeft; wt[wti].ti_Data = (IPTR)(uintptr_t)n->tb_strips[2]; wti++; }
+        if (n->tb_strips[3]) { wt[wti].ti_Tag = WA_ToolbarRight; wt[wti].ti_Data = (IPTR)(uintptr_t)n->tb_strips[3]; wti++; }
+        wt[wti].ti_Tag = TAG_DONE; wt[wti].ti_Data = 0;
         n->win = OpenWindowTagList(NULL, wt);
         if (n->win) {
             n->win->OnRedraw = rx_win_redraw;
             n->win->OnEvent = rx_win_event;
             n->win->OnClose = rx_win_close_cb;
+            if (n->menu_strip) SetMenuStrip(n->win, n->menu_strip);
             n->win->NeedsRedraw = TRUE;
             g_rx_open_wins++;
             intuition_redraw_all();

@@ -70,3 +70,8 @@ python3 scripts/test_pascal_audio_qemu.sh
 python3 scripts/test_pascal_net_rexx_qemu.sh
 python3 scripts/test_pascal_io_usb_qemu.sh
 ```
+
+## Window-Attached Menus & Toolbars (`Toolbar.pas` / `toolbar.inc`)
+- `Toolbar.pas` wraps `SYS:Libs/toolbar.library` v47.1 on `-Tamiga` and `SYS_AMIGA_LVO` op `37` (`amiga_wb_win_chrome`) on `-Tposix`.
+- Example: `pascal/examples/toolbar_winmenu_demo.pas` (demonstrates a 5-menu window-attached menu bar plus 4 simultaneous docked strips: `TOP 36x32`, `LEFT 32x32`, `RIGHT 28x28`, `BOTTOM 48x24`, custom ARGB32 icon + built-in GlowIcons, and `IDCMP_MENUPICK` dispatch).
+- QEMU test: `python3 scripts/test_toolbar_winmenu_qemu.sh`

@@ -42,7 +42,7 @@ def main():
         if not os.path.isfile(p) or os.path.getsize(p) < 1000:
             errors.append(f"Missing or empty archive: {p}")
 
-    for hlib in ["amigavector.library", "warp3d.library", "amigasoundfx.library", "poseidon.library", "ptreplay.library"]:
+    for hlib in ["amigavector.library", "warp3d.library", "amigasoundfx.library", "poseidon.library", "ptreplay.library", "toolbar.library"]:
         p = os.path.join(BUILD_DIR, "aminet_libs", hlib)
         if not os.path.isfile(p):
             errors.append(f"Missing on-disk Hunk library: {p}")
@@ -52,7 +52,7 @@ def main():
             if magic != b"\x00\x00\x03\xf3":
                 errors.append(f"Bad Hunk magic in {hlib}: {magic.hex()}")
 
-    for hdr in ["amigavector.h", "warp3d.h", "amigasoundfx.h", "poseidon.h"]:
+    for hdr in ["amigavector.h", "warp3d.h", "amigasoundfx.h", "poseidon.h", "toolbar.h"]:
         p = os.path.join(REPO_ROOT, "ndk", "include_ext", "libraries", hdr)
         if not os.path.isfile(p):
             errors.append(f"Missing NDK header: {p}")

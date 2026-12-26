@@ -35,6 +35,7 @@
 #define WFLG_ICONIFIED      0x00020000U /* AmigaOS 3.2 */
 #define WFLG_VSCROLL        0x00040000U
 #define WFLG_HSCROLL        0x00080000U
+#define WFLG_WINDOWMENU     0x00100000U /* Fixed window-attached menu bar */
 
 /* IDCMP Flags */
 #define IDCMP_SIZEVERIFY     0x00000001U
@@ -176,6 +177,11 @@
 #define WA_VScroll       (WA_Dummy + 0x46U)
 #define WA_HScroll       (WA_Dummy + 0x47U)
 #define WA_UserData      (WA_Dummy + 0x48U)
+#define WA_WindowMenu    (WA_Dummy + 0x49U)
+#define WA_ToolbarTop    (WA_Dummy + 0x4AU)
+#define WA_ToolbarBottom (WA_Dummy + 0x4BU)
+#define WA_ToolbarLeft   (WA_Dummy + 0x4CU)
+#define WA_ToolbarRight  (WA_Dummy + 0x4DU)
 
 /* Screen Tag IDs */
 #define SA_Dummy         (TAG_USER + 0x60000U)
@@ -442,6 +448,9 @@ struct Window {
     LONG   ContentW, ContentH;   /* virtual content dimensions in px (0 = auto) */
     LONG   ScrollX, ScrollY;     /* current pixel scroll offset for auto-scroll */
     BOOL   CustomScroll;         /* TRUE if OnRedraw/OnEvent handles scrolling */
+    WORD   BaseBorderLeft, BaseBorderTop, BaseBorderRight, BaseBorderBottom;
+    BOOL   WinMenuEnabled;       /* TRUE when MenuStrip is fixed to window top */
+    APTR   WinToolbars[4];       /* TB_DOCK_TOP..TB_DOCK_RIGHT strip pointers */
 };
 
 struct NewWindow {
@@ -499,6 +508,9 @@ void ClearMenuStrip(struct Window *win);
 struct MenuItem *ItemAddress(struct Menu *menuStrip, ULONG menuNumber);
 void OnMenu(struct Window *win, ULONG menuNumber);
 void OffMenu(struct Window *win, ULONG menuNumber);
+BOOL SetWindowMenuMode(struct Window *win, BOOL attachToWindow);
+void intuition_open_win_menu(struct Window *win, int menu_idx);
+BOOL intuition_is_win_menu_open(struct Window *win, int *out_sel_menu);
 
 LONG EasyRequestArgs(struct Window *win, const struct EasyStruct *es, ULONG *idcmpPtr, const APTR args);
 BOOL AutoRequest(struct Window *win, struct IntuiText *body, struct IntuiText *pos, struct IntuiText *neg, ULONG pFlag, ULONG nFlag, UWORD w, UWORD h);
