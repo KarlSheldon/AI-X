@@ -389,7 +389,7 @@ def main():
             os.chmod(aw_dst, 0o755)
             print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
-                       "amigamarkdown", "amigajson", "amigapdf", "amidock", "sysspeed",
+                       "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
@@ -398,6 +398,19 @@ def main():
                 shutil.copy2(sp, dp)
                 os.chmod(dp, 0o755)
                 print(f"[mkusbimg] Staged /usr/bin/{aw_app} ({os.path.getsize(dp) // 1024} KiB)")
+        # Stage all 10 PDF manuals + catalog.txt for AiXHelp & AmigaPDF
+        _repo_root_pdf = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        pdf_src_dir = os.path.join(_repo_root_pdf, "docs", "pdf")
+        if os.path.isdir(pdf_src_dir):
+            pdf_dst_dir = os.path.join(sys_dir, "Documentation", "PDF")
+            os.makedirs(pdf_dst_dir, exist_ok=True)
+            pdf_cnt = 0
+            for pfn in sorted(os.listdir(pdf_src_dir)):
+                if pfn.endswith(".pdf") or pfn == "catalog.txt":
+                    shutil.copy2(os.path.join(pdf_src_dir, pfn), os.path.join(pdf_dst_dir, pfn))
+                    if pfn.endswith(".pdf"):
+                        pdf_cnt += 1
+            print(f"[mkusbimg] Staged {pdf_cnt} PDF manuals + catalog.txt -> SYS:Documentation/PDF/")
         gd_bin = os.path.join(build_dir, "gdrived")
         if os.path.isfile(gd_bin):
             gd_dst = os.path.join(sys_dir, "usr", "sbin", "gdrived")

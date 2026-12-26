@@ -118,6 +118,17 @@ for ddoc in DEVELOPER_GUIDE.md API_REFERENCE.md DRIVERS_AND_PLUGINS.md TOOLCHAIN
     upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/$ddoc"
   fi
 done
+if [[ -f "$REPO_ROOT/README.md" ]]; then
+  upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/README.md"
+fi
+if [[ -d "$REPO_ROOT/docs/pdf" ]]; then
+  PDF_FOLDER_ID="$(ensure_folder "$AMIGADEV_ID" "PDF_Manuals")"
+  for pf in "$REPO_ROOT"/docs/pdf/*.pdf "$REPO_ROOT"/docs/pdf/catalog.txt; do
+    if [[ -f "$pf" ]]; then
+      upload_or_update "$PDF_FOLDER_ID" "$pf"
+    fi
+  done
+fi
 
 if [[ -n "$USB_IMG" && -f "$USB_IMG" ]]; then
   sha256sum "$USB_IMG" > "${USB_IMG}.sha256"

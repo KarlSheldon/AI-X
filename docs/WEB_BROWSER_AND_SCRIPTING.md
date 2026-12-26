@@ -185,3 +185,29 @@ lua -e "print(2^10)"
 - `DownloadsPrefs` persists `wb_downloads_prefs_t` to `ENV:Sys/downloads.prefs` and `ENVARC:Sys/downloads.prefs` using IFF `FORM PREF / DNLD`.
 - Moving via `DownloadsPrefs SET RAM:MyDownloads MOVE` creates the target directory, moves existing user files (preserving `README.txt`), updates the desktop `Downloads` icon target, and updates `amiga_downloads_get_dir()` immediately for `AmigaWeb` and NDK apps.
 - See `SYS:NDK/Docs/WebBrowser.guide` and `SYS:NDK/Examples/AmigaOS68k/10_wb_surface_demo.c` for a minimal POSIX-hybrid example using `amiga_wb_win_open/blit/poll_event/close`, `amiga_mem_query`, `amiga_dt_decode_text`, and `amiga_downloads_get_dir`.
+
+---
+
+## 9. Wave 4 Network Pipelining, Default Homepage & Companion Updates
+
+- **Default Homepage:** `AmigaWeb 1.5` defaults to **`https://www.google.com/`** on startup (verified live HTTP `200`, `HTTP/1.1`, TLS `1.3`).
+- **TCP/IP Stack Pipelining (`m68k_kernel/net/tcpip_stack.c`):** Raised `SOCK_RX_CAP=131072` (128 KiB), `TCP_TX_CAP=65536` (64 KiB), and `TCP_OOO_SLOTS=32` with expanded DNS TTL caching for smoother TLS/HTTP throughput across modern sites.
+- **Expanded Fast CA Bundle:** Curated **`ca-fast.crt`** expanded to **30 root CAs** (auto-upgrading to full `ca-certificates.crt` on `CURLE_PEER_FAILED_VERIFICATION`).
+- **`AmiJS` Workbench GUI Mode:** Running `AmiJS --gui` opens a native Workbench JavaScript REPL/output window alongside its CLI mode.
+- **`AmigaPDF 2.0` & `AiXHelp 1.0`:** Replaced `AmigaPDF 1.1` with the full `toolbar.library`-powered **`AmigaPDF 2.0`** (FlateDecode, outlines, thumbnails, 2-up spread, zoom/rotation, Light/Sepia/Night themes, search, bookmarks, print) and added **`AiXHelp 1.0`** to browse and search all 10 PDF manuals in `SYS:Documentation/PDF/`.
+
+---
+
+## 10. Future Web Browser Roadmap
+
+Planned engineering milestones for future releases beyond **Ai XBench 64 v0.7**:
+
+1. **Full CSS Grid & Flexbox Layout Engine:** Multi-axis grid tracks, intrinsic sizing, `gap`, `align-items`, and `justify-content` beyond current block/inline/table/basic-flex layout.
+2. **ES6+ JavaScript DOM & Async Runtime:** Deeper DOM mutation observers, `fetch()` streaming, Promises/async-await microtask scheduling, and ES module graph loading in QuickJS-NG.
+3. **WebAssembly Acceleration:** Upgraded MC68060 JIT/AOT lowering beyond the portable Wasm3 interpreter.
+4. **HTTP/3 (QUIC) & TLS Session Resumption:** UDP-based 0-RTT/1-RTT QUIC transport and persistent TLS session tickets.
+5. **WebSockets & Server-Sent Events (SSE):** Full duplex event loops exposed cleanly to QuickJS DOM scripts.
+6. **Canvas 2D & WebGL:** Hardware-accelerated 2D/3D backing surfaces mapped to the new GPU `.kmod` / `PV_FB_GPU_*` pipeline.
+7. **Service Workers & IndexedDB:** Offline caching and structured client-side storage on PFS3 / `RAD:`.
+8. **Modern Media Codecs:** AV1 / VP9 / AAC / Opus software/accelerated playback integrated into `datatypes.library` and `<video>`/`<audio>` tags.
+

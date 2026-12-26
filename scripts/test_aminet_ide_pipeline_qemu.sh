@@ -36,7 +36,7 @@ def main():
             failures += 1
 
         # 2. Launch AiXDev IDE with the converted project from AminetSearch
-        q.send("AiXDev --import /tmp/aminet_dl/HelloWB_src /tmp/hellowb_aix --compile --hold-ms 3000")
+        q.send("AiXDev --import /sys/Downloads/Aminet/HelloWB_src /tmp/hellowb_aix --hold-ms 3000")
         out_ix, ok_ix = q.read_until("[AIXDEV-READY]", 45)
         time.sleep(0.8)
         q.screenshot(DEFAULT_PNG_DIR, "aixdev_ide_gui")
@@ -46,7 +46,7 @@ def main():
             failures += 1
 
         # 3. Verify amigaconv CLI exists and works on-guest
-        ok_c, msg_c, _ = q.run("/usr/bin/amigaconv --src /tmp/aminet_dl/HelloWB_src --out /tmp/hellowb_cli", expects=("Summary:", "SAS/C"), timeout_s=30)
+        ok_c, msg_c, _ = q.run("/usr/bin/amigaconv --src /sys/Downloads/Aminet/HelloWB_src --out /tmp/hellowb_cli", expects=("Summary:", "SAS/C"), timeout_s=30)
         if not ok_c:
             print(f"FAIL: amigaconv CLI: {msg_c}")
             failures += 1

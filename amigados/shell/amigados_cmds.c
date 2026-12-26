@@ -3284,6 +3284,10 @@ int dcmd_find(const char *args) {
 int dcmd_help(const char *args) {
     char topic[64]; topic[0] = '\0';
     if (args && args[0]) { const char *p = args; dos_tok(&p, topic, sizeof(topic)); }
+    if (k68_stricmp(topic, "--gui") == 0 || k68_stricmp(topic, "--pdf") == 0) {
+        extern int cmd_aixhelp(const char *);
+        return cmd_aixhelp("");
+    }
     if (topic[0]) {
         char hp[256];
         k68_snprintf(hp, sizeof(hp), "HELP:english/%s.help", topic);

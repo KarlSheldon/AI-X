@@ -1,26 +1,43 @@
 # AminetSearch 1.0 — GUI Package Browser & IDE Exporter
 
-`AminetSearch` (`/usr/bin/aminetsearch`, `SYS:Tools/AminetSearch`) uses the Ai XBench `toolbar.library` icon strip and window-attached menu library (`amiga_wb_win_chrome`).
+> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
-## Features
+`AminetSearch` (`/usr/bin/aminetsearch`, `SYS:Tools/AminetSearch`) is a native MC68060 package browser built on the Ai XBench `toolbar.library` v47.1 icon strip and window-attached menu library (`amiga_wb_win_chrome()`).
 
-- **Section Filtering:** Quick strip & menu filters across standard Aminet trees (`All`, `biz`, `comm`, `demo`, `dev`, `disk`, `docs`, `driver`, `game`, `gfx`, `hard`, `misc`, `mods`, `mus`, `pix`, `text`, `util`).
-- **Search Modes:** Toggle **Name Only** or **All Fields** (name, directory, short description, uploader, author, and readme text). Supports live HTTPS lookup against `https://aminet.net/` (using `ca-fast.crt`) plus an instant built-in curated catalog.
-- **Readme Viewer:** Displays `Short:`, `Uploader:`, `Author:`, `Type:`, and package notes; click **Readme** to fetch the live `.readme` file.
-- **Download & Unpack:** Downloads archives into the user's Downloads folder (`SYS:Downloads/Aminet/<pkg>`) and unpacks `.lha`/`.zip`/`.tar.gz`.
-- **Export to IDE & Compile (ARexx):** Sends `IMPORT "<unpacked_dir>" "<out_dir>"` and `COMPILE` directly to ARexx port `AIXDEV` (falling back to `/usr/bin/amigaconv` when `AiXDev` is not running).
+## Window Layout & Controls
 
-## ARexx Port (`AMINETSEARCH`)
+- **Window-Attached Menus:** `Project` (`Refresh Index`, `Download & Unpack`, `Export to IDE`, `Quit`), `Search` (`Name Search`, `All-Fields Search`, `Clear Filter`), `Section` (`All`, `dev`, `util`, `comm`, `gfx`, `game`, `text`), `IDE` (`Export & Compile in AiXDev`), `Help` (`About AminetSearch`).
+- **Top Icon Toolbar:** `Search`, `Name/All`, `Readme`, `Download`, `Unpack`, `->IDE`, `Clear`.
+- **Section Filter Pills (17):** `All`, `biz`, `comm`, `demo`, `dev`, `disk`, `docs`, `driver`, `game`, `gfx`, `hard`, `misc`, `mods`, `mus`, `pix`, `text`, `util`.
+- **Search Modes:** Toggle **Name Only** or **All Fields** (searches package name, directory, short description, uploader, author, and `.readme` text). Uses live HTTPS lookup against `https://aminet.net/` via `libcurl` + `ca-fast.crt` backed by an instant built-in curated catalog.
+- **Readme Preview Pane:** Displays `Short:`, `Uploader:`, `Author:`, `Type:`, architecture, and notes. Click **Readme** to fetch the live `.readme` file.
+- **Downloads Integration:** Automatically reads the user's configured Downloads folder via `amiga_downloads_get_dir()` and downloads/unpacks packages into `<Downloads>/Aminet/<pkg>` (default `/sys/Downloads/Aminet/<pkg>`).
 
-- `SEARCH <query>` — filter by query string
-- `SECTION <sec>` — switch section filter
-- `SELECT <index>` — highlight package row
-- `README` — fetch live `.readme`
-- `EXPORT_IDE` — download, unpack, export to `AIXDEV`, and trigger compile
-- `QUIT` — close window cleanly
+## Exporting Source Packages to `AiXDev` (ARexx Pipeline)
+
+1. Select a `[SRC]` package (for example `HelloWB_src.lha`, `SASC_GadgetDemo.lha`, or `VBCC_MathBench.lha`).
+2. Click **`->IDE`** (or choose `IDE -> Export & Compile in AiXDev`).
+3. `AminetSearch` unpacks the source into `<Downloads>/Aminet/<pkg_name>`, then sends `IMPORT "<unpacked_dir>" "<out_dir>"` and `COMPILE` over ARexx to port `AIXDEV` (falling back to `/usr/bin/amigaconv` when `AiXDev` is not running).
 
 ## CLI Options
 
+```text
+AminetSearch [--query <text>] [--section <sec>] [--mode name|all]
+             [--dest <dir>] [--export-demo] [--hold-ms <ms>]
 ```
-AminetSearch --query hello --section dev --mode all --export-demo --hold-ms 2500
+
+Example:
+```text
+AminetSearch --query HelloWB --section dev --mode all --export-demo --hold-ms 2500
 ```
+
+## ARexx Port (`AMINETSEARCH`)
+
+| Command | Action |
+|---|---|
+| `SEARCH <query>` | Filter packages using `<query>` |
+| `SECTION <sec>` | Switch active Aminet section filter |
+| `SELECT <index>` | Highlight result row `<index>` |
+| `README` | Fetch/refresh `.readme` preview for selected row |
+| `EXPORT_IDE` | Download, unpack, export to `AIXDEV`, and trigger compile |
+| `QUIT` | Close `AminetSearch` cleanly |

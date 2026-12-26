@@ -30,6 +30,31 @@ ndk-gcc --posix -o app_hybrid app_hybrid.c
 ```
 Links against glibc 2.39 and `libamiga_elf.a` (routing `__amiga_lvo_call()`, `amiga_open_library()`, `amiga_dt_probe()`, `amiga_mount_container()`, `amiga_unmount_container()` through syscall `#499`).
 
+### Expanded NDK Support Archives & 3rd-Party Clean-Room Headers
+
+`ndk-gcc` links clean-room archives staged in `SYS:NDK/Lib/`:
+- `libamiga.a` / `libamiga_elf.a` — Exec/BOOPSI/MUI/Hook/Rand/list support + POSIX syscall bridge
+- `libauto.a` — automatic open/close helpers for standard & 3rd-party Amiga libraries
+- `libnix_amiga.a` — AmigaDOS <-> POSIX path conversion & break/abort shims
+- `libclassact.a` / `libmui.a` — clean-room ClassAct & MUI object construction helpers
+
+Clean-room reference headers in `SYS:NDK/Include_H/libraries/`: `reqtools.h`, `xpk.h`, `powerpacker.h`, `openurl.h`, `identify.h`, `triton.h`, `gtlayout.h`, `guigfx.h`, `render.h`, `classact.h`, `classact_compat.h`, `toolbar.h`, `Picasso96.h`, `warp3d.h`, `poseidon.h`, `amigasoundfx.h`, `amigavector.h`, plus full canonical `mui.h`.
+
+### GNU 13.3.0 & Pascal Language Matrix
+
+| Language | On-Guest Native (MC68060) | Host Cross (`m68k-linux-gnu-*`) | Notes |
+|----------|---------------------------|----------------------------------|-------|
+| C | `gcc` (13.3.0) | `m68k-linux-gnu-gcc` | Full glibc 2.39 + `ndk-gcc` Hunk |
+| C++ | `g++` (13.3.0) | `m68k-linux-gnu-g++` | Full libstdc++ |
+| Fortran | `gfortran` (13.3.0) | `m68k-linux-gnu-gfortran` | Native FPU |
+| Objective-C | `gcc -x objective-c` (13.3.0) | `gobjc-13-m68k-linux-gnu` | Installed via Canadian-cross `cc1obj` + `libobjc` |
+| Objective-C++ | `g++ -x objective-c++` (13.3.0) | `gobjc++-13-m68k-linux-gnu` | Installed via Canadian-cross `cc1objplus` + `libobjc` |
+| Modula-2 | Host-cross only | `gm2-13-m68k-linux-gnu` | GCC 13.3.0 upstream `gm2-libs/config-host` omits `--host` on Canadian-cross |
+| Ada | Host-cross only | `gnat-13-m68k-linux-gnu` | Available for host->m68k cross builds |
+| D / Go | Not ported | Not ported | `libphobos` / `libgo` unsupported on `m68k-linux-gnu` in GCC 13 |
+| Pascal / BP7 | `bpc` / `tpc` / `fpc` / `bp` / `fp` | — | Clean-room Borland Pascal 7 w/ Objects + Free Pascal |
+| Tools | `as`, `ld` (2.42), `gdb` (14.2), `amigaconv`, `AiXDev`, `BP7IDE` | Binutils 2.42 | Non-destructive legacy Amiga C/C++ importer |
+
 ## `FlexCat` Localization Workflow
 
 Our clean-room `FlexCat` (`SYS:NDK/Tools/FlexCat` and `C:FlexCat`, MSVC C11 compatible on host) uses all 35 `.sd` templates installed in `NDK:FlexCat/`:

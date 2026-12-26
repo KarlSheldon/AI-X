@@ -1,4 +1,4 @@
-# AmigaOS68k API Reference
+# Ai XBench 64 v0.7 API Reference (AmigaOS 3.1/3.2 Compatible)
 
 > **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
@@ -512,3 +512,21 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - Paravirt `PV_FB_*` registers (`0x58..0x7C`) & `PV_FB_CMD` `8..12` (accel fill, blit minterm/alpha/colorkey, masked BOB blit, GPU info string, VBlank wait).
 - **POSIX ELF Bridge (`SYS_AMIGA_LVO` op `38`):** `AMIGA_LVO_GPU_BLT_CTL` (`amiga_gpu_ctl`: subop 0 = query `amiga_gpu_info_t`, 1 = accel fill, 2 = accel blit).
 - **VirtualBox Diagnostics:** `ukernel_main.c` only calls `acpi_poweroff()` on explicit `PV_SYS_CMD==1`; unexpected 68060 halts print `reason/PC/SR/FA/FSLW` to the framebuffer and stay open. `image/mkvbox.py` orders `<Hardware>` XML in standard VirtualBox XSD sequence.
+
+## Reconciled System Totals & Waves B–F Additions
+
+*(Authoritative totals verified against `scripts/audit_*.py`; earlier wave sections above reflect incremental counts at the time each wave landed.)*
+
+- **FD-Mapped Modules / LVOs:** **85** modules, **1,201** LVOs (`scripts/audit_ndk32_lvos.py`).
+- **Disk Shared Libraries (`SYS:Libs/`):** **43** `.library` files including **19** clean-room Aminet Hunk `.library` ports in `libs/aminet/` (added `amigavector`, `warp3d`, `amigasoundfx`, `poseidon`, `toolbar`, `classact` v41.2).
+- **ReAction / BOOPSI Classes (`SYS:Classes/`):** **39 / 39** registered classes + ClassAct 2.0/3.3 compatibility.
+- **Exec Devices (`SYS:Devs/`):** **30 / 30** standard & extended devices (NSD/TD64/NSD64/SANA-II v2).
+- **DOS Mount Handlers (`SYS:L/`):** **18 / 18** handlers (standard + `GDrive`, `HTTP`, `TCP`, `AUDIO`, `CLIP`, `FIFO`, `Null`, `RANDOM`, `ZERO`) + **2** `FileSystem_Trans` tables.
+- **DataTypes (`SYS:Classes/DataTypes/`):** **120** `.datatype` class files (v47.4 cross-platform + web + modern media).
+- **Workbench Apps / Prefs / Commodities:** **16** Commodities (`SYS:Tools/Commodities/`), **29** Prefs editors (`SYS:Prefs/`), **107 / 107** canonical AmigaDOS commands, **7** x86_64 microkernel `.kmod` drivers.
+- **ARexx 1.15 Ports:** **20** resident system ports + **14** live POSIX ELF app ports (`AMIGAWEB`, `BPIDE`, `AMIGAPDF`, `AMIGAJSON`, `AMIGAMD`, `AMIWORK`, `AMITELNET`, `AMIGAWEBIRC`, `AMIGAFTP`, `AMIDOCK`, `SYSSPEED`, `AMINETSEARCH`, `AIXDEV`, `AIXHELP` — see `scripts/audit_arexx.py`).
+- **13-Theme Live Engine (`m68k_kernel/gui/theme_engine.c`):** Presets `wb13`, `wb20`, `wb31` (default), `wb4`, `mac7`, `aqua`, `macos`, `win95`, `winxp`, `win11`, `beos`, `next`, `gem`; persisted in `ENV:/ENVARC:Sys/theme.prefs` (`FORM PREF` `THME`); controlled via `SYS:Prefs/Themes` and `THEME [LIST|SHOW|SET <id|slug|name> [SAVE]]`.
+- **AminetSearch 1.0 & AiXDev 1.0 / `amigaconv`:** GUI Aminet browser (`AMINETSEARCH` port) exporting & compiling into `AiXDev` (`AIXDEV` port) via ARexx; `amigaconv` converts Lattice C, SAS/C & C++, HiSoft C/C++, StormC, VBCC, Maxon C/C++, and older Amiga GCC projects. `BP7IDE` remains installed alongside `AiXDev`.
+- **Expanded NDK & GCC 13.3.0 Compilers:** Clean-room linker archives `libauto.a`, `libnix_amiga.a`, `libclassact.a`, `libmui.a` + 3rd-party headers (`reqtools.h`, `openurl.h`, `triton.h`, `gtlayout.h`, `classact.h`). Native MC68060 compilers: `gcc`, `g++`, `gfortran`, `gcc -x objective-c` (`cc1obj`), `g++ -x objective-c++` (`cc1objplus`) + `libobjc.a`/`libobjc.so.4.0.0`, and `bpc`/`tpc`/`fpc` (45 units, 14 includes, 15 examples).
+- **AmigaPDF 2.0 & AiXHelp 1.0 (`apps/amigawork/amigapdf/`, `apps/aixhelp/`):** Shared clean-room C11 PDF 1.4 engine (`pdf_core.c`, zlib `/FlateDecode`, `/Outlines`, `/Link` annotations, search, styled page renderer, thumbnails, 2-up spread, rotation, Light/Sepia/Night modes). `AmigaPDF 2.0` uses `toolbar.library` window-attached menus + docked icon toolbar; `AiXHelp 1.0` indexes all 10 PDF manuals in `SYS:Documentation/PDF/` with cross-manual search.
+

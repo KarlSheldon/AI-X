@@ -940,6 +940,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
     if (wb_stricmp(base, "AminetSearch") == 0) { wb_app_aminetsearch(NULL); return; }
     if (wb_stricmp(base, "AiXDev") == 0) { wb_app_aixdev(NULL); return; }
+    if (wb_stricmp(base, "AiXHelp") == 0) { wb_app_aixhelp(NULL); return; }
     if (wb_stricmp(base, "PrintPreview") == 0) { wb_app_print_preview(NULL, NULL, NULL, 0, 0); return; }
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
     if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }
@@ -1089,6 +1090,7 @@ void wb_desktop_open_file(const char *path) {
             wb_snprintf(cmd, sizeof(cmd), "RX %s", path);
             wb_desktop_run_command(cmd);
         }
+        else if (ext && wb_stricmp(ext, ".pdf") == 0) wb_app_amigapdf(path);
         else wb_app_multiview(path);
     }
 }
@@ -1126,6 +1128,7 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "AmigaMarkdown") == 0) { wb_app_amigamarkdown(arg); return; }
     if (wb_stricmp(app_name, "AmigaJSON") == 0) { wb_app_amigajson(arg); return; }
     if (wb_stricmp(app_name, "AmigaPDF") == 0) { wb_app_amigapdf(arg); return; }
+    if (wb_stricmp(app_name, "AiXHelp") == 0) { wb_app_aixhelp(arg); return; }
     if (wb_stricmp(app_name, "AmiDock") == 0) { wb_app_amidock(arg); return; }
     if (wb_stricmp(app_name, "SysSpeed") == 0) { wb_app_sysspeed(arg); return; }
     if (wb_stricmp(app_name, "BP7IDE") == 0 || wb_stricmp(app_name, "BP") == 0) { wb_app_bp7ide(arg); return; }
@@ -1621,6 +1624,17 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"Theme: Dark", NULL, 0, 0, NULL },
     { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ARexx Guide...", NULL, 0, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"Help", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AiXHelp Documentation Center...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"ROM & Shell Guide", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Desktop & Themes Guide", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Compilers & IDE Guide", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Libraries & Handlers Ref", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AmigaPDF Viewer...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"About Ai XBench 64 v0.7", NULL, 0, 0, NULL },
     { NM_END, 0, NULL, NULL, 0, 0, NULL }
 };
 
@@ -1827,6 +1841,14 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 6) wb_desktop_run_command("RX REXX:theme_switch.rexx RETRO13");
         else if (it == 7) wb_desktop_run_command("RX REXX:theme_switch.rexx DARK");
         else if (it == 9) wb_app_amigaguide("SYS:Locale/Help/english/ARexx.guide");
+    } else if (m == 6) { /* Help */
+        if (it == 0) wb_app_aixhelp(NULL);
+        else if (it == 2) wb_app_aixhelp("--manual rom-shell");
+        else if (it == 3) wb_app_aixhelp("--manual desktop-themes");
+        else if (it == 4) wb_app_aixhelp("--manual aixdev-conv");
+        else if (it == 5) wb_app_aixhelp("--manual custom-libs");
+        else if (it == 7) wb_app_amigapdf(NULL);
+        else if (it == 8) open_about_dialog();
     }
 }
 

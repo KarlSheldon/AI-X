@@ -133,6 +133,7 @@ void wb_app_amiwork(const char *arg);
 void wb_app_amigamarkdown(const char *file);
 void wb_app_amigajson(const char *file);
 void wb_app_amigapdf(const char *file);
+void wb_app_aixhelp(const char *arg);
 void wb_app_amidock(const char *arg);
 void wb_app_sysspeed(const char *arg);
 

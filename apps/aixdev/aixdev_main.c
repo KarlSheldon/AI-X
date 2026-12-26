@@ -301,7 +301,6 @@ int main(int argc, char **argv) {
     load_sample_buffer();
     if (imp_src && imp_out) {
         do_import(imp_src, imp_out, "auto");
-        if (imp_compile) do_compile(1, 0);
     } else if (open_arg) {
         const char *ext = strrchr(open_arg, '.');
         if (ext && strcasecmp(ext, ".aixproj") == 0) open_project_file(open_arg);
@@ -363,6 +362,10 @@ int main(int argc, char **argv) {
     render_ide(win);
     printf("[AIXDEV-READY] port=%s proj=%s\n", rx_h >= 0 ? rx_name : "none", g_has_proj ? g_proj.name : "none");
     fflush(stdout);
+    if (imp_compile && g_has_proj) {
+        do_compile(1, 0);
+        render_ide(win);
+    }
 
     uint32_t start_ms = ide_now_ms();
     int running = 1;

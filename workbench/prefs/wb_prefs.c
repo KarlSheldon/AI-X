@@ -169,6 +169,7 @@ void wb_prefs_apply_all(void) {
     pref_load_pair("printerps.prefs", wb_pref_load_printerps);
     pref_load_pair("asl.prefs", wb_pref_load_asl);
     pref_load_pair("reaction.prefs", wb_pref_load_reaction);
+    g_wb_prefs.theme_id = THEME_WB31;
     pref_load_pair("theme.prefs", wb_pref_load_theme);
     if (g_wb_prefs.theme_id >= 0 && g_wb_prefs.theme_id < theme_count()) {
         rx_theme_t th;
@@ -4369,6 +4370,7 @@ void wb_app_amidock(const char *arg)       { wb_launch_aw_app("/usr/bin/amidock"
 void wb_app_sysspeed(const char *arg)      { wb_launch_aw_app("/usr/bin/sysspeed", arg); }
 void wb_app_aminetsearch(const char *arg)  { wb_launch_aw_app("/usr/bin/aminetsearch", arg); }
 void wb_app_aixdev(const char *arg)        { wb_launch_aw_app("/usr/bin/aixdev", arg); }
+void wb_app_aixhelp(const char *arg)       { wb_launch_aw_app("/usr/bin/aixhelp", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4382,6 +4384,7 @@ int cmd_amidock(const char *args)       { return exec_any_binary("/usr/bin/amido
 int cmd_sysspeed(const char *args)      { return exec_any_binary("/usr/bin/sysspeed", (args && args[0]) ? args : ""); }
 int cmd_aminetsearch(const char *args)  { return exec_any_binary("/usr/bin/aminetsearch", (args && args[0]) ? args : ""); }
 int cmd_aixdev(const char *args)        { return exec_any_binary("/usr/bin/aixdev", (args && args[0]) ? args : ""); }
+int cmd_aixhelp(const char *args)       { return exec_any_binary("/usr/bin/aixhelp", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4395,6 +4398,7 @@ void wb_app_amidock(const char *arg)       { (void)arg; }
 void wb_app_sysspeed(const char *arg)      { (void)arg; }
 void wb_app_aminetsearch(const char *arg)  { (void)arg; }
 void wb_app_aixdev(const char *arg)        { (void)arg; }
+void wb_app_aixhelp(const char *arg)       { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */

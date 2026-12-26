@@ -1028,13 +1028,39 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         add_custom_command(
             OUTPUT ${AMIGAPDF_BIN}
             COMMAND ${M68K_GCC} ${AW_C_FLAGS}
-                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/amigapdf.c ${NDK_LIBAMIGA_ELF}
+                    -I${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/amigapdf.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/pdf_core.c
+                    ${NDK_LIBAMIGA_ELF} -lz
                     -o ${AMIGAPDF_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAPDF_BIN} ${AMIGAPDF_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAPDF_BIN}.unstripped
-            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/amigapdf.c ${NDK_LIBAMIGA_ELF}
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/amigapdf.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/pdf_core.h
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/pdf_core.c
+                    ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amigapdf_m68k ALL DEPENDS ${AMIGAPDF_BIN})
+
+        set(AIXHELP_BIN ${CMAKE_BINARY_DIR}/aixhelp)
+        add_custom_command(
+            OUTPUT ${AIXHELP_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aixhelp/aixhelp.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/pdf_core.c
+                    ${NDK_LIBAMIGA_ELF} -lz
+                    -o ${AIXHELP_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIXHELP_BIN} ${AIXHELP_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIXHELP_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixhelp/aixhelp.c
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/pdf_core.h
+                    ${CMAKE_SOURCE_DIR}/apps/amigawork/amigapdf/pdf_core.c
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aixhelp_m68k ALL DEPENDS ${AIXHELP_BIN})
 
         set(AMIDOCK_BIN ${CMAKE_BINARY_DIR}/amidock)
         add_custom_command(
@@ -1112,7 +1138,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(amigaconv_m68k ALL DEPENDS ${AMIGACONV_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN})
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")
