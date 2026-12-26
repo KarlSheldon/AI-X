@@ -260,6 +260,8 @@ static void shell_event(struct Window *w, struct IntuiMessage *m) {
             g_shell_input[g_shell_in_len] = 0;
             g_shell_in_len = 0;
             if (g_shell_input[0]) {
+                extern void dos_history_record(const char *line);
+                dos_history_record(g_shell_input);
                 g_shell_in_cmd = TRUE;
                 shell_flush_if_due(TRUE);
                 g_last_rc = dos_run_command_line(g_shell_input);
@@ -1727,6 +1729,8 @@ int wb_desktop_run(void) {
                 ser_line[ser_len] = 0;
                 ser_len = 0;
                 if (ser_line[0]) {
+                    extern void dos_history_record(const char *line);
+                    dos_history_record(ser_line);
                     kcon_puts(ser_line); kcon_putc('\n');
                     g_shell_in_cmd = TRUE;
                     g_last_rc = dos_run_command_line(ser_line);

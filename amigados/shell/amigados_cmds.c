@@ -14,16 +14,15 @@
 
 /* ==================== Local Helpers ==================== */
 static void preprocess_kv(const char *in, char *out, size_t out_sz) {
-    int in_dq = 0, in_sq = 0;
+    int in_dq = 0;
     size_t o = 0;
     for (const char *p = in ? in : ""; *p && o + 1 < out_sz; p++) {
         if (*p == '*' && in_dq && p[1]) {
             if (o + 2 < out_sz) { out[o++] = *p++; out[o++] = *p; }
             continue;
         }
-        if (*p == '"' && !in_sq) in_dq = !in_dq;
-        else if (*p == '\'' && !in_dq) in_sq = !in_sq;
-        if (!in_dq && !in_sq && *p == '=') {
+        if (*p == '"') in_dq = !in_dq;
+        if (!in_dq && *p == '=') {
             out[o++] = ' ';
             continue;
         }
@@ -250,10 +249,25 @@ int dcmd_dir(const char *args) {
 
 /* ==================== List ==================== */
 static void list_format_entry(const char *lfmt, const char *dir, const fs_dirent_t *e, const fs_stat_t *st, char *out, size_t osz) {
-    char prot[9], dstr[24], tstr[16], full[256];
+    char prot[9], dstr[24], tstr[16], full[256], dir_slash[256];
     dos_format_prot(st->amiga_prot, prot);
     dos_format_amiga_date(st->mtime, dstr, sizeof(dstr), tstr, sizeof(tstr), 0);
     dos_join_amiga(dir, e->name, full, sizeof(full));
+    k68_strncpy(dir_slash, dir ? dir : "", sizeof(dir_slash) - 2);
+    dir_slash[sizeof(dir_slash) - 2] = '\0';
+    size_t dsl = k68_strlen(dir_slash);
+    if (dsl > 0 && dir_slash[dsl - 1] != ':' && dir_slash[dsl - 1] != '/') {
+        dir_slash[dsl++] = '/';
+        dir_slash[dsl] = '\0';
+    }
+    int s_total = 0;
+    for (const char *sp = lfmt; *sp; sp++) {
+        if (*sp == '%' && sp[1]) {
+            sp++;
+            if (*sp == 'S' || *sp == 's') s_total++;
+        }
+    }
+    int s_idx = 0;
     size_t o = 0;
     for (const char *p = lfmt; *p && o + 1 < osz; p++) {
         if (*p == '%' && p[1]) {
@@ -261,11 +275,12 @@ static void list_format_entry(const char *lfmt, const char *dir, const fs_dirent
             char c = *p;
             char seg[256]; seg[0] = '\0';
             if (c == 'N' || c == 'n') k68_strncpy(seg, e->name, sizeof(seg) - 1);
-            else if (c == 'P' || c == 'p') k68_strncpy(seg, dir, sizeof(seg) - 1);
+            else if (c == 'P' || c == 'p') k68_strncpy(seg, dir_slash, sizeof(seg) - 1);
             else if (c == 'F' || c == 'f') k68_strncpy(seg, full, sizeof(seg) - 1);
             else if (c == 'S' || c == 's') {
-                if (e->is_dir) k68_strcpy(seg, "Dir");
-                else k68_snprintf(seg, sizeof(seg), "%u", (uint32_t)st->size);
+                if (s_total >= 2) k68_strncpy(seg, (s_idx % 2 == 0) ? dir_slash : e->name, sizeof(seg) - 1);
+                else k68_strncpy(seg, e->name, sizeof(seg) - 1);
+                s_idx++;
             }
             else if (c == 'B' || c == 'b') k68_snprintf(seg, sizeof(seg), "%u", (uint32_t)((st->size + 511ULL) / 512ULL));
             else if (c == 'K' || c == 'k') k68_snprintf(seg, sizeof(seg), "%u", (uint32_t)st->ino);
@@ -1849,6 +1864,18 @@ int dcmd_info(const char *args) {
 }
 
 /* ==================== Variables / Path / Resident / Which / Fault / Why ==================== */
+static void strip_outer_quotes(const char *in, char *out, size_t out_sz) {
+    if (!in) { out[0] = '\0'; return; }
+    size_t l = k68_strlen(in);
+    if (l >= 2 && in[0] == '"' && in[l - 1] == '"') {
+        const char *p = in;
+        dos_tok(&p, out, out_sz);
+        if (*p == '\0') return;
+    }
+    k68_strncpy(out, in, out_sz - 1);
+    out[out_sz - 1] = '\0';
+}
+
 int dcmd_set(const char *args) {
     if (!args || !args[0]) {
         for (int i = 0; i < g_dos_lvar_cnt; i++) {
@@ -1865,8 +1892,9 @@ int dcmd_set(const char *args) {
         if (dos_get_var(n, v, sizeof(v), 0) == 0) kcon_printf("%s\n", v);
         dos_free_args(ra); return 0;
     }
-    const char *v = (const char *)(uintptr_t)arr[1];
-    int rc = dos_set_var(n, v, 0) == 0 ? 0 : 10;
+    char vbuf[256];
+    strip_outer_quotes((const char *)(uintptr_t)arr[1], vbuf, sizeof(vbuf));
+    int rc = dos_set_var(n, vbuf, 0) == 0 ? 0 : 10;
     dos_free_args(ra);
     return rc;
 }
@@ -1903,8 +1931,9 @@ int dcmd_setenv(const char *args) {
             if (dos_get_var(n, v, sizeof(v), 1) == 0) kcon_printf("%s\n", v);
             dos_free_args(ra); return 0;
         }
-        const char *v = (const char *)(uintptr_t)arr[1];
-        int rc = dos_set_var(n, v, 1) == 0 ? 0 : 10;
+        char vbuf[256];
+        strip_outer_quotes((const char *)(uintptr_t)arr[1], vbuf, sizeof(vbuf));
+        int rc = dos_set_var(n, vbuf, 1) == 0 ? 0 : 10;
         dos_free_args(ra); return rc;
     }
     int save = arr[0] ? 1 : 0;
@@ -1914,15 +1943,30 @@ int dcmd_setenv(const char *args) {
         if (dos_get_var(n, v, sizeof(v), 1) == 0) kcon_printf("%s\n", v);
         dos_free_args(ra); return 0;
     }
-    char vbuf[256];
-    k68_strncpy(vbuf, (const char *)(uintptr_t)arr[2], sizeof(vbuf) - 1);
-    size_t vl = k68_strlen(vbuf);
-    if (!save && vl >= 5 && k68_stricmp(vbuf + vl - 5, " SAVE") == 0) {
-        save = 1; vbuf[vl - 5] = '\0'; dos_trim_nl(vbuf);
+    char vraw[256], vbuf[256];
+    k68_strncpy(vraw, (const char *)(uintptr_t)arr[2], sizeof(vraw) - 1);
+    vraw[sizeof(vraw) - 1] = '\0';
+    size_t vl = k68_strlen(vraw);
+    if (!save && vl >= 5 && k68_stricmp(vraw + vl - 5, " SAVE") == 0) {
+        save = 1; vraw[vl - 5] = '\0'; dos_trim_nl(vraw);
+    }
+    strip_outer_quotes(vraw, vbuf, sizeof(vbuf));
+    if (k68_strchr(n, '/')) {
+        char ep_dir[96]; k68_snprintf(ep_dir, sizeof(ep_dir), "ENV:%s", n);
+        char *sl = (char *)k68_strchr(ep_dir, ':');
+        for (char *s = sl ? sl + 1 : ep_dir; *s; s++) {
+            if (*s == '/') { *s = '\0'; (void)vfs_mkdir(ep_dir); *s = '/'; }
+        }
     }
     int rc = dos_set_var(n, vbuf, 1) == 0 ? 0 : 10;
     if (rc == 0 && save) {
         char ep[96]; k68_snprintf(ep, sizeof(ep), "ENVARC:%s", n);
+        if (k68_strchr(n, '/')) {
+            char *sl = (char *)k68_strchr(ep, ':');
+            for (char *s = sl ? sl + 1 : ep; *s; s++) {
+                if (*s == '/') { *s = '\0'; (void)vfs_mkdir(ep); *s = '/'; }
+            }
+        }
         (void)vfs_write_all(ep, vbuf, (uint32_t)k68_strlen(vbuf));
     }
     dos_free_args(ra);
@@ -2117,17 +2161,60 @@ int dcmd_why(const char *args) {
 }
 
 int dcmd_status(const char *args) {
-    (void)args;
+    LONG arr[5];
+    APTR ra = parse_cmd_args("PROCESS/N,FULL/S,TCB/S,CLI=ALL/S,COM=COMMAND/K", arr, 5, args);
+    int want_pid = (ra && arr[0]) ? (int)(*(LONG *)(uintptr_t)arr[0]) : 0;
+    int show_tcb = (ra && (arr[1] || arr[2])) ? 1 : 0;
+    const char *want_cmd = (ra && arr[4]) ? (const char *)(uintptr_t)arr[4] : NULL;
+
     int idx = 1;
-    kcon_puts("Process  State  Pri  Name\n");
-    for (struct Node *n = g_sysbase->TaskReady.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
-        kcon_printf("%7d  READY  %3d  %s\n", idx++, (int)n->ln_Pri, n->ln_Name ? n->ln_Name : "(unnamed)");
+    int found = 0;
+    if (!want_cmd) kcon_puts("Process  State  Pri  Name\n");
+
+    struct List *lists[2] = { &g_sysbase->TaskReady, &g_sysbase->TaskWait };
+    const char *states[2] = { "READY", "WAIT " };
+    for (int li = 0; li < 2; li++) {
+        for (struct Node *n = lists[li]->lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+            const char *nm = n->ln_Name ? n->ln_Name : "(unnamed)";
+            if (want_cmd) {
+                if (sub_strstr(nm, want_cmd, 0)) {
+                    kcon_printf("%d\n", idx);
+                    found = 1;
+                    break;
+                }
+            } else if (want_pid == 0 || want_pid == idx) {
+                if (show_tcb) {
+                    kcon_printf("%7d  %s  %3d  %s  TCB=0x%08X\n", idx, states[li], (int)n->ln_Pri, nm, (unsigned)(uintptr_t)n);
+                } else {
+                    kcon_printf("%7d  %s  %3d  %s\n", idx, states[li], (int)n->ln_Pri, nm);
+                }
+                found = 1;
+            }
+            idx++;
+        }
+        if (want_cmd && found) break;
     }
-    for (struct Node *n = g_sysbase->TaskWait.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
-        kcon_printf("%7d  WAIT   %3d  %s\n", idx++, (int)n->ln_Pri, n->ln_Name ? n->ln_Name : "(unnamed)");
+    if (!(want_cmd && found)) {
+        struct MsgPort *rp = exec_find_port("REXX");
+        if (rp) {
+            const char *rnm = "RexxMast (REXX port active)";
+            if (want_cmd) {
+                if (sub_strstr(rnm, want_cmd, 0)) {
+                    kcon_printf("%d\n", idx);
+                    found = 1;
+                }
+            } else if (want_pid == 0 || want_pid == idx) {
+                if (show_tcb) {
+                    kcon_printf("%7d  PORT   %3d  %s  TCB=0x%08X\n", idx, 4, rnm, (unsigned)(uintptr_t)rp);
+                } else {
+                    kcon_printf("%7d  PORT   %3d  %s\n", idx, 4, rnm);
+                }
+                found = 1;
+            }
+        }
     }
-    struct MsgPort *rp = exec_find_port("REXX");
-    if (rp) kcon_printf("%7d  PORT   %3d  RexxMast (REXX port active)\n", idx++, 4);
+    if (ra) dos_free_args(ra);
+    if ((want_cmd || want_pid > 0) && !found) return 5;
     return 0;
 }
 
@@ -2855,9 +2942,9 @@ int dcmd_help(const char *args) {
         }
     }
     kcon_puts("AmigaOS68k Clean-Room v47 Shell Commands:\n");
-    kcon_puts("  Files:   Dir List CD Assign MakeDir Delete Copy Rename MakeLink Protect FileNote SetDate Type Search Sort Join Find\n");
-    kcon_puts("  System:  Date Version CPU CPUCheck Avail Info Status Break ChangeTaskPri AddBuffers Relabel Lock Install SetClock\n");
-    kcon_puts("  Env/Scr: Set Get Unset SetEnv GetEnv UnsetEnv Path Resident Alias Which Fault Why Wait If Execute Skip Ask Echo Eval\n");
+    kcon_puts("  Files:   Dir List CD Assign MakeDir MakePath Delete Copy Rename MakeLink Protect FileNote SetDate Touch Type Search Sort Join Compare MD5Sum CRC32 Find\n");
+    kcon_puts("  System:  Date Version CPU CPUCheck Avail Info Status Break ChangeTaskPri AddBuffers Relabel Lock Install SetClock DiskDoctor FastMemFirst Cls\n");
+    kcon_puts("  Env/Scr: Set Get Unset SetEnv GetEnv UnsetEnv Path Resident Alias Which Fault Why Wait If Execute Skip EndSkip Lab Ask Quit SetEcho History Echo Eval\n");
     kcon_puts("  Disp/IO: LoadMonDrvs ScreenMode SetFont SetKeyboard AddDataTypes IPrefs ConClip FixFonts Mount ShowConfig More Format\n");
     kcon_puts("  Media:   DTInfo MultiView UnArc Zip UnZip 7z LHA\n");
     kcon_puts("  ARexx:   RexxMast RX RXC RXLIB RXSET TS TE HI TCO TCC WaitForPort\n");
@@ -3548,4 +3635,267 @@ int dcmd_crc32(const char *args) {
     kcon_printf("0x%08X  %u  %s\n", (unsigned)crc, (unsigned)sz, path);
     return 0;
 }
+
+int dcmd_makepath(const char *args) {
+    LONG arr[1];
+    APTR ra = parse_cmd_args("PATH/M/A", arr, 1, args);
+    if (!ra) { kcon_puts("MAKEPATH: usage: MakePath <dir/sub/...>\n"); return 10; }
+    char **paths = (char **)(uintptr_t)arr[0];
+    int rc = 0;
+    for (int i = 0; paths && paths[i]; i++) {
+        char rp[256];
+        dos_resolve_rel(paths[i], rp, sizeof(rp));
+        size_t l = k68_strlen(rp);
+        while (l > 0 && rp[l - 1] == '/') rp[--l] = '\0';
+        char *start = (char *)k68_strchr(rp, ':');
+        start = start ? (start + 1) : (rp[0] == '/' ? rp + 1 : rp);
+        for (char *s = start; *s; s++) {
+            if (*s == '/') {
+                *s = '\0';
+                fs_stat_t st;
+                if (vfs_stat(rp, &st) != 0) (void)vfs_mkdir(rp);
+                *s = '/';
+            }
+        }
+        fs_stat_t st;
+        if (vfs_stat(rp, &st) != 0) {
+            if (vfs_mkdir(rp) != 0) {
+                kcon_printf("MakePath: failed '%s'\n", paths[i]);
+                rc = 10;
+            }
+        } else if (!(st.mode & FS_MODE_IFDIR)) {
+            kcon_printf("MakePath: '%s' is not a directory\n", paths[i]);
+            rc = 10;
+        }
+    }
+    dos_free_args(ra);
+    return rc;
+}
+
+int dcmd_touch(const char *args) {
+    LONG arr[1];
+    APTR ra = parse_cmd_args("FILE/M/A", arr, 1, args);
+    if (!ra) { kcon_puts("TOUCH: usage: Touch <file>...\n"); return 10; }
+    char **files = (char **)(uintptr_t)arr[0];
+    int rc = 0;
+    uint64_t now = (uint64_t)k68_rtc_now_sec();
+    for (int i = 0; files && files[i]; i++) {
+        char rp[256];
+        dos_resolve_rel(files[i], rp, sizeof(rp));
+        fs_stat_t st;
+        if (vfs_stat(rp, &st) == 0) {
+            if (vfs_set_mtime(rp, now) != 0) { kcon_printf("Touch: failed '%s'\n", files[i]); rc = 10; }
+        } else {
+            if (vfs_write_all(rp, "", 0) != 0) { kcon_printf("Touch: cannot create '%s'\n", files[i]); rc = 10; }
+        }
+    }
+    dos_free_args(ra);
+    return rc;
+}
+
+int dcmd_compare(const char *args) {
+    LONG arr[3];
+    APTR ra = parse_cmd_args("FILE1/A,FILE2/A,QUIET/S", arr, 3, args);
+    if (!ra) { kcon_puts("COMPARE: usage: Compare <file1> <file2> [QUIET]\n"); return 10; }
+    char p1[256], p2[256];
+    dos_resolve_rel((const char *)(uintptr_t)arr[0], p1, sizeof(p1));
+    dos_resolve_rel((const char *)(uintptr_t)arr[1], p2, sizeof(p2));
+    int quiet = arr[2] ? 1 : 0;
+    fs_stat_t s1, s2;
+    if (vfs_stat(p1, &s1) != 0 || !(s1.mode & FS_MODE_IFREG)) {
+        if (!quiet) kcon_printf("Compare: cannot open '%s'\n", (const char *)(uintptr_t)arr[0]);
+        g_ioerr = 205; dos_free_args(ra); return 10;
+    }
+    if (vfs_stat(p2, &s2) != 0 || !(s2.mode & FS_MODE_IFREG)) {
+        if (!quiet) kcon_printf("Compare: cannot open '%s'\n", (const char *)(uintptr_t)arr[1]);
+        g_ioerr = 205; dos_free_args(ra); return 10;
+    }
+    uint8_t *b1 = (uint8_t *)k68_malloc(4096);
+    uint8_t *b2 = (uint8_t *)k68_malloc(4096);
+    if (!b1 || !b2) {
+        if (b1) k68_free(b1);
+        if (b2) k68_free(b2);
+        dos_free_args(ra);
+        return 20;
+    }
+    uint64_t min_sz = (s1.size < s2.size) ? s1.size : s2.size;
+    uint64_t off = 0;
+    uint32_t line = 1;
+    int differ = 0;
+    while (off < min_sz && !differ) {
+        uint32_t ch = (min_sz - off > 4096ULL) ? 4096U : (uint32_t)(min_sz - off);
+        uint32_t g1 = 0, g2 = 0;
+        if (vfs_read_at(p1, off, b1, ch, &g1) != 0 || vfs_read_at(p2, off, b2, ch, &g2) != 0) {
+            if (!quiet) kcon_puts("Compare: read error\n");
+            k68_free(b1); k68_free(b2); dos_free_args(ra); return 10;
+        }
+        uint32_t lim = (g1 < g2) ? g1 : g2;
+        if (lim == 0) break;
+        for (uint32_t i = 0; i < lim; i++) {
+            if (b1[i] != b2[i]) {
+                if (!quiet) kcon_printf("Compare: files differ at offset %u (line %u)\n", (unsigned)(off + i), (unsigned)line);
+                differ = 1;
+                break;
+            }
+            if (b1[i] == '\n') line++;
+        }
+        off += lim;
+    }
+    if (!differ && s1.size != s2.size) {
+        if (!quiet) kcon_printf("Compare: files differ in size (%u vs %u bytes)\n", (unsigned)s1.size, (unsigned)s2.size);
+        differ = 1;
+    }
+    k68_free(b1);
+    k68_free(b2);
+    dos_free_args(ra);
+    return differ ? 5 : 0;
+}
+
+typedef struct {
+    uint32_t h[4];
+    uint64_t total_len;
+    uint8_t  buf[64];
+    uint32_t buf_len;
+} md5_ctx_t;
+
+static void md5_transform(uint32_t h[4], const uint8_t block[64]) {
+    static const uint32_t k[64] = {
+        0xd76aa478U, 0xe8c7b756U, 0x242070dbU, 0xc1bdceeeU,
+        0xf57c0fafU, 0x4787c62aU, 0xa8304613U, 0xfd469501U,
+        0x698098d8U, 0x8b44f7afU, 0xffff5bb1U, 0x895cd7beU,
+        0x6b901122U, 0xfd987193U, 0xa679438eU, 0x49b40821U,
+        0xf61e2562U, 0xc040b340U, 0x265e5a51U, 0xe9b6c7aaU,
+        0xd62f105dU, 0x02441453U, 0xd8a1e681U, 0xe7d3fbc8U,
+        0x21e1cde6U, 0xc33707d6U, 0xf4d50d87U, 0x455a14edU,
+        0xa9e3e905U, 0xfcefa3f8U, 0x676f02d9U, 0x8d2a4c8aU,
+        0xfffa3942U, 0x8771f681U, 0x6d9d6122U, 0xfde5380cU,
+        0xa4beea44U, 0x4bdecfa9U, 0xf6bb4b60U, 0xbebfbc70U,
+        0x289b7ec6U, 0xeaa127faU, 0xd4ef3085U, 0x04881d05U,
+        0xd9d4d039U, 0xe6db99e5U, 0x1fa27cf8U, 0xc4ac5665U,
+        0xf4292244U, 0x432aff97U, 0xab9423a7U, 0xfc93a039U,
+        0x655b59c3U, 0x8f0ccc92U, 0xffeff47dU, 0x85845dd1U,
+        0x6fa87e4fU, 0xfe2ce6e0U, 0xa3014314U, 0x4e0811a1U,
+        0xf7537e82U, 0xbd3af235U, 0x2ad7d2bbU, 0xeb86d391U,
+    };
+    static const uint8_t r[64] = {
+        7,12,17,22, 7,12,17,22, 7,12,17,22, 7,12,17,22,
+        5, 9,14,20, 5, 9,14,20, 5, 9,14,20, 5, 9,14,20,
+        4,11,16,23, 4,11,16,23, 4,11,16,23, 4,11,16,23,
+        6,10,15,21, 6,10,15,21, 6,10,15,21, 6,10,15,21,
+    };
+    uint32_t w[16];
+    for (int i = 0; i < 16; i++) {
+        w[i] = (uint32_t)block[i * 4] |
+               ((uint32_t)block[i * 4 + 1] << 8) |
+               ((uint32_t)block[i * 4 + 2] << 16) |
+               ((uint32_t)block[i * 4 + 3] << 24);
+    }
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+    for (int i = 0; i < 64; i++) {
+        uint32_t f, g;
+        if (i < 16)      { f = (b & c) | ((~b) & d); g = (uint32_t)i; }
+        else if (i < 32) { f = (d & b) | ((~d) & c); g = (uint32_t)((5 * i + 1) & 15); }
+        else if (i < 48) { f = b ^ c ^ d;            g = (uint32_t)((3 * i + 5) & 15); }
+        else             { f = c ^ (b | (~d));       g = (uint32_t)((7 * i) & 15); }
+        uint32_t tmp = d;
+        d = c;
+        c = b;
+        uint32_t x = a + f + k[i] + w[g];
+        uint32_t s = r[i];
+        b = b + ((x << s) | (x >> (32U - s)));
+        a = tmp;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+}
+
+static void md5_init(md5_ctx_t *ctx) {
+    ctx->h[0] = 0x67452301U;
+    ctx->h[1] = 0xefcdab89U;
+    ctx->h[2] = 0x98badcfeU;
+    ctx->h[3] = 0x10325476U;
+    ctx->total_len = 0;
+    ctx->buf_len = 0;
+}
+
+static void md5_update(md5_ctx_t *ctx, const uint8_t *data, uint32_t len) {
+    ctx->total_len += len;
+    while (len > 0) {
+        uint32_t space = 64U - ctx->buf_len;
+        uint32_t take = (len < space) ? len : space;
+        k68_memcpy(ctx->buf + ctx->buf_len, data, take);
+        ctx->buf_len += take;
+        data += take;
+        len -= take;
+        if (ctx->buf_len == 64U) {
+            md5_transform(ctx->h, ctx->buf);
+            ctx->buf_len = 0;
+        }
+    }
+}
+
+static void md5_final(md5_ctx_t *ctx, uint8_t digest[16]) {
+    uint64_t bits = ctx->total_len * 8ULL;
+    uint8_t pad = 0x80U;
+    md5_update(ctx, &pad, 1U);
+    uint8_t z = 0;
+    while (ctx->buf_len != 56U) md5_update(ctx, &z, 1U);
+    uint8_t len_le[8];
+    for (int i = 0; i < 8; i++) len_le[i] = (uint8_t)((bits >> (i * 8)) & 0xFFU);
+    md5_update(ctx, len_le, 8U);
+    for (int i = 0; i < 4; i++) {
+        digest[i * 4]     = (uint8_t)(ctx->h[i] & 0xFFU);
+        digest[i * 4 + 1] = (uint8_t)((ctx->h[i] >> 8) & 0xFFU);
+        digest[i * 4 + 2] = (uint8_t)((ctx->h[i] >> 16) & 0xFFU);
+        digest[i * 4 + 3] = (uint8_t)((ctx->h[i] >> 24) & 0xFFU);
+    }
+}
+
+int dcmd_md5sum(const char *args) {
+    LONG arr[1];
+    APTR ra = parse_cmd_args("FILE/M/A", arr, 1, args);
+    if (!ra) { kcon_puts("MD5SUM: usage: MD5Sum <file>...\n"); return 10; }
+    char **files = (char **)(uintptr_t)arr[0];
+    uint8_t *buf = (uint8_t *)k68_malloc(4096);
+    if (!buf) { dos_free_args(ra); return 20; }
+    int rc = 0;
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; files && files[i]; i++) {
+        char rp[256];
+        dos_resolve_rel(files[i], rp, sizeof(rp));
+        fs_stat_t st;
+        if (vfs_stat(rp, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
+            kcon_printf("MD5Sum: cannot open '%s'\n", files[i]);
+            g_ioerr = 205; rc = 10; continue;
+        }
+        md5_ctx_t ctx;
+        md5_init(&ctx);
+        uint64_t off = 0;
+        while (off < st.size) {
+            uint32_t ch = (st.size - off > 4096ULL) ? 4096U : (uint32_t)(st.size - off);
+            uint32_t got = 0;
+            if (vfs_read_at(rp, off, buf, ch, &got) != 0 || got == 0) break;
+            md5_update(&ctx, buf, got);
+            off += got;
+        }
+        uint8_t dig[16];
+        char hs[33];
+        md5_final(&ctx, dig);
+        for (int b = 0; b < 16; b++) {
+            hs[b * 2]     = hex[(dig[b] >> 4) & 0x0F];
+            hs[b * 2 + 1] = hex[dig[b] & 0x0F];
+        }
+        hs[32] = '\0';
+        kcon_printf("%s  %s\n", hs, files[i]);
+    }
+    k68_free(buf);
+    dos_free_args(ra);
+    return rc;
+}
+
+int dcmd_cls(const char *args) {
+    (void)args;
+    kcon_puts("\x1B[2J\x1B[H");
+    return 0;
+}
+
 

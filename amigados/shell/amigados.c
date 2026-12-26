@@ -39,6 +39,27 @@ int      g_dos_path_cnt = 0;
 
 static int g_alias_depth = 0;
 
+/* Interactive command history ring buffer */
+#define DOS_HIST_MAX 32
+static char g_dos_hist[DOS_HIST_MAX][256];
+static int  g_dos_hist_cnt = 0;
+
+void dos_history_record(const char *line) {
+    if (!line || !line[0]) return;
+    if (g_dos_hist_cnt > 0 && k68_strcmp(g_dos_hist[g_dos_hist_cnt - 1], line) == 0) return;
+    if (g_dos_hist_cnt < DOS_HIST_MAX) {
+        k68_strncpy(g_dos_hist[g_dos_hist_cnt], line, sizeof(g_dos_hist[0]) - 1);
+        g_dos_hist[g_dos_hist_cnt][sizeof(g_dos_hist[0]) - 1] = '\0';
+        g_dos_hist_cnt++;
+    } else {
+        for (int i = 1; i < DOS_HIST_MAX; i++) {
+            k68_strcpy(g_dos_hist[i - 1], g_dos_hist[i]);
+        }
+        k68_strncpy(g_dos_hist[DOS_HIST_MAX - 1], line, sizeof(g_dos_hist[0]) - 1);
+        g_dos_hist[DOS_HIST_MAX - 1][sizeof(g_dos_hist[0]) - 1] = '\0';
+    }
+}
+
 /* Nested IF stack frame */
 #define MAX_IF_DEPTH 16
 typedef struct {
@@ -65,8 +86,10 @@ typedef struct {
 
 typedef struct {
     char name[32];
+    char alias[32];
     char def_val[96];
     char val[160];
+    int  is_s, is_n, is_m, is_f;
 } script_key_t;
 
 typedef struct {
@@ -371,6 +394,29 @@ static void print_prompt(void) {
                 o += l;
             } else if (c == 'E' || c == 'e') {
                 out[o++] = 0x1B;
+            } else if (c == 'D' || c == 'd') {
+                char dstr[24], tstr[16];
+                dos_format_amiga_date(k68_rtc_now_sec(), dstr, sizeof(dstr), tstr, sizeof(tstr), 0);
+                size_t l = k68_strlen(dstr);
+                if (o + l >= sizeof(out)) l = sizeof(out) - 1 - o;
+                k68_memcpy(out + o, dstr, l);
+                o += l;
+            } else if (c == 'T' || c == 't') {
+                char dstr[24], tstr[16];
+                dos_format_amiga_date(k68_rtc_now_sec(), dstr, sizeof(dstr), tstr, sizeof(tstr), 0);
+                size_t l = k68_strlen(tstr);
+                if (o + l >= sizeof(out)) l = sizeof(out) - 1 - o;
+                k68_memcpy(out + o, tstr, l);
+                o += l;
+            } else if (c == 'F' || c == 'f') {
+                char num[16];
+                k68_snprintf(num, sizeof(num), "%d", g_failat);
+                size_t l = k68_strlen(num);
+                if (o + l >= sizeof(out)) l = sizeof(out) - 1 - o;
+                k68_memcpy(out + o, num, l);
+                o += l;
+            } else if (c == '%') {
+                out[o++] = '%';
             } else {
                 out[o++] = '%';
                 out[o++] = c;
@@ -405,13 +451,15 @@ static int cur_if_skipping(void) {
 
 static int eval_if_condition(const char *args) {
     const char *p = args;
-    char t[8][128];
+    char t[10][128];
     int nt = 0;
-    while (nt < 8) {
+    int use_val = 0;
+    while (nt < 10) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p) break;
         dos_tok(&p, t[nt], sizeof(t[nt]));
         if (k68_stricmp(t[nt], "NOREQ") == 0) continue;
+        if (k68_stricmp(t[nt], "VAL") == 0) { use_val = 1; continue; }
         nt++;
     }
     if (nt == 0) return 0;
@@ -447,12 +495,11 @@ static int eval_if_condition(const char *args) {
         const char *lhs = t[idx];
         const char *op  = t[idx + 1];
         const char *rhs = t[idx + 2];
-        int use_val = 0;
-        if (idx + 3 < nt && k68_stricmp(t[idx + 3], "VAL") == 0) use_val = 1;
-        long lv = k68_strtol(lhs, NULL, 10);
-        long rv = k68_strtol(rhs, NULL, 10);
+        long lv = k68_strtol(lhs, NULL, 0);
+        long rv = k68_strtol(rhs, NULL, 0);
         int cmp = use_val ? (lv < rv ? -1 : (lv > rv ? 1 : 0)) : k68_stricmp(lhs, rhs);
         if (k68_stricmp(op, "EQ") == 0)      res = (cmp == 0);
+        else if (k68_stricmp(op, "NE") == 0) res = (cmp != 0);
         else if (k68_stricmp(op, "GT") == 0) res = (cmp > 0);
         else if (k68_stricmp(op, "GE") == 0) res = (cmp >= 0);
         else if (k68_stricmp(op, "LT") == 0) res = (cmp < 0);
@@ -475,6 +522,12 @@ static void lookup_var_value(const char *name, char *out, size_t sz, int *found)
     }
     if (k68_stricmp(name, "Process") == 0) {
         k68_strcpy(out, "1"); *found = 1; return;
+    }
+    if (k68_stricmp(name, "Prompt") == 0) {
+        k68_strncpy(out, g_prompt, sz - 1); out[sz - 1] = '\0'; *found = 1; return;
+    }
+    if (k68_stricmp(name, "FailAt") == 0) {
+        k68_snprintf(out, sz, "%d", g_failat); *found = 1; return;
     }
     if (dos_get_var(name, out, sz, 0) == 0) {
         *found = 1;
@@ -554,14 +607,13 @@ static void expand_vars_and_backticks(const char *in, char *out, size_t out_sz) 
     k68_strncpy(out, tmp, out_sz);
 }
 
-/* Strip ';' comments outside quotes */
+/* Strip ';' comments outside double quotes (apostrophes are normal chars in AmigaDOS) */
 static void strip_comment(char *line) {
-    int in_dq = 0, in_sq = 0;
+    int in_dq = 0;
     for (char *q = line; *q; q++) {
         if (*q == '*' && in_dq && q[1]) { q++; continue; }
-        if (*q == '"' && !in_sq) in_dq = !in_dq;
-        else if (*q == '\'' && !in_dq) in_sq = !in_sq;
-        else if (*q == ';' && !in_dq && !in_sq) { *q = '\0'; break; }
+        if (*q == '"') in_dq = !in_dq;
+        else if (*q == ';' && !in_dq) { *q = '\0'; break; }
     }
     dos_trim_nl(line);
 }
@@ -578,6 +630,19 @@ static void script_subst_params(const script_ctx_t *sc, const char *in, char *ou
                 if (sl >= sizeof(spec)) sl = sizeof(spec) - 1;
                 k68_memcpy(spec, p + 1, sl);
                 spec[sl] = '\0';
+
+                /* {$$} / <$$> unique script process/depth ID */
+                if (spec[0] == sc->dol && spec[1] == sc->dol && spec[2] == '\0') {
+                    char idb[16];
+                    k68_snprintf(idb, sizeof(idb), "%d", g_script_depth);
+                    size_t il = k68_strlen(idb);
+                    if (o + il >= out_sz) il = out_sz - 1 - o;
+                    k68_memcpy(out + o, idb, il);
+                    o += il;
+                    p = end + 1;
+                    continue;
+                }
+
                 char *dol = k68_strchr(spec, sc->dol);
                 char inline_def[96] = "";
                 if (dol) {
@@ -586,7 +651,8 @@ static void script_subst_params(const script_ctx_t *sc, const char *in, char *ou
                 }
                 int matched = 0;
                 for (int i = 0; i < sc->nkeys; i++) {
-                    if (k68_stricmp(sc->keys[i].name, spec) == 0) {
+                    if (k68_stricmp(sc->keys[i].name, spec) == 0 ||
+                        (sc->keys[i].alias[0] && k68_stricmp(sc->keys[i].alias, spec) == 0)) {
                         const char *v = sc->keys[i].val[0] ? sc->keys[i].val :
                                         (inline_def[0] ? inline_def : sc->keys[i].def_val);
                         size_t vl = k68_strlen(v);
@@ -602,10 +668,16 @@ static void script_subst_params(const script_ctx_t *sc, const char *in, char *ou
                     if (o + vl >= out_sz) vl = out_sz - 1 - o;
                     k68_memcpy(out + o, inline_def, vl);
                     o += vl;
-                } else if (!matched && sc->nkeys == 0) {
-                    /* Leave untouched when no .KEY directive was present (e.g. shell >) */
-                    out[o++] = *p++;
-                    continue;
+                } else if (!matched) {
+                    int has_redir_chars = (k68_strchr(spec, ' ') != NULL ||
+                                           k68_strchr(spec, '\t') != NULL ||
+                                           k68_strchr(spec, ':') != NULL ||
+                                           k68_strchr(spec, '/') != NULL);
+                    if (sc->nkeys == 0 || has_redir_chars) {
+                        /* Leave untouched so shell redirection like <RAM:in >RAM:out is preserved */
+                        out[o++] = *p++;
+                        continue;
+                    }
                 }
                 p = end + 1;
                 continue;
@@ -616,71 +688,123 @@ static void script_subst_params(const script_ctx_t *sc, const char *in, char *ou
     out[o] = '\0';
 }
 
-static void parse_script_dot_directive(script_ctx_t *sc, const char *line, const char *argstr) {
+static int parse_script_dot_directive(script_ctx_t *sc, const char *line, const char *argstr) {
     const char *p = line + 1;
     char dir[24];
     dos_tok(&p, dir, sizeof(dir));
     while (*p == ' ' || *p == '\t') p++;
-    if (k68_stricmp(dir, "BRA") == 0 && *p) { sc->bra = *p; return; }
-    if (k68_stricmp(dir, "KET") == 0 && *p) { sc->ket = *p; return; }
-    if ((k68_stricmp(dir, "DOL") == 0 || k68_stricmp(dir, "DOLLAR") == 0) && *p) { sc->dol = *p; return; }
-    if (k68_stricmp(dir, "DOT") == 0 && *p) { sc->dot = *p; return; }
+    if (k68_stricmp(dir, "BRA") == 0 && *p) { sc->bra = *p; return 0; }
+    if (k68_stricmp(dir, "KET") == 0 && *p) { sc->ket = *p; return 0; }
+    if ((k68_stricmp(dir, "DOL") == 0 || k68_stricmp(dir, "DOLLAR") == 0) && *p) { sc->dol = *p; return 0; }
+    if (k68_stricmp(dir, "DOT") == 0 && *p) { sc->dot = *p; return 0; }
     if (k68_stricmp(dir, "DEF") == 0 || k68_stricmp(dir, "DEFAULT") == 0) {
         char kname[32], dval[96];
         dos_tok(&p, kname, sizeof(kname));
-        dos_tok(&p, dval, sizeof(dval));
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '"') {
+            dos_tok(&p, dval, sizeof(dval));
+        } else {
+            k68_strncpy(dval, p, sizeof(dval) - 1);
+            dval[sizeof(dval) - 1] = '\0';
+            dos_trim_nl(dval);
+        }
         for (int i = 0; i < sc->nkeys; i++) {
-            if (k68_stricmp(sc->keys[i].name, kname) == 0) {
+            if (k68_stricmp(sc->keys[i].name, kname) == 0 ||
+                (sc->keys[i].alias[0] && k68_stricmp(sc->keys[i].alias, kname) == 0)) {
                 k68_strncpy(sc->keys[i].def_val, dval, sizeof(sc->keys[i].def_val) - 1);
-                return;
+                return 0;
             }
         }
-        return;
+        return 0;
     }
     if (k68_stricmp(dir, "KEY") == 0 || k68_stricmp(dir, "K") == 0) {
-        /* Parse comma-separated template names and match via dos_read_args! */
+        /* Parse comma-separated template names/aliases/modifiers and match via dos_read_args! */
         char tmpl[192];
         k68_strncpy(tmpl, p, sizeof(tmpl) - 1);
+        tmpl[sizeof(tmpl) - 1] = '\0';
         dos_trim_nl(tmpl);
         const char *tp = tmpl;
         sc->nkeys = 0;
         while (*tp && sc->nkeys < MAX_SCRIPT_KEYS) {
             while (*tp == ' ' || *tp == '\t' || *tp == ',') tp++;
             if (!*tp) break;
-            char seg[48];
+            char seg[64];
             size_t si = 0;
             while (*tp && *tp != ',' && si + 1 < sizeof(seg)) seg[si++] = *tp++;
             seg[si] = '\0';
-            /* Strip /S /K /A /M /N modifiers for parameter name */
-            char *sl = k68_strchr(seg, '/');
-            if (sl) *sl = '\0';
-            char *eq = k68_strchr(seg, '=');
-            const char *kname = eq ? (eq + 1) : seg;
-            dos_trim_nl((char *)kname);
-            while (*kname == ' ') kname++;
-            if (*kname) {
-                k68_strncpy(sc->keys[sc->nkeys].name, kname, 31);
-                sc->keys[sc->nkeys].def_val[0] = '\0';
-                sc->keys[sc->nkeys].val[0] = '\0';
-                sc->nkeys++;
+            script_key_t *sk = &sc->keys[sc->nkeys];
+            k68_memset(sk, 0, sizeof(*sk));
+            /* Extract /S /N /M /F modifiers */
+            char *sl = seg;
+            while ((sl = (char *)k68_strchr(sl, '/')) != NULL) {
+                char mc = sl[1];
+                if (mc >= 'a' && mc <= 'z') mc = (char)(mc - 32);
+                if (mc == 'S') sk->is_s = 1;
+                else if (mc == 'N') sk->is_n = 1;
+                else if (mc == 'M') sk->is_m = 1;
+                else if (mc == 'F') sk->is_f = 1;
+                *sl = '\0';
+                sl++;
             }
+            char *eq = (char *)k68_strchr(seg, '=');
+            if (eq) {
+                *eq = '\0';
+                char *n1 = seg;
+                char *n2 = eq + 1;
+                while (*n1 == ' ' || *n1 == '\t') n1++;
+                dos_trim_nl(n1);
+                while (*n2 == ' ' || *n2 == '\t') n2++;
+                dos_trim_nl(n2);
+                k68_strncpy(sk->name, n2[0] ? n2 : n1, 31);
+                if (n2[0] && n1[0]) k68_strncpy(sk->alias, n1, 31);
+            } else {
+                char *n1 = seg;
+                while (*n1 == ' ' || *n1 == '\t') n1++;
+                dos_trim_nl(n1);
+                k68_strncpy(sk->name, n1, 31);
+            }
+            if (sk->name[0]) sc->nkeys++;
         }
         if (sc->nkeys > 0) {
             LONG arr[MAX_SCRIPT_KEYS];
             k68_memset(arr, 0, sizeof(arr));
             APTR ra = dos_read_args(tmpl, arr, argstr ? argstr : "");
-            if (ra) {
-                for (int i = 0; i < sc->nkeys; i++) {
-                    if (arr[i]) {
-                        /* /S switches store DOSTRUE (-1), strings store char* */
-                        if (arr[i] == -1L) k68_strcpy(sc->keys[i].val, "1");
-                        else k68_strncpy(sc->keys[i].val, (const char *)(uintptr_t)arr[i], sizeof(sc->keys[i].val) - 1);
-                    }
-                }
-                dos_free_args(ra);
+            if (!ra) {
+                LONG err = dos_ioerr();
+                char fbuf[128];
+                dos_Fault(err, NULL, fbuf, sizeof(fbuf));
+                g_ioerr = (int)err;
+                kcon_printf("Execute: %s\n", fbuf);
+                return 10;
             }
+            for (int i = 0; i < sc->nkeys; i++) {
+                if (!arr[i]) continue;
+                script_key_t *sk = &sc->keys[i];
+                if (sk->is_s) {
+                    if (arr[i] != 0) k68_strncpy(sk->val, sk->name, sizeof(sk->val) - 1);
+                } else if (sk->is_n) {
+                    LONG nv = *(LONG *)(uintptr_t)arr[i];
+                    k68_snprintf(sk->val, sizeof(sk->val), "%ld", (long)nv);
+                } else if (sk->is_m) {
+                    char **mv = (char **)(uintptr_t)arr[i];
+                    size_t vo = 0;
+                    sk->val[0] = '\0';
+                    for (int m = 0; mv && mv[m] && vo + 1 < sizeof(sk->val); m++) {
+                        if (m > 0 && vo + 1 < sizeof(sk->val)) sk->val[vo++] = ' ';
+                        size_t ml = k68_strlen(mv[m]);
+                        if (vo + ml >= sizeof(sk->val)) ml = sizeof(sk->val) - 1 - vo;
+                        k68_memcpy(sk->val + vo, mv[m], ml);
+                        vo += ml;
+                    }
+                    sk->val[vo] = '\0';
+                } else {
+                    k68_strncpy(sk->val, (const char *)(uintptr_t)arr[i], sizeof(sk->val) - 1);
+                }
+            }
+            dos_free_args(ra);
         }
     }
+    return 0;
 }
 
 int dos_exec_script_file(const char *path, const char *argstr) {
@@ -740,12 +864,41 @@ int dos_exec_script_file(const char *path, const char *argstr) {
         while (*lp == ' ' || *lp == '\t') lp++;
         if (!*lp || *lp == ';') { sc->pc = sc->next_pc; continue; }
         if (*lp == sc->dot) {
-            parse_script_dot_directive(sc, lp, argstr);
+            int drc = parse_script_dot_directive(sc, lp, argstr);
+            if (drc != 0) { rc = drc; break; }
             sc->pc = sc->next_pc;
             continue;
         }
-        char sub_ln[512];
-        script_subst_params(sc, raw_ln, sub_ln, sizeof(sub_ln));
+        /* Assemble '+' line continuations (not preceded by '*', not comments/directives) */
+        char joined[768];
+        k68_strncpy(joined, raw_ln, sizeof(joined) - 1);
+        joined[sizeof(joined) - 1] = '\0';
+        for (;;) {
+            size_t jl = k68_strlen(joined);
+            while (jl > 0 && (joined[jl - 1] == ' ' || joined[jl - 1] == '\t' || joined[jl - 1] == '\r')) {
+                joined[--jl] = '\0';
+            }
+            if (jl > 0 && joined[jl - 1] == '+' && (jl == 1 || joined[jl - 2] != '*') && sc->next_pc < sc->nlines) {
+                joined[--jl] = '\0';
+                const char *cont = sc->lines[sc->next_pc++];
+                while (*cont == ' ' || *cont == '\t') cont++;
+                if (jl + 1 < sizeof(joined)) joined[jl++] = ' ';
+                size_t cl = k68_strlen(cont);
+                if (jl + cl >= sizeof(joined)) cl = sizeof(joined) - 1 - jl;
+                k68_memcpy(joined + jl, cont, cl);
+                joined[jl + cl] = '\0';
+            } else {
+                break;
+            }
+        }
+        char sub_ln[768];
+        script_subst_params(sc, joined, sub_ln, sizeof(sub_ln));
+        if (!cur_if_skipping()) {
+            char eb[16];
+            if (dos_get_var("Echo", eb, sizeof(eb), 0) == 0 && k68_stricmp(eb, "ON") == 0) {
+                kcon_printf("%s\n", sub_ln);
+            }
+        }
         rc = dos_run_command_line(sub_ln);
         if (sc->quit_req) { rc = sc->quit_rc; break; }
         if (sc->jumped) {
@@ -786,29 +939,156 @@ static int c_execute(const char *args) {
 
 /* ==================== Built-In Command Table ==================== */
 static const char *const g_builtin_names[] = {
-    "DIR","LIST","CD","ASSIGN","MAKEDIR","MKDIR","DELETE","RM","COPY","RENAME",
-    "MAKELINK","PROTECT","FILENOTE","SETDATE","TYPE","SEARCH","SORT","JOIN",
-    "ECHO","EVAL","DATE","VERSION","CPU","AVAIL","INFO","SET","GET","UNSET",
-    "SETENV","GETENV","UNSETENV","ALIAS","UNALIAS","RESIDENT","PATH","PROMPT",
-    "FAILAT","STACK","WHY","FAULT","STATUS","WHICH","WAIT","IF","ELSE","ENDIF",
+    "DIR","LIST","CD","ASSIGN","MAKEDIR","MKDIR","MAKEPATH","DELETE","RM","COPY","RENAME",
+    "MAKELINK","PROTECT","FILENOTE","SETDATE","TOUCH","TYPE","SEARCH","SORT","JOIN",
+    "COMPARE","DIFF","MD5SUM","CRC32","ECHO","EVAL","DATE","VERSION","CPU","AVAIL","INFO",
+    "SET","GET","UNSET","SETENV","GETENV","UNSETENV","ALIAS","UNALIAS","RESIDENT","PATH",
+    "PROMPT","FAILAT","STACK","WHY","FAULT","STATUS","WHICH","WAIT","IF","ELSE","ENDIF",
     "EXECUTE","LAB","SKIP","ENDSKIP","ASK","QUIT","ENDCLI","ENDSHELL","RUN",
+    "SETECHO","HISTORY","CLS","SHELL","CLI",
     "LOADWB","ADDDATATYPES","IPREFS","CONCLIP","FIXFONTS","MOUNT","LIBS","DEVS",
     "RELABEL","LOCK","ADDBUFFERS","BINDDRIVERS","SETPATCH","SETCLOCK","SETFONT",
     "SETKEYBOARD","SETMAP","INSTALL","DISKCHANGE","CHANGETASKPRI","BREAK",
-    "MAGTAPE","NEWCLI","NEWSHELL","ED","EDIT",
+    "MAGTAPE","NEWCLI","NEWSHELL","ED","EDIT","OPEN","WBRUN","FLUSH",
     "GROUP","OWNER","ICONX","LOADMONDRVS","REMRAD","REQUESTCHOICE","REQUESTFILE",
     "REQUESTSTRING","CPUCHECK","LOADMODULE","LOADRESOURCE","DACONTROL",
-    "FIND","HELP","DISKCOPY","NOFASTMEM","SHOWCONFIG","MORE","SCREENMODE","REXXMAST",
+    "FIND","HELP","DISKCOPY","DISKDOCTOR","NOFASTMEM","FASTMEMFIRST","SHOWCONFIG","MORE","SCREENMODE","REXXMAST",
     "UNZIP","ZIP","7Z","UN7Z","LHA","DTINFO","UNARC",
     "MOUNTIMAGE","UNMOUNT","DISMOUNT","RAR","UNRAR","GZIP","GUNZIP","BZIP2","BUNZIP2","XZ","UNXZ","TAR",
     "HDPART","FORMAT","HDINSTALL","KMODCTL","PLUGINCTL","POSIXSH",
     "IFCONFIG","PING","NETSTAT","WGET","NSLOOKUP","HTTPSERVE",
-    "INITPRINTER","PRINTFILES","GRAPHICDUMP","PRINTPREVIEW","PRINTERPREFS","PRINTER","PRINTERGFX",
+    "INITPRINTER","PRINTFILES","GRAPHICDUMP","PRINTPREVIEW","PRINTDIALOG",
+    "PRINTERPREFS","PRINTER","PRINTERGFX",
+    "MIDICTL","MIDIPLAY","MIDIPREFS","MIDI","SCANNER","SCANNERPREFS","SCAN",
+    "DOWNLOADSPREFS","GDRIVEPREFS","MOUNTGDRIVE","DOWNLOADS",
+    "AMIGAWEB","AMIGAWEBIRC","AMITELNET","AMIGAFTP60","AMIJS","AMIWORK",
+    "AMIGAMARKDOWN","AMIGAJSON","AMIGAPDF",
+    "BP7IDE","BP","FP","BPC","TPC","FPC",
     "MUI","MUIPREFS","PSI","HIGHMEM","RAD","MEMPREFS",
+    "AHI","PICASSO96MODE","PICASSO96",
     "RX","RXC","RXLIB","RXSET","TS","TE","HI","TCO","TCC","WAITFORPORT",
     "SHUTDOWN","REBOOT",
     NULL
 };
+
+static const struct { const char *cmd; const char *tmpl; } g_cmd_templates[] = {
+    { "DIR", "DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S" },
+    { "LIST", "DIR/M,P=PAT/K,KEYS/S,DATES/S,NODATES/S,TO/K,SUB/K,SINCE/K,UPTO/K,QUICK/S,BLOCK/S,NOHEAD/S,FILES/S,DIRS/S,LFORMAT/K,ALL/S,SORT/K" },
+    { "CD", "DIR" },
+    { "ASSIGN", "NAME,TARGET/M,LIST/S,EXISTS/S,DISMOUNT/S,DEFER/S,PATH/S,ADD/S,REMOVE/S,VOLS/S,DIRS/S,DEVICES/S" },
+    { "MAKEDIR", "NAME/M/A" },
+    { "MKDIR", "NAME/M/A" },
+    { "MAKEPATH", "PATH/M/A" },
+    { "DELETE", "FILE/M/A,ALL/S,QUIET/S,FORCE/S" },
+    { "RM", "FILE/M/A,ALL/S,QUIET/S,FORCE/S" },
+    { "COPY", "FROM/M,TO,ALL/S,QUIET/S,BUF=BUFFER/K/N,CLONE/S,DATES/S,NOPRO/S,COM/S,NOREQ/S,MAKEDIR/S" },
+    { "RENAME", "FROM/M,TO=AS,QUIET/S" },
+    { "MAKELINK", "FROM/A,TO/A,HARD/S,SOFT/S,FORCE/S" },
+    { "PROTECT", "FILE/A,FLAGS,ADD/S,SUB/S,ALL/S,QUIET/S,GROUP/S,OTHER/S" },
+    { "FILENOTE", "FILE/A,COMMENT,ALL/S,QUIET/S" },
+    { "SETDATE", "FILE/A,DATE,TIME,ALL/S" },
+    { "TOUCH", "FILE/M/A" },
+    { "TYPE", "FROM/M/A,TO/K,OPT/K,HEX/S,NUMBER/S" },
+    { "SEARCH", "FROM/M,SEARCH,ALL/S,NONUM/S,QUIET/S,QUICK/S,FILE/S,PATTERN/S,CASE/S" },
+    { "SORT", "FROM/A,TO/A,COLSTART/K/N,CASE/S,NUMERIC/S,REVERSE/S" },
+    { "JOIN", "FILE/M/A,AS=TO/K/A" },
+    { "COMPARE", "FILE1/A,FILE2/A,QUIET/S" },
+    { "DIFF", "FILE1/A,FILE2/A,QUIET/S" },
+    { "MD5SUM", "FILE/M/A" },
+    { "CRC32", "FILE/A" },
+    { "ECHO", "STRING/M,NOLINE/S,FIRST/K/N,LEN/K/N,TO/K" },
+    { "EVAL", "VALUE1/A,OP,VALUE2,TO/K,LFORMAT/K" },
+    { "DATE", "DAY,DATE,TIME,TO/K" },
+    { "VERSION", "NAME,VERSION/N,REVISION/N,FILE/S,FULL/S,UNIT/N,RES/S" },
+    { "CPU", "CACHE/S,NOCACHE/S,INSTCACHE/S,NOINSTCACHE/S,DATACACHE/S,NODATACACHE/S,BURST/S,NOBURST/S,COPYBACK/S,NOCOPYBACK/S,FASTROM/S,NOFASTROM/S,CHECK/K" },
+    { "AVAIL", "CHIP/S,FAST/S,TOTAL/S,FLUSH/S,HUMAN/S" },
+    { "INFO", "DEVICE" },
+    { "SET", "NAME,STRING/F" },
+    { "GET", "NAME/A" },
+    { "UNSET", "NAME/A" },
+    { "SETENV", "SAVE/S,NAME,STRING/F" },
+    { "GETENV", "NAME/A" },
+    { "UNSETENV", "NAME/A,SAVE/S" },
+    { "ALIAS", "NAME,STRING/F" },
+    { "UNALIAS", "NAME/A" },
+    { "RESIDENT", "NAME,FILE,REMOVE/S,ADD/S,REPLACE/S,PURE/S,SYSTEM/S" },
+    { "PATH", "PATH/M,ADD/S,SHOW/S,RESET/S,REMOVE/S,QUIET/S" },
+    { "PROMPT", "PROMPT" },
+    { "FAILAT", "RCLIM/N" },
+    { "STACK", "SIZE/N" },
+    { "WHY", "" },
+    { "FAULT", "CODES/M/N" },
+    { "STATUS", "PROCESS/N,FULL/S,TCB/S,CLI=ALL/S,COM=COMMAND/K" },
+    { "WHICH", "FILE/A,NORES/S,RES/S,ALL/S" },
+    { "WAIT", "TIME/N,SEC/S,MIN/S,UNTIL/K" },
+    { "IF", "NOT/S,WARN/S,ERROR/S,FAIL/S,EQ/K,NE/K,GT/K,GE/K,LT/K,LE/K,VAL/S,EXISTS/S,NOREQ/S" },
+    { "EXECUTE", "FILE/A,ARGS/F" },
+    { "LAB", "LABEL/A" },
+    { "SKIP", "LABEL,BACK/S" },
+    { "ENDSKIP", "" },
+    { "ASK", "PROMPT/A" },
+    { "QUIT", "RC/N" },
+    { "RUN", "QUIET/S,COMMAND/F" },
+    { "SETECHO", "ON/S,OFF/S" },
+    { "HISTORY", "CLEAR/S" },
+    { "CLS", "" },
+    { "ADDBUFFERS", "DRIVE/A,BUFFERS/N" },
+    { "BREAK", "PROCESS/A,C/S,D/S,E/S,F/S,ALL/S" },
+    { "CHANGETASKPRI", "PRI/A/N,PROCESS" },
+    { "INSTALL", "DRIVE/A,NOBOOT/S,CHECK/S" },
+    { "LOCK", "DRIVE/A,ON/S,OFF/S,PASSKEY" },
+    { "RELABEL", "DRIVE/A,NAME/A" },
+    { "SETCLOCK", "OPT,LOAD/S,SAVE/S" },
+    { "SETFONT", "NAME/A,SIZE/A/N,SCALE/S" },
+    { "SETKEYBOARD", "KEYMAP" },
+    { "GROUP", "FILE/A,GROUP/A,ALL/S" },
+    { "OWNER", "FILE/A,OWNER/A,ALL/S" },
+    { "REQUESTCHOICE", "TITLE/A,BODY/A,GADGETS/A,PUBSCREEN/K" },
+    { "REQUESTFILE", "DRAWER,FILE,TITLE/K" },
+    { "REQUESTSTRING", "TITLE/A,BODY/A,DEFAULT/K" },
+    { "OPEN", "PATH/A" },
+    { "WBRUN", "APP/A,ARGS/F" },
+    { "FIND", "PATH,PATTERN" },
+    { "HELP", "TOPIC" },
+    { "DISKCOPY", "FROM/A,TO/A" },
+    { "DISKDOCTOR", "VOL,CHECK/S,REPAIR/S" },
+    { "FASTMEMFIRST", "" },
+    { "NOFASTMEM", "" },
+    { "FLUSH", "" },
+    { "MOUNT", "DEVICE,QUIET/S" },
+    { "FORMAT", "DRIVE/A,NAME/K,FFS/S,PFS3/S,QUICK/S" },
+    { NULL, NULL }
+};
+
+int dcmd_setecho(const char *args) {
+    char tok[16]; tok[0] = '\0';
+    const char *p = args ? args : "";
+    dos_tok(&p, tok, sizeof(tok));
+    if (!tok[0]) {
+        char v[16];
+        if (dos_get_var("Echo", v, sizeof(v), 0) == 0 && k68_stricmp(v, "ON") == 0) kcon_puts("ON\n");
+        else kcon_puts("OFF\n");
+        return 0;
+    }
+    if (k68_stricmp(tok, "ON") == 0) { (void)dos_set_var("Echo", "ON", 0); return 0; }
+    if (k68_stricmp(tok, "OFF") == 0) { (void)dos_set_var("Echo", "OFF", 0); return 0; }
+    kcon_puts("SetEcho: usage: SetEcho [ON|OFF]\n");
+    return 10;
+}
+
+int dcmd_history(const char *args) {
+    char tok[16]; tok[0] = '\0';
+    const char *p = args ? args : "";
+    dos_tok(&p, tok, sizeof(tok));
+    if (k68_stricmp(tok, "CLEAR") == 0) {
+        g_dos_hist_cnt = 0;
+        return 0;
+    }
+    for (int i = 0; i < g_dos_hist_cnt; i++) {
+        kcon_printf("%d: %s\n", i + 1, g_dos_hist[i]);
+    }
+    return 0;
+}
 
 int dos_is_builtin_cmd(const char *cmd) {
     if (!cmd || !cmd[0]) return 0;
@@ -830,12 +1110,35 @@ static int c_skip(const char *args) {
     const char *label = t1;
     if (k68_stricmp(t1, "BACK") == 0) { back = 1; label = t2; }
     else if (k68_stricmp(t2, "BACK") == 0) { back = 1; label = t1; }
-    if (!label[0]) { kcon_puts("SKIP: missing label\n"); return 10; }
+    /* No-label SKIP: jump to next ENDSKIP line, or EOF if none exists */
+    if (!label[0]) {
+        int found = -1;
+        for (int i = sc->pc + 1; i < sc->nlines; i++) {
+            const char *lp = sc->lines[i];
+            while (*lp == ' ' || *lp == '\t') lp++;
+            char kw[24]; kw[0] = '\0';
+            dos_tok(&lp, kw, sizeof(kw));
+            if (k68_stricmp(kw, "ENDSKIP") == 0) { found = i; break; }
+        }
+        sc->if_depth = 0;
+        sc->next_pc = (found >= 0) ? (found + 1) : sc->nlines;
+        sc->jumped = 1;
+        return 0;
+    }
     int target = -1;
-    for (int i = 0; i < sc->nlabs; i++) {
-        if (k68_stricmp(sc->labs[i].name, label) == 0) {
-            if (back && sc->labs[i].line_idx <= sc->pc) { target = sc->labs[i].line_idx; break; }
-            if (!back && sc->labs[i].line_idx >= sc->pc) { target = sc->labs[i].line_idx; break; }
+    if (back) {
+        for (int i = sc->nlabs - 1; i >= 0; i--) {
+            if (k68_stricmp(sc->labs[i].name, label) == 0 && sc->labs[i].line_idx <= sc->pc) {
+                target = sc->labs[i].line_idx;
+                break;
+            }
+        }
+    } else {
+        for (int i = 0; i < sc->nlabs; i++) {
+            if (k68_stricmp(sc->labs[i].name, label) == 0 && sc->labs[i].line_idx >= sc->pc) {
+                target = sc->labs[i].line_idx;
+                break;
+            }
         }
     }
     if (target < 0) {
@@ -869,11 +1172,29 @@ static int c_ask(const char *args) {
 
 /* ==================== Core Command Dispatch (no pipes/redir) ==================== */
 int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
+    /* Universal <Command> ? ReadArgs template help */
+    if (args) {
+        const char *qp = args;
+        while (*qp == ' ' || *qp == '\t') qp++;
+        if (qp[0] == '?') {
+            const char *qr = qp + 1;
+            while (*qr == ' ' || *qr == '\t') qr++;
+            if (*qr == '\0') {
+                for (int i = 0; g_cmd_templates[i].cmd; i++) {
+                    if (k68_stricmp(g_cmd_templates[i].cmd, cmd) == 0) {
+                        kcon_printf("%s\n", g_cmd_templates[i].tmpl);
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
     if (k68_stricmp(cmd, "DIR") == 0)       return dcmd_dir(args);
     if (k68_stricmp(cmd, "LIST") == 0)      return dcmd_list(args);
     if (k68_stricmp(cmd, "CD") == 0)        return dcmd_cd(args);
     if (k68_stricmp(cmd, "ASSIGN") == 0)    return dcmd_assign(args);
     if (k68_stricmp(cmd, "MAKEDIR") == 0 || k68_stricmp(cmd, "MKDIR") == 0) return dcmd_makedir(args);
+    if (k68_stricmp(cmd, "MAKEPATH") == 0)  return dcmd_makepath(args);
     if (k68_stricmp(cmd, "DELETE") == 0 || k68_stricmp(cmd, "RM") == 0)     return dcmd_delete(args);
     if (k68_stricmp(cmd, "COPY") == 0)      return dcmd_copy(args);
     if (k68_stricmp(cmd, "RENAME") == 0)    return dcmd_rename(args);
@@ -881,6 +1202,13 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "PROTECT") == 0)   return dcmd_protect(args);
     if (k68_stricmp(cmd, "FILENOTE") == 0)  return dcmd_filenote(args);
     if (k68_stricmp(cmd, "SETDATE") == 0)   return dcmd_setdate(args);
+    if (k68_stricmp(cmd, "TOUCH") == 0)     return dcmd_touch(args);
+    if (k68_stricmp(cmd, "COMPARE") == 0 || k68_stricmp(cmd, "DIFF") == 0) return dcmd_compare(args);
+    if (k68_stricmp(cmd, "MD5SUM") == 0)    return dcmd_md5sum(args);
+    if (k68_stricmp(cmd, "CLS") == 0)       return dcmd_cls(args);
+    if (k68_stricmp(cmd, "SETECHO") == 0)   return dcmd_setecho(args);
+    if (k68_stricmp(cmd, "HISTORY") == 0)   return dcmd_history(args);
+    if (k68_stricmp(cmd, "SHELL") == 0 || k68_stricmp(cmd, "CLI") == 0) return dcmd_newcli(args);
     if (k68_stricmp(cmd, "TYPE") == 0)      return dcmd_type(args);
     if (k68_stricmp(cmd, "SEARCH") == 0)    return dcmd_search(args);
     if (k68_stricmp(cmd, "SORT") == 0)      return dcmd_sort(args);
@@ -1372,6 +1700,18 @@ static int run_single_stage(const char *raw_stage) {
         int *dp = NULL;
         if_frame_t *stk = cur_if_stk(&dp);
         int pskip = cur_if_skipping();
+        if (!pskip) {
+            const char *qp = peek;
+            while (*qp == ' ' || *qp == '\t') qp++;
+            if (qp[0] == '?') {
+                const char *qr = qp + 1;
+                while (*qr == ' ' || *qr == '\t') qr++;
+                if (*qr == '\0') {
+                    kcon_puts("NOT/S,WARN/S,ERROR/S,FAIL/S,EQ/K,NE/K,GT/K,GE/K,LT/K,LE/K,VAL/S,EXISTS/S,NOREQ/S\n");
+                    return 0;
+                }
+            }
+        }
         if (*dp < MAX_IF_DEPTH) {
             int cond = 0;
             if (!pskip) {
@@ -1398,19 +1738,20 @@ static int run_single_stage(const char *raw_stage) {
     char in_path[128]  = "";
     int out_append = 0, out_null = 0, has_out = 0, has_in = 0;
     size_t co = 0;
-    int in_dq = 0, in_sq = 0;
+    int in_dq = 0;
     for (const char *q = expanded; *q; ) {
         if (*q == '*' && in_dq && q[1]) {
             if (co + 2 < sizeof(clean)) { clean[co++] = *q++; clean[co++] = *q++; }
             else q += 2;
             continue;
         }
-        if (*q == '"' && !in_sq) { in_dq = !in_dq; if (co + 1 < sizeof(clean)) clean[co++] = *q++; continue; }
-        if (*q == '\'' && !in_dq) { in_sq = !in_sq; if (co + 1 < sizeof(clean)) clean[co++] = *q++; continue; }
-        if (!in_dq && !in_sq && (*q == '>' || *q == '<' || (*q == '*' && q[1] == '>'))) {
+        if (*q == '"') { in_dq = !in_dq; if (co + 1 < sizeof(clean)) clean[co++] = *q++; continue; }
+        if (!in_dq && (*q == '>' || *q == '<' || (*q == '*' && q[1] == '>'))) {
             int is_out = 0, is_in = 0, app = 0;
-            if (*q == '*' && q[1] == '>') { is_out = 1; q += 2; }
+            if (*q == '*' && q[1] == '>' && q[2] == '>') { is_out = 1; app = 1; q += 3; }
+            else if (*q == '*' && q[1] == '>') { is_out = 1; q += 2; }
             else if (*q == '>' && q[1] == '>') { is_out = 1; app = 1; q += 2; }
+            else if (*q == '>' && q[1] == '<') { is_in = 1; is_out = 1; q += 2; }
             else if (*q == '>') { is_out = 1; q++; }
             else if (*q == '<' && q[1] == '>') { is_in = 1; is_out = 1; q += 2; }
             else if (*q == '<') { is_in = 1; q++; }
@@ -1618,23 +1959,63 @@ static int run_single_stage(const char *raw_stage) {
     return rc;
 }
 
+static char *find_unquoted_sep(char *str, const char *sep) {
+    if (!str || !sep || !sep[0]) return NULL;
+    size_t sl = k68_strlen(sep);
+    int in_dq = 0, in_bt = 0;
+    for (char *q = str; *q; q++) {
+        if (*q == '*' && in_dq && q[1]) { q++; continue; }
+        if (*q == '"' && !in_bt) in_dq = !in_dq;
+        else if (*q == '`') in_bt = !in_bt;
+        else if (!in_dq && !in_bt && k68_strncmp(q, sep, sl) == 0) return q;
+    }
+    return NULL;
+}
+
 int dos_run_command_line(const char *raw_line) {
     if (!raw_line) return 0;
-    char full[512];
-    k68_strncpy(full, raw_line, sizeof(full));
+    char full[768];
+    k68_strncpy(full, raw_line, sizeof(full) - 1);
+    full[sizeof(full) - 1] = '\0';
     strip_comment(full);
     if (!full[0]) return 0;
 
-    /* Check for unquoted pipeline '|' (outside quotes & backticks) */
-    int in_dq = 0, in_sq = 0, in_bt = 0;
-    char *pipe_pos = NULL;
-    for (char *q = full; *q; q++) {
-        if (*q == '*' && in_dq && q[1]) { q++; continue; }
-        if (*q == '"' && !in_sq && !in_bt) in_dq = !in_dq;
-        else if (*q == '\'' && !in_dq && !in_bt) in_sq = !in_sq;
-        else if (*q == '`' && !in_sq) in_bt = !in_bt;
-        else if (*q == '|' && !in_dq && !in_sq && !in_bt) { pipe_pos = q; break; }
+    /* Guard skipped IF blocks BEFORE splitting pipelines or multi-commands */
+    if (cur_if_skipping()) {
+        const char *pk = full;
+        char pcmd[32]; pcmd[0] = '\0';
+        dos_tok(&pk, pcmd, sizeof(pcmd));
+        if (k68_stricmp(pcmd, "IF") != 0 && k68_stricmp(pcmd, "ELSE") != 0 && k68_stricmp(pcmd, "ENDIF") != 0) {
+            return 0;
+        }
     }
+
+    /* Configurable multi-command separator (_mchar, e.g. Set _mchar "||") */
+    char mchar[16]; mchar[0] = '\0';
+    if (dos_get_var("_mchar", mchar, sizeof(mchar), 0) == 0 && mchar[0]) {
+        char *mpos = find_unquoted_sep(full, mchar);
+        if (mpos) {
+            size_t ml = k68_strlen(mchar);
+            *mpos = '\0';
+            char *rhs = mpos + ml;
+            int rc1 = dos_run_command_line(full);
+            if (g_quit_shell) return rc1;
+            if (g_script_depth > 0) {
+                script_ctx_t *sc = g_script_stk[g_script_depth - 1];
+                if (sc->quit_req || sc->jumped) return rc1;
+            }
+            return dos_run_command_line(rhs);
+        }
+    }
+
+    /* Configurable pipeline separator (_pchar, default "|") */
+    char pchar[16]; k68_strcpy(pchar, "|");
+    char pv[16]; pv[0] = '\0';
+    if (dos_get_var("_pchar", pv, sizeof(pv), 0) == 0 && pv[0]) {
+        k68_strncpy(pchar, pv, sizeof(pchar) - 1);
+        pchar[sizeof(pchar) - 1] = '\0';
+    }
+    char *pipe_pos = find_unquoted_sep(full, pchar);
     if (!pipe_pos) {
         int rc = run_single_stage(full);
         if (k68_strnicmp(full, "MOUNTGDRIVE", 11) != 0 &&
@@ -1644,9 +2025,10 @@ int dos_run_command_line(const char *raw_line) {
         return rc;
     }
 
-    /* Pipeline: stage1 | stage2 */
+    /* Pipeline: stage1 <pchar> stage2 */
+    size_t pl_sep = k68_strlen(pchar);
     *pipe_pos = '\0';
-    char *rhs = pipe_pos + 1;
+    char *rhs = pipe_pos + pl_sep;
     char *pbuf = (char *)k68_malloc(32768);
     if (!pbuf) return 20;
     size_t plen = 0;
@@ -1670,6 +2052,28 @@ void dos_shell_loop(void) {
     while (!g_quit_shell) {
         print_prompt();
         kcon_readline(line, sizeof(line));
+        dos_trim_nl(line);
+        if (k68_strcmp(line, "!!") == 0) {
+            if (g_dos_hist_cnt > 0) {
+                k68_strncpy(line, g_dos_hist[g_dos_hist_cnt - 1], sizeof(line) - 1);
+                line[sizeof(line) - 1] = '\0';
+                kcon_printf("%s\n", line);
+            } else {
+                kcon_puts("History: empty\n");
+                continue;
+            }
+        } else if (line[0] == '!' && line[1] >= '0' && line[1] <= '9') {
+            int idx = k68_atoi(line + 1);
+            if (idx >= 1 && idx <= g_dos_hist_cnt) {
+                k68_strncpy(line, g_dos_hist[idx - 1], sizeof(line) - 1);
+                line[sizeof(line) - 1] = '\0';
+                kcon_printf("%s\n", line);
+            } else {
+                kcon_printf("History: event %d not found\n", idx);
+                continue;
+            }
+        }
+        if (line[0]) dos_history_record(line);
         g_last_rc = dos_run_command_line(line);
     }
 }

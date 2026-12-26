@@ -170,9 +170,9 @@ def main():
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
             f.write("; AmigaOS68k Ed Startup\n")
         for sname, sbody in [
-            ("SPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} FILES NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:spat.tmp\nExecute T:spat.tmp\nDelete >NIL: T:spat.tmp\n"),
-            ("DPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat.tmp\nExecute T:dpat.tmp\nDelete >NIL: T:dpat.tmp\n"),
-            ("PCD",  ".key dir\n.bra {\n.ket }\nSetEnv OLDCD \"`CD`\"\nCD {dir}\n"),
+            ("SPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} FILES NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:spat_{$$}.tmp\nExecute T:spat_{$$}.tmp\nDelete >NIL: T:spat_{$$}.tmp\n"),
+            ("DPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat_{$$}.tmp\nExecute T:dpat_{$$}.tmp\nDelete >NIL: T:dpat_{$$}.tmp\n"),
+            ("PCD",  ".key dir\n.bra {\n.ket }\nSet _pcd_cur \"`CD`\"\nIf \"{dir}\" EQ \"\"\n  If EXISTS ENV:OLDCD\n    CD \"$OLDCD\"\n  EndIf\nElse\n  CD \"{dir}\"\nEndIf\nSetEnv OLDCD \"$_pcd_cur\"\nUnSet _pcd_cur\n"),
         ]:
             sp = os.path.join(sys_dir, "S", sname)
             with open(sp, "w") as f:

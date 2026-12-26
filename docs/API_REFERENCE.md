@@ -180,4 +180,32 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - **Classes (`SYS:Classes/`):** **39/39** ReAction/BOOPSI classes cross-checked against `g_rx_names[39]` in `m68k_kernel/sched/exec_core.c` and **65** `.datatype` files (including `animation.datatype`).
   - **System Drawers:** **42** `Libs/*.library`, **12** `Devs/*.device`, **13** `L/` handlers + **2** `L/FileSystem_Trans/` tables (`INTL`/`MAC.crossdos`), **4** `Expansion/` AutoConfig descriptors, `Modules/README.txt`, and all 5 `Storage/` subdrawers populated (`Monitors`: 5, `DOSDrivers`: 12 incl. `DAC0..DAC3`/`NULL`/`QUEUE`, `Keymaps`: 23, `Printers`: 16, `DataTypes`: 4).
   - **Prefs & DefIcons:** `SYS:Prefs/Presets/` ships **6** real IFF `ILBM` backdrops (`64x64`), **3** real IFF `ILBM` pointers (`32x32`), **3** real IFF `8SVX` sounds (`Beep`, `Chime`, `Boing`), and **4** `.pre` palettes; `ENVARC:Sys/` ships **56** `def_*.info` GlowIcons + `deficons.prefs`.
-  - **Locale & Help:** **29** `.country` files, **15** `.language` files, **60** real IFF `FORM CTLG` catalogs (10 languages × 6 catalogs matching `loc_parse_catalog_mem()`), **9** cross-linked AmigaGuide manuals under `Locale/Help/english/`, and per-command `<Cmd>.help` for all **132** `C:`/`Rexxc:` commands.
+  - **Locale & Help:** **29** `.country` files, **15** `.language` files, **60** real IFF `FORM CTLG` catalogs (10 languages × 6 catalogs matching `loc_parse_catalog_mem()`), **9** cross-linked AmigaGuide manuals under `Locale/Help/english/`, and per-command `<Cmd>.help` for all **139** `C:`/`Rexxc:` commands.
+
+## AmigaDOS 3.1 / 3.2 Commands & Script Engine
+
+- **Permanent Audit (`scripts/audit_amigados.py`):**
+  - Verifies **107 / 107** canonical AmigaOS 3.1/3.2 commands dispatched in `dos_dispatch_builtin_cmd()`, registered in `g_builtin_names[]` (**203** total entries), present as `SYS:C/` descriptors, and documented with `Locale/Help/english/<Cmd>.help`.
+  - Verifies **78 / 78** required `<Cmd> ?` ReadArgs templates (**85** total in `g_cmd_templates[]`), **8 / 8** standard `S:` scripts, **21 / 21** script/shell feature checks, and **0** single-quote (`in_sq`) references in `amigados.c`.
+- **New Commands (`amigados/shell/amigados.c`, `amigados/shell/amigados_cmds.c`):**
+  - `MakePath PATH/M/A` — recursive directory creation.
+  - `MD5Sum FILE/M/A` — streaming RFC 1321 MD5 checksum calculator.
+  - `Compare FILE1/A,FILE2/A,QUIET/S` (alias `Diff`) — byte/line file comparison (RC=0 equal, RC=5 differ).
+  - `Touch` — creates empty files or updates modification timestamps.
+  - `Cls` — clears the console (`ESC[2J ESC[H`).
+  - `History [CLEAR/S]` — 32-slot command history ring buffer (`dos_history_record()`, wired into both `dos_shell_loop()` and Workbench GUI/serial shells) with `!!` and `!<n>` recall.
+  - `SetEcho [ON/S|OFF/S]` — toggles/reports per-command script tracing.
+  - `Shell` / `CLI` aliases registered alongside `NewShell`/`NewCLI`.
+- **Enhanced Built-ins & `dos.library` Parsing (`kickstart/libs/dos_lib.c`, `amigados_cmds.c`):**
+  - Universal `<Cmd> ?` ReadArgs template output across `g_cmd_templates[]` (including explicit `IF ?` handling inside `run_single_stage()`).
+  - `dos_read_args()` splits unquoted `KEYWORD=VALUE` tokens when the prefix matches a template option (restoring `=` otherwise) and handles inline `/F` and `/M` values.
+  - `Set`/`SetEnv` strip outer double quotes after trailing `SAVE` handling and auto-create nested subdirectories in `ENV:`/`ENVARC:`.
+  - `Status` upgraded to ReadArgs (`PROCESS/N,FULL/S,TCB/S,CLI=ALL/S,COM=COMMAND/K`).
+  - `List LFORMAT` supports `%P` (directory with trailing `/`) and alternating `%S` (directory/filename when 2+ `%S` appear).
+  - Prompt formatting adds `%D`/`%T`/`%F`/`%%`; `$Prompt` and `$FailAt` are exposed via `lookup_var_value()`.
+- **Complete Script Structures & Shell Semantics:**
+  - `Execute`: `.KEY`/`.K` aliases + `/S`, `/N`, `/M`, `/F`, and `/A` required-argument abort (`RC=10`, `dos_Fault(dos_ioerr())`); `.BRA`, `.KET`, `.DEF`/`.DEFAULT`, `.DOL`/`.DOLLAR`, `.DOT`, `{$$}` script depth ID, preserved `<...>` redirection tokens inside `.KEY` scripts, and `+` line continuation.
+  - Control flow: `IF` accepts `VAL` anywhere, `NE`, and base-0 integer parsing (`k68_strtol`, e.g., `0x10`); no-label `SKIP` jumps to next `ENDSKIP` or EOF (`RC=0`); `SKIP BACK` searches backwards; `ENDSKIP` fallthrough sets `RC=5`.
+  - Redirection, separators & quoting: `*>>` (append stdout+stderr), `><` (bidirectional), configurable `_mchar` multi-command separator and `_pchar` pipe, skipped-`IF` guard in `dos_run_command_line()`, and apostrophes treated as literal characters (never single quotes).
+  - Auto-executing `S:` scripts: `fs_host_tool.c` sets `+s` (`0x40`) on `/S/*` non-`.info` files during `mkpfs3`; updated `S:SPat`, `S:DPat` (`{$$}` temp names), and `S:PCD` (`ENV:OLDCD` toggle).
+

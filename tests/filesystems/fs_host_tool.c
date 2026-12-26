@@ -114,6 +114,17 @@ static void copy_host_file_to_vfs(fs_mount_t *m, const char *hp, const char *vp,
             off += got;
         }
         if (m->drv->chmod) m->drv->chmod(m, vp, mode);
+        if (m->drv->set_prot && strncmp(vp, "/S/", 3) == 0) {
+            size_t vl = strlen(vp);
+            int is_info = 0;
+            if (vl > 5) {
+                const char *suf = vp + vl - 5;
+                if (suf[0] == '.' && (suf[1] == 'i' || suf[1] == 'I') &&
+                    (suf[2] == 'n' || suf[2] == 'N') && (suf[3] == 'f' || suf[3] == 'F') &&
+                    (suf[4] == 'o' || suf[4] == 'O')) is_info = 1;
+            }
+            if (!is_info) m->drv->set_prot(m, vp, 0x40U);
+        }
     } else {
         fprintf(stderr, "error: create failed %s\n", vp);
     }

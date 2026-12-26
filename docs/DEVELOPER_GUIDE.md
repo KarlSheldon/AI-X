@@ -194,4 +194,23 @@ CRC32 S:Startup-Sequence                  # IEEE 802.3 CRC-32 checksum
 HDBackup                                  # launch HDBackup GUI (Tar cf / Tar tf)
 DiskImage                                 # launch DiskImage GUI (MountImage / Unmount / DAControl INFO)
 IHelp                                     # launch IHelp hotkey reference commodity (Ctrl+Alt+H)
+
+# Audit AmigaDOS 3.1/3.2 commands, templates, script structures & S: scripts
+python3 scripts/audit_amigados.py
+python3 scripts/test_amigados_qemu.sh
+
+# New AmigaDOS 3.1/3.2 commands & script features
+MakePath RAM:mp/a/b/c                     # recursive directory creation
+Touch RAM:mp/a/b/c/empty.txt              # create empty file / touch timestamp
+MD5Sum RAM:a.txt                          # RFC 1321 MD5 checksum
+Compare RAM:a.txt RAM:b.txt               # byte/line diff (RC=0 equal, RC=5 differ)
+Status COMMAND Shell                      # ReadArgs process/command query
+History                                   # 32-slot command history (!! / !<n>)
+SetEcho ON                                # trace Execute script lines (SetEcho OFF to stop)
+Cls                                       # clear console
+Copy ?                                    # ReadArgs template help (85 templates; incl. If ?)
+Echo "P=$Prompt F=$FailAt"                # quote $Prompt because it contains '>'
+SPat Echo RAM:mp/a/b/c/#?                 # +s S: script auto-execution
+DPat Echo RAM:mp/a/#?
+PCD RAM:mp/a/b                            # toggles previous CD via ENV:OLDCD
 ```

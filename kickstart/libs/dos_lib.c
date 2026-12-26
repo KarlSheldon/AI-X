@@ -1326,14 +1326,29 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p || *p == '\n' || *p == '\r') break;
         const char *tok_start = p;
+        int was_quoted = (*p == '"');
         if (!ra_next_tok(&p, tok, sizeof(tok), &terr)) {
             if (terr) { dos_set_ioerr(terr); dos_free_args(ra); return NULL; }
             break;
         }
-        /* Keyword check */
+        /* Keyword check (including unquoted KEYWORD=VALUE) */
+        char *eq = NULL;
+        const char *inline_val = NULL;
+        if (!was_quoted) {
+            eq = (char *)k68_strchr(tok, '=');
+            if (eq && eq > tok) *eq = '\0';
+            else eq = NULL;
+        }
         int kw = -1;
         for (int i = 0; i < n; i++) {
             if (opt_match(&opts[i], tok)) { kw = i; break; }
+        }
+        if (eq) {
+            if (kw >= 0 && !opts[kw].is_s && !opts[kw].is_t) {
+                inline_val = eq + 1;
+            } else if (kw < 0) {
+                *eq = '='; /* Restore so filenames/values containing '=' stay intact */
+            }
         }
         if (kw >= 0) {
             if (opts[kw].is_s || opts[kw].is_t) {
@@ -1342,19 +1357,24 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 continue;
             }
             if (opts[kw].is_f) {
-                while (*p == ' ' || *p == '\t') p++;
-                size_t l = k68_strlen(p);
+                const char *src_f = inline_val ? inline_val : p;
+                if (!inline_val) { while (*src_f == ' ' || *src_f == '\t') src_f++; }
+                size_t l = k68_strlen(src_f);
                 char *dst = ra->str_pool + ra->pool_used;
                 if (ra->pool_used + l + 1 < 1024) {
-                    k68_strcpy(dst, p);
+                    k68_strcpy(dst, src_f);
                     ra->pool_used += l + 1;
                     array[kw] = (LONG)(uintptr_t)dst;
                     filled[kw] = 1;
                 }
+                if (inline_val) continue;
                 break;
             }
             char val[192];
-            if (!ra_next_tok(&p, val, sizeof(val), &terr)) {
+            if (inline_val) {
+                k68_strncpy(val, inline_val, sizeof(val) - 1);
+                val[sizeof(val) - 1] = '\0';
+            } else if (!ra_next_tok(&p, val, sizeof(val), &terr)) {
                 dos_set_ioerr(terr ? terr : ERR_KEY_NEEDS_ARG);
                 dos_free_args(ra);
                 return NULL;
@@ -1363,6 +1383,16 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 LONG num = (LONG)k68_strtol(val, NULL, 10);
                 ra->num_pool[ra->num_used] = num;
                 array[kw] = (LONG)(uintptr_t)&ra->num_pool[ra->num_used++];
+            } else if (opts[kw].is_m && ra->multi_used + 2 < 48) {
+                size_t l = k68_strlen(val);
+                if (ra->pool_used + l + 1 < 1024) {
+                    char *dst = ra->str_pool + ra->pool_used;
+                    k68_strcpy(dst, val);
+                    ra->pool_used += l + 1;
+                    if (!filled[kw]) array[kw] = (LONG)(uintptr_t)&ra->multi_pool[ra->multi_used];
+                    ra->multi_pool[ra->multi_used++] = dst;
+                    ra->multi_pool[ra->multi_used] = NULL;
+                }
             } else {
                 size_t l = k68_strlen(val);
                 if (ra->pool_used + l + 1 < 1024) {

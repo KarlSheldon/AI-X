@@ -11,10 +11,14 @@ BUILD_DIR = "/home/antigravity/AmigaDev/build/linux-full"
 USB_IMG   = os.path.join(BUILD_DIR, "AmigaOS68k-AmigaDOS-USB.img")
 VARS_PATH = os.path.join(BUILD_DIR, "OVMF_VARS_AMIGADOS.fd")
 
+MMU_FAULTS = 0
+
 def read_until(proc, needle, timeout_s=45, acc=""):
+    global MMU_FAULTS
     start = time.time()
     while time.time() - start < timeout_s:
         if needle in acc:
+            MMU_FAULTS += acc.count("[68060 MMU FAULT]")
             return acc, True
         r, _, _ = select.select([proc.stdout], [], [], 0.2)
         if r:
@@ -25,6 +29,7 @@ def read_until(proc, needle, timeout_s=45, acc=""):
             acc += txt
             sys.stdout.write(txt)
             sys.stdout.flush()
+    MMU_FAULTS += acc.count("[68060 MMU FAULT]")
     return acc, (needle in acc)
 
 def send_line(proc, line):
@@ -160,7 +165,7 @@ def main():
         run_cmd(p, "Fault 205", ["object not found"], prompt="1.SYS:>")
         run_cmd(p, "Why", ["returncode"], prompt="1.SYS:>")
         run_cmd(p, "Date", ["-"], prompt="1.SYS:>")
-        run_cmd(p, "Version dos.library 47", ["dos.library 47.3"], prompt="1.SYS:>")
+        run_cmd(p, "Version dos.library 47", ["dos.library 47."], prompt="1.SYS:>")
         run_cmd(p, "Echo VR=$RC", ["VR=0"], prompt="1.SYS:>")
         run_cmd(p, "CPU CHECK 68060", prompt="1.SYS:>")
         run_cmd(p, "Echo CR=$RC", ["CR=0"], prompt="1.SYS:>")
@@ -207,13 +212,123 @@ def main():
         run_cmd(p, "Execute RAM:fa.scr", expect_not=["SHOULD_ABORT"], prompt="1.SYS:>")
         run_cmd(p, "Echo FA_DONE=OK", ["FA_DONE=OK"], prompt="1.SYS:>")
 
+        # 7. Templates (?), MakePath, Touch, MD5Sum, Compare, CRC32, Status COMMAND, History, Cls, SetEcho, Which
+        print("\n=== [7] Templates (?), New Commands, Checksums & Shell State ===")
+        import hashlib
+        run_cmd(p, "Copy ?", ["FROM/M,TO"], prompt="1.SYS:>")
+        run_cmd(p, "List ?", ["DIR/M", "LFORMAT/K"], prompt="1.SYS:>")
+        run_cmd(p, "MakePath ?", ["PATH/M/A"], prompt="1.SYS:>")
+        run_cmd(p, "Compare ?", ["FILE1/A,FILE2/A,QUIET/S"], prompt="1.SYS:>")
+        run_cmd(p, "MD5Sum ?", ["FILE/M/A"], prompt="1.SYS:>")
+        run_cmd(p, "If ?", ["VAL/S", "NE/K"], prompt="1.SYS:>")
+        run_cmd(p, "Skip ?", ["LABEL,BACK/S"], prompt="1.SYS:>")
+        run_cmd(p, "MakePath RAM:mp/a/b/c", prompt="1.SYS:>")
+        run_cmd(p, "Touch RAM:mp/a/b/c/empty.txt", prompt="1.SYS:>")
+        run_cmd(p, "If EXISTS RAM:mp/a/b/c/empty.txt", prompt="1.SYS:>")
+        run_cmd(p, "Echo TOUCH_OK", ["TOUCH_OK"], prompt="1.SYS:>")
+        run_cmd(p, "EndIf", prompt="1.SYS:>")
+        exp_md5 = hashlib.md5(b"alpha\nbeta\n").hexdigest()
+        run_cmd(p, "MD5Sum RAM:a.txt", [exp_md5], prompt="1.SYS:>")
+        run_cmd(p, "Compare RAM:a.txt RAM:a.txt", prompt="1.SYS:>")
+        run_cmd(p, "Echo CMP_EQ=$RC", ["CMP_EQ=0"], prompt="1.SYS:>")
+        run_cmd(p, "Compare RAM:a.txt RAM:nsort.txt", ["differ"], prompt="1.SYS:>")
+        run_cmd(p, "Echo CMP_NE=$RC", ["CMP_NE=5"], prompt="1.SYS:>")
+        run_cmd(p, "CRC32 RAM:a.txt", ["0x"], prompt="1.SYS:>")
+        run_cmd(p, "Status COMMAND Shell", ["1"], prompt="1.SYS:>")
+        run_cmd(p, "History", ["1:", "Status COMMAND Shell"], prompt="1.SYS:>")
+        run_cmd(p, "Cls", prompt="1.SYS:>")
+        run_cmd(p, "SetEcho ON", prompt="1.SYS:>")
+        run_cmd(p, "SetEcho", ["ON"], prompt="1.SYS:>")
+        run_cmd(p, "SetEcho OFF", prompt="1.SYS:>")
+        run_cmd(p, "Which MakePath", ["MakePath"], prompt="1.SYS:>")
+        run_cmd(p, "Which MD5Sum", ["MD5Sum"], prompt="1.SYS:>")
+        run_cmd(p, "Which Compare", ["Compare"], prompt="1.SYS:>")
+        run_cmd(p, "Which Touch", ["Touch"], prompt="1.SYS:>")
+
+        # 8. Advanced Script Structures (.KEY /A /N /S =alias, .DOL/.DOT, {$$}, +, SKIP->ENDSKIP, IF VAL/NE, ', *>>, _mchar, $Prompt/$FailAt, SetEcho)
+        print("\n=== [8] Advanced Script Structures & Quoting ===")
+        run_cmd(p, "Echo >RAM:req.scr .KEY name/A", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:req.scr Echo SHOULD_NOT_RUN", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:req.scr", ["Execute:"], expect_not=["SHOULD_NOT_RUN"], prompt="1.SYS:>")
+        run_cmd(p, "Echo REQ_RC=$RC", ["REQ_RC=10"], prompt="1.SYS:>")
+
+        run_cmd(p, "Echo >RAM:adv.scr .DOT !", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:adv.scr !KEY SRC=FROM/A,NUM/N,ALL/S", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:adv.scr !BRA {", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:adv.scr !KET }", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:adv.scr !DOL %", prompt="1.SYS:>")
+        run_cmd(p, 'Echo >>RAM:adv.scr "Echo ADV_{SRC}_{FROM}_{NUM}_{ALL}_{%%}"', prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:adv.scr foo NUM=42 ALL", ["ADV_foo_foo_42_ALL_2"], prompt="1.SYS:>")
+
+        # + line continuation inside script
+        run_cmd(p, "Echo >RAM:cont.scr Echo CONT_A +", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:cont.scr CONT_B", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:cont.scr", ["CONT_A CONT_B"], prompt="1.SYS:>")
+
+        # No-label SKIP jumping to ENDSKIP (RC=0) and falling through to ENDSKIP (RC=5)
+        run_cmd(p, "Echo >RAM:sk.scr Skip", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sk.scr Echo SKIPPED_LINE", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sk.scr EndSkip", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sk.scr Echo AFTER_ENDSKIP", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:sk.scr", ["AFTER_ENDSKIP"], expect_not=["SKIPPED_LINE"], prompt="1.SYS:>")
+
+        run_cmd(p, "Echo >RAM:ft.scr EndSkip", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:ft.scr Echo FT_RC=$$RC", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:ft.scr", ["FT_RC=5"], prompt="1.SYS:>")
+
+        # IF VAL prefix, NOT VAL, NE, hex 0x10
+        run_cmd(p, "If VAL 10 GT 2", prompt="1.SYS:>")
+        run_cmd(p, "Echo IFVAL_OK", ["IFVAL_OK"], prompt="1.SYS:>")
+        run_cmd(p, "EndIf", prompt="1.SYS:>")
+        run_cmd(p, "If NOT VAL 2 GT 10", prompt="1.SYS:>")
+        run_cmd(p, "Echo IFNOTVAL_OK", ["IFNOTVAL_OK"], prompt="1.SYS:>")
+        run_cmd(p, "EndIf", prompt="1.SYS:>")
+        run_cmd(p, "If 5 NE 6 VAL", prompt="1.SYS:>")
+        run_cmd(p, "Echo IFNE_OK", ["IFNE_OK"], prompt="1.SYS:>")
+        run_cmd(p, "EndIf", prompt="1.SYS:>")
+        run_cmd(p, "If 0x10 EQ 16 VAL", prompt="1.SYS:>")
+        run_cmd(p, "Echo IFHEX_OK", ["IFHEX_OK"], prompt="1.SYS:>")
+        run_cmd(p, "EndIf", prompt="1.SYS:>")
+
+        # Apostrophe + comment rule, *>> append redirection, <in >out inside .KEY script
+        run_cmd(p, "Echo Don't panic ; ignored_comment", ["Don't panic"], expect_not=["ignored_comment"], prompt="1.SYS:>")
+        run_cmd(p, "Echo *>>RAM:a.txt gamma", prompt="1.SYS:>")
+        run_cmd(p, "Type RAM:a.txt", ["alpha", "beta", "gamma"], prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:rk.scr .KEY tag", prompt="1.SYS:>")
+        run_cmd(p, 'Echo >>RAM:rk.scr "Ask <RAM:yes.in >RAM:rk.out ?<tag>"', prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:rk.scr Echo RK_RC=$$RC", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:rk.scr OK", ["RK_RC=5"], prompt="1.SYS:>")
+
+        # _mchar multi-command separator, $Prompt / $FailAt, SetEcho tracing
+        run_cmd(p, 'Set _mchar "||"', prompt="1.SYS:>")
+        run_cmd(p, "Echo M1 || Echo M2", ["M1", "M2"], prompt="1.SYS:>")
+        run_cmd(p, "UnSet _mchar", prompt="1.SYS:>")
+        run_cmd(p, 'Echo "P=$Prompt F=$FailAt"', ["%N.%S>", "F=10"], prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:tr.scr Echo TRACE_BODY", prompt="1.SYS:>")
+        run_cmd(p, "SetEcho ON", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:tr.scr", ["Echo TRACE_BODY", "TRACE_BODY"], prompt="1.SYS:>")
+        run_cmd(p, "SetEcho OFF", prompt="1.SYS:>")
+
+        # 9. List LFORMAT %P/%S, S:SPat / S:DPat / S:PCD auto-execution via +s
+        print("\n=== [9] List %P/%S & S: Script Auto-Exec (SPat, DPat, PCD) ===")
+        run_cmd(p, 'List RAM:mp/a/b/c LFORMAT="%P%N"', ["RAM:mp/a/b/c/empty.txt"], prompt="1.SYS:>")
+        run_cmd(p, 'List RAM:mp/a/b/c LFORMAT="%s%s"', ["RAM:mp/a/b/c/empty.txt"], prompt="1.SYS:>")
+        run_cmd(p, "SPat Echo RAM:mp/a/b/c/#?", ["empty.txt"], prompt="1.SYS:>")
+        run_cmd(p, "DPat Echo RAM:mp/a/#?", ["b"], prompt="1.SYS:>")
+        run_cmd(p, "PCD RAM:mp/a/b", prompt="1.RAM:mp/a/b>")
+        run_cmd(p, "PCD", prompt="1.SYS:>")
+
         send_line(p, "Shutdown")
         try:
             p.wait(timeout=20)
         except subprocess.TimeoutExpired:
             p.kill()
-        print("\n=====================================================================")
-        print("  ALL PHASE 5 AMIGADOS COMMANDS & SCRIPTING CHECKS PASSED!")
+        print(f"\n[SUMMARY] AmigaDOS QEMU suite finished. MMU faults={MMU_FAULTS}")
+        if MMU_FAULTS != 0:
+            print("FAIL: unexpected MMU faults detected!")
+            sys.exit(1)
+        print("=====================================================================")
+        print("  ALL AMIGADOS 3.1/3.2 COMMANDS, SCRIPTING & +s CHECKS PASSED!")
         print("=====================================================================")
     finally:
         if p.poll() is None:

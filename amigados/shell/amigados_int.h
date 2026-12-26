@@ -142,5 +142,13 @@ int dcmd_flush(const char *args);
 int dcmd_diskdoctor(const char *args);
 int dcmd_fastmemfirst(const char *args);
 int dcmd_crc32(const char *args);
+int dcmd_makepath(const char *args);
+int dcmd_md5sum(const char *args);
+int dcmd_compare(const char *args);
+int dcmd_touch(const char *args);
+int dcmd_cls(const char *args);
+int dcmd_setecho(const char *args);
+int dcmd_history(const char *args);
+void dos_history_record(const char *line);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */
