@@ -85,7 +85,10 @@ void wb_app_titleclock_prefs(void);
 void wb_app_mouseaccel_prefs(void);
 
 /* Prefs (SYS:Prefs/) */
+struct wb_prefs_state;
+void wb_prefs_init_defaults(struct wb_prefs_state *st);
 void wb_prefs_apply_all(void);
+int  wb_prefs_cli(const char *pref_name, const char *args);
 void wb_app_prefs_font(void);
 void wb_app_prefs_palette(void);
 void wb_app_prefs_screenmode(void);
@@ -138,7 +141,7 @@ const char *wb_downloads_get_dir(void);
 void wb_downloads_get_posix_dir(char *out, size_t cap);
 int  wb_downloads_relocate(const char *new_path, BOOL move_existing);
 
-/* Global active Workbench font/theme/display config */
+/* Global active Workbench font/theme/display config (OS 3.2 / NDK 3.2R4 complete) */
 typedef struct wb_prefs_state {
     char  icon_font_name[64];
     UWORD icon_font_size;
@@ -177,6 +180,99 @@ typedef struct wb_prefs_state {
     int   ps_paper;
     int   ps_scale;
     int   ps_margin;
+    /* --- AmigaOS 3.2 / NDK 3.2R4 extended fields --- */
+    /* IControl (ICTL) */
+    UWORD ic_timeout;          /* 1..100 ticks (default 50) */
+    UWORD ic_metadrag;         /* IEQUALIFIER_LCOMMAND (0x0040) */
+    ULONG ic_flags;            /* ICF_* (COERCE_COLORS|COERCE_LACE|SNAPTOFRONT|MODE_PROMOTE) */
+    UBYTE ic_wb_to_front;      /* 'N' */
+    UBYTE ic_front_to_back;    /* 'M' */
+    UBYTE ic_req_true;         /* 'V' */
+    UBYTE ic_req_false;        /* 'B' */
+    /* Workbench (WBNC + WBTF) */
+    ULONG wb_default_stack;    /* default 8192 */
+    ULONG wb_type_restart_ms;  /* default 2000 */
+    LONG  wb_icon_precision;   /* PRECISION_IMAGE (0) */
+    UWORD wb_max_name_len;     /* default 30 */
+    BOOL  wb_borderless;
+    BOOL  wb_newicons;
+    BOOL  wb_coloricons;
+    BOOL  wb_disable_titlebar;
+    BOOL  wb_show_pc_vols;
+    UWORD wb_title_delay;      /* default 1 */
+    UWORD wb_copy_buf_kb;      /* default 16 */
+    char  wb_title_fmt[96];    /* "%v% (%e %p%)" */
+    /* PrinterGfx (PGFX) */
+    UWORD pg_aspect;           /* PA_HORIZONTAL=0, PA_VERTICAL=1 */
+    UWORD pg_shade;            /* PS_BW=0, PS_GREYSCALE=1, PS_COLOR=2 */
+    UWORD pg_image;            /* PI_POSITIVE=0, PI_NEGATIVE=1 */
+    WORD  pg_threshold;        /* 1..15, default 8 */
+    UBYTE pg_color_correct;    /* PCC_* bitmask */
+    UBYTE pg_dimensions;       /* PD_IGNORE=0..PD_ABSOLUTE=4 */
+    UWORD pg_dithering;        /* PD_ORDERED=0, PD_HALFTONE=1, PD_FLOYD=2 */
+    UWORD pg_graphic_flags;    /* PGF_* */
+    UBYTE pg_density;          /* 1..7, default 4 */
+    UWORD pg_max_width;        /* default 0 (auto) */
+    UWORD pg_max_height;       /* default 0 (auto) */
+    UBYTE pg_x_offset;
+    UBYTE pg_y_offset;
+    /* Sound (SOND) */
+    BOOL  snd_display_flash;
+    BOOL  snd_audio_beep;
+    UWORD snd_audio_type;      /* SPTYPE_BEEP=0, SPTYPE_SAMPLE=1 */
+    UWORD snd_volume;          /* 0..64, default 48 */
+    char  snd_sample_path[128];
+    /* Serial (SERL) */
+    UBYTE ser_bits;            /* 7 or 8, default 8 */
+    UBYTE ser_parity;          /* 0=None, 1=Even, 2=Odd */
+    UBYTE ser_stop;            /* 1 or 2, default 1 */
+    UBYTE ser_handshake;       /* 0=XON/XOFF, 1=RTS/CTS, 2=None */
+    ULONG ser_buf_size;        /* default 4096 */
+    /* Input (INPT) */
+    char  inp_keymap[32];      /* "usa1" */
+    int   inp_rpt_delay_ms;    /* default 500 */
+    int   inp_rpt_rate_ms;     /* default 40 */
+    BOOL  inp_mouse_accel;
+    /* Locale (LCLE) */
+    char  loc_country[32];     /* "United States" */
+    char  loc_lang[32];        /* "english" */
+    LONG  loc_gmt_offset_min;  /* 0 */
+    UBYTE loc_measuring_sys;   /* 0=ISO, 1=American, 2=Imperial */
+    UBYTE loc_time_fmt;        /* 0=24h, 1=12h */
+    /* ASL (ASL ) */
+    UBYTE asl_sort_order;      /* 0=Asc, 1=Desc */
+    UBYTE asl_sort_drawers_mode; /* 0=Mix, 1=First, 2=Last */
+    /* PrinterPS (PSPD) */
+    UBYTE ps_driver_mode;      /* 0=PostScript, 1=PassThrough */
+    UBYTE ps_orientation;      /* 0=Portrait, 1=Landscape */
+    UBYTE ps_font;             /* 0=Courier..8=Zapf */
+    UBYTE ps_shading;          /* 0=BW, 1=Grey, 2=Color */
+    UBYTE ps_centering;        /* 0=None..3=Both */
+    UWORD ps_copies;           /* default 1 */
+    /* ReAction (RACT) */
+    UWORD reac_bevel;          /* 0=Thin, 1=Thick, 2=Standard */
+    UWORD reac_glyph;          /* 0=Standard, 1=Simple */
+    UWORD reac_spacing;        /* 0..8, default 2 */
+    BOOL  reac_3d_prop;
+    BOOL  reac_3d_label;
+    BOOL  reac_simple_refresh;
+    BOOL  reac_3d_look;
+    /* Pointer (PNTR) */
+    UWORD ptr_size;            /* 0=LowRes, 1=HighRes */
+    WORD  ptr_hot_x, ptr_hot_y;
+    /* ScreenMode (SCRM) */
+    UWORD scr_autoscroll;      /* 0 or 1 */
+    /* WBPattern (PTRN) */
+    int   scr_pattern;
+    /* Font (FONT) pen defaults */
+    UBYTE font_wb_front, font_wb_back;
+    UBYTE font_sys_front, font_sys_back;
+    UBYTE font_scr_front, font_scr_back;
+    /* PrinterTxt (PTXT) / PrinterUnit (PUNT) / PrinterDeviceUnit (PDEV) */
+    char  prn_driver_name[32]; /* "generic" / "epson_esc2" / etc. */
+    UBYTE prn_port;            /* 0=Parallel, 1=Serial, 2=USB, 3=WiFi */
+    UWORD prn_unit_num;        /* 0 */
+    char  prn_device_name[32]; /* "parallel.device" */
 } wb_prefs_state_t;
 
 extern wb_prefs_state_t g_wb_prefs;

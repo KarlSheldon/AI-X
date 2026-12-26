@@ -307,6 +307,27 @@ def main():
           f"DefIcons: {len(def_infos)} valid def_*.info GlowIcons + deficons.prefs",
           f"DefIcons gaps: count={len(def_infos)}, deficons.prefs={has_defprefs}, bad={bad_def}")
 
+    # 8b. ENVARC:Sys/*.prefs (17 canonical NDK 3.2R4 FORM PREF + PRHD)
+    req_prefs = [
+        "font.prefs", "palette.prefs", "wbpattern.prefs", "screenmode.prefs",
+        "overscan.prefs", "pointer.prefs", "input.prefs", "locale.prefs",
+        "icontrol.prefs", "workbench.prefs", "printer.prefs", "printergfx.prefs",
+        "printerps.prefs", "sound.prefs", "serial.prefs", "asl.prefs", "reaction.prefs",
+    ]
+    bad_envarc_prefs = []
+    for pf in req_prefs:
+        pp = os.path.join(envarc_sys, pf)
+        ok, why = is_valid_iff(pp, b"PREF")
+        if not ok:
+            bad_envarc_prefs.append(f"{pf} ({why})")
+        else:
+            raw = open(pp, "rb").read()
+            if len(raw) < 26 or raw[12:16] != b"PRHD" or int.from_bytes(raw[16:20], "big") != 6:
+                bad_envarc_prefs.append(f"{pf} (missing 6B PRHD)")
+    check(not bad_envarc_prefs,
+          f"ENVARC:Sys Prefs: all {len(req_prefs)} canonical FORM PREF + PRHD files valid",
+          f"ENVARC:Sys Prefs gaps: {bad_envarc_prefs}")
+
     # 9. Locale (Countries, Languages, FORM CTLG Catalogs, AmigaGuide manuals)
     ctry_cnt = len([x for x in os.listdir(os.path.join(sys_dir, "Locale", "Countries")) if x.endswith(".country")])
     lang_cnt = len([x for x in os.listdir(os.path.join(sys_dir, "Locale", "Languages")) if x.endswith(".language")])

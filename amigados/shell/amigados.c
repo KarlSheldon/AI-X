@@ -1346,8 +1346,45 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         return 0;
     }
     if (k68_stricmp(cmd, "IPREFS") == 0) {
+        fs_stat_t st;
+        if (vfs_stat("ENV:Sys", &st) != 0) (void)vfs_mkdir("ENV:Sys");
+        static fs_dirent_t ents[96];
+        int n = vfs_readdir("ENVARC:Sys", ents, 96);
+        for (int i = 0; i < n; i++) {
+            if (ents[i].is_dir) continue;
+            size_t nl = k68_strlen(ents[i].name);
+            if (nl < 7 || k68_stricmp(ents[i].name + nl - 6, ".prefs") != 0) continue;
+            char src[160], dst[160];
+            k68_snprintf(src, sizeof(src), "ENVARC:Sys/%s", ents[i].name);
+            k68_snprintf(dst, sizeof(dst), "ENV:Sys/%s", ents[i].name);
+            if (vfs_stat(dst, &st) == 0 && st.size > 0) continue;
+            if (vfs_stat(src, &st) == 0 && st.size > 0 && st.size <= 32768U) {
+                uint8_t *buf = (uint8_t *)k68_malloc((size_t)st.size);
+                if (buf) {
+                    uint32_t got = 0;
+                    if (vfs_read_at(src, 0, buf, (uint32_t)st.size, &got) == 0 && got > 0) {
+                        (void)vfs_write_all(dst, buf, got);
+                    }
+                    k68_free(buf);
+                }
+            }
+        }
         wb_prefs_apply_all();
         if (wb_desktop_is_running()) wb_desktop_apply_prefs();
+        return 0;
+    }
+    if (k68_stricmp(cmd, "FONT") == 0 || k68_stricmp(cmd, "PALETTE") == 0 ||
+        k68_stricmp(cmd, "WBPATTERN") == 0 || k68_stricmp(cmd, "OVERSCAN") == 0 ||
+        k68_stricmp(cmd, "POINTER") == 0 || k68_stricmp(cmd, "INPUT") == 0 ||
+        k68_stricmp(cmd, "LOCALE") == 0 || k68_stricmp(cmd, "ICONTROL") == 0 ||
+        k68_stricmp(cmd, "SOUND") == 0 || k68_stricmp(cmd, "SERIAL") == 0 ||
+        k68_stricmp(cmd, "PRINTERGFX") == 0 || k68_stricmp(cmd, "PRINTERPS") == 0 ||
+        k68_stricmp(cmd, "ASL") == 0 || k68_stricmp(cmd, "WORKBENCH") == 0 ||
+        k68_stricmp(cmd, "REACTION") == 0) {
+        if ((args && args[0]) || !wb_desktop_is_running()) {
+            return wb_prefs_cli(cmd, args);
+        }
+        wb_launch_named_app(cmd, args);
         return 0;
     }
     if (k68_stricmp(cmd, "CONCLIP") == 0)   return dcmd_conclip(args);

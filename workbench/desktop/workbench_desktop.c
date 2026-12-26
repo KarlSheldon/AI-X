@@ -21,7 +21,37 @@ wb_prefs_state_t g_wb_prefs = {
     1, 0xFFAAAAAAU, 0xFF989898U,
     0, 0, 1, 400, TRUE, TRUE, "english_USA",
     RTG_DEFAULT_MODE_ID, 1024, 768, 32, GFX_MF_VESA_NATIVE, 0, 0, 0xFF0A0C10U,
-    TRUE, 880, 120, 115200, 1, TRUE, 0, TRUE, FALSE, 300, 0, 100, 36
+    TRUE, 880, 120, 115200, 1, TRUE, 0, TRUE, FALSE, 300, 0, 100, 36,
+    /* IControl */
+    50, 0x0040, 0x0000004DU, 'N', 'M', 'V', 'B',
+    /* Workbench */
+    8192, 2000, 0, 30, FALSE, TRUE, TRUE, FALSE, TRUE, 1, 16, "%v% (%e %p%)",
+    /* PrinterGfx */
+    0, 2, 0, 8, 0, 0, 0, 0, 4, 0, 0, 0, 0,
+    /* Sound */
+    FALSE, TRUE, 0, 48, "",
+    /* Serial */
+    8, 0, 1, 1, 4096,
+    /* Input */
+    "usa1", 500, 40, TRUE,
+    /* Locale */
+    "United States", "english", 0, 1, 0,
+    /* ASL */
+    0, 1,
+    /* PrinterPS */
+    0, 0, 0, 2, 3, 1,
+    /* ReAction */
+    1, 0, 2, TRUE, TRUE, FALSE, TRUE,
+    /* Pointer */
+    1, 0, 0,
+    /* ScreenMode */
+    1,
+    /* WBPattern */
+    0,
+    /* Font pens */
+    1, 0, 1, 0, 1, 0,
+    /* PrinterTxt/Unit/DeviceUnit */
+    "generic", 0, 0, "parallel.device"
 };
 
 static BOOL g_wb_running = FALSE;
@@ -836,9 +866,10 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Input") == 0) { wb_app_prefs_input(); return; }
     if (wb_stricmp(base, "Locale") == 0) { wb_app_prefs_locale(); return; }
     if (wb_stricmp(base, "IControl") == 0) { wb_app_prefs_icontrol(); return; }
-    if (wb_stricmp(base, "Printer") == 0 || wb_stricmp(base, "PrinterPrefs") == 0 || wb_stricmp(base, "PrinterGfx") == 0) {
+    if (wb_stricmp(base, "Printer") == 0 || wb_stricmp(base, "PrinterPrefs") == 0) {
         wb_app_prefs_printer(); return;
     }
+    if (wb_stricmp(base, "PrinterGfx") == 0) { wb_app_prefs_printer_gfx(); return; }
     if (wb_stricmp(base, "PrinterPS") == 0) { wb_app_prefs_printer_ps(); return; }
     if (wb_stricmp(base, "ASL") == 0) { wb_app_prefs_asl(); return; }
     if (wb_stricmp(base, "Workbench") == 0) { wb_app_prefs_workbench(); return; }

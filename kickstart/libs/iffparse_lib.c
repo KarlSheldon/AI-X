@@ -81,13 +81,61 @@ LONG OpenIFF(struct IFFHandle *iff, LONG rwMode) {
     iff->iff_StackTop = -1;
     iff->iff_Depth = 0;
     iff->iff_AtChunkEnd = FALSE;
+#ifdef PFS3_FREESTANDING
+    if (iff->iff_IsFile && iff->iff_Path[0] == '\0' && iff->iff_Stream != 0) {
+        extern LONG dos_Read(ULONG fh_b, APTR buf, LONG len);
+        if ((rwMode & IFFF_WRITE) == 0) {
+            ULONG cap = 4096U, sz = 0;
+            UBYTE *buf = (UBYTE *)wb_malloc(cap);
+            if (!buf) return IFFERR_NOMEM;
+            for (;;) {
+                if (sz + 4096U > cap) {
+                    ULONG ncap = cap * 2U;
+                    UBYTE *nb = (UBYTE *)wb_malloc(ncap);
+                    if (!nb) { wb_free(buf); return IFFERR_NOMEM; }
+                    wb_memcpy(nb, buf, sz);
+                    wb_free(buf);
+                    buf = nb;
+                    cap = ncap;
+                }
+                LONG r = dos_Read(iff->iff_Stream, buf + sz, 4096);
+                if (r <= 0) break;
+                sz += (ULONG)r;
+            }
+            if (sz == 0) {
+                wb_free(buf);
+                iff->iff_Buf = NULL;
+                iff->iff_BufSize = 0;
+                iff->iff_BufCap = 0;
+                return IFFERR_EOF;
+            }
+            iff->iff_Buf = buf;
+            iff->iff_BufSize = sz;
+            iff->iff_BufCap = cap;
+            iff->iff_OwnsBuf = TRUE;
+        } else {
+            iff->iff_Buf = NULL;
+            iff->iff_BufSize = 0;
+            iff->iff_BufCap = 0;
+            iff->iff_OwnsBuf = TRUE;
+        }
+    }
+#endif
     return 0;
 }
 
 void CloseIFF(struct IFFHandle *iff) {
     if (!iff) return;
     if ((iff->iff_Flags & IFFF_WRITE) && iff->iff_IsFile && iff->iff_Buf && iff->iff_BufSize > 0) {
-        wb_file_write_all(iff->iff_Path, iff->iff_Buf, iff->iff_BufSize);
+        if (iff->iff_Path[0]) {
+            wb_file_write_all(iff->iff_Path, iff->iff_Buf, iff->iff_BufSize);
+        }
+#ifdef PFS3_FREESTANDING
+        else if (iff->iff_Stream != 0) {
+            extern LONG dos_Write(ULONG fh_b, CONST_APTR buf, LONG len);
+            (void)dos_Write(iff->iff_Stream, iff->iff_Buf, (LONG)iff->iff_BufSize);
+        }
+#endif
     }
     while (iff->iff_Props) {
         struct StoredProperty *nx = iff->iff_Props->sp_Next;

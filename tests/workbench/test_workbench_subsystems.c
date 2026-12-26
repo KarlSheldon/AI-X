@@ -27,6 +27,7 @@
 #include "libraries/scanner_vendors.h"
 #include "libraries/mui_clean.h"
 #include "devices/narrator_synth.h"
+#include "wb_prefs_iff.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
 
@@ -4130,6 +4131,105 @@ int main(int argc, char **argv) {
         CHECK(BrokerCommand("CxTestA", CXCMD_DISAPPEAR) == CBERR_OK && g_cxt_last_cmd == CXCMD_DISAPPEAR, "BrokerCommand CXCMD_DISAPPEAR");
         CHECK(BrokerCommand("CxTestA", CXCMD_KILL) == CBERR_OK && g_cxt_last_cmd == CXCMD_KILL, "BrokerCommand CXCMD_KILL");
         DeleteCxObjAll(b2);
+    }
+
+    /* ==================== SYS:Prefs & ENVARC:Sys IFF FORM PREF (All 17 Canonical Formats) ==================== */
+    {
+        wb_prefs_state_t *src = (wb_prefs_state_t *)calloc(1, sizeof(wb_prefs_state_t));
+        wb_prefs_state_t *dst = (wb_prefs_state_t *)calloc(1, sizeof(wb_prefs_state_t));
+        CHECK(src && dst, "Prefs IFF alloc state");
+        wb_prefs_init_defaults(src);
+        wb_prefs_init_defaults(dst);
+
+        /* Mutate key fields to prove real round-trip */
+        strncpy(src->icon_font_name, "topaz.font", sizeof(src->icon_font_name) - 1);
+        src->icon_font_size = 9;
+        src->palette[3] = 0xFF224488U; src->palette_preset = 2;
+        src->wb_pattern = 3; src->win_pattern = 2; src->wb_pat_c1 = 0xFF556677U;
+        src->mode_id = 0x50001200U; src->scr_w = 800; src->scr_h = 600; src->scr_depth = 16; src->scr_autoscroll = 0;
+        src->oscan_x = 12; src->oscan_y = 8; src->border_color = 0xFF0055AAU;
+        src->pointer_preset = 1; src->ptr_hot_x = 3; src->ptr_hot_y = 2;
+        strncpy(src->inp_keymap, "gb", sizeof(src->inp_keymap) - 1);
+        src->mouse_speed = 3; src->dblclick_ms = 550; src->inp_rpt_delay_ms = 350; src->inp_mouse_accel = FALSE;
+        strncpy(src->loc_country, "United Kingdom", sizeof(src->loc_country) - 1);
+        strncpy(src->loc_lang, "english", sizeof(src->loc_lang) - 1);
+        src->loc_measuring_sys = 2; src->loc_time_fmt = 1; src->loc_gmt_offset_min = 60;
+        src->ic_timeout = 75; src->ic_wb_to_front = 'K'; src->opaque_drag = FALSE;
+        src->wb_default_stack = 16384; src->wb_max_name_len = 64; src->wb_borderless = TRUE;
+        strncpy(src->wb_title_fmt, "WB %v% free", sizeof(src->wb_title_fmt) - 1);
+        strncpy(src->prn_driver_name, "epson_esc2", sizeof(src->prn_driver_name) - 1);
+        src->prn_port = 2; src->prn_unit_num = 1;
+        src->pg_aspect = 1; src->pg_shade = 1; src->pg_dithering = 2; src->pg_threshold = 11; src->pg_density = 6;
+        src->ps_dpi = 600; src->ps_paper = 1; src->ps_orientation = 1; src->ps_margin = 54;
+        src->snd_display_flash = TRUE; src->snd_volume = 32; src->beep_freq_hz = 660; src->beep_ms = 200;
+        src->serial_baud = 57600; src->ser_bits = 7; src->ser_parity = 1; src->ser_stop = 2; src->ser_handshake = 0; src->ser_buf_size = 16384;
+        src->asl_sort = 2; src->asl_sort_order = 1; src->asl_sort_drawers_mode = 2; src->asl_show_hidden = TRUE;
+        src->reaction_style = 2; src->title_gradient = FALSE; src->reac_bevel = 2; src->reac_glyph = 1; src->reac_spacing = 4;
+
+        CHECK(wb_pref_save_font("/tmp/pf_font.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_font.prefs", WB_ID_FONT, WB_SZ_FONT) == 0 && wb_pref_load_font("/tmp/pf_font.prefs", dst) == 0 && strcmp(dst->icon_font_name, "topaz.font") == 0 && dst->icon_font_size == 9, "Prefs IFF font.prefs round-trip");
+        CHECK(wb_pref_save_palette("/tmp/pf_pal.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_pal.prefs", WB_ID_PALT, WB_SZ_PALT) == 0 && wb_pref_load_palette("/tmp/pf_pal.prefs", dst) == 0 && dst->palette[3] == 0xFF224488U && dst->palette_preset == 2, "Prefs IFF palette.prefs round-trip");
+        CHECK(wb_pref_save_wbpattern("/tmp/pf_pat.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_pat.prefs", WB_ID_PTRN, WB_SZ_PTRN) == 0 && wb_pref_load_wbpattern("/tmp/pf_pat.prefs", dst) == 0 && dst->wb_pattern == 3 && dst->win_pattern == 2, "Prefs IFF wbpattern.prefs round-trip");
+        CHECK(wb_pref_save_screenmode("/tmp/pf_sm.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_sm.prefs", WB_ID_SCRM, WB_SZ_SCRM) == 0 && wb_pref_load_screenmode("/tmp/pf_sm.prefs", dst) == 0 && dst->scr_w == 800 && dst->scr_h == 600 && dst->scr_depth == 16, "Prefs IFF screenmode.prefs round-trip");
+        CHECK(wb_pref_save_overscan("/tmp/pf_os.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_os.prefs", WB_ID_OSCN, WB_SZ_OSCN) == 0 && wb_pref_load_overscan("/tmp/pf_os.prefs", dst) == 0 && dst->oscan_x == 12 && dst->oscan_y == 8 && dst->border_color == 0xFF0055AAU, "Prefs IFF overscan.prefs round-trip");
+        CHECK(wb_pref_save_pointer("/tmp/pf_ptr.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_ptr.prefs", WB_ID_PNTR, WB_SZ_PNTR) == 0 && wb_pref_load_pointer("/tmp/pf_ptr.prefs", dst) == 0 && dst->pointer_preset == 1 && dst->ptr_hot_x == 3, "Prefs IFF pointer.prefs round-trip");
+        CHECK(wb_pref_save_input("/tmp/pf_inp.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_inp.prefs", WB_ID_INPT, WB_SZ_INPT) == 0 && wb_pref_load_input("/tmp/pf_inp.prefs", dst) == 0 && strcmp(dst->inp_keymap, "gb") == 0 && dst->mouse_speed == 3 && dst->dblclick_ms == 550 && dst->inp_mouse_accel == FALSE, "Prefs IFF input.prefs round-trip");
+        CHECK(wb_pref_save_locale("/tmp/pf_loc.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_loc.prefs", WB_ID_LCLE, WB_SZ_LCLE) == 0 && wb_pref_load_locale("/tmp/pf_loc.prefs", dst) == 0 && strcmp(dst->loc_country, "United Kingdom") == 0 && dst->loc_gmt_offset_min == 60 && dst->loc_time_fmt == 1, "Prefs IFF locale.prefs round-trip");
+        CHECK(wb_pref_save_icontrol("/tmp/pf_ic.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_ic.prefs", WB_ID_ICTL, WB_SZ_ICTL) == 0 && wb_pref_load_icontrol("/tmp/pf_ic.prefs", dst) == 0 && dst->ic_timeout == 75 && dst->ic_wb_to_front == 'K' && dst->opaque_drag == FALSE, "Prefs IFF icontrol.prefs round-trip");
+        CHECK(wb_pref_save_workbench("/tmp/pf_wb.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_wb.prefs", WB_ID_WBNC, WB_SZ_WBNC) == 0 && wb_pref_load_workbench("/tmp/pf_wb.prefs", dst) == 0 && dst->wb_default_stack == 16384 && dst->wb_max_name_len == 64 && strcmp(dst->wb_title_fmt, "WB %v% free") == 0, "Prefs IFF workbench.prefs round-trip");
+        {
+            UBYTE fake_prnt[320]; UBYTE out_prnt[320]; ULONG got = 0; UBYTE ps = 0, q = 0;
+            memset(fake_prnt, 0x5A, sizeof(fake_prnt)); memset(out_prnt, 0, sizeof(out_prnt));
+            CHECK(wb_pref_save_printer_ex("/tmp/pf_prn.prefs", src, 1, 1, 5, 75, fake_prnt, sizeof(fake_prnt)) == 0 &&
+                  wb_pref_has_valid_prhd("/tmp/pf_prn.prefs", WB_ID_PTXT, WB_SZ_PTXT) == 0 &&
+                  wb_pref_load_printer_ex("/tmp/pf_prn.prefs", dst, &ps, &q, out_prnt, sizeof(out_prnt), &got) == 0 &&
+                  strcmp(dst->prn_driver_name, "epson_esc2") == 0 && ps == 1 && got == sizeof(fake_prnt) && out_prnt[0] == 0x5A,
+                  "Prefs IFF printer.prefs PTXT+PUNT+PDEV+PRNT round-trip");
+        }
+        CHECK(wb_pref_save_printergfx("/tmp/pf_pgfx.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_pgfx.prefs", WB_ID_PGFX, WB_SZ_PGFX) == 0 && wb_pref_load_printergfx("/tmp/pf_pgfx.prefs", dst) == 0 && dst->pg_aspect == 1 && dst->pg_dithering == 2 && dst->pg_threshold == 11 && dst->pg_density == 6, "Prefs IFF printergfx.prefs round-trip");
+        CHECK(wb_pref_save_printerps("/tmp/pf_ps.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_ps.prefs", WB_ID_PSPD, WB_SZ_PSPD) == 0 && wb_pref_load_printerps("/tmp/pf_ps.prefs", dst) == 0 && dst->ps_dpi == 600 && dst->ps_paper == 1 && dst->ps_orientation == 1 && dst->ps_margin == 54, "Prefs IFF printerps.prefs round-trip");
+        CHECK(wb_pref_save_sound("/tmp/pf_snd.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_snd.prefs", WB_ID_SOND, WB_SZ_SOND) == 0 && wb_pref_load_sound("/tmp/pf_snd.prefs", dst) == 0 && dst->snd_display_flash == TRUE && dst->snd_volume == 32 && dst->beep_freq_hz == 660 && dst->beep_ms == 200, "Prefs IFF sound.prefs round-trip");
+        CHECK(wb_pref_save_serial("/tmp/pf_ser.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_ser.prefs", WB_ID_SERL, WB_SZ_SERL) == 0 && wb_pref_load_serial("/tmp/pf_ser.prefs", dst) == 0 && dst->serial_baud == 57600 && dst->ser_bits == 7 && dst->ser_parity == 1 && dst->ser_stop == 2 && dst->ser_buf_size == 16384, "Prefs IFF serial.prefs round-trip");
+        CHECK(wb_pref_save_asl("/tmp/pf_asl.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_asl.prefs", WB_ID_ASL, WB_SZ_ASL) == 0 && wb_pref_load_asl("/tmp/pf_asl.prefs", dst) == 0 && dst->asl_sort == 2 && dst->asl_sort_order == 1 && dst->asl_sort_drawers_mode == 2 && dst->asl_show_hidden == TRUE, "Prefs IFF asl.prefs round-trip");
+        CHECK(wb_pref_save_reaction("/tmp/pf_ract.prefs", src) == 0 && wb_pref_has_valid_prhd("/tmp/pf_ract.prefs", WB_ID_RACT, WB_SZ_RACT) == 0 && wb_pref_load_reaction("/tmp/pf_ract.prefs", dst) == 0 && dst->reaction_style == 2 && dst->reac_bevel == 2 && dst->reac_glyph == 1 && dst->reac_spacing == 4, "Prefs IFF reaction.prefs round-trip");
+
+        if (assets_dir) {
+            char pbuf[256];
+            wb_prefs_state_t *ast = (wb_prefs_state_t *)calloc(1, sizeof(wb_prefs_state_t));
+            wb_prefs_init_defaults(ast);
+            #define PF_ASSET(fn, loader, cid, csz) do { \
+                snprintf(pbuf, sizeof(pbuf), "%s/Prefs/Env-Archive/Sys/%s", assets_dir, fn); \
+                CHECK(wb_pref_has_valid_prhd(pbuf, cid, csz) == 0 && loader(pbuf, ast) == 0, "asset " fn); \
+            } while (0)
+            PF_ASSET("font.prefs",       wb_pref_load_font,       WB_ID_FONT, WB_SZ_FONT);
+            PF_ASSET("palette.prefs",    wb_pref_load_palette,    WB_ID_PALT, WB_SZ_PALT);
+            PF_ASSET("wbpattern.prefs",  wb_pref_load_wbpattern,  WB_ID_PTRN, WB_SZ_PTRN);
+            PF_ASSET("screenmode.prefs", wb_pref_load_screenmode, WB_ID_SCRM, WB_SZ_SCRM);
+            PF_ASSET("overscan.prefs",   wb_pref_load_overscan,   WB_ID_OSCN, WB_SZ_OSCN);
+            PF_ASSET("pointer.prefs",    wb_pref_load_pointer,    WB_ID_PNTR, WB_SZ_PNTR);
+            PF_ASSET("input.prefs",      wb_pref_load_input,      WB_ID_INPT, WB_SZ_INPT);
+            PF_ASSET("locale.prefs",     wb_pref_load_locale,     WB_ID_LCLE, WB_SZ_LCLE);
+            PF_ASSET("icontrol.prefs",   wb_pref_load_icontrol,   WB_ID_ICTL, WB_SZ_ICTL);
+            PF_ASSET("workbench.prefs",  wb_pref_load_workbench,  WB_ID_WBNC, WB_SZ_WBNC);
+            PF_ASSET("printergfx.prefs", wb_pref_load_printergfx, WB_ID_PGFX, WB_SZ_PGFX);
+            PF_ASSET("printerps.prefs",  wb_pref_load_printerps,  WB_ID_PSPD, WB_SZ_PSPD);
+            PF_ASSET("sound.prefs",      wb_pref_load_sound,      WB_ID_SOND, WB_SZ_SOND);
+            PF_ASSET("serial.prefs",     wb_pref_load_serial,     WB_ID_SERL, WB_SZ_SERL);
+            PF_ASSET("asl.prefs",        wb_pref_load_asl,        WB_ID_ASL,  WB_SZ_ASL);
+            PF_ASSET("reaction.prefs",   wb_pref_load_reaction,   WB_ID_RACT, WB_SZ_RACT);
+            #undef PF_ASSET
+            {
+                UBYTE prnt_out[320]; ULONG pgot = 0; UBYTE ps = 0, q = 0;
+                snprintf(pbuf, sizeof(pbuf), "%s/Prefs/Env-Archive/Sys/printer.prefs", assets_dir);
+                CHECK(wb_pref_has_valid_prhd(pbuf, WB_ID_PTXT, WB_SZ_PTXT) == 0 &&
+                      wb_pref_load_printer_ex(pbuf, ast, &ps, &q, prnt_out, sizeof(prnt_out), &pgot) == 0 &&
+                      pgot == 320, "asset printer.prefs");
+            }
+            CHECK(ast->scr_w == 1024 && ast->scr_h == 768 && ast->scr_depth == 32 && ast->serial_baud == 115200 &&
+                  strcmp(ast->inp_keymap, "usa1") == 0, "asset WB 3.2 default Prefs values");
+            free(ast);
+        }
+        free(src);
+        free(dst);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

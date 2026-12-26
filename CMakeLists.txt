@@ -118,6 +118,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/os32_gfx_ext.c
         kickstart/libs/os32_libs_ext.c
         kickstart/libs/narrator_synth.c
+        workbench/prefs/wb_prefs_iff.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
@@ -333,6 +334,7 @@ if(BUILD_M68K_OS)
         workbench/utilities/wb_commodities.c
         workbench/utilities/wb_commodities_ext.c
         workbench/utilities/wb_scanner.c
+        workbench/prefs/wb_prefs_iff.c
         workbench/prefs/wb_prefs.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c

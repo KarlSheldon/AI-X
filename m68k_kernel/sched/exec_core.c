@@ -3321,26 +3321,20 @@ void prn_set_prefs(const k68_prn_prefs_t *in) {
 }
 
 int prn_save_prefs_iff(const k68_prn_prefs_t *in) {
+    extern int wb_pref_save_printer_ex(const char *path, const void *st,
+                                       uint8_t paper_size, uint8_t quality,
+                                       uint8_t left_margin, uint8_t right_margin,
+                                       const void *prnt_raw, uint32_t prnt_sz);
+    extern struct wb_prefs_state g_wb_prefs;
     k68_prn_prefs_t p = in ? *in : g_prn_prefs;
     prn_set_prefs(&p);
-    fs_stat_t st;
-    if (vfs_stat("ENVARC:Sys", &st) != 0) (void)vfs_mkdir("ENVARC:Sys");
-    struct IFFHandle *iff = AllocIFF();
-    if (!iff) return -1;
-    int rc = -1;
-    if (InitIFFasFile(iff, "ENVARC:Sys/printer.prefs", TRUE) && OpenIFF(iff, IFFF_WRITE) == 0) {
-        if (PushChunk(iff, MAKE_ID('P','R','E','F'), ID_FORM, IFFSIZE_UNKNOWN) == 0 &&
-            PushChunk(iff, 0, MAKE_ID('P','R','N','T'), (LONG)sizeof(g_prn_prefs)) == 0) {
-            if (WriteChunkBytes(iff, &g_prn_prefs, (LONG)sizeof(g_prn_prefs)) == (LONG)sizeof(g_prn_prefs)) {
-                rc = 0;
-            }
-            PopChunk(iff);
-            PopChunk(iff);
-        }
-        CloseIFF(iff);
-    }
-    FreeIFF(iff);
-    return rc;
+    int r1 = wb_pref_save_printer_ex("ENV:Sys/printer.prefs", &g_wb_prefs,
+                                     p.paper_size, p.quality, 5, 75,
+                                     &g_prn_prefs, (uint32_t)sizeof(g_prn_prefs));
+    int r2 = wb_pref_save_printer_ex("ENVARC:Sys/printer.prefs", &g_wb_prefs,
+                                     p.paper_size, p.quality, 5, 75,
+                                     &g_prn_prefs, (uint32_t)sizeof(g_prn_prefs));
+    return (r1 == 0 && r2 == 0) ? 0 : -1;
 }
 
 void prn_get_last_job(char *path_out, size_t path_sz, struct prn_pdf_result *res_out) {

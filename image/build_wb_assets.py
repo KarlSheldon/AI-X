@@ -1638,6 +1638,189 @@ def main():
     with open(os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys", "deficons.prefs"), "w") as f:
         f.write("$VER: deficons.prefs 47.1 (25.12.2026)\nMODE=DATATYPE_MATCH\nCOUNT=56\n")
 
+    # 5i. Prefs/Env-Archive/Sys/ 17 canonical NDK 3.2R4 IFF FORM PREF files
+    def build_iff_pref(chunks, prhd_ver=0, prhd_type=0, prhd_flags=0):
+        body = bytearray(b"PREF")
+        prhd = struct.pack(">BBI", prhd_ver, prhd_type, prhd_flags)
+        for cid, data in [(b"PRHD", prhd)] + list(chunks):
+            assert len(cid) == 4
+            body += cid + struct.pack(">I", len(data)) + data
+            if len(data) & 1:
+                body += b"\x00"
+        return b"FORM" + struct.pack(">I", len(body)) + bytes(body)
+
+    def _put_s(buf, off, cap, s):
+        raw = s.encode("ascii")[:cap - 1]
+        buf[off:off + len(raw)] = raw
+
+    envarc_sys = os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys")
+    # 1. font.prefs (3x FONT 156B)
+    font_chunks = []
+    for ftype, fname, fsz in [(0, "DejaVuSans.ttf", 12), (1, "topaz.font", 8), (2, "DejaVuSans.ttf", 12)]:
+        fb = bytearray(156)
+        struct.pack_into(">H", fb, 14, ftype)
+        fb[16] = 1; fb[17] = 0; fb[18] = 0
+        struct.pack_into(">H", fb, 24, fsz)
+        _put_s(fb, 28, 128, fname)
+        font_chunks.append((b"FONT", bytes(fb)))
+    with open(os.path.join(envarc_sys, "font.prefs"), "wb") as f:
+        f.write(build_iff_pref(font_chunks))
+
+    # 2. palette.prefs (PALT 400B + PRST 4B)
+    pal_b = bytearray(400)
+    def_pens = [0, 1, 1, 2, 1, 3, 1, 0, 2, 1, 2, 1]
+    for i, pen in enumerate(def_pens):
+        struct.pack_into(">H", pal_b, 16 + i * 2, pen)
+        struct.pack_into(">H", pal_b, 80 + i * 2, pen)
+    struct.pack_into(">H", pal_b, 16 + 24, 0xFFFF)
+    struct.pack_into(">H", pal_b, 80 + 24, 0xFFFF)
+    def_cols = [
+        (0xAA,0xAA,0xAA), (0x00,0x00,0x00), (0xFF,0xFF,0xFF), (0x66,0x88,0xBB),
+        (0xEE,0x44,0x44), (0x44,0xAA,0x44), (0xEE,0xAA,0x22), (0x77,0x77,0x77),
+    ]
+    for i, (r, g, b) in enumerate(def_cols):
+        off = 144 + i * 8
+        struct.pack_into(">HHHH", pal_b, off, i, r * 0x0101, g * 0x0101, b * 0x0101)
+    struct.pack_into(">H", pal_b, 144 + 64, 0xFFFF)
+    with open(os.path.join(envarc_sys, "palette.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"PALT", bytes(pal_b)), (b"PRST", struct.pack(">I", 0))]))
+
+    # 3. wbpattern.prefs (3x PTRN 24B+64B + WPCL 16B)
+    ptrn_chunks = []
+    for which, pat_id in [(0, 1), (1, 0), (2, 0)]:
+        pb = bytearray(24 + 64)
+        struct.pack_into(">HHBBH", pb, 16, which, 0, 0, 2, 64)
+        for y in range(16):
+            p0 = (0xAAAA if (y & 1) else 0x5555) if pat_id == 1 else 0x0000
+            struct.pack_into(">H", pb, 24 + y * 2, p0)
+        ptrn_chunks.append((b"PTRN", bytes(pb)))
+    ptrn_chunks.append((b"WPCL", struct.pack(">IIII", 1, 0, 0xFFAAAAAA, 0xFF989898)))
+    with open(os.path.join(envarc_sys, "wbpattern.prefs"), "wb") as f:
+        f.write(build_iff_pref(ptrn_chunks))
+
+    # 4. screenmode.prefs (SCRM 28B + SFLG 4B)
+    scrm_b = bytearray(28)
+    struct.pack_into(">IHHHH", scrm_b, 16, 0x50001300, 1024, 768, 32, 1)
+    with open(os.path.join(envarc_sys, "screenmode.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"SCRM", bytes(scrm_b)), (b"SFLG", struct.pack(">I", 1 << 6))]))
+
+    # 5. overscan.prefs (OSCN 36B + OBRD 4B)
+    oscn_b = bytearray(36)
+    struct.pack_into(">IHHHH", oscn_b, 4, 0xFEDCBA89, 0, 1024, 0, 768)
+    struct.pack_into(">IHHHHHH", oscn_b, 16, 0x50001300, 0, 0, 1024, 768, 1024, 768)
+    with open(os.path.join(envarc_sys, "overscan.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"OSCN", bytes(oscn_b)), (b"OBRD", struct.pack(">I", 0xFF0A0C10))]))
+
+    # 6. pointer.prefs (PNTR 32B + PRST 4B)
+    pntr_b = bytearray(32)
+    struct.pack_into(">HHHHHHHH", pntr_b, 16, 0, 1, 16, 16, 2, 16, 0, 0)
+    with open(os.path.join(envarc_sys, "pointer.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"PNTR", bytes(pntr_b)), (b"PRST", struct.pack(">I", 0))]))
+
+    # 7. input.prefs (INPT 44B)
+    inpt_b = bytearray(44)
+    _put_s(inpt_b, 0, 16, "usa1")
+    struct.pack_into(">HIIIIIIH", inpt_b, 16, 1, 0, 400000, 0, 500000, 0, 40000, 1)
+    with open(os.path.join(envarc_sys, "input.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"INPT", bytes(inpt_b))]))
+
+    # 8. locale.prefs (LCLE 860B)
+    lcle_b = bytearray(860)
+    _put_s(lcle_b, 16, 32, "United States")
+    _put_s(lcle_b, 48, 30, "english")
+    struct.pack_into(">iI", lcle_b, 348, 0, 0)
+    struct.pack_into(">II", lcle_b, 356 + 16, 0x55534120, 1)
+    lcle_b[356 + 24] = 1
+    _put_s(lcle_b, 356 + 25, 48, "%d-%b-%y %H:%M:%S")
+    with open(os.path.join(envarc_sys, "locale.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"LCLE", bytes(lcle_b))]))
+
+    # 9. icontrol.prefs (ICTL 38B)
+    ictl_b = bytearray(38)
+    struct.pack_into(">HHIBBBBH", ictl_b, 16, 50, 0x0040, 0x0000004D, ord('N'), ord('M'), ord('V'), ord('B'), 47)
+    struct.pack_into(">I", ictl_b, 34, 1)
+    with open(os.path.join(envarc_sys, "icontrol.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"ICTL", bytes(ictl_b))]))
+
+    # 10. workbench.prefs (WBNC 50B + WBTF)
+    wbnc_b = bytearray(50)
+    struct.pack_into(">III", wbnc_b, 0, 8192, 2000, 0)
+    struct.pack_into(">HHHH", wbnc_b, 12, 3, 3, 3, 3)
+    struct.pack_into(">H", wbnc_b, 20, 0)
+    struct.pack_into(">I", wbnc_b, 22, 30)
+    struct.pack_into(">HH", wbnc_b, 26, 1, 1)
+    struct.pack_into(">I", wbnc_b, 30, 0x00010000)
+    struct.pack_into(">HH", wbnc_b, 34, 1, 0)
+    struct.pack_into(">H", wbnc_b, 40, 1)
+    struct.pack_into(">II", wbnc_b, 42, 16, 7)
+    with open(os.path.join(envarc_sys, "workbench.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"WBNC", bytes(wbnc_b)), (b"WBTF", b"%v% (%e %p%)\x00")]))
+
+    # 11. printer.prefs (PTXT 64B + PUNT 56B + PDEV 52B + PRNT 320B)
+    ptxt_b = bytearray(64)
+    _put_s(ptxt_b, 16, 30, "generic_pdf")
+    struct.pack_into(">HHHHHHHHH", ptxt_b, 46, 0, 0, 0, 66, 0, 0, 5, 75, 1)
+    punt_b = bytearray(56)
+    struct.pack_into(">II", punt_b, 16, 0, 0)
+    _put_s(punt_b, 24, 32, "parallel.device")
+    pdev_b = bytearray(52)
+    struct.pack_into(">I", pdev_b, 16, 0)
+    _put_s(pdev_b, 20, 32, "Unit 0")
+    prnt_b = bytearray(320)
+    struct.pack_into(">BBBBBBBBBBBB", prnt_b, 0, 0, 0, 0, 1, 0, 0, 36, 1, 1, 0, 0, 0)
+    _put_s(prnt_b, 12, 128, "/tmp/PrintSpool/output.pdf")
+    struct.pack_into(">BBH", prnt_b, 140, 0, 0, 631)
+    _put_s(prnt_b, 208, 64, "/ipp/print")
+    with open(os.path.join(envarc_sys, "printer.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"PTXT", bytes(ptxt_b)), (b"PUNT", bytes(punt_b)),
+                                (b"PDEV", bytes(pdev_b)), (b"PRNT", bytes(prnt_b))]))
+
+    # 12. printergfx.prefs (PGFX 38B)
+    pgfx_b = bytearray(38)
+    struct.pack_into(">HHHHBBHHB", pgfx_b, 16, 0, 2, 0, 8, 0, 0, 0, 0, 4)
+    with open(os.path.join(envarc_sys, "printergfx.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"PGFX", bytes(pgfx_b))]))
+
+    # 13. printerps.prefs (PSPD 124B)
+    pspd_b = bytearray(124)
+    pspd_b[16] = 0; pspd_b[17] = 0
+    struct.pack_into(">IIIII", pspd_b, 20, 1, 595275, 841889, 300, 300)
+    pspd_b[40] = 0; pspd_b[41] = 0; pspd_b[42] = 0; pspd_b[43] = 1
+    struct.pack_into(">IIIIII", pspd_b, 52, 36000, 36000, 36000, 36000, 10000, 2000)
+    struct.pack_into(">IIII", pspd_b, 84, 36000, 36000, 523275, 769889)
+    pspd_b[100] = 0; pspd_b[101] = 2; pspd_b[102] = 0
+    pspd_b[112] = 0; pspd_b[113] = 6; pspd_b[115] = 3
+    with open(os.path.join(envarc_sys, "printerps.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"PSPD", bytes(pspd_b))]))
+
+    # 14. sound.prefs (SOND 284B + SFRQ 4B)
+    sond_b = bytearray(284)
+    struct.pack_into(">HHHHHH", sond_b, 16, 0, 1, 0, 48, 252, 120)
+    with open(os.path.join(envarc_sys, "sound.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"SOND", bytes(sond_b)), (b"SFRQ", struct.pack(">I", 880))]))
+
+    # 15. serial.prefs (SERL 34B)
+    serl_b = bytearray(34)
+    struct.pack_into(">IIIIBBBBB", serl_b, 12, 0, 115200, 4096, 4096, 1, 1, 0, 8, 1)
+    with open(os.path.join(envarc_sys, "serial.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"SERL", bytes(serl_b))]))
+
+    # 16. asl.prefs (ASL  26B)
+    asl_b = bytearray(26)
+    struct.pack_into(">BBBBHHBB", asl_b, 16, 0, 1, 0, 0, 10, 10, 50, 60)
+    with open(os.path.join(envarc_sys, "asl.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"ASL ", bytes(asl_b))]))
+
+    # 17. reaction.prefs (RACT 546B + RXEX 8B)
+    ract_b = bytearray(546)
+    struct.pack_into(">HHHHHHHHH", ract_b, 0, 1, 0, 2, 1, 1, 0, 1, 0, 1)
+    struct.pack_into(">H", ract_b, 22, 8)
+    struct.pack_into(">H", ract_b, 30, 12)
+    _put_s(ract_b, 34, 128, "topaz.font")
+    _put_s(ract_b, 162, 128, "DejaVuSans.ttf")
+    with open(os.path.join(envarc_sys, "reaction.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"RACT", bytes(ract_b)), (b"RXEX", struct.pack(">IBBBB", 1, 1, 0, 0, 0))]))
+
     # 6. Authentic Sample Media Files (Colour + Monochrome)
     samp = os.path.join(sys_dir, "Samples")
     boing = make_boing_frame(192, 144, 0)

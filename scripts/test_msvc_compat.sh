@@ -80,6 +80,7 @@ WB_SRCS=(
   kickstart/libs/mui_mcc.c
   kickstart/libs/ext_compat_libs.c
   kickstart/libs/reaction_classes.c
+  workbench/prefs/wb_prefs_iff.c
   tests/workbench/test_workbench_subsystems.c
 )
 NET_SRCS=(
@@ -187,6 +188,7 @@ host_files = [
     "kickstart/libs/mui_mcc.c",
     "kickstart/libs/ext_compat_libs.c",
     "kickstart/libs/reaction_classes.c",
+    "workbench/prefs/wb_prefs_iff.c",
     "tests/workbench/test_workbench_subsystems.c",
     "m68k_kernel/net/tcpip_stack.c",
     "tests/net/test_tcpip_stack.c",
