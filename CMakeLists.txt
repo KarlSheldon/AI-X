@@ -465,6 +465,8 @@ if(BUILD_M68K_OS)
         "Compressors/xpkNONE.library:xpk_sublibs.c:-DXPK_SUB_NONE"
         "Compressors/xpkSQSH.library:xpk_sublibs.c:-DXPK_SUB_SQSH"
         "Compressors/xpkNUKE.library:xpk_sublibs.c:-DXPK_SUB_NUKE"
+        "amigavector.library:amigavector_lib.c:"
+        "warp3d.library:warp3d_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
@@ -729,6 +731,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
 
         set(BP7_SDK_SRCS
             ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_gfx.c
+            ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_gfx2d3d.c
         )
         set(BP7_SDK_AMIGA ${CMAKE_BINARY_DIR}/libbp7sdk_amiga.a)
         set(BP7_SDK_POSIX ${CMAKE_BINARY_DIR}/libbp7sdk_posix.a)

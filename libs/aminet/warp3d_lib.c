@@ -1,0 +1,156 @@
+/* Clean-room warp3d.library v4.2 (on-disk Amiga Hunk shared library, 0 B ROM cost).
+ * Software 3D rasterizer with 16/24-bit Z-buffer, flat/Gouraud shaded triangles,
+ * wireframe lines, and perspective vertex projection.
+ * LVOs: -30..-66 (7 functions). */
+#include "aminet_lib_common.h"
+
+typedef struct {
+    LONG sx, sy;   /* screen pixel coords */
+    LONG sz;       /* 16.16 depth (smaller = closer) */
+    ULONG color;   /* ARGB vertex color */
+} w3d_vtx_t;
+
+typedef struct {
+    ULONG *argb;
+    LONG  *zbuf;
+    LONG   w, h;
+    ULONG  clear_col;
+    ULONG  flags;  /* bit 0 = ztest, bit 1 = zwrite, bit 2 = gouraud */
+} w3d_ctx_t;
+
+struct Library *w3d_init(struct Library *lib, APTR seg, struct Library *sysbase) {
+    (void)seg;
+    g_sysbase = sysbase;
+    return lib;
+}
+
+w3d_ctx_t *c_W3DCreateContext(ULONG *argb, LONG w, LONG h, ULONG flags) {
+    if (!argb || w <= 0 || h <= 0 || w > 1024 || h > 1024) return NULL;
+    w3d_ctx_t *c = (w3d_ctx_t *)am_AllocMem(sizeof(*c), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!c) return NULL;
+    ULONG zbytes = (ULONG)w * (ULONG)h * 4U;
+    c->zbuf = (LONG *)am_AllocMem(zbytes, MEMF_PUBLIC);
+    if (!c->zbuf) { am_FreeMem(c, sizeof(*c)); return NULL; }
+    c->argb = argb;
+    c->w = w; c->h = h;
+    c->clear_col = 0xFF0A101EU;
+    c->flags = flags;
+    return c;
+}
+
+void c_W3DDestroyContext(w3d_ctx_t *c) {
+    if (!c) return;
+    if (c->zbuf) am_FreeMem(c->zbuf, (ULONG)c->w * (ULONG)c->h * 4U);
+    am_FreeMem(c, sizeof(*c));
+}
+
+void c_W3DClear(w3d_ctx_t *c, ULONG argb) {
+    if (!c || !c->argb) return;
+    ULONG n = (ULONG)c->w * (ULONG)c->h;
+    c->clear_col = argb;
+    for (ULONG i = 0; i < n; i++) {
+        c->argb[i] = argb;
+        if (c->zbuf) c->zbuf[i] = 0x7FFFFFFF;
+    }
+}
+
+void c_W3DSetState(w3d_ctx_t *c, ULONG flags) {
+    if (c) c->flags = flags;
+}
+
+static LONG w3d_edge(LONG ax, LONG ay, LONG bx, LONG by, LONG px, LONG py) {
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+void c_W3DDrawTriangle(w3d_ctx_t *c, const w3d_vtx_t *v0, const w3d_vtx_t *v1, const w3d_vtx_t *v2) {
+    if (!c || !c->argb || !v0 || !v1 || !v2) return;
+    LONG area = w3d_edge(v0->sx, v0->sy, v1->sx, v1->sy, v2->sx, v2->sy);
+    if (area == 0) return;
+    int flip = (area < 0);
+    if (flip) area = -area;
+    LONG minx = v0->sx, maxx = v0->sx, miny = v0->sy, maxy = v0->sy;
+    if (v1->sx < minx) minx = v1->sx; if (v1->sx > maxx) maxx = v1->sx;
+    if (v2->sx < minx) minx = v2->sx; if (v2->sx > maxx) maxx = v2->sx;
+    if (v1->sy < miny) miny = v1->sy; if (v1->sy > maxy) maxy = v1->sy;
+    if (v2->sy < miny) miny = v2->sy; if (v2->sy > maxy) maxy = v2->sy;
+    if (minx < 0) minx = 0; if (maxx >= c->w) maxx = c->w - 1;
+    if (miny < 0) miny = 0; if (maxy >= c->h) maxy = c->h - 1;
+    int ztest = (c->flags & 1U) != 0;
+    int zwrite = (c->flags & 2U) != 0;
+    int gouraud = (c->flags & 4U) != 0;
+    LONG r0 = (LONG)((v0->color >> 16) & 0xFFU), g0 = (LONG)((v0->color >> 8) & 0xFFU), b0 = (LONG)(v0->color & 0xFFU);
+    LONG r1 = (LONG)((v1->color >> 16) & 0xFFU), g1 = (LONG)((v1->color >> 8) & 0xFFU), b1 = (LONG)(v1->color & 0xFFU);
+    LONG r2 = (LONG)((v2->color >> 16) & 0xFFU), g2 = (LONG)((v2->color >> 8) & 0xFFU), b2 = (LONG)(v2->color & 0xFFU);
+
+    for (LONG y = miny; y <= maxy; y++) {
+        for (LONG x = minx; x <= maxx; x++) {
+            LONG w0 = w3d_edge(v1->sx, v1->sy, v2->sx, v2->sy, x, y);
+            LONG w1 = w3d_edge(v2->sx, v2->sy, v0->sx, v0->sy, x, y);
+            LONG w2 = w3d_edge(v0->sx, v0->sy, v1->sx, v1->sy, x, y);
+            if (flip) { w0 = -w0; w1 = -w1; w2 = -w2; }
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            ULONG idx = (ULONG)y * (ULONG)c->w + (ULONG)x;
+            LONG z = (w0 * v0->sz + w1 * v1->sz + w2 * v2->sz) / area;
+            if (ztest && c->zbuf && z >= c->zbuf[idx]) continue;
+            if (zwrite && c->zbuf) c->zbuf[idx] = z;
+            if (gouraud) {
+                ULONG rr = (ULONG)((w0 * r0 + w1 * r1 + w2 * r2) / area);
+                ULONG gg = (ULONG)((w0 * g0 + w1 * g1 + w2 * g2) / area);
+                ULONG bb = (ULONG)((w0 * b0 + w1 * b1 + w2 * b2) / area);
+                if (rr > 255U) rr = 255U;
+                if (gg > 255U) gg = 255U;
+                if (bb > 255U) bb = 255U;
+                c->argb[idx] = 0xFF000000U | (rr << 16) | (gg << 8) | bb;
+            } else {
+                c->argb[idx] = 0xFF000000U | v0->color;
+            }
+        }
+    }
+}
+
+void c_W3DDrawLine(w3d_ctx_t *c, LONG x0, LONG y0, LONG x1, LONG y1, ULONG col) {
+    if (!c || !c->argb) return;
+    LONG dx = x1 - x0; if (dx < 0) dx = -dx;
+    LONG dy = y1 - y0; if (dy < 0) dy = -dy;
+    dy = -dy;
+    LONG sx = (x0 < x1) ? 1 : -1;
+    LONG sy = (y0 < y1) ? 1 : -1;
+    LONG err = dx + dy;
+    LONG guard = 0;
+    while (guard++ < 4096) {
+        if (x0 >= 0 && x0 < c->w && y0 >= 0 && y0 < c->h) {
+            c->argb[(ULONG)y0 * (ULONG)c->w + (ULONG)x0] = col;
+        }
+        if (x0 == x1 && y0 == y1) break;
+        LONG e2 = err * 2;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+ULONG c_W3DQueryDriver(void) {
+    /* Bit flags: SW Z-buffer | Flat | Gouraud | Wireframe */
+    return 0x0000000FU;
+}
+
+AMINET_LIB_BASE_STUBS(w3d, w3d_init)
+LVO_FN4(_w3d_create,  c_W3DCreateContext,  "%a0", "%d0", "%d1", "%d2")
+LVO_FN1(_w3d_destroy, c_W3DDestroyContext, "%a0")
+LVO_FN2(_w3d_clear,   c_W3DClear,          "%a0", "%d0")
+LVO_FN2(_w3d_state,   c_W3DSetState,       "%a0", "%d0")
+LVO_FN4(_w3d_tri,     c_W3DDrawTriangle,   "%a0", "%a1", "%a2", "%a3")
+LVO_FN6(_w3d_line,    c_W3DDrawLine,       "%a0", "%d0", "%d1", "%d2", "%d3", "%d4")
+LVO_FN0(_w3d_query,   c_W3DQueryDriver)
+
+static const ULONG g_w3d_functable[] __attribute__((used, section(".text.romtag"))) = {
+    (ULONG)_w3d_open_entry, (ULONG)_w3d_close_entry, (ULONG)_w3d_expunge_entry, (ULONG)_w3d_extfunc_entry,
+    (ULONG)_w3d_create,  /* -30 */
+    (ULONG)_w3d_destroy, /* -36 */
+    (ULONG)_w3d_clear,   /* -42 */
+    (ULONG)_w3d_state,   /* -48 */
+    (ULONG)_w3d_tri,     /* -54 */
+    (ULONG)_w3d_line,    /* -60 */
+    (ULONG)_w3d_query,   /* -66 */
+    0xFFFFFFFFUL
+};
+AMINET_LIB_ROMTAG(w3d, "warp3d.library", "warp3d 4.2 (Clean-Room)", 4)

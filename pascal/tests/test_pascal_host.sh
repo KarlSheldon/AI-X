@@ -34,7 +34,7 @@ check_magic() {
 }
 
 echo "[PASCAL-HOST] Cross-compiling all examples for -Tamiga (Hunk) & -Tposix (ELF32)..."
-for ex in hello_bp7 fpc_modern tv_demo amiga_native blitter_sprite_demo; do
+for ex in hello_bp7 fpc_modern tv_demo amiga_native blitter_sprite_demo vector_2d_demo engine_3d_demo; do
   mode="-Mtp"
   [[ "${ex}" == "fpc_modern" ]] && mode="-Mobjfpc"
   echo "=== ${ex} (-Tamiga) ==="
