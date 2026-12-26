@@ -388,7 +388,7 @@ def main():
             os.chmod(aw_dst, 0o755)
             print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
-                       "amigamarkdown", "amigajson", "amigapdf"):
+                       "amigamarkdown", "amigajson", "amigapdf", "amidock"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)

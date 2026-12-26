@@ -428,3 +428,14 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - `Loc_FormatString()` adds positional specifier support (`%1$s`, `%2$ld`, `%1$lu`, `%2$lx`, `%1$c`).
 - **`PREFS` ARexx Port (`arexx/engine/arexx_ports.c`):**
   - Added `KEYMAP [<name>]` and `LOCALE [<name>]` live switching verbs.
+
+## Wave 5: AmiDock Floating Dock, Borderless WB Windows & `amiga_cpu_query()`
+
+- **NDK / Kernel Bridge (`ndk/include_ext/amigaos68k/amiga_lvo.h`, `ndk/libamiga/amiga_elf_bridge.c`, `m68k_kernel/posix/posix_loaders.c`):**
+  - `AMIGA_WB_WIN_BORDERLESS` (`0x0001`), `AMIGA_WB_WIN_POS` (`0x0002`), and `amiga_wb_win_open_at(title, x, y, w, h, flags)` (op `7`, clamped `64..1024 x 32..768`, `WFLG_BORDERLESS`).
+  - `amiga_cpu_info_t` + `amiga_cpu_query(out)` (`SYS_AMIGA_LVO` op `31`), exposing live `PV_CPUCTL` profile, FPU, MMU, compat, CACR, cycle, and instruction counters to user mode.
+- **AmiDock 1.0 (`apps/amidock/amidock.c`, `/usr/bin/amidock`, `SYS:WBStartup/AmiDock`, 17 KiB ELF, 186 B `.extrom` delta):**
+  - Borderless bottom/top floating rounded glass capsule (`740x76`), 8 procedural GlowIcon tiles (`Shell`, `Web`, `MultiView`, `TextEdit`, `BP7 IDE`, `SysSpeed`, `Prefs`, `Calc`), hover magnification (`40->50px`) with tooltip pill, and 4 live dockies (`CPU`, `MEM`, `CLK`, `Trash`).
+  - Persistent `ENVARC:Sys/amidock.prefs` (`POSITION`, `MAGNIFY`, `AUTOHIDE`, `ITEMS`).
+  - ARexx port `AMIDOCK` (`AMIDOCK.1`): `PING`, `STATUS`, `POSITION <TOP|BOTTOM>`, `ADD`, `REMOVE`, `HOVER`, `LAUNCH`, `SAVE`, `QUIT`.
+  - CLI flags: `--headless`/`--once`, `--selftest`, `--hover <idx>`, `--position <TOP|BOTTOM>`, `--hold-ms`/`--demo-ms <N>`.

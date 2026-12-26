@@ -48,7 +48,23 @@ void  amiga_close_library(void *lib_base);
 int   amiga_mount_container(const char *image_path, const char *dev_hint, char out_dev[32]);
 int   amiga_unmount_container(const char *dev_or_path);
 int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
+#define AMIGA_WB_WIN_BORDERLESS 0x0001UL
+#define AMIGA_WB_WIN_POS        0x0002UL
+
+typedef struct amiga_cpu_info {
+    uint32_t profile;
+    uint32_t fpu_mode;
+    uint32_t mmu_flags;
+    uint32_t compat_flags;
+    uint32_t cacr;
+    uint32_t cycles_lo;
+    uint32_t cycles_hi;
+    uint32_t insns_lo;
+    uint32_t insns_hi;
+} amiga_cpu_info_t;
+
 int   amiga_wb_win_open(const char *title, unsigned long w, unsigned long h, unsigned long flags);
+int   amiga_wb_win_open_at(const char *title, long x, long y, unsigned long w, unsigned long h, unsigned long flags);
 int   amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsigned long h);
 int   amiga_wb_win_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
 int   amiga_wb_win_set_title(int handle, const char *title);
@@ -69,6 +85,7 @@ typedef struct amiga_mem_info {
 
 int   amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t *out_argb, unsigned long max_bytes);
 int   amiga_mem_query(amiga_mem_info_t *out);
+int   amiga_cpu_query(amiga_cpu_info_t *out);
 int   amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes);
 int   amiga_wb_print_window(int handle, const char *job_title, unsigned long y_off, unsigned long crop_h);
 int   amiga_wb_print_file(const char *path);

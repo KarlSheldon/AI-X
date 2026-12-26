@@ -1855,6 +1855,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "AMIGAMARKDOWN") == 0){ extern int cmd_amigamarkdown(const char *); return cmd_amigamarkdown(args); }
     if (k68_stricmp(cmd, "AMIGAJSON") == 0)    { extern int cmd_amigajson(const char *); return cmd_amigajson(args); }
     if (k68_stricmp(cmd, "AMIGAPDF") == 0)     { extern int cmd_amigapdf(const char *); return cmd_amigapdf(args); }
+    if (k68_stricmp(cmd, "AMIDOCK") == 0)      { extern int cmd_amidock(const char *); return cmd_amidock(args); }
     if (k68_stricmp(cmd, "BP7IDE") == 0 || k68_stricmp(cmd, "BP") == 0) return cmd_bp7ide(args);
     if (k68_stricmp(cmd, "FP") == 0)           return exec_any_binary("/usr/bin/fp", (args && args[0]) ? args : "");
     if (k68_stricmp(cmd, "BPC") == 0)          return cmd_bpc(args);

@@ -67,6 +67,12 @@ int amiga_wb_win_open(const char *title, unsigned long w, unsigned long h, unsig
     return (int)amiga_sys5(7, (long)(uintptr_t)title, (long)wh, (long)flags, 0);
 }
 
+int amiga_wb_win_open_at(const char *title, long x, long y, unsigned long w, unsigned long h, unsigned long flags) {
+    unsigned long wh = ((w & 0xFFFFUL) << 16) | (h & 0xFFFFUL);
+    unsigned long xy = (((unsigned long)x & 0xFFFFUL) << 16) | ((unsigned long)y & 0xFFFFUL);
+    return (int)amiga_sys5(7, (long)(uintptr_t)title, (long)wh, (long)(flags | AMIGA_WB_WIN_POS), (long)xy);
+}
+
 int amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsigned long h) {
     return (int)amiga_sys5(8, (long)handle, (long)(uintptr_t)argb, (long)w, (long)h);
 }
@@ -106,6 +112,10 @@ int amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t *
 
 int amiga_mem_query(amiga_mem_info_t *out) {
     return (int)amiga_sys5(24, (long)(uintptr_t)out, 0, 0, 0);
+}
+
+int amiga_cpu_query(amiga_cpu_info_t *out) {
+    return (int)amiga_sys5(31, (long)(uintptr_t)out, 0, 0, 0);
 }
 
 int amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes) {

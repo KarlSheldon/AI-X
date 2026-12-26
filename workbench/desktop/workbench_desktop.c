@@ -960,6 +960,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "AmigaMarkdown") == 0) { wb_app_amigamarkdown(NULL); return; }
     if (wb_stricmp(base, "AmigaJSON") == 0) { wb_app_amigajson(NULL); return; }
     if (wb_stricmp(base, "AmigaPDF") == 0) { wb_app_amigapdf(NULL); return; }
+    if (wb_stricmp(base, "AmiDock") == 0) { wb_app_amidock(NULL); return; }
     if (wb_stricmp(base, "BP7IDE") == 0 || wb_stricmp(base, "BP") == 0) { wb_app_bp7ide(NULL); return; }
     if (wb_stricmp(base, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(base, "MUI") == 0 || wb_stricmp(base, "MUIPrefs") == 0) { wb_app_prefs_mui(); return; }
@@ -1110,6 +1111,7 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "AmigaMarkdown") == 0) { wb_app_amigamarkdown(arg); return; }
     if (wb_stricmp(app_name, "AmigaJSON") == 0) { wb_app_amigajson(arg); return; }
     if (wb_stricmp(app_name, "AmigaPDF") == 0) { wb_app_amigapdf(arg); return; }
+    if (wb_stricmp(app_name, "AmiDock") == 0) { wb_app_amidock(arg); return; }
     if (wb_stricmp(app_name, "BP7IDE") == 0 || wb_stricmp(app_name, "BP") == 0) { wb_app_bp7ide(arg); return; }
     if (wb_stricmp(app_name, "DiskDoctor") == 0) { wb_app_diskdoctor(arg); return; }
     if (wb_stricmp(app_name, "FastMemFirst") == 0) { wb_app_fastmemfirst(); return; }

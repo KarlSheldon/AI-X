@@ -3209,12 +3209,24 @@ def main():
         ("ToolsMenu",    (135,105,185),-12),
         ("TitleClock",   (70,155,145), -13),
         ("MouseAccel",   (180,105,90), -14),
+        ("AmiDock",      (56,140,220), -10),
     ]
     for nm, col, pri in wbstartup_items:
         p = os.path.join(sys_dir, "WBStartup", nm)
         with open(p, "w") as f: f.write(f"WBAPP={nm}\n")
         with open(p + ".info", "wb") as f:
             f.write(build_info_bytes(3, col, tooltypes=["DONOTWAIT", f"STARTPRI={pri}", "CX_POPUP=NO"]))
+    # Default AmiDock preferences in ENVARC:Sys/amidock.prefs
+    envarc_sys = os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys")
+    os.makedirs(envarc_sys, exist_ok=True)
+    with open(os.path.join(envarc_sys, "amidock.prefs"), "w") as f:
+        f.write(
+            "# AmiDock 1.0 Preferences\n"
+            "POSITION=BOTTOM\n"
+            "MAGNIFY=1\n"
+            "AUTOHIDE=0\n"
+            "ITEMS=Shell,Web,MultiView,TextEdit,BP7 IDE,SysSpeed,Prefs,Calc\n"
+        )
 
     mv_samples = [
         ("boing.ilbm",(210,50,50)), ("amiga_logo.png",(210,50,50)), ("palette_test.bmp",(210,110,40)),

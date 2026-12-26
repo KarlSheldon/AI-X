@@ -921,7 +921,19 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(amigapdf_m68k ALL DEPENDS ${AMIGAPDF_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN})
+        set(AMIDOCK_BIN ${CMAKE_BINARY_DIR}/amidock)
+        add_custom_command(
+            OUTPUT ${AMIDOCK_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/amidock/amidock.c ${NDK_LIBAMIGA_ELF}
+                    -o ${AMIDOCK_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIDOCK_BIN} ${AMIDOCK_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIDOCK_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/amidock/amidock.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amidock_m68k ALL DEPENDS ${AMIDOCK_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AMIDOCK_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

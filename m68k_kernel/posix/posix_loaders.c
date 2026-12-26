@@ -8696,13 +8696,34 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (!title[0]) k68_strcpy(title, "AmigaOS Window");
                 ULONG req_w = (d3 >> 16) & 0xFFFFU;
                 ULONG req_h = d3 & 0xFFFFU;
-                if (req_w < 160U) req_w = 640U;
-                if (req_h < 120U) req_h = 400U;
-                if (req_w > 1002U) req_w = 1002U;
-                if (req_h > 712U) req_h = 712U;
+                int borderless = (d4 & 1U) != 0;
+                int has_pos    = (d4 & 2U) != 0;
+                if (borderless) {
+                    if (req_w < 64U) req_w = 64U;
+                    if (req_h < 32U) req_h = 32U;
+                    if (req_w > 1024U) req_w = 1024U;
+                    if (req_h > 768U) req_h = 768U;
+                } else {
+                    if (req_w < 160U) req_w = 640U;
+                    if (req_h < 120U) req_h = 400U;
+                    if (req_w > 1002U) req_w = 1002U;
+                    if (req_h > 712U) req_h = 712U;
+                }
                 int slot = -1;
                 for (int i = 0; i < MAX_EXT_WINS; i++) if (!g_ext_wins[i].used) { slot = i; break; }
                 if (slot < 0) { res = -EBUSY; break; }
+                ULONG wx = (ULONG)(48 + slot * 20);
+                ULONG wy = (ULONG)(28 + slot * 16);
+                if (has_pos) {
+                    long px = (long)(int16_t)((d5 >> 16) & 0xFFFFU);
+                    long py = (long)(int16_t)(d5 & 0xFFFFU);
+                    if (px < 0) px = 0;
+                    if (py < 0) py = 0;
+                    if ((ULONG)px + req_w > 1024U) px = (1024 > (long)req_w) ? (1024L - (long)req_w) : 0;
+                    if ((ULONG)py + req_h > 768U)  py = (768  > (long)req_h) ? (768L  - (long)req_h) : 0;
+                    wx = (ULONG)px;
+                    wy = (ULONG)py;
+                }
                 wb_ext_win_t *ew = &g_ext_wins[slot];
                 k68_memset(ew, 0, sizeof(*ew));
                 ew->used = true;
@@ -8713,12 +8734,14 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (!ew->buf) { ew->used = false; res = -ENOMEM; break; }
                 k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
                 struct TagItem wt[8];
-                wt[0].ti_Tag = WA_Left;   wt[0].ti_Data = (ULONG)(48 + slot * 20);
-                wt[1].ti_Tag = WA_Top;    wt[1].ti_Data = (ULONG)(28 + slot * 16);
-                wt[2].ti_Tag = WA_Width;  wt[2].ti_Data = req_w + 22U;
-                wt[3].ti_Tag = WA_Height; wt[3].ti_Data = req_h + 36U;
+                wt[0].ti_Tag = WA_Left;   wt[0].ti_Data = wx;
+                wt[1].ti_Tag = WA_Top;    wt[1].ti_Data = wy;
+                wt[2].ti_Tag = WA_Width;  wt[2].ti_Data = borderless ? req_w : (req_w + 22U);
+                wt[3].ti_Tag = WA_Height; wt[3].ti_Data = borderless ? req_h : (req_h + 36U);
                 wt[4].ti_Tag = WA_Title;  wt[4].ti_Data = (ULONG)(uintptr_t)title;
-                wt[5].ti_Tag = WA_Flags;  wt[5].ti_Data = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE;
+                wt[5].ti_Tag = WA_Flags;  wt[5].ti_Data = borderless
+                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
+                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE);
                 wt[6].ti_Tag = WA_IDCMP;  wt[6].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE;
                 wt[7].ti_Tag = TAG_DONE;  wt[7].ti_Data = 0;
                 ew->win = OpenWindowTagList(NULL, wt);
@@ -9068,6 +9091,24 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     }
                     res = found ? 0 : -ENOENT;
                 }
+            } else if (d1 == 31) {
+                /* AMIGA_LVO_CPU_QUERY: copy live PV_CPUCTL registers/counters to user struct */
+                if (!d2) { res = -EINVAL; break; }
+                struct {
+                    uint32_t profile, fpu_mode, mmu_flags, compat_flags, cacr;
+                    uint32_t cycles_lo, cycles_hi, insns_lo, insns_hi;
+                } ci;
+                k68_memset(&ci, 0, sizeof(ci));
+                ci.profile      = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+                ci.fpu_mode     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+                ci.mmu_flags    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS);
+                ci.compat_flags = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT);
+                ci.cacr         = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR);
+                ci.cycles_lo    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CYCLES_LO);
+                ci.cycles_hi    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CYCLES_HI);
+                ci.insns_lo     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_LO);
+                ci.insns_hi     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_HI);
+                res = (u_copy_to(p, d2, &ci, sizeof(ci)) == 0) ? 0 : -EFAULT;
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));
