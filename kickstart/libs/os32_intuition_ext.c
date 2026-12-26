@@ -154,13 +154,30 @@ LONG SetMouseQueue(struct Window *win, ULONG queueLength) {
 }
 
 static struct List g_pubscr_list;
+typedef struct {
+    struct Node psn_Node;
+    struct Screen *psn_Screen;
+    UWORD psn_Flags;
+    WORD psn_VisitorCount;
+    struct Task *psn_SigTask;
+    UBYTE psn_SigBit;
+    UBYTE psn_Pad;
+} wb_pubscr_node_t;
+static wb_pubscr_node_t g_wb_psn;
 struct List *LockPubScreenList(void) {
     struct Screen *wb = intuition_get_wb_screen();
     wb_memset(&g_pubscr_list, 0, sizeof(g_pubscr_list));
     g_pubscr_list.lh_Head = (struct Node *)&g_pubscr_list.lh_Tail;
     g_pubscr_list.lh_TailPred = (struct Node *)&g_pubscr_list.lh_Head;
     if (wb) {
-        g_pubscr_list.lh_Head = (struct Node *)wb;
+        wb_memset(&g_wb_psn, 0, sizeof(g_wb_psn));
+        g_wb_psn.psn_Node.ln_Succ = (struct Node *)&g_pubscr_list.lh_Tail;
+        g_wb_psn.psn_Node.ln_Pred = (struct Node *)&g_pubscr_list.lh_Head;
+        g_wb_psn.psn_Node.ln_Type = 0;
+        g_wb_psn.psn_Node.ln_Name = g_def_pubscr_name;
+        g_wb_psn.psn_Screen = wb;
+        g_pubscr_list.lh_Head = &g_wb_psn.psn_Node;
+        g_pubscr_list.lh_TailPred = &g_wb_psn.psn_Node;
     }
     return &g_pubscr_list;
 }

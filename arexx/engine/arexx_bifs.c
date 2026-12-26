@@ -1441,5 +1441,6 @@ int rx_call_bif(rx_ctx_t *ctx, const char *fn, int argc, char **argv, char *out,
     if (bif_math(ctx, fn, argc, argv, out, osz)) return 1;
     if (bif_io(fn, argc, argv, out, osz)) return 1;
     if (bif_sys_support(ctx, fn, argc, argv, out, osz)) return 1;
+    if (rx_lib_call_external(fn, argc, argv, out, osz)) return 1;
     return 0;
 }

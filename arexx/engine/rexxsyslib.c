@@ -275,6 +275,46 @@ int rx_lib_rem(const char *name) {
     return 0;
 }
 
+int rx_lib_call_external(const char *fn, int argc, char **argv, char *out, size_t osz) {
+#ifdef PFS3_FREESTANDING
+    extern LONG k68_call_arexx_query(APTR lib, LONG lvo, APTR rm, APTR *res_out);
+    if (!fn || !fn[0] || !out || !osz) return 0;
+    for (int i = 0; i < g_rx_lib_count; i++) {
+        const char *ln = g_rx_libs[i];
+        if (k68_stricmp(ln, "rexxsupport.library") == 0 ||
+            k68_stricmp(ln, "rexxmathlib.library") == 0 ||
+            k68_stricmp(ln, "rexxdossupport.library") == 0 ||
+            k68_stricmp(ln, "rexxreqtools.library") == 0) {
+            continue;
+        }
+        struct Library *lib = exec_open_library(ln, 0);
+        if (!lib) continue;
+        struct RexxMsg rm;
+        k68_memset(&rm, 0, sizeof(rm));
+        rm.rm_Args[0] = (STRPTR)fn;
+        int narg = (argc < 15) ? argc : 15;
+        for (int a = 0; a < narg; a++) rm.rm_Args[a + 1] = (STRPTR)argv[a];
+        APTR res_arg = NULL;
+        LONG rc = k68_call_arexx_query(lib, -30, &rm, &res_arg);
+        if (rc == 0) {
+            if (res_arg) {
+                k68_strncpy(out, (const char *)res_arg, osz);
+                rxs_DeleteArgstring((STRPTR)res_arg);
+            } else {
+                out[0] = '\0';
+            }
+            exec_close_library(lib);
+            return 1;
+        }
+        if (res_arg) rxs_DeleteArgstring((STRPTR)res_arg);
+        exec_close_library(lib);
+    }
+#else
+    (void)fn; (void)argc; (void)argv; (void)out; (void)osz;
+#endif
+    return 0;
+}
+
 void rx_lib_list(char *out, size_t osz) {
     if (!out || !osz) return;
     out[0] = '\0';

@@ -1142,6 +1142,24 @@ k68_call_lib_lvo:
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
 
+.global k68_call_arexx_query
+k68_call_arexx_query:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a6        /* lib */
+    move.l  52(%sp), %d2        /* lvo (e.g. -30) */
+    move.l  56(%sp), %a0        /* rm */
+    move.l  60(%sp), %a1        /* res_out */
+    move.l  %a1, %a3            /* preserve res_out across call */
+    move.l  %a6, %a2
+    add.l   %d2, %a2
+    jsr     (%a2)
+    tst.l   %a3
+    beq.s   1f
+    move.l  %a0, (%a3)          /* store returned argstring in *res_out */
+1:
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
 .global lvo2_exec_stackswap
 lvo2_exec_stackswap:
     move.l  (%sp)+, %a1

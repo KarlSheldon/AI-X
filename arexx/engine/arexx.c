@@ -1490,19 +1490,21 @@ static void rx_exec_unit(rx_ctx_t *ctx) {
     if (kw_match(stmt, "CALL")) {
         const char *p = stmt + 4; while (*p && rx_is_ws(*p)) p++;
         char fn[32]; size_t fi = 0;
-        while (*p && !rx_is_ws(*p) && *p != ',' && fi + 1 < sizeof(fn)) fn[fi++] = rx_up(*p++);
+        while (*p && !rx_is_ws(*p) && *p != ',' && *p != '(' && fi + 1 < sizeof(fn)) fn[fi++] = rx_up(*p++);
         fn[fi] = '\0';
+        int has_paren = 0;
+        if (*p == '(') { has_paren = 1; p++; }
         char ab[8][RX_VAL_SZ]; char *argv[8]; int argc = 0;
         for (int i = 0; i < 8; i++) { ab[i][0] = '\0'; argv[i] = ab[i]; }
         while (*p && argc < 8) {
             while (*p && rx_is_ws(*p)) p++;
-            if (!*p) break;
+            if (!*p || (has_paren && *p == ')')) break;
             char seg[160]; size_t si = 0; char q = 0; int pd = 0;
             while (*p && si + 1 < sizeof(seg)) {
                 if (q) { if (*p == q) q = 0; }
                 else if (*p == '\'' || *p == '"') q = *p;
                 else if (*p == '(') pd++;
-                else if (*p == ')' && pd > 0) pd--;
+                else if (*p == ')') { if (pd > 0) pd--; else if (has_paren) break; }
                 else if (pd == 0 && *p == ',') break;
                 seg[si++] = *p++;
             }

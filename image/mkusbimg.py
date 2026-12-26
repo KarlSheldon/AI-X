@@ -354,10 +354,27 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
+        # Stage clean-room on-disk Aminet Hunk shared libraries (0 B ROM cost)
+        al_dir = os.path.join(build_dir, "aminet_libs")
+        if os.path.isdir(al_dir):
+            os.makedirs(os.path.join(sys_dir, "Libs", "Compressors"), exist_ok=True)
+            copied_al = 0
+            for root_d, _, files in os.walk(al_dir):
+                for fn in files:
+                    if not fn.endswith(".library"):
+                        continue
+                    sp = os.path.join(root_d, fn)
+                    rel = os.path.relpath(sp, al_dir)
+                    dp = os.path.join(sys_dir, "Libs", rel)
+                    os.makedirs(os.path.dirname(dp), exist_ok=True)
+                    shutil.copy2(sp, dp)
+                    os.chmod(dp, 0o644)
+                    copied_al += 1
+            print(f"[mkusbimg] Staged {copied_al} on-disk Aminet Hunk .library files in SYS:Libs/")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so"]:
             gp = os.path.join(build_dir, gt)

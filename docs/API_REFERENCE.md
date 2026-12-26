@@ -380,6 +380,23 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - Profiles `68000..68060`, `FPU=NONE|68881|68882|040|060`, `FPCR=<hex>`, `MMU=ON|OFF`, `[NO]CACHE`/`INSTCACHE`/`DATACACHE`/`COPYBACK`/`BRANCHCACHE`/`SUPERSCALAR`/`JIT`/`MOVESR`/`ADDR24`/`SELFMOD`/`ISP`/`FPSP`/`FASTROM`/`ENFORCER`, `MAP <addr> <size> <WP|RW|NOCACHE|CACHE>`, `RESET`, `CHECK`, `DUMP`, `QUIET`, and scoped `RUN <cmd>` (snapshots and restores full `PV_CPUCTL_*` + `AttnFlags`).
   - Live `WORKBENCH` ARexx `GETATTR` additions: `CPU.PROFILE`, `CPU.FPU`, `CPU.ENFORCER`.
 
+## Wave 2: App Compatibility Hardening & 14 On-Disk Aminet Hunk `.library` Ports
+
+- **Custom Chip Safe Register Bridge (`cpu_m68060/paravirt/paravirt_bridge.c`):**
+  - Intercepts `$00DFF000..$00DFFFFF` ONLY (leaving `$00BFxxxx` kernel heap untouched).
+  - Live `VPOSR` (`$004`), `VHPOSR` (`$006`), `DMACONR` (`$002`, BBUSY=0), `POTGOR` (`$016`), `INTENAR` (`$01C`), `INTREQR` (`$01E`), `LISAID` (`$07C` = `0x00F8`), and bit-15 set/clear writes (`$096`, `$09A`, `$09C`) passing through to `s->ram`.
+- **Exec & Intuition Hardening (`exec_core.c`, `intuition_lib.c`, `os32_intuition_ext.c`):**
+  - `exec_set_function()` validates `JMP abs.l`, flushes ATC/JIT via `KPV_CPUCTL_FLUSH`, and updates `exec_sum_library()`.
+  - `exec_open_library()` probes `LIBS:Compressors/<base>` for XPK sub-libraries.
+  - `OpenScreenTagList()` honors `SA_Depth` and `SA_DisplayID`; `LockPubScreenList()` returns a genuine `PubScreenNode` (`"Workbench"`).
+- **External ARexx Hunk Function Library Dispatch (`lvo_trampolines.S`, `rexxsyslib.c`, `arexx_bifs.c`, `arexx.c`):**
+  - `k68_call_arexx_query()` (`d0=rc, a0=argstring`) + `rx_lib_call_external()` dispatches `ADDLIB()`-registered on-disk Hunk libraries via LVO `-30`.
+  - `CALL` now supports both `CALL fn a, b` and `CALL fn(a, b)` parenthesized syntax.
+- **14 On-Disk Clean-Room Aminet Hunk `.library` Files (`libs/aminet/`, 0 B ROM cost, NDK headers in `ndk/include_ext/`):**
+  - `SYS:Libs/`: `powerpacker.library` (36.10), `xpkmaster.library` (5.2), `asyncio.library` (40.6), `identify.library` (43.1), `render.library` (40.8), `guigfx.library` (20.0), `popupmenu.library` (10.8), `screennotify.library` (1.0), `ptreplay.library` (6.6), `rexxtricks.library` (38.6), `ixemul.library` (48.0).
+  - `SYS:Libs/Compressors/`: `xpkNONE.library`, `xpkSQSH.library` (LZ77), `xpkNUKE.library` (RLE).
+
+
 
 
 

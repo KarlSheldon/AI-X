@@ -146,6 +146,7 @@ void        rx_clip_list(char *out, size_t osz);
 int         rx_lib_add(const char *name);
 int         rx_lib_rem(const char *name);
 int         rx_lib_exists(const char *name);
+int         rx_lib_call_external(const char *fn, int argc, char **argv, char *out, size_t osz);
 void        rx_lib_list(char *out, size_t osz);
 int         arexx_send_to_port_ex(const char *port_name, const char *cmd, int want_res, char *res_out, size_t rsz);
 void        arexx_register_system_ports(void);

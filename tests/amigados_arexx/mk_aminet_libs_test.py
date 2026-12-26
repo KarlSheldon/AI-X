@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""
+Builds SYS:Tests/aminet_libs_test (genuine Amiga Hunk executable) from inline C
+exercising all 10 clean-room on-disk Aminet libraries + XPK sub-libraries +
+SetFunction() chaining + custom chip $DFF004/$DFF006 + LockPubScreenList().
+"""
+import os, subprocess, sys, tempfile
+
+C_SRC = r'''
+#include "aminet_lib_common.h"
+
+struct TagItem tags_buf[8];
+
+static struct Library *g_dos = NULL;
+
+static void puts_dos(const char *s) {
+    if (!g_dos || !s) return;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    BPTR out = (BPTR)__amiga_lvo_call(g_dos, -60 /* Output */, &r);
+    if (out) am_dos_Write(g_dos, out, s, (LONG)am_strlen(s));
+}
+
+static void fail(const char *msg) {
+    puts_dos("[AMINET-LIBS] FAIL: ");
+    puts_dos(msg);
+    puts_dos("\n");
+}
+
+static int am_memcmp(const void *a, const void *b, unsigned long n) {
+    const UBYTE *pa = (const UBYTE *)a, *pb = (const UBYTE *)b;
+    for (unsigned long i = 0; i < n; i++) if (pa[i] != pb[i]) return (int)pa[i] - (int)pb[i];
+    return 0;
+}
+
+static ULONG call1(APTR lib, LONG lvo, ULONG a0) {
+    am_regs_t r; memset(&r, 0, sizeof(r)); r.a[0] = a0;
+    return __amiga_lvo_call(lib, lvo, &r);
+}
+static ULONG call2_a0a1(APTR lib, LONG lvo, ULONG a0, ULONG a1) {
+    am_regs_t r; memset(&r, 0, sizeof(r)); r.a[0] = a0; r.a[1] = a1;
+    return __amiga_lvo_call(lib, lvo, &r);
+}
+static ULONG call_d0a0(APTR lib, LONG lvo, ULONG d0, ULONG a0) {
+    am_regs_t r; memset(&r, 0, sizeof(r)); r.d[0] = d0; r.a[0] = a0;
+    return __amiga_lvo_call(lib, lvo, &r);
+}
+
+int test_main(void) {
+    g_sysbase = *(struct Library *const *)(uintptr_t)4U;
+    g_dos = am_OpenLibrary("dos.library", 36);
+    if (!g_dos) return 20;
+
+    /* 1. powerpacker.library: PP20 write/crunch -> ppLoadData round-trip */
+    struct Library *pp = am_OpenLibrary("powerpacker.library", 36);
+    if (!pp) { fail("open powerpacker"); return 20; }
+    {
+        const char payload[] = "AMIGA_PP20_ROUNDTRIP_TEST_1234567890!";
+        ULONG plen = sizeof(payload) - 1;
+        UBYTE crbuf[128];
+        memcpy(crbuf, payload, plen);
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.d[0] = 3; r.d[1] = 0;
+        APTR ci = (APTR)(uintptr_t)__amiga_lvo_call(pp, -66 /* ppAllocCrunchInfo */, &r);
+        if (!ci) { fail("ppAllocCrunchInfo"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)ci; r.a[1] = (ULONG)(uintptr_t)crbuf; r.d[0] = plen;
+        ULONG csz = __amiga_lvo_call(pp, -78 /* ppCrunchBuffer */, &r);
+        (void)call1(pp, -72 /* ppFreeCrunchInfo */, (ULONG)(uintptr_t)ci);
+        if (csz < 12) { fail("ppCrunchBuffer"); return 20; }
+
+        BPTR fh = am_dos_Open(g_dos, "RAM:pp_test.pp", 1006);
+        if (!fh) { fail("open RAM:pp_test.pp"); return 20; }
+        am_dos_Write(g_dos, fh, "PP20", 4);
+        am_dos_Write(g_dos, fh, crbuf, (LONG)csz);
+        am_dos_Close(g_dos, fh);
+
+        UBYTE *outbuf = NULL; ULONG outlen = 0;
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)"RAM:pp_test.pp";
+        r.a[1] = (ULONG)(uintptr_t)&outbuf;
+        r.a[2] = (ULONG)(uintptr_t)&outlen;
+        LONG prc = (LONG)__amiga_lvo_call(pp, -30 /* ppLoadData */, &r);
+        if (prc != 0 || !outbuf || outlen != plen || am_memcmp(outbuf, payload, plen) != 0) {
+            fail("ppLoadData round-trip"); return 20;
+        }
+        am_FreeMem(outbuf, outlen);
+        (void)call1(pp, -42 /* ppCalcChecksum */, (ULONG)(uintptr_t)"amiga");
+        const char *em = (const char *)(uintptr_t)call_d0a0(pp, -96, 0, 0);
+        if (!em || !em[0]) { fail("ppErrorMessage"); return 20; }
+    }
+    am_CloseLibrary(pp);
+
+    /* 2. xpkmaster.library + NONE, SQSH, NUKE */
+    struct Library *xpk = am_OpenLibrary("xpkmaster.library", 5);
+    if (!xpk) { fail("open xpkmaster"); return 20; }
+    {
+        const char *methods[3] = { "NONE", "SQSH", "NUKE" };
+        const char src[] = "AAAAAABBBBBBCCCCCCDDDDDD_AMIGAOS_XPK_TEST_AMIGAOS_XPK_TEST_123456!";
+        ULONG slen = sizeof(src) - 1;
+        UBYTE packed[256], unpacked[256];
+        for (int i = 0; i < 3; i++) {
+            ULONG plen = 0, ulen = 0;
+            struct TagItem pt[] = {
+                { TAG_USER + 0x58504B02U, (ULONG)(uintptr_t)src },
+                { TAG_USER + 0x58504B03U, slen },
+                { TAG_USER + 0x58504B12U, (ULONG)(uintptr_t)packed },
+                { TAG_USER + 0x58504B13U, sizeof(packed) },
+                { TAG_USER + 0x58504B14U, (ULONG)(uintptr_t)&plen },
+                { TAG_USER + 0x58504B20U, (ULONG)(uintptr_t)methods[i] },
+                { TAG_DONE, 0 }
+            };
+            if ((LONG)call1(xpk, -36 /* XpkPack */, (ULONG)(uintptr_t)pt) != 0 || plen < 20) {
+                fail(methods[i]); return 20;
+            }
+            ULONG fib[10];
+            struct TagItem et[] = {
+                { TAG_USER + 0x58504B02U, (ULONG)(uintptr_t)packed },
+                { TAG_USER + 0x58504B03U, plen },
+                { TAG_DONE, 0 }
+            };
+            if ((LONG)call2_a0a1(xpk, -30 /* XpkExamine */, (ULONG)(uintptr_t)fib, (ULONG)(uintptr_t)et) != 0 || fib[0] != 1) {
+                fail("XpkExamine"); return 20;
+            }
+            struct TagItem ut[] = {
+                { TAG_USER + 0x58504B02U, (ULONG)(uintptr_t)packed },
+                { TAG_USER + 0x58504B03U, plen },
+                { TAG_USER + 0x58504B12U, (ULONG)(uintptr_t)unpacked },
+                { TAG_USER + 0x58504B13U, sizeof(unpacked) },
+                { TAG_USER + 0x58504B14U, (ULONG)(uintptr_t)&ulen },
+                { TAG_DONE, 0 }
+            };
+            if ((LONG)call1(xpk, -42 /* XpkUnpack */, (ULONG)(uintptr_t)ut) != 0 ||
+                ulen != slen || am_memcmp(unpacked, src, slen) != 0) {
+                fail("XpkUnpack round-trip"); return 20;
+            }
+        }
+    }
+    am_CloseLibrary(xpk);
+
+    /* 3. asyncio.library */
+    struct Library *aio = am_OpenLibrary("asyncio.library", 40);
+    if (!aio) { fail("open asyncio"); return 20; }
+    {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)"RAM:aio_test.txt"; r.d[0] = 1 /* WRITE */; r.d[1] = 2048;
+        APTR af = (APTR)(uintptr_t)__amiga_lvo_call(aio, -30, &r);
+        if (!af) { fail("OpenAsync write"); return 20; }
+        (void)call2_a0a1(aio, -84 /* WriteLineAsync */, (ULONG)(uintptr_t)af, (ULONG)(uintptr_t)"HelloAsync\n");
+        (void)call1(aio, -42 /* CloseAsync */, (ULONG)(uintptr_t)af);
+
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)"RAM:aio_test.txt"; r.d[0] = 0 /* READ */; r.d[1] = 2048;
+        af = (APTR)(uintptr_t)__amiga_lvo_call(aio, -30, &r);
+        if (!af) { fail("OpenAsync read"); return 20; }
+        char pbuf[16], rbuf[32];
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)af; r.a[1] = (ULONG)(uintptr_t)pbuf; r.d[0] = 5;
+        if ((LONG)__amiga_lvo_call(aio, -102 /* PeekAsync */, &r) != 5 || am_memcmp(pbuf, "Hello", 5) != 0) {
+            fail("PeekAsync"); return 20;
+        }
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)af; r.a[1] = (ULONG)(uintptr_t)rbuf; r.d[0] = 32;
+        LONG rn = (LONG)__amiga_lvo_call(aio, -54 /* ReadAsync */, &r);
+        (void)call1(aio, -42, (ULONG)(uintptr_t)af);
+        if (rn != 11 || am_memcmp(rbuf, "HelloAsync\n", 11) != 0) { fail("ReadAsync"); return 20; }
+    }
+    am_CloseLibrary(aio);
+
+    /* 4. identify.library */
+    struct Library *idl = am_OpenLibrary("identify.library", 43);
+    if (!idl) { fail("open identify"); return 20; }
+    {
+        const char *cpu = (const char *)(uintptr_t)call_d0a0(idl, -36 /* IdHardware */, 1 /* CPU */, 0);
+        ULONG cnum = call_d0a0(idl, -54 /* IdHardwareNum */, 1, 0);
+        if (!cpu || am_strcmp(cpu, "68060") != 0 || cnum != 6) { fail("identify CPU"); return 20; }
+        char fbuf[64];
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)"$C/$F"; r.a[1] = (ULONG)(uintptr_t)fbuf; r.d[0] = sizeof(fbuf);
+        (void)__amiga_lvo_call(idl, -66 /* IdFormatString */, &r);
+        if (am_strcmp(fbuf, "68060/68060FPU") != 0) { fail("IdFormatString"); return 20; }
+    }
+    am_CloseLibrary(idl);
+
+    /* 5. render.library + guigfx.library */
+    struct Library *rnd = am_OpenLibrary("render.library", 40);
+    struct Library *gg  = am_OpenLibrary("guigfx.library", 20);
+    if (!rnd || !gg) { fail("open render/guigfx"); return 20; }
+    {
+        APTR h = (APTR)(uintptr_t)call1(rnd, -54 /* CreateHistogramA */, 0);
+        APTR pal = (APTR)(uintptr_t)call1(rnd, -84 /* CreatePaletteA */, 0);
+        if (!h || !pal) { fail("render alloc"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)h; r.d[0] = 0x00FF0000U; r.d[1] = 10;
+        (void)__amiga_lvo_call(rnd, -66 /* AddRGB */, &r);
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)h; r.a[1] = (ULONG)(uintptr_t)pal; r.d[0] = 16;
+        (void)__amiga_lvo_call(rnd, -78 /* ExtractPaletteA */, &r);
+        (void)call1(rnd, -60, (ULONG)(uintptr_t)h);
+        (void)call1(rnd, -90, (ULONG)(uintptr_t)pal);
+
+        ULONG px[4] = { 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF };
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)px; r.d[0] = 2; r.d[1] = 2;
+        APTR pic = (APTR)(uintptr_t)__amiga_lvo_call(gg, -30 /* MakePictureA */, &r);
+        if (!pic) { fail("MakePictureA"); return 20; }
+        struct TagItem st[] = {
+            { TAG_USER + 0x47470004U, 8 }, { TAG_USER + 0x47470005U, 6 }, { TAG_DONE, 0 }
+        };
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)pic; r.d[0] = 1; r.a[1] = (ULONG)(uintptr_t)st;
+        (void)__amiga_lvo_call(gg, -120 /* DoPictureMethodA */, &r);
+        ULONG gw = 0, gh = 0;
+        struct TagItem gt[] = {
+            { TAG_USER + 0x47470001U, (ULONG)(uintptr_t)&gw },
+            { TAG_USER + 0x47470002U, (ULONG)(uintptr_t)&gh },
+            { TAG_DONE, 0 }
+        };
+        (void)call2_a0a1(gg, -126 /* GetPictureAttrsA */, (ULONG)(uintptr_t)pic, (ULONG)(uintptr_t)gt);
+        (void)call1(gg, -54 /* DeletePicture */, (ULONG)(uintptr_t)pic);
+        if (gw != 8 || gh != 6) { fail("guigfx scale/attrs"); return 20; }
+    }
+    am_CloseLibrary(gg);
+    am_CloseLibrary(rnd);
+
+    /* 6. popupmenu.library */
+    struct Library *pm = am_OpenLibrary("popupmenu.library", 10);
+    if (!pm) { fail("open popupmenu"); return 20; }
+    {
+        struct TagItem it1[] = { { TAG_USER + 0x504D0002U, (ULONG)(uintptr_t)"Open" }, { TAG_USER + 0x504D0004U, 101 }, { TAG_DONE, 0 } };
+        am_regs_t r; memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)it1;
+        APTR item = (APTR)(uintptr_t)__amiga_lvo_call(pm, -36 /* PM_MakeItemA */, &r);
+        struct TagItem mt[] = { { TAG_USER + 0x504D0001U, (ULONG)(uintptr_t)item }, { TAG_DONE, 0 } };
+        memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)mt;
+        APTR menu = (APTR)(uintptr_t)__amiga_lvo_call(pm, -30 /* PM_MakeMenuA */, &r);
+        memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)menu; r.d[1] = 101;
+        APTR found = (APTR)(uintptr_t)__amiga_lvo_call(pm, -54 /* PM_FindItem */, &r);
+        memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)menu;
+        (void)__amiga_lvo_call(pm, -42 /* PM_FreePopupMenu */, &r);
+        if (!menu || found != item) { fail("popupmenu find"); return 20; }
+    }
+    am_CloseLibrary(pm);
+
+    /* 7. screennotify.library */
+    struct Library *sn = am_OpenLibrary("screennotify.library", 1);
+    if (!sn) { fail("open screennotify"); return 20; }
+    {
+        struct MsgPort fake_mp; memset(&fake_mp, 0, sizeof(fake_mp));
+        APTR h = (APTR)(uintptr_t)call_d0a0(sn, -54 /* AddWorkbenchClient */, 0, (ULONG)(uintptr_t)&fake_mp);
+        if (!h || !call1(sn, -60 /* RemWorkbenchClient */, (ULONG)(uintptr_t)h)) {
+            fail("screennotify add/rem"); return 20;
+        }
+    }
+    am_CloseLibrary(sn);
+
+    /* 8. ptreplay.library with synthetic M.K. MOD */
+    struct Library *pt = am_OpenLibrary("ptreplay.library", 6);
+    if (!pt) { fail("open ptreplay"); return 20; }
+    {
+        ULONG mod_sz = 1084U + 1024U;
+        UBYTE *mod = (UBYTE *)am_AllocMem(mod_sz, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!mod) { fail("alloc mod"); return 20; }
+        mod[950] = 4; /* songlen */
+        memcpy(mod + 1080, "M.K.", 4);
+        APTR m = (APTR)(uintptr_t)call1(pt, -114 /* PTSetupMod */, (ULONG)(uintptr_t)mod);
+        if (!m) { fail("PTSetupMod"); return 20; }
+        ULONG sl = call1(pt, -84 /* PTSongLen */, (ULONG)(uintptr_t)m);
+        ULONG okp = call1(pt, -42 /* PTPlay */, (ULONG)(uintptr_t)m);
+        (void)call_d0a0(pt, -72 /* PTSetVolume */, 32, (ULONG)(uintptr_t)m);
+        (void)call1(pt, -48 /* PTStop */, (ULONG)(uintptr_t)m);
+        (void)call1(pt, -120 /* PTFreeMod */, (ULONG)(uintptr_t)m);
+        am_FreeMem(mod, mod_sz);
+        if (sl != 4 || !okp) { fail("ptreplay state"); return 20; }
+    }
+    am_CloseLibrary(pt);
+
+    /* 9. rexxtricks.library open check (live ARexx call tested in QEMU script) */
+    struct Library *rxt = am_OpenLibrary("rexxtricks.library", 38);
+    if (!rxt) { fail("open rexxtricks"); return 20; }
+    am_CloseLibrary(rxt);
+
+    /* 10. ixemul.library */
+    struct Library *ix = am_OpenLibrary("ixemul.library", 48);
+    if (!ix) { fail("open ixemul"); return 20; }
+    {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)"RAM:ix_test.txt"; r.d[0] = 0x41 /* O_CREAT|O_WRONLY */; r.d[1] = 0644;
+        LONG fd = (LONG)__amiga_lvo_call(ix, -30, &r);
+        if (fd < 3) { fail("ix_open write"); return 20; }
+        memset(&r, 0, sizeof(r)); r.d[0] = (ULONG)fd; r.a[0] = (ULONG)(uintptr_t)"IXEMUL_OK"; r.d[1] = 9;
+        (void)__amiga_lvo_call(ix, -48, &r);
+        memset(&r, 0, sizeof(r)); r.d[0] = (ULONG)fd;
+        (void)__amiga_lvo_call(ix, -36, &r);
+
+        memset(&r, 0, sizeof(r)); r.a[0] = (ULONG)(uintptr_t)"RAM:ix_test.txt"; r.d[0] = 0; r.d[1] = 0;
+        fd = (LONG)__amiga_lvo_call(ix, -30, &r);
+        char ib[16]; memset(ib, 0, sizeof(ib));
+        memset(&r, 0, sizeof(r)); r.d[0] = (ULONG)fd; r.a[0] = (ULONG)(uintptr_t)ib; r.d[1] = 9;
+        LONG gn = (LONG)__amiga_lvo_call(ix, -42, &r);
+        memset(&r, 0, sizeof(r)); r.d[0] = (ULONG)fd;
+        (void)__amiga_lvo_call(ix, -36, &r);
+        if (gn != 9 || am_memcmp(ib, "IXEMUL_OK", 9) != 0) { fail("ix read/write"); return 20; }
+
+        memset(&r, 0, sizeof(r)); r.d[0] = 64;
+        APTR mp = (APTR)(uintptr_t)__amiga_lvo_call(ix, -72 /* ix_malloc */, &r);
+        if (!mp) { fail("ix_malloc"); return 20; }
+        (void)call1(ix, -78 /* ix_free */, (ULONG)(uintptr_t)mp);
+        memset(&r, 0, sizeof(r));
+        if ((LONG)__amiga_lvo_call(ix, -156 /* ix_getpid */, &r) <= 0) { fail("ix_getpid"); return 20; }
+    }
+    am_CloseLibrary(ix);
+
+    /* 11. Custom chip $DFF004/$DFF006 + LockPubScreenList() + SetFunction() chain */
+    {
+        volatile UWORD *lisa = (volatile UWORD *)(uintptr_t)0x00DFF07CU;
+        volatile UWORD *dmac = (volatile UWORD *)(uintptr_t)0x00DFF002U;
+        if ((*lisa & 0x00FFU) != 0x00F8U) { fail("LISAID != 0xF8"); return 20; }
+        if ((*dmac & 0x4000U) != 0U) { fail("DMACONR BBUSY stuck"); return 20; }
+        struct Library *intu = am_OpenLibrary("intuition.library", 36);
+        if (!intu) { fail("open intuition"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        struct List *pl = (struct List *)(uintptr_t)__amiga_lvo_call(intu, -522 /* LockPubScreenList */, &r);
+        if (!pl || !pl->lh_Head || !pl->lh_Head->ln_Name || am_strcmp(pl->lh_Head->ln_Name, "Workbench") != 0) {
+            fail("LockPubScreenList Workbench"); return 20;
+        }
+        (void)__amiga_lvo_call(intu, -528 /* UnlockPubScreenList */, &r);
+        am_CloseLibrary(intu);
+
+        /* SetFunction() patch & restore on powerpacker -60 (ppGetStatus) */
+        struct Library *pp2 = am_OpenLibrary("powerpacker.library", 36);
+        if (pp2) {
+            APTR orig = (APTR)(uintptr_t)*(ULONG *)((UBYTE *)pp2 - 60 + 2);
+            memset(&r, 0, sizeof(r));
+            r.a[1] = (ULONG)(uintptr_t)pp2; r.a[0] = (ULONG)-60; r.d[0] = (ULONG)(uintptr_t)orig;
+            APTR prev = (APTR)(uintptr_t)__amiga_lvo_call(g_sysbase, -420 /* SetFunction */, &r);
+            am_CloseLibrary(pp2);
+            if (prev != orig) { fail("SetFunction return"); return 20; }
+        }
+    }
+
+    puts_dos("[AMINET-LIBS] PASS\n");
+    am_CloseLibrary(g_dos);
+    return 0;
+}
+
+__asm__(
+    ".section .text._start, \"ax\", @progbits\n"
+    ".global _start\n"
+    "_start:\n"
+    "    movem.l %d2-%d7/%a2-%a6, -(%sp)\n"
+    "    jsr     test_main\n"
+    "    movem.l (%sp)+, %d2-%d7/%a2-%a6\n"
+    "    rts\n"
+    ".section .text, \"ax\", @progbits\n"
+    ".global __amiga_lvo_call\n"
+    "__amiga_lvo_call:\n"
+    "    movem.l %d2-%d7/%a2-%a6, -(%sp)\n"
+    "    move.l  48(%sp), %a6\n"
+    "    move.l  %a6, %a0\n"
+    "    add.l   52(%sp), %a0\n"
+    "    move.l  56(%sp), %a1\n"
+    "    pea     .Lalt_ret(%pc)\n"
+    "    move.l  %a0, -(%sp)\n"
+    "    movem.l (%a1), %d0-%d7/%a0-%a5\n"
+    "    rts\n"
+    ".Lalt_ret:\n"
+    "    movem.l (%sp)+, %d2-%d7/%a2-%a6\n"
+    "    rts\n"
+);
+'''
+
+def main():
+    out = sys.argv[1]
+    elf2hunk = sys.argv[2]
+    repo = sys.argv[3]
+    ld = os.path.join(repo, "ndk", "libamiga", "amiga_hunk.ld")
+    inc = os.path.join(repo, "libs", "aminet")
+    with tempfile.TemporaryDirectory() as td:
+        c_path = os.path.join(td, "aminet_libs_test.c")
+        e_path = os.path.join(td, "aminet_libs_test.elf")
+        with open(c_path, "w") as f:
+            f.write(C_SRC)
+        subprocess.check_call([
+            "m68k-linux-gnu-gcc", "-m68060", "-Os", "-ffreestanding",
+            "-fno-pic", "-fno-pie", "-fno-common", "-fno-stack-protector",
+            "-fno-jump-tables", "-nostdlib", "-Wl,-q", f"-T{ld}",
+            f"-I{inc}", c_path, "-lgcc", "-o", e_path
+        ])
+        subprocess.check_call([elf2hunk, e_path, out])
+    print(f"Generated {out}: {os.path.getsize(out)} bytes")
+
+if __name__ == "__main__":
+    main()

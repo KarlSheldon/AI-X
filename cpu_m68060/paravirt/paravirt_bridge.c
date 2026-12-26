@@ -46,6 +46,7 @@ typedef struct {
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
     uint64_t boot_epoch;
+    uint16_t custom_dmacon, custom_intena, custom_intreq;
 } pv_state_t;
 
 static pv_state_t g_pv;
@@ -55,6 +56,7 @@ static pv_hmem_t g_hmem; /* PV_HMEM: extended PC memory (RAM-disk extents + 2 Gi
 static uint8_t *pv_phys_to_host(void *ctx, uint32_t paddr, uint32_t size, bool *out_ro) {
     pv_state_t *s = (pv_state_t *)ctx;
     if (paddr >= PV_BASE) return NULL;
+    if (paddr >= 0x00DFF000U && paddr < 0x00E00000U) return NULL;
     if (pv_hmem_in_window(paddr)) { /* $80000000..$FEFFFFFF: selected high-memory bank */
         if (out_ro) *out_ro = false;
         return pv_hmem_translate(&g_hmem, paddr, size);
@@ -78,6 +80,28 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
     pv_state_t *s = (pv_state_t *)ctx;
     uint32_t page = paddr & 0xFFFFF000U;
     uint32_t off  = paddr & 0xFFFU;
+
+    if (page == 0x00DFF000U) {
+        uint64_t ms = timer_ms();
+        uint32_t line = (uint32_t)((ms * 15625ULL / 1000ULL) % 312ULL);
+        switch (off) {
+            case 0x002U: return (uint32_t)(s->custom_dmacon & 0x3FFFU); /* DMACONR: BBUSY=0 */
+            case 0x004U: return 0x2000U | ((line >> 8) & 1U);           /* VPOSR: AGA Lisa */
+            case 0x006U: return ((line & 0xFFU) << 8) | ((uint32_t)(ms * 227ULL) & 0xFFU); /* VHPOSR */
+            case 0x016U: return 0xFF00U;                                /* POTGOR */
+            case 0x01CU: return (uint32_t)s->custom_intena;             /* INTENAR */
+            case 0x01EU: return (uint32_t)s->custom_intreq;             /* INTREQR */
+            case 0x07CU: return 0x00F8U;                                /* LISAID */
+            default: {
+                if (paddr + (uint32_t)size <= s->ram_size) {
+                    uint32_t v = 0U;
+                    for (int i = 0; i < size; i++) v = (v << 8) | s->ram[paddr + (uint32_t)i];
+                    return v;
+                }
+                return 0U;
+            }
+        }
+    }
     (void)size;
 
     if (page == PV_SYS_BASE) {
@@ -296,6 +320,29 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
     pv_state_t *s = (pv_state_t *)ctx;
     uint32_t page = paddr & 0xFFFFF000U;
     uint32_t off  = paddr & 0xFFFU;
+
+    if (page == 0x00DFF000U) {
+        if (off == 0x096U) {
+            uint16_t w = (uint16_t)(val & 0xFFFFU);
+            if (w & 0x8000U) s->custom_dmacon |= (uint16_t)(w & 0x7FFFU);
+            else             s->custom_dmacon &= (uint16_t)~(w & 0x7FFFU);
+        } else if (off == 0x09AU) {
+            uint16_t w = (uint16_t)(val & 0xFFFFU);
+            if (w & 0x8000U) s->custom_intena |= (uint16_t)(w & 0x7FFFU);
+            else             s->custom_intena &= (uint16_t)~(w & 0x7FFFU);
+        } else if (off == 0x09CU) {
+            uint16_t w = (uint16_t)(val & 0xFFFFU);
+            if (w & 0x8000U) s->custom_intreq |= (uint16_t)(w & 0x7FFFU);
+            else             s->custom_intreq &= (uint16_t)~(w & 0x7FFFU);
+        }
+        if (paddr + (uint32_t)size <= s->ram_size) {
+            for (int i = size - 1; i >= 0; i--) {
+                s->ram[paddr + (uint32_t)i] = (uint8_t)(val & 0xFFU);
+                val >>= 8;
+            }
+        }
+        return;
+    }
     (void)size;
 
     if (page == PV_SYS_BASE) {
@@ -749,6 +796,9 @@ void m68060_boot_and_run(const BootInfo *bi) {
 
     g_pv.fb_fg = 0xFFFFFFFFU;
     g_pv.fb_bg = 0xFF0055AAU;
+    g_pv.custom_dmacon = 0x0200U;
+    g_pv.custom_intena = 0x4000U;
+    g_pv.custom_intreq = 0x0000U;
 
     uk_rtc_time_t rt;
     rtc_read_time(&rt);

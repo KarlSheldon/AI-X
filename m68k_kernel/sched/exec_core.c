@@ -1793,9 +1793,14 @@ APTR exec_set_function(struct Library *lib, LONG lvo, APTR newFn) {
     int off = (lvo < 0) ? (int)(-lvo) : (int)lvo;
     if (off < 6 || off > (int)lib->lib_NegSize) return NULL;
     uint8_t *slot = (uint8_t *)lib - off;
+    if (slot[0] != 0x4EU || slot[1] != 0xF9U) return NULL;
     APTR old = (APTR)(uintptr_t)fs_rd32be(slot + 2);
     set_lvo((uint8_t *)lib, off, newFn);
     k68_pflusha_asm();
+#ifdef PFS3_FREESTANDING
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+#endif
+    (void)exec_sum_library(lib);
     return old;
 }
 
@@ -3054,24 +3059,25 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     if (!n && lookup != name) n = exec_find_name(&g_sysbase->LibList, name);
     if (!n) {
         /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
-        char probes[8][128];
+        char probes[9][128];
         k68_snprintf(probes[0], sizeof(probes[0]), "LIBS:%s", lookup);
-        k68_snprintf(probes[1], sizeof(probes[1]), "MUI:Libs/%s", lookup);
-        k68_snprintf(probes[2], sizeof(probes[2]), "MUI:Libs/mui/%s", base);
-        k68_snprintf(probes[3], sizeof(probes[3]), "LIBS:mui/%s", base);
-        k68_snprintf(probes[4], sizeof(probes[4]), "SYS:Classes/%s", lookup);
-        k68_snprintf(probes[5], sizeof(probes[5]), "PROGDIR:Libs/%s", lookup);
-        k68_snprintf(probes[6], sizeof(probes[6]), "PROGDIR:%s", lookup);
+        k68_snprintf(probes[1], sizeof(probes[1]), "LIBS:Compressors/%s", base);
+        k68_snprintf(probes[2], sizeof(probes[2]), "MUI:Libs/%s", lookup);
+        k68_snprintf(probes[3], sizeof(probes[3]), "MUI:Libs/mui/%s", base);
+        k68_snprintf(probes[4], sizeof(probes[4]), "LIBS:mui/%s", base);
+        k68_snprintf(probes[5], sizeof(probes[5]), "SYS:Classes/%s", lookup);
+        k68_snprintf(probes[6], sizeof(probes[6]), "PROGDIR:Libs/%s", lookup);
+        k68_snprintf(probes[7], sizeof(probes[7]), "PROGDIR:%s", lookup);
         if (g_cwd[0]) {
             size_t cl = k68_strlen(g_cwd);
             if (cl > 0 && (g_cwd[cl - 1] == '/' || g_cwd[cl - 1] == ':'))
-                k68_snprintf(probes[7], sizeof(probes[7]), "%s%s", g_cwd, lookup);
+                k68_snprintf(probes[8], sizeof(probes[8]), "%s%s", g_cwd, lookup);
             else
-                k68_snprintf(probes[7], sizeof(probes[7]), "%s/%s", g_cwd, lookup);
+                k68_snprintf(probes[8], sizeof(probes[8]), "%s/%s", g_cwd, lookup);
         } else {
-            k68_snprintf(probes[7], sizeof(probes[7]), "%s", lookup);
+            k68_snprintf(probes[8], sizeof(probes[8]), "%s", lookup);
         }
-        for (int pi = 0; pi < 8; pi++) {
+        for (int pi = 0; pi < 9; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4];

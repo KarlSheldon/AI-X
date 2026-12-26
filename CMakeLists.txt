@@ -446,7 +446,69 @@ if(BUILD_M68K_OS)
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_setcpu_test.py ${SETCPU_TEST}
         DEPENDS tests/amigados_arexx/mk_setcpu_test.py
     )
-    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${POSIX_ELF})
+    # On-disk clean-room Aminet Hunk shared libraries (0 B ROM cost)
+    set(AMINET_LIBS_DIR ${CMAKE_BINARY_DIR}/aminet_libs)
+    set(AMINET_LIB_LD ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_hunk.ld)
+    set(AMINET_LIB_COMMON ${CMAKE_SOURCE_DIR}/libs/aminet/aminet_lib_common.h)
+    set(AMINET_LIB_SPECS
+        "powerpacker.library:powerpacker_lib.c:"
+        "xpkmaster.library:xpkmaster_lib.c:"
+        "asyncio.library:asyncio_lib.c:"
+        "identify.library:identify_lib.c:"
+        "render.library:render_lib.c:"
+        "guigfx.library:guigfx_lib.c:"
+        "popupmenu.library:popupmenu_lib.c:"
+        "screennotify.library:screennotify_lib.c:"
+        "ptreplay.library:ptreplay_lib.c:"
+        "rexxtricks.library:rexxtricks_lib.c:"
+        "ixemul.library:ixemul_lib.c:"
+        "Compressors/xpkNONE.library:xpk_sublibs.c:-DXPK_SUB_NONE"
+        "Compressors/xpkSQSH.library:xpk_sublibs.c:-DXPK_SUB_SQSH"
+        "Compressors/xpkNUKE.library:xpk_sublibs.c:-DXPK_SUB_NUKE"
+    )
+    set(AMINET_LIB_DEPS "")
+    foreach(_spec ${AMINET_LIB_SPECS})
+        string(REPLACE ":" ";" _parts "${_spec}")
+        list(GET _parts 0 _rel_out)
+        list(GET _parts 1 _src_name)
+        list(GET _parts 2 _def_flag)
+        get_filename_component(_base_name "${_rel_out}" NAME_WE)
+        set(_elf_out "${AMINET_LIBS_DIR}/${_base_name}.elf")
+        set(_lib_out "${AMINET_LIBS_DIR}/${_rel_out}")
+        get_filename_component(_lib_dir "${_lib_out}" DIRECTORY)
+        if(_def_flag)
+            add_custom_command(
+                OUTPUT "${_lib_out}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${_lib_dir}"
+                COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                        -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                        -I${CMAKE_SOURCE_DIR}/libs/aminet ${_def_flag}
+                        ${CMAKE_SOURCE_DIR}/libs/aminet/${_src_name} -lgcc -o "${_elf_out}"
+                COMMAND $<TARGET_FILE:elf2hunk> "${_elf_out}" "${_lib_out}"
+                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+            )
+        else()
+            add_custom_command(
+                OUTPUT "${_lib_out}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${_lib_dir}"
+                COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                        -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                        -I${CMAKE_SOURCE_DIR}/libs/aminet
+                        ${CMAKE_SOURCE_DIR}/libs/aminet/${_src_name} -lgcc -o "${_elf_out}"
+                COMMAND $<TARGET_FILE:elf2hunk> "${_elf_out}" "${_lib_out}"
+                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+            )
+        endif()
+        list(APPEND AMINET_LIB_DEPS "${_lib_out}")
+    endforeach()
+    set(AMINET_LIBS_TEST ${CMAKE_BINARY_DIR}/aminet_libs_test)
+    add_custom_command(
+        OUTPUT ${AMINET_LIBS_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_libs_test.py
+                ${AMINET_LIBS_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
+        DEPENDS tests/amigados_arexx/mk_aminet_libs_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+    )
+    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIB_DEPS} ${POSIX_ELF})
     set(GLIBC_TEST_DEPS "")
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
         set(GLT_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glibc_compliance_test.c)
@@ -865,7 +927,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIB_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

@@ -1424,7 +1424,12 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
     s->DefaultTitle = s->Title;
     s->sc_BitMapPtr = bm;
     if (bm) wb_memcpy(s->BitMap, bm, 40);
-    if (s->BitMap[5] == 0 || s->BitMap[5] > 8) s->BitMap[5] = 4;
+    ULONG req_depth = (ULONG)sa_get_tag2(SA_Depth, NDK_SA_DUMMY + 0x05U,
+                                         ns ? (IPTR)(UBYTE)ns->Depth : (IPTR)(s->BitMap[5] ? s->BitMap[5] : 4), tags);
+    if (req_depth >= 1U && req_depth <= 8U) s->BitMap[5] = (UBYTE)req_depth;
+    else if (s->BitMap[5] == 0 || s->BitMap[5] > 8) s->BitMap[5] = 4;
+    ULONG req_disp = (ULONG)sa_get_tag2(SA_DisplayID, NDK_SA_DUMMY + 0x12U, 0U, tags);
+    if (req_disp) s->ViewPort.Modes = (UWORD)(req_disp & 0xFFFFU);
     s->sc_LayerInfoPtr = NewLayerInfo();
     InitRastPort(&s->RastPort);
     s->RastPort.BitMap = bm;
