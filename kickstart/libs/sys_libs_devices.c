@@ -11,6 +11,7 @@
 #include "libraries/locale.h"
 #include "libraries/keymap.h"
 #include "devices/ahi_api.h"
+#include "devices/narrator_synth.h"
 #include "rtg/rtg_api.h"
 
 /* ==================== Shared Clipboard Storage (clipboard.device + iffparse) ==================== */
@@ -562,6 +563,39 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         return 0;
     }
 
+    if (k68_stricmp(devName, "narrator.device") == 0) {
+        if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Length > 0) {
+            ULONG len = io->io_Length;
+            if (len > 511U) len = 511U;
+            char ph[512];
+            k68_memcpy(ph, io->io_Data, len);
+            ph[len] = '\0';
+            int speed_pct = 100, pitch_pct = 100;
+            BOOL female = FALSE;
+            if (ior->io_Message.mn_Length >= 56) {
+                const UBYTE *raw = (const UBYTE *)ior;
+                UWORD nrate  = (UWORD)(((UWORD)raw[48] << 8) | raw[49]);
+                UWORD npitch = (UWORD)(((UWORD)raw[50] << 8) | raw[51]);
+                UWORD nsex   = (UWORD)(((UWORD)raw[54] << 8) | raw[55]);
+                if (nrate >= 40U && nrate <= 400U) speed_pct = (int)(((ULONG)nrate * 100U) / 150U);
+                if (npitch >= 65U && npitch <= 320U) pitch_pct = (int)(((ULONG)npitch * 100U) / 110U);
+                if (nsex == 1U) female = TRUE;
+            }
+            int16_t *pcm = (int16_t *)k68_malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
+            if (pcm) {
+                ULONG n = narrator_synth_phonemes(ph, pitch_pct, speed_pct, female, pcm, NARRATOR_MAX_SAMPLES);
+                if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
+                k68_free(pcm);
+            }
+            io->io_Actual = io->io_Length;
+            return 0;
+        } else if (ior->io_Command == CMD_STOP || ior->io_Command == CMD_FLUSH || ior->io_Command == CMD_RESET) {
+            pv_w32(KPV_AUD_BASE + 0x00, 4);
+            return 0;
+        }
+        return 0;
+    }
+
     if (ior->io_Command == CMD_WRITE) io->io_Actual = io->io_Length;
     return 0;
 }
@@ -778,22 +812,7 @@ ULONG rt_GetPlayerAttrsA(APTR player, const struct TagItem *tags) { (void)player
 
 /* ==================== translator.library v43.1 ==================== */
 LONG trans_Translate(const char *in, LONG inlen, STRPTR out, LONG outlen) {
-    if (!in || !out || outlen <= 1) return -1;
-    if (inlen <= 0) inlen = (LONG)k68_strlen(in);
-    LONG o = 0;
-    for (LONG i = 0; i < inlen && o + 4 < outlen; i++) {
-        char c = in[i];
-        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-        if (c == ' ') { out[o++] = ' '; }
-        else if (c == 'a') { out[o++] = 'A'; out[o++] = 'E'; }
-        else if (c == 'e') { out[o++] = 'E'; out[o++] = 'H'; }
-        else if (c == 'i') { out[o++] = 'I'; out[o++] = 'H'; }
-        else if (c == 'o') { out[o++] = 'O'; out[o++] = 'H'; }
-        else if (c == 'u') { out[o++] = 'U'; out[o++] = 'H'; }
-        else if (c >= 'b' && c <= 'z') { out[o++] = (char)(c - 32); }
-    }
-    out[o] = '\0';
-    return 0; /* success */
+    return narrator_translate_english(in, inlen, out, outlen);
 }
 
 /* ==================== colorwheel.library NDK ABI Adapters ==================== */

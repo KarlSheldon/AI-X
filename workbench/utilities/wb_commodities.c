@@ -232,9 +232,9 @@ void wb_app_exchange(void) {
     ex_refresh_list(es);
 
     struct TagItem wt[] = {
-        { WA_Left, 456 }, { WA_Top, 420 }, { WA_Width, 468 }, { WA_Height, 206 },
+        { WA_Left, 456 }, { WA_Top, 420 }, { WA_Width, 482 }, { WA_Height, 218 },
         { WA_Title, (IPTR)"Commodities Exchange" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)es }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -286,9 +286,9 @@ void wb_app_blanker_prefs(void) {
     CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 300 }, { WA_Height, 162 },
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 314 }, { WA_Height, 174 },
         { WA_Title, (IPTR)"Blanker Prefs" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -326,9 +326,9 @@ void wb_app_fkey_prefs(void) {
     struct NewGadget n4 = { 236, 114, 68, 22, (STRPTR)"Test F4", NULL, 4, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 190 }, { WA_Width, 326 }, { WA_Height, 158 },
+        { WA_Left, 280 }, { WA_Top, 190 }, { WA_Width, 340 }, { WA_Height, 170 },
         { WA_Title, (IPTR)"FKey Hotkeys" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -358,9 +358,9 @@ void wb_app_crossdos_prefs(void) {
     struct NewGadget n3 = { 100, 92, 90, 22, (STRPTR)"Close", NULL, 3, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 210 }, { WA_Width, 300 }, { WA_Height, 134 },
+        { WA_Left, 300 }, { WA_Top, 210 }, { WA_Width, 314 }, { WA_Height, 146 },
         { WA_Title, (IPTR)"CrossDOS Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -385,9 +385,9 @@ static void deficons_draw(struct Window *w, struct RastPort *rp) {
 }
 void wb_app_deficons_prefs(void) {
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 160 }, { WA_Width, 340 }, { WA_Height, 240 },
+        { WA_Left, 280 }, { WA_Top, 160 }, { WA_Width, 354 }, { WA_Height, 252 },
         { WA_Title, (IPTR)"DefIcons" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);

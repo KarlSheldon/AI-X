@@ -420,6 +420,9 @@ struct Window {
     BOOL   IsIconified;
     struct Gadget *ActiveStrGadget;
     BOOL   NeedsRedraw;
+    LONG   ContentW, ContentH;   /* virtual content dimensions in px (0 = auto) */
+    LONG   ScrollX, ScrollY;     /* current pixel scroll offset for auto-scroll */
+    BOOL   CustomScroll;         /* TRUE if OnRedraw/OnEvent handles scrolling */
 };
 
 struct NewWindow {
@@ -577,5 +580,6 @@ void intuition_reset_idle(void);
 void intuition_run_modal_window(struct Window *win);
 void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id);
 BOOL intuition_has_userport_windows(void);
+void intuition_set_scroll(struct Window *win, LONG content_w, LONG content_h, LONG scroll_x, LONG scroll_y);
 
 #endif

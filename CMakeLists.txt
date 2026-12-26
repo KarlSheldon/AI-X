@@ -113,6 +113,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/mui_mcc.c
         kickstart/libs/ext_compat_libs.c
         kickstart/libs/reaction_classes.c
+        kickstart/libs/narrator_synth.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
@@ -314,6 +315,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/math_libs.c
         kickstart/libs/ext_compat_libs.c
         kickstart/libs/reaction_classes.c
+        kickstart/libs/narrator_synth.c
         kickstart/libs/sys_libs_devices.c
         kickstart/libs/lvo_trampolines.S
         workbench/desktop/workbench_desktop.c

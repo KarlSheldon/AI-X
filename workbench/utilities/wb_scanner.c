@@ -552,9 +552,9 @@ void wb_app_scanner_ex(int mode_override, int cx, int cy, int cw, int ch,
     sc_do_acquire(st, TRUE);
 
     struct TagItem wt[] = {
-        { WA_Left, 0 }, { WA_Top, 20 }, { WA_Width, 640 }, { WA_Height, 460 },
+        { WA_Left, 0 }, { WA_Top, 20 }, { WA_Width, 654 }, { WA_Height, 472 },
         { WA_Title, (IPTR)"AmigaOS Scanner (Canon / HP / Epson)" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_REPORTMOUSE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_REPORTMOUSE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };

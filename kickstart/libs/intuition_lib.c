@@ -64,6 +64,7 @@ static int g_drag_mode = DRAG_NONE;
 static struct Window *g_drag_win = NULL;
 static LONG g_drag_ox = 0, g_drag_oy = 0;
 static WORD g_drag_orig_x = 0, g_drag_orig_y = 0, g_drag_orig_w = 0, g_drag_orig_h = 0;
+static LONG g_scroll_grab_off = 0;
 
 /* Pull-down menu state */
 static BOOL g_menu_open = FALSE;
@@ -376,8 +377,10 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
     if (!g) return;
     ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
     ULONG grey = gfx_pen_to_argb(rp, 0), blue = gfx_pen_to_argb(rp, 3);
-    LONG gx = win->LeftEdge + g->LeftEdge;
-    LONG gy = win->TopEdge + g->TopEdge;
+    LONG sx = (!win->CustomScroll && (win->Flags & WFLG_HSCROLL)) ? win->ScrollX : 0;
+    LONG sy = (!win->CustomScroll && (win->Flags & WFLG_VSCROLL)) ? win->ScrollY : 0;
+    LONG gx = win->LeftEdge + g->LeftEdge - sx;
+    LONG gy = win->TopEdge + g->TopEdge - sy;
     LONG gw = g->Width, gh = g->Height;
     BOOL dis = (g->Flags & GFLG_DISABLED) != 0;
     BOOL sel = (g->Flags & GFLG_SELECTED) != 0;
@@ -749,9 +752,74 @@ static void draw_open_menus(struct Screen *scr) {
 }
 
 /* ==================== Window Frame & Compositor ==================== */
+void intuition_set_scroll(struct Window *win, LONG content_w, LONG content_h, LONG scroll_x, LONG scroll_y) {
+    if (!win) return;
+    LONG vis_w = win->GZZWidth > 0 ? win->GZZWidth : 1;
+    LONG vis_h = win->GZZHeight > 0 ? win->GZZHeight : 1;
+    if (content_w < 0) content_w = 0;
+    if (content_h < 0) content_h = 0;
+    win->ContentW = content_w;
+    win->ContentH = content_h;
+
+    LONG max_x = (content_w > vis_w) ? (content_w - vis_w) : 0;
+    LONG max_y = (content_h > vis_h) ? (content_h - vis_h) : 0;
+    if (scroll_x < 0) scroll_x = 0;
+    if (scroll_x > max_x) scroll_x = max_x;
+    if (scroll_y < 0) scroll_y = 0;
+    if (scroll_y > max_y) scroll_y = max_y;
+    win->ScrollX = scroll_x;
+    win->ScrollY = scroll_y;
+
+    if (max_y <= 0) {
+        win->VScrollInfo.VertBody = MAXBODY;
+        win->VScrollInfo.VertPot = 0;
+    } else {
+        ULONG b = ((ULONG)vis_h * MAXBODY) / (ULONG)content_h;
+        if (b < 0x1000U) b = 0x1000U;
+        if (b > MAXBODY) b = MAXBODY;
+        win->VScrollInfo.VertBody = (UWORD)b;
+        win->VScrollInfo.VertPot = (UWORD)(((ULONG)scroll_y * MAXPOT) / (ULONG)max_y);
+    }
+
+    if (max_x <= 0) {
+        win->HScrollInfo.HorizBody = MAXBODY;
+        win->HScrollInfo.HorizPot = 0;
+    } else {
+        ULONG b = ((ULONG)vis_w * MAXBODY) / (ULONG)content_w;
+        if (b < 0x1000U) b = 0x1000U;
+        if (b > MAXBODY) b = MAXBODY;
+        win->HScrollInfo.HorizBody = (UWORD)b;
+        win->HScrollInfo.HorizPot = (UWORD)(((ULONG)scroll_x * MAXPOT) / (ULONG)max_x);
+    }
+}
+
+static void intuition_sync_auto_scroll(struct Window *w) {
+    if (!w || w->CustomScroll || !(w->Flags & (WFLG_VSCROLL | WFLG_HSCROLL))) return;
+    if (w->ContentW == 0 && w->ContentH == 0) {
+        LONG cw = w->GZZWidth > 0 ? w->GZZWidth : 1;
+        LONG ch = w->GZZHeight > 0 ? w->GZZHeight : 1;
+        for (struct Gadget *g = w->FirstGadget; g; g = g->NextGadget) {
+            LONG gx = (g->LeftEdge - w->BorderLeft) + g->Width + 10;
+            LONG gy = (g->TopEdge - w->BorderTop) + g->Height + 10;
+            if (gx > cw) cw = gx;
+            if (gy > ch) ch = gy;
+        }
+        w->ContentW = cw;
+        w->ContentH = ch;
+    }
+    LONG vis_w = w->GZZWidth > 0 ? w->GZZWidth : 1;
+    LONG vis_h = w->GZZHeight > 0 ? w->GZZHeight : 1;
+    LONG max_x = (w->ContentW > vis_w) ? (w->ContentW - vis_w) : 0;
+    LONG max_y = (w->ContentH > vis_h) ? (w->ContentH - vis_h) : 0;
+    LONG sx = (max_x > 0) ? (LONG)(((ULONG)w->HScrollInfo.HorizPot * (ULONG)max_x) / MAXPOT) : 0;
+    LONG sy = (max_y > 0) ? (LONG)(((ULONG)w->VScrollInfo.VertPot * (ULONG)max_y) / MAXPOT) : 0;
+    intuition_set_scroll(w, w->ContentW, w->ContentH, sx, sy);
+}
+
 static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
     ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
     ULONG grey = gfx_pen_to_argb(rp, 0), track = 0xFF888888U;
+    BOOL act = (win == g_active_win);
     LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
     if (win->Flags & WFLG_VSCROLL) {
         LONG bx = x + w - win->BorderRight;
@@ -769,7 +837,8 @@ static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
             if (kh < 14) kh = 14;
             if (kh > th - 4) kh = th - 4;
             LONG ky = by + 2 + (LONG)((ULONG)(th - 4 - kh) * win->VScrollInfo.VertPot / MAXPOT);
-            gfx_fill_rect_argb(rp, bx + 2, ky, bw - 4, kh, grey);
+            ULONG kcol = (act && body < MAXBODY) ? 0xFF7799CCU : grey;
+            gfx_fill_rect_argb(rp, bx + 2, ky, bw - 4, kh, kcol);
             gfx_draw_bevel(rp, bx + 2, ky, bw - 4, kh, FALSE, shine, shadow);
         }
     }
@@ -789,7 +858,8 @@ static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
             if (kw < 14) kw = 14;
             if (kw > tw - 4) kw = tw - 4;
             LONG kx = bx + 2 + (LONG)((ULONG)(tw - 4 - kw) * win->HScrollInfo.HorizPot / MAXPOT);
-            gfx_fill_rect_argb(rp, kx, by + 2, kw, bh - 4, grey);
+            ULONG kcol = (act && body < MAXBODY) ? 0xFF7799CCU : grey;
+            gfx_fill_rect_argb(rp, kx, by + 2, kw, bh - 4, kcol);
             gfx_draw_bevel(rp, kx, by + 2, kw, bh - 4, FALSE, shine, shadow);
         }
     }
@@ -857,14 +927,17 @@ static void redraw_window_raw(struct Window *win) {
     }
 
     /* Window inner clip for custom OnRedraw callback */
+    BOOL auto_scr = (!win->CustomScroll && (win->Flags & (WFLG_VSCROLL | WFLG_HSCROLL))) ? TRUE : FALSE;
+    LONG sx = (!win->CustomScroll && (win->Flags & WFLG_HSCROLL)) ? win->ScrollX : 0;
+    LONG sy = (!win->CustomScroll && (win->Flags & WFLG_VSCROLL)) ? win->ScrollY : 0;
     LONG ix0 = x + win->BorderLeft;
     LONG iy0 = y + win->BorderTop;
     LONG ix1 = x + w - win->BorderRight - 1;
     LONG iy1 = y + h - win->BorderBottom - 1;
     if (win->OnRedraw && ix1 >= ix0 && iy1 >= iy0) {
         struct RastPort wrp = *rp;
-        wrp.OriginX = (WORD)ix0;
-        wrp.OriginY = (WORD)iy0;
+        wrp.OriginX = (WORD)(ix0 - sx);
+        wrp.OriginY = (WORD)(iy0 - sy);
         wrp.HasClip = TRUE;
         wrp.ClipBounds.MinX = (WORD)ix0; wrp.ClipBounds.MinY = (WORD)iy0;
         wrp.ClipBounds.MaxX = (WORD)ix1; wrp.ClipBounds.MaxY = (WORD)iy1;
@@ -875,8 +948,13 @@ static void redraw_window_raw(struct Window *win) {
 
     /* Draw attached gadgets */
     rp->OriginX = 0; rp->OriginY = 0; rp->HasClip = TRUE;
-    rp->ClipBounds.MinX = (WORD)(x + 1); rp->ClipBounds.MinY = (WORD)(y + 1);
-    rp->ClipBounds.MaxX = (WORD)(x + w - 2); rp->ClipBounds.MaxY = (WORD)(y + h - 2);
+    if (auto_scr && ix1 >= ix0 && iy1 >= iy0) {
+        rp->ClipBounds.MinX = (WORD)ix0; rp->ClipBounds.MinY = (WORD)iy0;
+        rp->ClipBounds.MaxX = (WORD)ix1; rp->ClipBounds.MaxY = (WORD)iy1;
+    } else {
+        rp->ClipBounds.MinX = (WORD)(x + 1); rp->ClipBounds.MinY = (WORD)(y + 1);
+        rp->ClipBounds.MaxX = (WORD)(x + w - 2); rp->ClipBounds.MaxY = (WORD)(y + h - 2);
+    }
     SetFont(rp, scr->sc_TextFont ? scr->sc_TextFont : g_default_font);
     for (struct Gadget *g = win->FirstGadget; g; g = g->NextGadget) {
         draw_single_gadget(win, rp, g);
@@ -1121,6 +1199,7 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
         scr->FirstWindow = w;
     }
     w->RPort->Layer = w->WLayer;
+    intuition_sync_auto_scroll(w);
     w->NeedsRedraw = TRUE;
     if (w->Flags & WFLG_ACTIVATE) set_active_win_internal(w, !(w->Flags & WFLG_BACKDROP));
     intuition_redraw_all();
@@ -1248,6 +1327,7 @@ void SizeWindow(struct Window *w, LONG dx, LONG dy) {
     w->GZZWidth = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
     w->GZZHeight = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
     if (w->RPort) { w->RPort->OriginX = w->LeftEdge; w->RPort->OriginY = w->TopEdge; }
+    intuition_sync_auto_scroll(w);
 }
 
 void ChangeWindowBox(struct Window *w, LONG l, LONG t, LONG wi, LONG h) {
@@ -1672,7 +1752,8 @@ static void finish_menu_pick(void) {
 static void update_slider_val(struct Window *win, struct Gadget *g, LONG mx) {
     gt_gadget_ext_t *ex = gt_find_ext(g);
     if (!ex) return;
-    LONG gx = win->LeftEdge + g->LeftEdge;
+    LONG sx = (!win->CustomScroll && (win->Flags & WFLG_HSCROLL)) ? win->ScrollX : 0;
+    LONG gx = win->LeftEdge + g->LeftEdge - sx;
     LONG range = (ex->gt_Max > ex->gt_Min) ? (ex->gt_Max - ex->gt_Min) : 1;
     LONG rel = mx - gx;
     if (rel < 0) rel = 0;
@@ -1681,9 +1762,19 @@ static void update_slider_val(struct Window *win, struct Gadget *g, LONG mx) {
 }
 
 static BOOL hit_gadget(struct Window *win, LONG mx, LONG my) {
+    BOOL auto_scr = (!win->CustomScroll && (win->Flags & (WFLG_VSCROLL | WFLG_HSCROLL))) ? TRUE : FALSE;
+    LONG sx = (!win->CustomScroll && (win->Flags & WFLG_HSCROLL)) ? win->ScrollX : 0;
+    LONG sy = (!win->CustomScroll && (win->Flags & WFLG_VSCROLL)) ? win->ScrollY : 0;
+    if (auto_scr) {
+        LONG ix0 = win->LeftEdge + win->BorderLeft;
+        LONG iy0 = win->TopEdge + win->BorderTop;
+        LONG ix1 = win->LeftEdge + win->Width - win->BorderRight - 1;
+        LONG iy1 = win->TopEdge + win->Height - win->BorderBottom - 1;
+        if (mx < ix0 || mx > ix1 || my < iy0 || my > iy1) return FALSE;
+    }
     for (struct Gadget *g = win->FirstGadget; g; g = g->NextGadget) {
         if (g->Flags & GFLG_DISABLED) continue;
-        LONG gx = win->LeftEdge + g->LeftEdge, gy = win->TopEdge + g->TopEdge;
+        LONG gx = win->LeftEdge + g->LeftEdge - sx, gy = win->TopEdge + g->TopEdge - sy;
         if (mx >= gx && mx < gx + g->Width && my >= gy && my < gy + g->Height) {
             gt_gadget_ext_t *ex = gt_find_ext(g);
             if (!ex) {
@@ -1962,18 +2053,36 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
                 lx >= hit->Width - hit->BorderRight && ly >= th && ly < hit->Height - hit->BorderBottom) {
                 LONG bh = hit->Height - th - hit->BorderBottom;
                 LONG rel = ly - th;
+                ULONG body = hit->VScrollInfo.VertBody ? hit->VScrollInfo.VertBody : MAXBODY;
+                LONG step_arr = (LONG)(body / 6U); if (step_arr < 2048) step_arr = 2048;
+                LONG step_pg  = (LONG)((body * 3U) / 4U); if (step_pg < 4096) step_pg = 4096;
                 if (rel >= bh - 28 && rel < bh - 14) {
-                    int p = (int)hit->VScrollInfo.VertPot - 8192;
+                    LONG p = (LONG)hit->VScrollInfo.VertPot - step_arr;
                     hit->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : p);
                 } else if (rel >= bh - 14) {
-                    int p = (int)hit->VScrollInfo.VertPot + 8192;
-                    hit->VScrollInfo.VertPot = (UWORD)(p > MAXPOT ? MAXPOT : p);
+                    LONG p = (LONG)hit->VScrollInfo.VertPot + step_arr;
+                    hit->VScrollInfo.VertPot = (UWORD)(p > (LONG)MAXPOT ? MAXPOT : p);
                 } else if (bh > 32) {
-                    g_drag_mode = DRAG_VSCROLL;
-                    g_drag_win = hit;
-                    int p = (int)(rel * MAXPOT / (bh - 28));
-                    hit->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : (p > MAXPOT ? MAXPOT : p));
+                    LONG track_h = bh - 28;
+                    LONG inner = track_h - 4;
+                    LONG kh = (LONG)((ULONG)inner * body / MAXBODY);
+                    if (kh < 14) kh = 14;
+                    if (kh > inner) kh = inner;
+                    LONG travel = inner - kh;
+                    LONG ky_rel = 2 + (travel > 0 ? (LONG)((ULONG)travel * hit->VScrollInfo.VertPot / MAXPOT) : 0);
+                    if (rel < ky_rel) {
+                        LONG p = (LONG)hit->VScrollInfo.VertPot - step_pg;
+                        hit->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : p);
+                    } else if (rel >= ky_rel + kh) {
+                        LONG p = (LONG)hit->VScrollInfo.VertPot + step_pg;
+                        hit->VScrollInfo.VertPot = (UWORD)(p > (LONG)MAXPOT ? MAXPOT : p);
+                    } else {
+                        g_drag_mode = DRAG_VSCROLL;
+                        g_drag_win = hit;
+                        g_scroll_grab_off = rel - ky_rel;
+                    }
                 }
+                intuition_sync_auto_scroll(hit);
                 intuition_post_msg(hit, IDCMP_MOUSEMOVE, 0, qual, NULL);
                 intuition_redraw_all();
                 g_lmb = new_lmb; return;
@@ -1983,18 +2092,36 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
                 ly >= hit->Height - hit->BorderBottom && lx >= hit->BorderLeft && lx < hit->Width - hit->BorderRight) {
                 LONG bw = hit->Width - hit->BorderLeft - hit->BorderRight;
                 LONG rel = lx - hit->BorderLeft;
+                ULONG body = hit->HScrollInfo.HorizBody ? hit->HScrollInfo.HorizBody : MAXBODY;
+                LONG step_arr = (LONG)(body / 6U); if (step_arr < 2048) step_arr = 2048;
+                LONG step_pg  = (LONG)((body * 3U) / 4U); if (step_pg < 4096) step_pg = 4096;
                 if (rel >= bw - 28 && rel < bw - 14) {
-                    int p = (int)hit->HScrollInfo.HorizPot - 8192;
+                    LONG p = (LONG)hit->HScrollInfo.HorizPot - step_arr;
                     hit->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : p);
                 } else if (rel >= bw - 14) {
-                    int p = (int)hit->HScrollInfo.HorizPot + 8192;
-                    hit->HScrollInfo.HorizPot = (UWORD)(p > MAXPOT ? MAXPOT : p);
+                    LONG p = (LONG)hit->HScrollInfo.HorizPot + step_arr;
+                    hit->HScrollInfo.HorizPot = (UWORD)(p > (LONG)MAXPOT ? MAXPOT : p);
                 } else if (bw > 32) {
-                    g_drag_mode = DRAG_HSCROLL;
-                    g_drag_win = hit;
-                    int p = (int)(rel * MAXPOT / (bw - 28));
-                    hit->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : (p > MAXPOT ? MAXPOT : p));
+                    LONG track_w = bw - 28;
+                    LONG inner = track_w - 4;
+                    LONG kw = (LONG)((ULONG)inner * body / MAXBODY);
+                    if (kw < 14) kw = 14;
+                    if (kw > inner) kw = inner;
+                    LONG travel = inner - kw;
+                    LONG kx_rel = 2 + (travel > 0 ? (LONG)((ULONG)travel * hit->HScrollInfo.HorizPot / MAXPOT) : 0);
+                    if (rel < kx_rel) {
+                        LONG p = (LONG)hit->HScrollInfo.HorizPot - step_pg;
+                        hit->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : p);
+                    } else if (rel >= kx_rel + kw) {
+                        LONG p = (LONG)hit->HScrollInfo.HorizPot + step_pg;
+                        hit->HScrollInfo.HorizPot = (UWORD)(p > (LONG)MAXPOT ? MAXPOT : p);
+                    } else {
+                        g_drag_mode = DRAG_HSCROLL;
+                        g_drag_win = hit;
+                        g_scroll_grab_off = rel - kx_rel;
+                    }
                 }
+                intuition_sync_auto_scroll(hit);
                 intuition_post_msg(hit, IDCMP_MOUSEMOVE, 0, qual, NULL);
                 intuition_redraw_all();
                 g_lmb = new_lmb; return;
@@ -2033,7 +2160,9 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
                 intuition_post_msg(aw, IDCMP_GADGETUP, ag->GadgetID, (UWORD)aex->gt_Value, ag);
             } else {
                 if (!(ag->Activation & GACT_TOGGLESELECT)) ag->Flags &= ~GFLG_SELECTED;
-                LONG gx = aw->LeftEdge + ag->LeftEdge, gy = aw->TopEdge + ag->TopEdge;
+                LONG sx = (!aw->CustomScroll && (aw->Flags & WFLG_HSCROLL)) ? aw->ScrollX : 0;
+                LONG sy = (!aw->CustomScroll && (aw->Flags & WFLG_VSCROLL)) ? aw->ScrollY : 0;
+                LONG gx = aw->LeftEdge + ag->LeftEdge - sx, gy = aw->TopEdge + ag->TopEdge - sy;
                 BOOL inside = (g_mx >= gx && g_mx < gx + ag->Width && g_my >= gy && g_my < gy + ag->Height);
                 intuition_redraw_window(aw);
                 gfx_present();
@@ -2303,9 +2432,16 @@ void intuition_poll_input(void) {
             LONG th = g_drag_win->BorderTop ? g_drag_win->BorderTop : 20;
             LONG bh = g_drag_win->Height - th - g_drag_win->BorderBottom;
             if (bh > 32) {
+                ULONG body = g_drag_win->VScrollInfo.VertBody ? g_drag_win->VScrollInfo.VertBody : MAXBODY;
+                LONG inner = bh - 28 - 4;
+                LONG kh = (LONG)((ULONG)inner * body / MAXBODY);
+                if (kh < 14) kh = 14;
+                if (kh > inner) kh = inner;
+                LONG travel = inner - kh;
                 LONG rel = g_my - (g_drag_win->TopEdge + th);
-                int p = (int)(rel * MAXPOT / (bh - 28));
-                g_drag_win->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : (p > MAXPOT ? MAXPOT : p));
+                LONG p = (travel > 0) ? (((rel - 2 - g_scroll_grab_off) * (LONG)MAXPOT) / travel) : 0;
+                g_drag_win->VScrollInfo.VertPot = (UWORD)(p < 0 ? 0 : (p > (LONG)MAXPOT ? MAXPOT : p));
+                intuition_sync_auto_scroll(g_drag_win);
                 intuition_post_msg(g_drag_win, IDCMP_MOUSEMOVE, 0, g_cur_key_qual, NULL);
                 intuition_redraw_window(g_drag_win);
                 gfx_present();
@@ -2313,9 +2449,16 @@ void intuition_poll_input(void) {
         } else if (g_drag_mode == DRAG_HSCROLL && g_drag_win) {
             LONG bw = g_drag_win->Width - g_drag_win->BorderLeft - g_drag_win->BorderRight;
             if (bw > 32) {
+                ULONG body = g_drag_win->HScrollInfo.HorizBody ? g_drag_win->HScrollInfo.HorizBody : MAXBODY;
+                LONG inner = bw - 28 - 4;
+                LONG kw = (LONG)((ULONG)inner * body / MAXBODY);
+                if (kw < 14) kw = 14;
+                if (kw > inner) kw = inner;
+                LONG travel = inner - kw;
                 LONG rel = g_mx - (g_drag_win->LeftEdge + g_drag_win->BorderLeft);
-                int p = (int)(rel * MAXPOT / (bw - 28));
-                g_drag_win->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : (p > MAXPOT ? MAXPOT : p));
+                LONG p = (travel > 0) ? (((rel - 2 - g_scroll_grab_off) * (LONG)MAXPOT) / travel) : 0;
+                g_drag_win->HScrollInfo.HorizPot = (UWORD)(p < 0 ? 0 : (p > (LONG)MAXPOT ? MAXPOT : p));
+                intuition_sync_auto_scroll(g_drag_win);
                 intuition_post_msg(g_drag_win, IDCMP_MOUSEMOVE, 0, g_cur_key_qual, NULL);
                 intuition_redraw_window(g_drag_win);
                 gfx_present();

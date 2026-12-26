@@ -122,3 +122,18 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - `hunk_parse_file()` handles `HUNK_OVERLAY` (`0x3F5`, opening the overlay BPTR `FileHandle` into `seg0+8` and closing on `hunk_free_seglist()`) and adds `+16 B` tail slack for classic SAS/C `dbf` BSS-clear loops.
   - `hunk_load_resident()` scans all hunks, supports up to 256 library vectors, invokes `exec_init_struct()`, passes BPTR seglist in `A0`, and mirrors `d0 -> a0` in `k68_call_lib_init()`.
   - `LoadModule` supports `LIST`, `AUTO` (preloading `.library`/`.device` from `SYS:Modules/` into RAM), and `<path>`, while `ramlib` (`exec_open_library`) probes `LIBS:`, `MUI:Libs/`, `MUI:Libs/mui/`, `SYS:Classes/`, `PROGDIR:Libs/`, `PROGDIR:`, and `<cwd>/`.
+
+## Workbench Scrollbars, Interactive ReAction & Klatt Formant Narrator (`narrator.device`)
+
+- **Intuition Scrollbar Engine (`intuition_lib.c` / `intuition.h`):**
+  - Extended `struct Window` strictly past its 136-byte NDK 3.2R4 prefix with `ContentW`, `ContentH`, `ScrollX`, `ScrollY`, and `CustomScroll`.
+  - `intuition_set_scroll(win, content_w, content_h, scroll_x, scroll_y)` computes proportional `VertBody`/`VertPot` and `HorizBody`/`HorizPot` clamped cleanly to content bounds; `intuition_sync_auto_scroll()` maintains bounds automatically across `OpenWindowTagList()` and `SizeWindow()` for auto-scroll windows.
+  - Scrollbar input supports proportional arrow stepping, track paging (above/below/left/right of knob), zero-jump knob dragging (`g_scroll_grab_off`), and inner-window clipping without altering classic non-scroll 3rd-party window borders.
+  - All Workbench Drawers, `AmigaShell`, `MultiView`/`More`/`AmigaGuide`, `TextEdit`, `Find` (64 hits), `UnArc`, `HDToolBox`, `ShowConfig`, `FontViewer`, Tools, Utilities, Scanner, Commodities, and Prefs windows expose working vertical & horizontal scrollbars.
+- **ReAction Interactive Windows (`reaction_classes.c`, NDK Example 13):**
+  - `window.class` `WM_OPEN` supplies `WA_IDCMP` (`CLOSEWINDOW | MOUSEBUTTONS | VANILLAKEY | RAWKEY | NEWSIZE`), `WFLG_HASZOOM | WFLG_SIZEGADGET`, and `MinWidth`/`MinHeight`; `RXK_STRING`/`RXK_INTEGER` support focus bevel, caret rendering, and inline keyboard editing.
+  - `SYS:Tools/ReActionDemo` runs an interactive `Wait(sigmask | SIGBREAKF_CTRL_C)` + `WM_HANDLEINPUT` loop (interactive `OK` fuelgauge update, checkbox status, `Close` / `Esc` / close-gadget / `Ctrl-C` exit). Pass `--selftest [--hold N]` (CLI) or `SELFTEST` (WBStartup) for automated non-interactive runs.
+- **Klatt 3-Formant Speech Synthesizer (`narrator.device` v37.7, `translator.library` v43.1):**
+  - `kickstart/libs/narrator_synth.c` implements a clean-room English-to-ARPAbet translator (`narrator_translate_english()`, wired into `trans_Translate()`) and a pure Q14 integer 16 kHz Klatt-style 3-formant parallel bandpass resonator synthesizer (`narrator_synth_phonemes()`, `narrator_synth_text()`, `narrator_play_pcm16()`).
+  - Features a 40+ phoneme table (`F1/F2/F3`, `B1/B2/B3`, diphthong glides, stop closure/burst/aspiration, fricative bandpass), phrase-level `F0` declination with `?` rise, Male/Female vocal tract scaling, coarticulation interpolation, and explicit little-endian `S16LE` serialization for big-endian MC68060 -> Intel HDA DMA playback.
+  - `exec_core.c` registers `narrator.device` v37.7; `sys_libs_devices.c` handles `CMD_WRITE`/`CMD_STOP`/`CMD_FLUSH`/`CMD_RESET`, honoring `narrator_rb` `rate`, `pitch`, and `sex`. Workbench `Say` exposes a Male/Female Voice cycle selector, live ARPAbet phoneme readout, and 16 kHz playback.

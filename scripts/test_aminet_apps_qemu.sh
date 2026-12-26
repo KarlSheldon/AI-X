@@ -35,9 +35,9 @@ AMINET_URLS = {
     "lha.run": "https://aminet.net/util/arc/lha.run",
     "UnZIP552.lha": "https://aminet.net/util/arc/UnZIP552.lha",
     "IntuiMines.lha": "https://aminet.net/game/think/IntuiMines.lha",
-    "KingCalc.lha": "https://aminet.net/util/misc/KingCalc.lha",
-    "intuicalc.lha": "https://aminet.net/util/misc/intuicalc.lha",
-    "MUI_Calc125.lha": "https://aminet.net/util/misc/MUI_Calc125.lha",
+    "KingCalc.lha": "https://aminet.net/util/wb/KingCalc.lha",
+    "intuicalc.lha": "https://aminet.net/util/wb/intuicalc.lha",
+    "MUI_Calc125.lha": "https://aminet.net/util/wb/MUI_Calc125.lha",
 }
 
 

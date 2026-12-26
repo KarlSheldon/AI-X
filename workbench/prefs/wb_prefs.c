@@ -401,9 +401,9 @@ void wb_app_prefs_font(void) {
     st->glist = glist;
 
     struct TagItem wt[] = {
-        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 460 }, { WA_Height, 248 },
+        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 474 }, { WA_Height, 260 },
         { WA_Title, (ULONG)(uintptr_t)"Font Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -537,9 +537,9 @@ void wb_app_prefs_palette(void) {
     CreateGadgetA(BUTTON_KIND, g, &ngcl, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 160 }, { WA_Width, 392 }, { WA_Height, 232 },
+        { WA_Left, 280 }, { WA_Top, 160 }, { WA_Width, 406 }, { WA_Height, 244 },
         { WA_Title, (IPTR)"Palette Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -621,9 +621,9 @@ void wb_app_prefs_wbpattern(void) {
     CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 320 }, { WA_Height, 146 },
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 334 }, { WA_Height, 158 },
         { WA_Title, (IPTR)"WBPattern Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -852,9 +852,9 @@ void wb_app_prefs_screenmode(void) {
     WORD wx = (scr && scr->Width > 492) ? (WORD)((scr->Width - 476) / 2) : 16;
     WORD wy = (scr && scr->Height > 340) ? (WORD)((scr->Height - 324) / 2) : 24;
     struct TagItem wt[] = {
-        { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy }, { WA_Width, 476 }, { WA_Height, 324 },
+        { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy }, { WA_Width, 490 }, { WA_Height, 336 },
         { WA_Title, (IPTR)"ScreenMode Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -912,9 +912,9 @@ void wb_app_prefs_pointer(void) {
     CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 296 }, { WA_Height, 126 },
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 310 }, { WA_Height, 138 },
         { WA_Title, (IPTR)"Pointer Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1005,9 +1005,9 @@ void wb_app_prefs_time(void) {
     CreateGadgetA(BUTTON_KIND, g, &n8, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 290 }, { WA_Top, 190 }, { WA_Width, 316 }, { WA_Height, 166 },
+        { WA_Left, 290 }, { WA_Top, 190 }, { WA_Width, 330 }, { WA_Height, 178 },
         { WA_Title, (IPTR)"Time Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1095,9 +1095,9 @@ void wb_app_prefs_input(void) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 185 }, { WA_Width, 322 }, { WA_Height, 174 },
+        { WA_Left, 280 }, { WA_Top, 185 }, { WA_Width, 336 }, { WA_Height, 186 },
         { WA_Title, (IPTR)"Input Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1148,9 +1148,9 @@ void wb_app_prefs_locale(void) {
     CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 298 }, { WA_Height, 112 },
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 312 }, { WA_Height, 124 },
         { WA_Title, (IPTR)"Locale Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1217,9 +1217,9 @@ static void open_ic_wb_prefs(BOOL is_wb) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 294 }, { WA_Height, 152 },
+        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 308 }, { WA_Height, 164 },
         { WA_Title, (IPTR)(is_wb ? "Workbench Preferences" : "IControl Preferences") },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1596,9 +1596,9 @@ void wb_app_prefs_printer(void) {
     CreateGadgetA(BUTTON_KIND, g, &nb5, NULL);
 
     struct TagItem wt[] = {
-        { WA_Left, 210 }, { WA_Top, 68 }, { WA_Width, 516 }, { WA_Height, 400 },
+        { WA_Left, 210 }, { WA_Top, 68 }, { WA_Width, 530 }, { WA_Height, 412 },
         { WA_Title, (ULONG)(uintptr_t)"Printer Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1692,9 +1692,9 @@ void wb_app_prefs_overscan(void) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 180 }, { WA_Width, 342 }, { WA_Height, 198 },
+        { WA_Left, 280 }, { WA_Top, 180 }, { WA_Width, 356 }, { WA_Height, 210 },
         { WA_Title, (IPTR)"Overscan Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1774,9 +1774,9 @@ void wb_app_prefs_sound(void) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 290 }, { WA_Top, 195 }, { WA_Width, 322 }, { WA_Height, 148 },
+        { WA_Left, 290 }, { WA_Top, 195 }, { WA_Width, 336 }, { WA_Height, 160 },
         { WA_Title, (IPTR)"Sound Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1827,9 +1827,9 @@ void wb_app_prefs_serial(void) {
     CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 290 }, { WA_Height, 112 },
+        { WA_Left, 300 }, { WA_Top, 200 }, { WA_Width, 304 }, { WA_Height, 124 },
         { WA_Title, (IPTR)"Serial Preferences (COM1 8N1)" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1904,9 +1904,9 @@ void wb_app_prefs_printer_ps(void) {
     CreateGadgetA(BUTTON_KIND, g, &n7, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 290 }, { WA_Top, 180 }, { WA_Width, 298 }, { WA_Height, 188 },
+        { WA_Left, 290 }, { WA_Top, 180 }, { WA_Width, 312 }, { WA_Height, 200 },
         { WA_Title, (IPTR)"PrinterPS Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1964,9 +1964,9 @@ void wb_app_prefs_asl(void) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 298 }, { WA_Height, 154 },
+        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 312 }, { WA_Height, 166 },
         { WA_Title, (IPTR)"ASL Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -2020,9 +2020,9 @@ void wb_app_prefs_reaction(void) {
     CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 298 }, { WA_Height, 132 },
+        { WA_Left, 300 }, { WA_Top, 195 }, { WA_Width, 312 }, { WA_Height, 144 },
         { WA_Title, (IPTR)"ReAction Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -2222,9 +2222,9 @@ void wb_app_prefs_ahi(void) {
     CreateGadgetA(BUTTON_KIND, g, &n9, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 464 }, { WA_Height, 294 },
+        { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 478 }, { WA_Height, 306 },
         { WA_Title, (IPTR)"AHI Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -2396,9 +2396,9 @@ void wb_app_prefs_picasso96mode(void) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 180 }, { WA_Top, 92 }, { WA_Width, 492 }, { WA_Height, 316 },
+        { WA_Left, 180 }, { WA_Top, 92 }, { WA_Width, 506 }, { WA_Height, 328 },
         { WA_Title, (IPTR)"Picasso96Mode Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -2543,9 +2543,9 @@ void wb_app_prefs_midi(void) {
 
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 444 }, { WA_Height, 316 },
+        { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 458 }, { WA_Height, 328 },
         { WA_Title, (IPTR)"MIDI Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -2761,9 +2761,9 @@ void wb_app_prefs_scanner(void) {
     st->glist = glist;
     wb_strcpy(st->status, "ScannerPrefs ready (USB / WiFi-eSCL / WiFi-BJNP).");
     struct TagItem wt[] = {
-        { WA_Left, 180 }, { WA_Top, 72 }, { WA_Width, 516 }, { WA_Height, 380 },
+        { WA_Left, 180 }, { WA_Top, 72 }, { WA_Width, 530 }, { WA_Height, 392 },
         { WA_Title, (IPTR)"Scanner Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -3047,9 +3047,9 @@ void wb_app_prefs_downloads(void) {
 
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 200 }, { WA_Top, 110 }, { WA_Width, 512 }, { WA_Height, 270 },
+        { WA_Left, 200 }, { WA_Top, 110 }, { WA_Width, 526 }, { WA_Height, 282 },
         { WA_Title, (IPTR)"Downloads Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -3306,9 +3306,9 @@ void wb_app_prefs_memory(void) {
     CreateGadgetA(BUTTON_KIND, g, &n22, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 180 }, { WA_Top, 90 }, { WA_Width, 500 }, { WA_Height, 296 },
+        { WA_Left, 180 }, { WA_Top, 90 }, { WA_Width, 514 }, { WA_Height, 308 },
         { WA_Title, (IPTR)"Memory Preferences (High-Mem & RAD:)" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -3618,9 +3618,9 @@ void wb_app_prefs_gdrive(void) {
 
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 330 }, { WA_Top, 280 }, { WA_Width, 514 }, { WA_Height, 304 },
+        { WA_Left, 330 }, { WA_Top, 280 }, { WA_Width, 528 }, { WA_Height, 316 },
         { WA_Title, (IPTR)"Google Drive Preferences" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };

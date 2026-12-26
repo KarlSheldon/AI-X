@@ -70,7 +70,8 @@ typedef struct drawer_win {
     int  view_mode; /* 0=Icon, 1=Name, 2=Date, 3=Size */
     drawer_item_t items[MAX_DRAWER_ITEMS];
     int item_cnt;
-    int scroll_y;
+    int scroll_x, scroll_y;
+    int content_w, content_h;
 } drawer_win_t;
 
 #define MAX_DRAWERS 8
@@ -93,6 +94,23 @@ static BOOL g_shell_dirty = FALSE;
 static BOOL g_shell_in_cmd = FALSE;
 
 static struct TextFont *g_shell_tf = NULL;
+static void shell_update_scroll(void) {
+    if (!g_shell_win) return;
+    LONG ih = g_shell_win->Height - g_shell_win->BorderTop - g_shell_win->BorderBottom;
+    int f_h = (g_shell_tf && g_shell_tf->tf_YSize) ? (int)g_shell_tf->tf_YSize : 8;
+    int lh = f_h + 3;
+    if (lh < 10) lh = 10;
+    int vis = ih / lh;
+    if (vis < 1) vis = 1;
+    int total = g_shell_line + 1;
+    int maxs = (total > vis) ? (total - vis) : 0;
+    if (g_shell_scroll < 0) g_shell_scroll = 0;
+    if (g_shell_scroll > maxs) g_shell_scroll = maxs;
+    LONG content_h = (LONG)(total * lh + 8);
+    LONG scroll_y = (LONG)((maxs - g_shell_scroll) * lh);
+    LONG content_w = (LONG)(SHELL_COLS * 8 + 16);
+    intuition_set_scroll(g_shell_win, content_w, content_h, g_shell_win->ScrollX, scroll_y);
+}
 static int shell_rx_pop(void) {
     if (g_shell_rx_t == g_shell_rx_h) return -1;
     int c = g_shell_rx_q[g_shell_rx_t];
@@ -110,12 +128,14 @@ static void shell_newline(void) {
     }
     g_shell_buf[g_shell_line][0] = 0;
     g_shell_scroll = 0;
+    shell_update_scroll();
 }
 
 void wb_shell_clear(void) {
     wb_memset(g_shell_buf, 0, sizeof(g_shell_buf));
     g_shell_line = 0; g_shell_col = 0; g_shell_scroll = 0;
     g_shell_dirty = TRUE;
+    shell_update_scroll();
 }
 
 static void shell_flush_if_due(BOOL force) {
@@ -210,11 +230,12 @@ static void shell_redraw(struct Window *w, struct RastPort *rp) {
     int start = end - vis + 1;
     if (start < 0) start = 0;
     LONG y = f_bl + 3;
+    LONG sx = w->ScrollX;
     for (int i = start; i <= end && i <= g_shell_line; i++) {
-        gfx_draw_text_argb(rp, 6, y, g_shell_buf[i], -1, 0xFFF4F6F8U, 0, FALSE);
+        gfx_draw_text_argb(rp, 6 - sx, y, g_shell_buf[i], -1, 0xFFF4F6F8U, 0, FALSE);
         if (i == g_shell_line && !g_shell_in_cmd) {
             WORD cw = TextLength(rp, g_shell_buf[i], (ULONG)wb_strlen(g_shell_buf[i]));
-            gfx_fill_rect_argb(rp, 6 + cw, y - f_bl, f_cw, f_h + 1, 0xFFEEAA22U); /* Orange cursor block! */
+            gfx_fill_rect_argb(rp, 6 + cw - sx, y - f_bl, f_cw, f_h + 1, 0xFFEEAA22U); /* Orange cursor block! */
         }
         y += lh;
     }
@@ -225,6 +246,11 @@ static void shell_event(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_MENUPICK) {
         extern void wb_handle_menu_pick(UWORD code);
         wb_handle_menu_pick(m->Code);
+        return;
+    }
+    if (m->Class == IDCMP_NEWSIZE) {
+        shell_update_scroll();
+        intuition_redraw_window(w);
         return;
     }
     if (m->Class == IDCMP_VANILLAKEY) {
@@ -249,8 +275,17 @@ static void shell_event(struct Window *w, struct IntuiMessage *m) {
             intuition_redraw_window(w); gfx_present();
         }
     } else if (m->Class == IDCMP_MOUSEMOVE) {
-        int maxs = g_shell_line > 10 ? g_shell_line - 10 : 0;
-        g_shell_scroll = (int)(((MAXPOT - w->VScrollInfo.VertPot) * maxs) / MAXPOT);
+        LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        int f_h = (g_shell_tf && g_shell_tf->tf_YSize) ? (int)g_shell_tf->tf_YSize : 8;
+        int lh = f_h + 3; if (lh < 10) lh = 10;
+        int vis = ih / lh; if (vis < 1) vis = 1;
+        int total = g_shell_line + 1;
+        int maxs = (total > vis) ? (total - vis) : 0;
+        g_shell_scroll = (maxs > 0) ? (int)(((ULONG)(MAXPOT - w->VScrollInfo.VertPot) * (ULONG)maxs) / MAXPOT) : 0;
+        LONG content_w = (LONG)(SHELL_COLS * 8 + 16);
+        LONG max_x = (content_w > iw) ? (content_w - iw) : 0;
+        w->ScrollX = (max_x > 0) ? (LONG)(((ULONG)w->HScrollInfo.HorizPot * (ULONG)max_x) / MAXPOT) : 0;
         intuition_redraw_window(w);
     }
 }
@@ -268,15 +303,17 @@ void wb_shell_open(void) {
         { WA_Left, 150 }, { WA_Top, 38 }, { WA_Width, 680 }, { WA_Height, 330 },
         { WA_MinWidth, 240 }, { WA_MinHeight, 120 },
         { WA_Title, (ULONG)(uintptr_t)"AmigaShell (MC68060 / AmigaDOS 3.1 / POSIX glibc 2.39)" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { TAG_DONE, 0 }
     };
     g_shell_win = OpenWindowTagList(NULL, tags);
     if (g_shell_win) {
+        g_shell_win->CustomScroll = TRUE;
         g_shell_win->OnRedraw = shell_redraw;
         g_shell_win->OnEvent = shell_event;
         g_shell_win->OnClose = shell_on_close;
         SetMenuStrip(g_shell_win, g_wb_menu);
+        shell_update_scroll();
     }
 }
 
@@ -640,6 +677,46 @@ static void drawer_scan(drawer_win_t *dw) {
     }
     wb_free(ents);
     drawer_sort_items(dw);
+    if (dw->win) {
+        int cw = 0, ch = 0;
+        if (dw->view_mode == 0) {
+            for (int i = 0; i < dw->item_cnt; i++) {
+                int rx = dw->items[i].x + 80;
+                int ry = dw->items[i].y + 66;
+                if (rx > cw) cw = rx;
+                if (ry > ch) ch = ry;
+            }
+        } else {
+            cw = 420;
+            ch = dw->item_cnt * 16 + 24;
+        }
+        dw->content_w = cw;
+        dw->content_h = ch;
+        intuition_set_scroll(dw->win, cw, ch, dw->scroll_x, dw->scroll_y);
+        dw->scroll_x = (int)dw->win->ScrollX;
+        dw->scroll_y = (int)dw->win->ScrollY;
+    }
+}
+
+static void drawer_update_scroll(drawer_win_t *dw) {
+    if (!dw || !dw->win) return;
+    int cw = 0, ch = 0;
+    if (dw->view_mode == 0) {
+        for (int i = 0; i < dw->item_cnt; i++) {
+            int rx = dw->items[i].x + 80;
+            int ry = dw->items[i].y + 66;
+            if (rx > cw) cw = rx;
+            if (ry > ch) ch = ry;
+        }
+    } else {
+        cw = 420;
+        ch = dw->item_cnt * 16 + 24;
+    }
+    dw->content_w = cw;
+    dw->content_h = ch;
+    intuition_set_scroll(dw->win, cw, ch, dw->scroll_x, dw->scroll_y);
+    dw->scroll_x = (int)dw->win->ScrollX;
+    dw->scroll_y = (int)dw->win->ScrollY;
 }
 
 static void drawer_redraw(struct Window *w, struct RastPort *rp) {
@@ -651,7 +728,7 @@ static void drawer_redraw(struct Window *w, struct RastPort *rp) {
     if (dw->view_mode == 0) {
         for (int i = 0; i < dw->item_cnt; i++) {
             drawer_item_t *it = &dw->items[i];
-            draw_icon_with_label(rp, it->dob, it->name, it->x, it->y - dw->scroll_y, it->selected);
+            draw_icon_with_label(rp, it->dob, it->name, it->x - dw->scroll_x, it->y - dw->scroll_y, it->selected);
         }
     } else {
         LONG y = 14 - dw->scroll_y;
@@ -670,7 +747,7 @@ static void drawer_redraw(struct Window *w, struct RastPort *rp) {
             } else {
                 wb_snprintf(row, sizeof(row), "%-28s %s", it->name, it->is_dir ? "[Drawer]" : "[File]");
             }
-            gfx_draw_text_argb(rp, 8, y, row, -1, it->selected ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+            gfx_draw_text_argb(rp, 8 - dw->scroll_x, y, row, -1, it->selected ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
             y += 16;
         }
     }
@@ -1007,9 +1084,9 @@ static void open_icon_info_dialog(const char *path) {
     struct NewGadget ngcn = { 274, 240, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngcn, NULL);
     struct TagItem wt[] = {
-        { WA_Left, 300 }, { WA_Top, 180 }, { WA_Width, 384 }, { WA_Height, 274 },
+        { WA_Left, 300 }, { WA_Top, 180 }, { WA_Width, 398 }, { WA_Height, 286 },
         { WA_Title, (ULONG)(uintptr_t)"Information" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&is }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1039,16 +1116,21 @@ static void drawer_event(struct Window *w, struct IntuiMessage *m) {
     drawer_win_t *dw = find_drawer_by_win(w);
     if (!dw) return;
     if (m->Class == IDCMP_CLOSEWINDOW) { drawer_on_close(w); return; }
-    if (m->Class == IDCMP_NEWSIZE) { drawer_scan(dw); intuition_redraw_window(w); return; }
+    if (m->Class == IDCMP_NEWSIZE) { drawer_scan(dw); drawer_update_scroll(dw); intuition_redraw_window(w); return; }
     if (m->Class == IDCMP_MENUPICK) { extern void wb_handle_menu_pick(UWORD code); wb_handle_menu_pick(m->Code); return; }
     if (m->Class == IDCMP_MOUSEMOVE) {
-        dw->scroll_y = (int)((w->VScrollInfo.VertPot * 220U) / MAXPOT);
+        LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        LONG max_x = (dw->content_w > iw) ? (dw->content_w - iw) : 0;
+        LONG max_y = (dw->content_h > ih) ? (dw->content_h - ih) : 0;
+        dw->scroll_x = (max_x > 0) ? (int)(((ULONG)w->HScrollInfo.HorizPot * (ULONG)max_x) / MAXPOT) : 0;
+        dw->scroll_y = (max_y > 0) ? (int)(((ULONG)w->VScrollInfo.VertPot * (ULONG)max_y) / MAXPOT) : 0;
         intuition_redraw_window(w);
         return;
     }
     if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
         BOOL dbl = (m->Code & 0x8000U) != 0;
-        LONG lx = m->MouseX - w->BorderLeft;
+        LONG lx = m->MouseX - w->BorderLeft + dw->scroll_x;
         LONG ly = m->MouseY - w->BorderTop + dw->scroll_y;
         int hit = -1;
         for (int i = 0; i < dw->item_cnt; i++) {
@@ -1131,6 +1213,7 @@ void wb_desktop_open_drawer(const char *path) {
     };
     dw->win = OpenWindowTagList(NULL, wt);
     if (!dw->win) { wb_free(dw); return; }
+    dw->win->CustomScroll = TRUE;
     dw->win->OnRedraw = drawer_redraw;
     dw->win->OnEvent = drawer_event;
     dw->win->OnClose = drawer_on_close;
@@ -1214,9 +1297,9 @@ static void open_execute_dialog(void) {
     struct NewGadget ngc = { 260, 68, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
     struct TagItem wt[] = {
-        { WA_Left, 330 }, { WA_Top, 250 }, { WA_Width, 368 }, { WA_Height, 104 },
+        { WA_Left, 330 }, { WA_Top, 250 }, { WA_Width, 382 }, { WA_Height, 116 },
         { WA_Title, (ULONG)(uintptr_t)"Execute a File" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&es }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);

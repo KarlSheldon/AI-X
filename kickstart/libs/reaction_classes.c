@@ -163,12 +163,16 @@ typedef struct rx_node {
     int             ev_head, ev_tail;
     APTR            list_ptr;
     const char    **label_arr;
+    APTR            active_str;
     BOOL            in_use;
 } rx_node_t;
 
 static rx_node_t g_rx_nodes[RX_MAX_WIDGETS];
 static struct IClass *g_rx_classes[RXK_COUNT];
 static int g_rx_open_wins = 0;
+#ifdef PFS3_FREESTANDING
+static APTR g_rx_draw_active = NULL;
+#endif
 
 static rx_node_t *rx_find(APTR obj) {
     if (!obj) return NULL;
@@ -392,12 +396,19 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
         return;
     }
     if (n->kind == RXK_STRING || n->kind == RXK_INTEGER || n->kind == RXK_GETFILE || n->kind == RXK_GETFONT || n->kind == RXK_GETSCREENMODE) {
+        BOOL focused = (g_rx_draw_active && g_rx_draw_active == n->obj);
         gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, 0xFFFFFFFFU);
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, col_sh);
+        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, focused ? 0xFF0055AAU : col_sh);
+        if (focused) gfx_draw_bevel(rp, n->x + 1, n->y + 1, n->w - 2, n->h - 2, TRUE, 0xFF6699CCU, 0xFF0055AAU);
         char buf[128];
         if (n->kind == RXK_INTEGER) wb_snprintf(buf, sizeof(buf), "%ld", (long)n->level);
         else { wb_strncpy(buf, n->text, sizeof(buf) - 1); buf[sizeof(buf) - 1] = '\0'; }
         gfx_draw_text_argb(rp, n->x + 6, n->y + n->h / 2 + 4, buf, (LONG)wb_strlen(buf), col_tx, 0, FALSE);
+        if (focused) {
+            WORD cw = (WORD)TextLength(rp, buf, (ULONG)wb_strlen(buf));
+            LONG cx = n->x + 7 + cw;
+            if (cx < n->x + n->w - 4) gfx_fill_rect_argb(rp, cx, n->y + 4, 2, n->h - 8, 0xFF0055AAU);
+        }
         return;
     }
     if (n->kind == RXK_FUELGAUGE) {
@@ -461,7 +472,7 @@ static rx_node_t *rx_hit_test(rx_node_t *n, WORD mx, WORD my) {
     }
     if (n->kind == RXK_BUTTON || n->kind == RXK_CHECKBOX || n->kind == RXK_SLIDER ||
         n->kind == RXK_CHOOSER || n->kind == RXK_CLICKTAB || n->kind == RXK_SPEEDBAR ||
-        n->kind == RXK_RADIOBUTTON) {
+        n->kind == RXK_RADIOBUTTON || n->kind == RXK_STRING || n->kind == RXK_INTEGER) {
         return n;
     }
     return NULL;
@@ -479,7 +490,9 @@ static void rx_win_redraw(struct Window *win, struct RastPort *rp) {
         rx_node_t *rl = rx_find(wn->root_layout);
         if (rl) {
             rx_layout_tree(rl, (WORD)(ix + 6), (WORD)(iy + 6), (WORD)(iw - 12), (WORD)(ih - 12));
+            g_rx_draw_active = wn->active_str;
             rx_draw_node(rp, rl);
+            g_rx_draw_active = NULL;
         }
     }
 }
@@ -489,11 +502,19 @@ static void rx_win_event(struct Window *win, struct IntuiMessage *m) {
     if (!wn || !m) return;
     if (m->Class == IDCMP_CLOSEWINDOW) {
         rx_push_ev(wn, RX_WMHI_CLOSEWINDOW);
+    } else if (m->Class == IDCMP_NEWSIZE) {
+        intuition_redraw_window(win);
     } else if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTDOWN) {
         if (wn->root_layout) {
             rx_node_t *rl = rx_find(wn->root_layout);
             rx_node_t *hit = rx_hit_test(rl, (WORD)(m->MouseX - win->BorderLeft), (WORD)(m->MouseY - win->BorderTop));
             if (hit) {
+                if (hit->kind == RXK_STRING || hit->kind == RXK_INTEGER) {
+                    wn->active_str = hit->obj;
+                    intuition_redraw_window(win);
+                    return;
+                }
+                wn->active_str = NULL;
                 if (hit->kind == RXK_CHECKBOX) hit->selected = !hit->selected;
                 else if (hit->kind == RXK_SLIDER && hit->w > 8) {
                     LONG span = hit->max_val - hit->min_val;
@@ -501,11 +522,39 @@ static void rx_win_event(struct Window *win, struct IntuiMessage *m) {
                     hit->level = hit->min_val + (((LONG)(m->MouseX - hit->x) * span) / (LONG)hit->w);
                 }
                 win->NeedsRedraw = TRUE;
+                intuition_redraw_window(win);
                 rx_push_ev(wn, RX_WMHI_GADGETUP | (ULONG)hit->ga_id);
+            } else {
+                if (wn->active_str) {
+                    wn->active_str = NULL;
+                    intuition_redraw_window(win);
+                }
             }
         }
     } else if (m->Class == IDCMP_VANILLAKEY) {
-        rx_push_ev(wn, RX_WMHI_VANILLAKEY | (ULONG)(m->Code & 0xFFU));
+        ULONG code = (ULONG)(m->Code & 0xFFU);
+        if (wn->active_str && code != 27U) {
+            rx_node_t *sn = rx_find(wn->active_str);
+            if (sn && !sn->readonly && (sn->kind == RXK_STRING || sn->kind == RXK_INTEGER)) {
+                size_t sl = wb_strlen(sn->text);
+                if (code == '\r' || code == '\n') {
+                    if (sn->kind == RXK_INTEGER) sn->level = wb_atoi(sn->text);
+                    rx_push_ev(wn, RX_WMHI_GADGETUP | (ULONG)sn->ga_id);
+                } else if (code == '\b' || code == 127U) {
+                    if (sl > 0) sn->text[sl - 1] = '\0';
+                    if (sn->kind == RXK_INTEGER) sn->level = wb_atoi(sn->text);
+                } else if (code >= 32U && code < 127U && sl + 1 < sizeof(sn->text)) {
+                    if (sn->kind != RXK_INTEGER || (code >= '0' && code <= '9') || (code == '-' && sl == 0)) {
+                        sn->text[sl] = (char)code;
+                        sn->text[sl + 1] = '\0';
+                        if (sn->kind == RXK_INTEGER) sn->level = wb_atoi(sn->text);
+                    }
+                }
+                intuition_redraw_window(win);
+                return;
+            }
+        }
+        rx_push_ev(wn, RX_WMHI_VANILLAKEY | code);
     }
 }
 
@@ -583,9 +632,11 @@ static IPTR rx_dispatch(struct IClass *cl, APTR obj, Msg msg) {
         struct TagItem wt[] = {
             { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy },
             { WA_Width, (IPTR)n->req_w }, { WA_Height, (IPTR)n->req_h },
+            { WA_MinWidth, 240 }, { WA_MinHeight, 140 },
             { WA_Title, (IPTR)(n->title[0] ? n->title : "ReAction Window") },
-            { WA_CloseGadget, 1 }, { WA_DragBar, 1 }, { WA_DepthGadget, 1 },
-            { WA_Activate, 1 }, { TAG_DONE, 0 }
+            { WA_IDCMP, (IPTR)(IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE) },
+            { WA_Flags, (IPTR)(WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_SIZEGADGET | WFLG_ACTIVATE) },
+            { TAG_DONE, 0 }
         };
         n->win = OpenWindowTagList(NULL, wt);
         if (n->win) {

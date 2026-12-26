@@ -25,6 +25,7 @@
 #include "devices/midi_api.h"
 #include "libraries/scanner_vendors.h"
 #include "libraries/mui_clean.h"
+#include "devices/narrator_synth.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
 
@@ -2979,6 +2980,75 @@ int main(int argc, char **argv) {
                 if (ro) RL_DisposeObject(rh, ro);
                 RL_CloseResource(rh);
             }
+        }
+    }
+
+    /* Scrollbar extension fields strictly past NDK 3.2R4 136-byte Window prefix */
+    {
+        CHECK(offsetof(struct Window, ContentW) >= 136U &&
+              offsetof(struct Window, CustomScroll) >= 136U,
+              "Window scroll extension fields past NDK 136-byte prefix");
+    }
+
+    /* Klatt 3-formant narrator speech translator, DSP stability & DFT spectral checks */
+    {
+        char ph1[256], ph2[256];
+        memset(ph1, 0, sizeof(ph1));
+        memset(ph2, 0, sizeof(ph2));
+        CHECK(narrator_translate_english("Amiga Workbench 3.2 ready", 0, ph1, (LONG)sizeof(ph1)) == 0 &&
+              strstr(ph1, "AH M IY G AH") != NULL &&
+              strstr(ph1, "W ER K B EH N CH") != NULL &&
+              strstr(ph1, "TH R IY") != NULL &&
+              strstr(ph1, "P OY N T") != NULL &&
+              strstr(ph1, "T UW") != NULL &&
+              strstr(ph1, "R EH D IY") != NULL,
+              "Narrator translates 'Amiga Workbench 3.2 ready' to ARPAbet");
+        CHECK(narrator_translate_english("Hello world", 0, ph2, (LONG)sizeof(ph2)) == 0 &&
+              strstr(ph2, "HH AH L OW") != NULL &&
+              strstr(ph2, "W ER L D") != NULL,
+              "Narrator translates 'Hello world' to ARPAbet");
+
+        int16_t *pcm = (int16_t *)malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
+        CHECK(pcm != NULL, "Narrator test PCM buffer alloc");
+        if (pcm) {
+            ULONG n = narrator_synth_text("Amiga Workbench 3.2 ready", 100, 100, FALSE, pcm, NARRATOR_MAX_SAMPLES);
+            CHECK(n > 16000U && n < NARRATOR_MAX_SAMPLES, "Narrator phrase length > 1s at 16kHz");
+            long sum = 0;
+            int peak = 0;
+            int clips = 0;
+            for (ULONG i = 0; i < n; i++) {
+                int s = (int)pcm[i];
+                sum += s;
+                int a = s < 0 ? -s : s;
+                if (a > peak) peak = a;
+                if (a >= 32767) clips++;
+            }
+            long mean = (n > 0) ? (sum / (long)n) : 0;
+            CHECK(peak > 3000 && peak < 32767 && clips == 0 && (mean > -800 && mean < 800),
+                  "Narrator phrase non-zero, non-clipping, low DC offset");
+
+            /* Simple spectral proxy via high-pass first-difference ratio sum|x[n]-x[n-1]| / sum|x[n]|
+             * (monotonically tracks dominant formant frequency: UW ~300-870Hz << IY ~2290-3010Hz << S ~5200Hz) */
+            {
+                int16_t b_iy[4096], b_uw[4096], b_s[4096];
+                ULONG len_iy = narrator_synth_phonemes("IY", 100, 80, FALSE, b_iy, 4096);
+                ULONG len_uw = narrator_synth_phonemes("UW", 100, 80, FALSE, b_uw, 4096);
+                ULONG len_s  = narrator_synth_phonemes("S",  100, 80, FALSE, b_s,  4096);
+                CHECK(len_iy >= 1000 && len_uw >= 1000 && len_s >= 1000,
+                      "Narrator synthesizes steady IY, UW, and S phonemes");
+                double di = 0.0, mi = 1.0, du = 0.0, mu = 1.0, ds = 0.0, ms = 1.0;
+                for (ULONG k = 240; k + 240 < len_iy; k++) { di += (double)abs((int)b_iy[k] - (int)b_iy[k - 1]); mi += (double)abs((int)b_iy[k]); }
+                for (ULONG k = 240; k + 240 < len_uw; k++) { du += (double)abs((int)b_uw[k] - (int)b_uw[k - 1]); mu += (double)abs((int)b_uw[k]); }
+                for (ULONG k = 240; k + 240 < len_s;  k++) { ds += (double)abs((int)b_s[k]  - (int)b_s[k - 1]);  ms += (double)abs((int)b_s[k]); }
+                double r_iy = di / mi;
+                double r_uw = du / mu;
+                double r_s  = ds / ms;
+                printf("  [Narrator DSP] peak=%d dc=%ld len=%u | HF ratio UW=%.3f < IY=%.3f < S=%.3f\n",
+                       peak, mean, (unsigned)n, r_uw, r_iy, r_s);
+                CHECK(r_uw > 0.01 && r_iy > r_uw * 1.4 && r_s > r_iy * 1.2,
+                      "Narrator formant separation (UW low < IY mid-high < S fricative)");
+            }
+            free(pcm);
         }
     }
 

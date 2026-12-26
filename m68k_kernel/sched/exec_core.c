@@ -2367,6 +2367,7 @@ void kickstart_register_all_modules(void) {
     exec_register_device("gameport.device",  40, 1, "gameport 40.1 (USB HID Mouse/Pad)");
     exec_register_device("audio.device",     40, 1, "audio 40.1 (Intel HDA)");
     exec_register_device("ahi.device",       6,  6, "ahi 6.6 (Intel HDA AHIsub)");
+    exec_register_device("narrator.device",  37, 7, "narrator 37.7 (Klatt Formant Speech)");
     exec_register_device("midi.device",      40, 1, "midi 40.1 (USB-MIDI)");
     exec_register_device("printer.device",   40, 2, "printer 40.2 (PDF/Spooler)");
     exec_register_device("scanner.device",   40, 1, "scanner 40.1 (Epson/HP/Canon USB+WiFi)");

@@ -39,6 +39,7 @@ struct Library *ReqToolsBase = NULL;
 #define RX_GA_Selected        (RX_GA_Dummy + 19UL)
 #define RX_STRINGA_TextVal    (RX_TAG_USER + 0x00032012UL)
 #define RX_WINDOW_Window      (RX_REACTION_Dummy + 0x25001UL)
+#define RX_WINDOW_SigMask     (RX_REACTION_Dummy + 0x25002UL)
 #define RX_WINDOW_Layout      (RX_REACTION_Dummy + 0x25005UL)
 #define RX_LAYOUT_Orientation (RX_REACTION_Dummy + 0x07001UL)
 #define RX_LAYOUT_Label       (RX_REACTION_Dummy + 0x07010UL)
@@ -51,8 +52,17 @@ struct Library *ReqToolsBase = NULL;
 #define RX_FUELGAUGE_Max      (RX_REACTION_Dummy + 0x12002UL)
 #define RX_FUELGAUGE_Level    (RX_REACTION_Dummy + 0x12003UL)
 #define RX_FUELGAUGE_Percent  (RX_REACTION_Dummy + 0x12005UL)
+#define RX_WM_HANDLEINPUT     0x00570001UL
 #define RX_WM_OPEN            0x00570002UL
 #define RX_WM_CLOSE           0x00570003UL
+#define RX_WM_RETHINK         0x00570006UL
+#define RX_WMHI_LASTMSG       0UL
+#define RX_WMHI_CLOSEWINDOW   (1UL << 16)
+#define RX_WMHI_GADGETUP      (2UL << 16)
+#define RX_WMHI_VANILLAKEY    (12UL << 16)
+#define RX_WMHI_CLASSMASK     0xFFFF0000UL
+#define RX_WMHI_GADGETMASK    0x0000FFFFUL
+#define RX_SIGBREAKF_CTRL_C   0x00001000UL
 
 static unsigned long call_lvo(void *base, long off, unsigned long d0, unsigned long d1,
                               unsigned long a0, unsigned long a1, unsigned long a2) {
@@ -95,7 +105,7 @@ static UWORD read_u16be(const UBYTE *p) {
     return (UWORD)(((UWORD)p[0] << 8) | (UWORD)p[1]);
 }
 
-static int run_reaction_window(int hold_sec, int is_wb) {
+static int run_reaction_window(int selftest_mode, int hold_sec, int is_wb) {
     struct Library *win_lib = OpenLibrary("window.class", 0);
     struct Library *lay_lib = OpenLibrary("gadgets/layout.gadget", 0);
     struct Library *lbl_lib = OpenLibrary("images/label.image", 0);
@@ -183,8 +193,66 @@ static int run_reaction_window(int hold_sec, int is_wb) {
     (void)GetAttr(RX_FUELGAUGE_Level, fg, &lvl_v);
 
     int ok = (win != NULL && sel_v == 1 && lvl_v == 88);
-    if (win && hold_sec > 0) {
-        Delay((LONG)(hold_sec * 50));
+    if (win) {
+        if (selftest_mode) {
+            if (hold_sec > 0) Delay((LONG)(hold_sec * 50));
+        } else {
+            IPTR sigmask = 0;
+            (void)GetAttr(RX_WINDOW_SigMask, wobj, &sigmask);
+            int running = 1;
+            ULONG rethink_msg[1] = { RX_WM_RETHINK };
+            while (running) {
+                ULONG sigs = Wait((ULONG)sigmask | RX_SIGBREAKF_CTRL_C);
+                if (sigs & RX_SIGBREAKF_CTRL_C) {
+                    running = 0;
+                    break;
+                }
+                ULONG code = 0;
+                ULONG hmsg[2] = { RX_WM_HANDLEINPUT, (ULONG)(uintptr_t)&code };
+                ULONG res;
+                while ((res = DoMethodA(wobj, hmsg)) != RX_WMHI_LASTMSG) {
+                    ULONG cls = res & RX_WMHI_CLASSMASK;
+                    ULONG id  = res & RX_WMHI_GADGETMASK;
+                    if (cls == RX_WMHI_CLOSEWINDOW) {
+                        running = 0;
+                        break;
+                    } else if (cls == RX_WMHI_VANILLAKEY && id == 27UL) {
+                        running = 0;
+                        break;
+                    } else if (cls == RX_WMHI_GADGETUP) {
+                        if (id == 11UL) {
+                            running = 0;
+                            break;
+                        } else if (id == 10UL) {
+                            (void)GetAttr(RX_FUELGAUGE_Level, fg, &lvl_v);
+                            lvl_v = (lvl_v + 12UL) % 101UL;
+                            struct TagItem fsu[] = { { RX_FUELGAUGE_Level, lvl_v }, { TAG_DONE, 0 } };
+                            SetAttrsA(fg, fsu);
+                            (void)GetAttr(RX_GA_Selected, chk, &sel_v);
+                            static char st_msg[64];
+                            const char *p1 = sel_v ? "Verified: ON  | Level: " : "Verified: OFF | Level: ";
+                            int k = 0; while (p1[k] && k < 48) { st_msg[k] = p1[k]; k++; }
+                            char nb[16]; int ni = 0; ULONG v = (ULONG)lvl_v;
+                            if (v == 0) nb[ni++] = '0';
+                            while (v > 0 && ni < 12) { nb[ni++] = (char)('0' + (v % 10)); v /= 10; }
+                            while (ni > 0) st_msg[k++] = nb[--ni];
+                            st_msg[k++] = '%'; st_msg[k] = '\0';
+                            struct TagItem lsu[] = { { RX_LABEL_Text, (IPTR)st_msg }, { TAG_DONE, 0 } };
+                            SetAttrsA(lbl, lsu);
+                            (void)DoMethodA(wobj, rethink_msg);
+                        } else if (id == 2UL) {
+                            (void)GetAttr(RX_GA_Selected, chk, &sel_v);
+                            struct TagItem lsu[] = {
+                                { RX_LABEL_Text, (IPTR)(sel_v ? "Verification flag ENABLED" : "Verification flag DISABLED") },
+                                { TAG_DONE, 0 }
+                            };
+                            SetAttrsA(lbl, lsu);
+                            (void)DoMethodA(wobj, rethink_msg);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     ULONG close_msg[1] = { RX_WM_CLOSE };
@@ -335,7 +403,14 @@ int main(int argc, char **argv) {
     if (argc == 0) {
         struct WBStartup *wbs = (struct WBStartup *)argv;
         int ok = (wbs && wbs->sm_NumArgs >= 1 && wbs->sm_ArgList && wbs->sm_ArgList[0].wa_Name);
-        int wrc = run_reaction_window(2, 1);
+        int wb_selftest = 0;
+        if (wbs && wbs->sm_NumArgs >= 2 && wbs->sm_ArgList && wbs->sm_ArgList[1].wa_Name) {
+            const char *a2 = (const char *)wbs->sm_ArgList[1].wa_Name;
+            if (str_eq(a2, "--selftest") || str_eq(a2, "SELFTEST") || str_eq(a2, "selftest")) {
+                wb_selftest = 1;
+            }
+        }
+        int wrc = run_reaction_window(wb_selftest, 2, 1);
         CloseLibrary((struct Library *)IntuitionBase);
         if (ok && wrc == 0) {
             PutStr("[REACTION-WB-APP] WBSTARTUP PASS\n");
@@ -356,7 +431,7 @@ int main(int argc, char **argv) {
         PutStr("[REACTION-WB-APP] Running Wave 1 selftests...\n");
         fails += run_selftests();
     }
-    if (run_reaction_window(hold_sec, 0) != 0) fails++;
+    if (run_reaction_window(selftest, hold_sec, 0) != 0) fails++;
 
     CloseLibrary((struct Library *)IntuitionBase);
     if (fails == 0) {

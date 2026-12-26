@@ -170,4 +170,11 @@ LoadModule SYS:Modules/mycustom.library
 # Verify unmodified real 68k Aminet apps natively in QEMU (stages into /tmp/aminet_disk.img)
 python3 scripts/test_aminet_apps_qemu.sh
 python3 scripts/test_aminet_apps_qemu.sh --only intuicalc
+
+# Klatt 3-formant speech synthesizer (narrator.device v37.7 @ 16 kHz S16LE) & interactive ReAction demo
+DEVS                                      # lists narrator.device v37.7
+Say "Amiga Workbench 3.2 ready"           # speaks via Intel HDA DMA @ 16 kHz
+Say                                       # opens GUI with Pitch/Speed/Male-Female/ARPAbet readout
+WBRun SYS:Tools/ReActionDemo              # stays open interactively (Close / Esc / Ctrl-C to exit)
+SYS:Tools/ReActionDemo --selftest --hold 3
 ```

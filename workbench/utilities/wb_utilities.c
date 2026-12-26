@@ -9,6 +9,7 @@
 #include "graphics/layers.h"
 #include "intuition/intuition.h"
 #include "utility/date.h"
+#include "devices/narrator_synth.h"
 
 /* Clean-room Workbench 3.1/3.2 Utilities & System Applications:
  *   MultiView, Clock (Analog/Digital), More, Say, AmigaGuide,
@@ -20,7 +21,8 @@ typedef struct mv_state {
     ag_doc_t *ag;
     struct Window *win;
     char path[160];
-    int scroll_y;
+    int scroll_x, scroll_y;
+    int content_w, content_h;
     BOOL playing;
     ULONG last_tick_ms;
     ULONG *scaled_px;
@@ -36,6 +38,46 @@ static void mv_free(mv_state_t *ms) {
     if (ms->dto) DisposeDTObject(ms->dto);
     if (ms->ag) ag_free(ms->ag);
     wb_free(ms);
+}
+
+static void mv_update_scroll(mv_state_t *ms) {
+    if (!ms || !ms->win) return;
+    int cw = 0, ch = 0;
+    if (ms->dto) {
+        if (ms->dto->dt_GroupID == GID_ARCHIVE || ms->dto->dt_GroupID == GID_DISKIMAGE) {
+            cw = 420;
+            ch = ms->dto->arc_count * 14 + 100;
+        } else if (ms->ag) {
+            int lines = 1, maxc = 40, curc = 0;
+            const char *t = ms->dto->text_buf ? ms->dto->text_buf : "";
+            for (; *t; t++) {
+                if (*t == '\n') { lines++; if (curc > maxc) maxc = curc; curc = 0; }
+                else curc++;
+            }
+            if (curc > maxc) maxc = curc;
+            cw = maxc * 8 + 20;
+            ch = lines * 14 + 60;
+        } else if (ms->dto->text_buf) {
+            int lines = 1, maxc = 0, curc = 0;
+            const char *t = ms->dto->text_buf;
+            for (; *t; t++) {
+                if (*t == '\n') { lines++; if (curc > maxc) maxc = curc; curc = 0; }
+                else curc++;
+            }
+            if (curc > maxc) maxc = curc;
+            cw = maxc * 8 + 20;
+            ch = lines * 14 + 48;
+        } else if (ms->dto->dt_GroupID == GID_PICTURE) {
+            cw = (int)ms->dto->pic_w + 16;
+            ch = (int)ms->dto->pic_h + 32;
+        }
+    }
+    ms->content_w = cw;
+    ms->content_h = ch;
+    intuition_set_scroll(ms->win, cw, ch, ms->scroll_x, ms->scroll_y);
+    ms->scroll_x = (int)ms->win->ScrollX;
+    ms->scroll_y = (int)ms->win->ScrollY;
+    if (ms->ag) ms->ag->scroll_y = ms->scroll_y;
 }
 
 static void mv_draw_btn(struct RastPort *rp, LONG x, LONG y, LONG bw, LONG bh, const char *lbl) {
@@ -201,7 +243,7 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
             if (py >= 52) {
                 char row[140];
                 wb_snprintf(row, sizeof(row), "%-26.26s %7u B %s", e->name, (unsigned)e->uncomp_size, e->is_dir ? "[DIR]" : "");
-                gfx_draw_text_argb(rp, 12, py, row, -1, 0xFF111111U, 0, FALSE);
+                gfx_draw_text_argb(rp, 12 - ms->scroll_x, py, row, -1, 0xFF111111U, 0, FALSE);
             }
             py += 14;
         }
@@ -209,6 +251,7 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
         mv_draw_btn(rp, 122, ih - 38, 124, 18, "Extract to RAM:");
         if (ms->status[0]) gfx_draw_text_argb(rp, 8, ih - 8, ms->status, -1, 0xFF005522U, 0, FALSE);
     } else if (ms->ag) {
+        ms->ag->scroll_y = ms->scroll_y;
         ag_render(ms->ag, rp, 0, 20, iw, ih - 20);
     } else if (ms->dto->text_buf) {
         LONG py = 34 - ms->scroll_y;
@@ -216,8 +259,7 @@ static void mv_draw(struct Window *w, struct RastPort *rp) {
         while (*p && py < ih + 12) {
             const char *nl = wb_strchr(p, '\n');
             int len = nl ? (int)(nl - p) : (int)wb_strlen(p);
-            if (len > 90) len = 90;
-            if (py >= 28) gfx_draw_text_argb(rp, 8, py, p, len, 0xFF101010U, 0, FALSE);
+            if (py >= 28) gfx_draw_text_argb(rp, 8 - ms->scroll_x, py, p, len, 0xFF101010U, 0, FALSE);
             py += 14;
             if (!nl) break;
             p = nl + 1;
@@ -347,8 +389,17 @@ static void mv_event(struct Window *w, struct IntuiMessage *m) {
             ms->playing = FALSE;
             dt_stop_sound();
         }
+    } else if (m->Class == IDCMP_NEWSIZE) {
+        mv_update_scroll(ms);
+        intuition_redraw_window(w);
     } else if (m->Class == IDCMP_MOUSEMOVE) {
-        ms->scroll_y = (int)((w->VScrollInfo.VertPot * 300U) / MAXPOT);
+        LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        LONG max_x = (ms->content_w > iw) ? (ms->content_w - iw) : 0;
+        LONG max_y = (ms->content_h > ih) ? (ms->content_h - ih) : 0;
+        ms->scroll_x = (max_x > 0) ? (int)(((ULONG)w->HScrollInfo.HorizPot * (ULONG)max_x) / MAXPOT) : 0;
+        ms->scroll_y = (max_y > 0) ? (int)(((ULONG)w->VScrollInfo.VertPot * (ULONG)max_y) / MAXPOT) : 0;
+        if (ms->ag) ms->ag->scroll_y = ms->scroll_y;
         intuition_redraw_window(w);
     }
 }
@@ -389,13 +440,15 @@ void wb_app_multiview(const char *path) {
     struct TagItem wt[] = {
         { WA_Left, 88 }, { WA_Top, 500 }, { WA_Width, 360 }, { WA_Height, 244 },
         { WA_Title, (IPTR)ttl },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_UserData, (IPTR)ms }, { TAG_DONE, 0 }
     };
     ms->win = OpenWindowTagList(NULL, wt);
     if (ms->win) {
+        ms->win->CustomScroll = TRUE;
         ms->win->OnRedraw = mv_draw; ms->win->OnEvent = mv_event;
         ms->win->OnClose = mv_close; ms->win->OnTick = mv_tick;
+        mv_update_scroll(ms);
         if (ms->dto && ms->dto->dt_GroupID == GID_SOUND) dt_play_sound(ms->dto);
     } else mv_free(ms);
     intuition_redraw_all();
@@ -479,88 +532,37 @@ void wb_app_clock(void) {
 }
 
 /* ==================== Say / Format / DiskCopy / Find / Help / NoFastMem / UnArc / Installer ==================== */
-static ULONG say_speak(const char *phrase, int pitch_pct, int speed_pct) {
+static ULONG say_speak_voice(const char *phrase, int pitch_pct, int speed_pct, BOOL female, char *out_ph, int out_ph_sz) {
     if (!phrase || !phrase[0]) phrase = "Amiga Workbench 3.2 ready";
     if (pitch_pct < 50) pitch_pct = 50;
     if (pitch_pct > 200) pitch_pct = 200;
     if (speed_pct < 50) speed_pct = 50;
     if (speed_pct > 200) speed_pct = 200;
-    const ULONG rate = 11025U;
-    const ULONG max_samp = 16384U;
-    UBYTE *pcm = (UBYTE *)wb_malloc(max_samp);
+    char ph[768];
+    wb_memset(ph, 0, sizeof(ph));
+    narrator_translate_english(phrase, 0, ph, (LONG)sizeof(ph));
+    if (out_ph && out_ph_sz > 0) {
+        wb_strncpy(out_ph, ph, (size_t)(out_ph_sz - 1));
+        out_ph[out_ph_sz - 1] = '\0';
+    }
     ULONG n = 0;
+    int16_t *pcm = (int16_t *)wb_malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
     if (pcm) {
-        ULONG phase1 = 0, phase2 = 0, lfsr = 0xACE1U;
-        for (const char *p = phrase; *p && n + 480U <= max_samp; p++) {
-            char c = *p;
-            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-            if (c == ' ' || c == '.' || c == ',' || c == '!' || c == '?') {
-                ULONG sil = ((c == ' ') ? 360U : 600U) * 100U / (ULONG)speed_pct;
-                if (n + sil > max_samp) sil = max_samp - n;
-                wb_memset(pcm + n, 128, sil);
-                n += sil;
-                continue;
-            }
-            ULONG f0 = 135U, f1 = 500U, dur = 420U;
-            BOOL fricative = FALSE;
-            if (c == 'a')      { f0 = 140U; f1 = 720U;  dur = 680U; }
-            else if (c == 'e') { f0 = 152U; f1 = 540U;  dur = 640U; }
-            else if (c == 'i') { f0 = 165U; f1 = 320U;  dur = 620U; }
-            else if (c == 'o') { f0 = 130U; f1 = 440U;  dur = 680U; }
-            else if (c == 'u') { f0 = 122U; f1 = 340U;  dur = 640U; }
-            else if (c == 'y') { f0 = 160U; f1 = 410U;  dur = 520U; }
-            else if (c == 's' || c == 'f' || c == 'h' || c == 'z' || c == 'x' || c == 'c') {
-                fricative = TRUE; dur = 360U;
-            } else {
-                f0 = 120U + (ULONG)((c % 7) * 14U);
-                f1 = 380U + (ULONG)((c % 5) * 90U);
-                dur = 340U;
-            }
-            f0 = (f0 * (ULONG)pitch_pct) / 100U;
-            dur = (dur * 100U) / (ULONG)speed_pct;
-            if (dur < 80U) dur = 80U;
-            if (n + dur > max_samp) dur = max_samp - n;
-            for (ULONG i = 0; i < dur; i++) {
-                LONG env = 255;
-                if (i < 48U) env = (LONG)(i * 255U / 48U);
-                else if (i + 64U > dur) env = (LONG)((dur - i) * 255U / 64U);
-                LONG s = 0;
-                if (fricative) {
-                    ULONG bit = ((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1U;
-                    lfsr = (lfsr >> 1) | (bit << 15);
-                    s = ((LONG)(lfsr & 0xFFU) - 128) / 2;
-                } else {
-                    phase1 += (f0 * 65536U) / rate;
-                    phase2 += (f1 * 65536U) / rate;
-                    LONG t1 = (LONG)((phase1 >> 8) & 0xFFU);
-                    t1 = (t1 < 128) ? (t1 * 2 - 128) : (383 - t1 * 2);
-                    LONG t2 = (LONG)((phase2 >> 8) & 0xFFU);
-                    t2 = (t2 < 128) ? (t2 * 2 - 128) : (383 - t2 * 2);
-                    s = (t1 * 3 + t2 * 2) / 6;
-                }
-                LONG val = 128 + (s * env) / 255;
-                if (val < 0) val = 0;
-                if (val > 255) val = 255;
-                pcm[n++] = (UBYTE)val;
-            }
-        }
-        dt_object_t synth;
-        wb_memset(&synth, 0, sizeof(synth));
-        synth.dt_GroupID = GID_SOUND;
-        synth.pcm_samples = pcm;
-        synth.pcm_len = n;
-        synth.pcm_rate = rate;
-        synth.pcm_bits = 8;
-        dt_play_sound(&synth);
+        n = narrator_synth_phonemes(ph, pitch_pct, speed_pct, female, pcm, NARRATOR_MAX_SAMPLES);
+        if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
         wb_free(pcm);
     }
     return n;
 }
 
+static const char *const g_say_voices[3] = { "Male (Klatt)", "Female (Klatt)", NULL };
+
 typedef struct say_ui_st {
     struct Gadget *glist, *g_txt;
     int pitch, speed;
-    char status[64];
+    int female;
+    char phonemes[192];
+    char status[80];
 } say_ui_st_t;
 
 static void say_ui_close(struct Window *w) {
@@ -572,11 +574,23 @@ static void say_ui_close(struct Window *w) {
 }
 static void say_ui_draw(struct Window *w, struct RastPort *rp) {
     say_ui_st_t *st = (say_ui_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    gfx_fill_rect_argb(rp, 0, 0, iw > 0 ? iw : w->Width, ih > 0 ? ih : w->Height, 0xFFBBBBBCU);
     if (!st) return;
-    char b[80]; wb_snprintf(b, sizeof(b), "Pitch: %d%%   Speed: %d%%", st->pitch, st->speed);
-    gfx_draw_text_argb(rp, 14, 98, b, -1, 0xFF002255U, 0, FALSE);
-    if (st->status[0]) gfx_draw_text_argb(rp, 14, 116, st->status, -1, 0xFF222222U, 0, FALSE);
+    char b[96];
+    wb_snprintf(b, sizeof(b), "Pitch: %d%%   Speed: %d%%   Voice: %s",
+                st->pitch, st->speed, st->female ? "Female" : "Male");
+    gfx_draw_text_argb(rp, 14, 108, b, -1, 0xFF002255U, 0, FALSE);
+    gfx_fill_rect_argb(rp, 14, 118, (iw > 36 ? iw - 28 : 340), 34, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 14, 118, (iw > 36 ? iw - 28 : 340), 34, TRUE, 0xFFFFFFFFU, 0xFF444444U);
+    gfx_draw_text_argb(rp, 20, 131, "ARPAbet Phonemes (translator.library):", -1, 0xFF446688U, 0, FALSE);
+    if (st->phonemes[0]) {
+        int maxc = (iw > 60) ? (int)((iw - 44) / 7) : 44;
+        if (maxc > 120) maxc = 120;
+        gfx_draw_text_argb(rp, 20, 146, st->phonemes, maxc, 0xFF001133U, 0, FALSE);
+    }
+    if (st->status[0]) gfx_draw_text_argb(rp, 14, 168, st->status, -1, 0xFF222222U, 0, FALSE);
 }
 static void say_ui_ev(struct Window *w, struct IntuiMessage *m) {
     say_ui_st_t *st = (say_ui_st_t *)w->UserData;
@@ -587,11 +601,13 @@ static void say_ui_ev(struct Window *w, struct IntuiMessage *m) {
         if (!g) return;
         if (g->GadgetID == 2) { st->pitch = (int)gt_get_val(g); intuition_redraw_window(w); }
         else if (g->GadgetID == 3) { st->speed = (int)gt_get_val(g); intuition_redraw_window(w); }
+        else if (g->GadgetID == 6) { st->female = (int)(gt_get_val(g) % 2U); intuition_redraw_window(w); }
         else if (g->GadgetID == 4) {
             struct StringInfo *si = st->g_txt ? (struct StringInfo *)st->g_txt->SpecialInfo : NULL;
             const char *ph = (si && si->Buffer && si->Buffer[0]) ? si->Buffer : "Amiga Workbench 3.2 ready";
-            ULONG n = say_speak(ph, st->pitch, st->speed);
-            wb_snprintf(st->status, sizeof(st->status), "Spoke %u samples -> HDA DMA.", (unsigned)n);
+            ULONG n = say_speak_voice(ph, st->pitch, st->speed, st->female ? TRUE : FALSE, st->phonemes, (int)sizeof(st->phonemes));
+            wb_snprintf(st->status, sizeof(st->status), "Spoke %u samples (%u ms) @ 16kHz -> HDA DMA.",
+                        (unsigned)n, (unsigned)(n * 1000U / NARRATOR_SAMPLE_RATE));
             intuition_redraw_window(w);
         } else if (g->GadgetID == 5) say_ui_close(w);
     }
@@ -599,36 +615,41 @@ static void say_ui_ev(struct Window *w, struct IntuiMessage *m) {
 
 void wb_app_say(const char *text) {
     if (text && text[0]) {
-        ULONG n = say_speak(text, 100, 100);
-        char msg[240];
-        wb_snprintf(msg, sizeof(msg), "[Say] Spoke %u samples (%u ms) -> Intel HDA: \"%s\"\n",
-                    (unsigned)n, (unsigned)(n * 1000U / 11025U), text);
+        char ph[192];
+        ULONG n = say_speak_voice(text, 100, 100, FALSE, ph, (int)sizeof(ph));
+        char msg[280];
+        wb_snprintf(msg, sizeof(msg), "[Say] Spoke %u samples (%u ms) @ 16kHz -> Intel HDA: \"%s\"\n",
+                    (unsigned)n, (unsigned)(n * 1000U / NARRATOR_SAMPLE_RATE), text);
         kcon_puts(msg);
         return;
     }
     say_ui_st_t *st = (say_ui_st_t *)wb_zalloc(sizeof(say_ui_st_t));
     if (!st) return;
-    st->pitch = 100; st->speed = 100;
-    wb_strcpy(st->status, "Enter phrase and click Speak.");
+    st->pitch = 100; st->speed = 100; st->female = 0;
+    narrator_translate_english("Amiga Workbench 3.2 ready", 0, st->phonemes, (LONG)sizeof(st->phonemes));
+    wb_strcpy(st->status, "Klatt 3-formant narrator.device ready (16 kHz).");
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget n1 = { 76, 28, 280, 22, (STRPTR)"Text:", NULL, 1, 0, NULL, NULL };
+    struct NewGadget n1 = { 76, 26, 332, 22, (STRPTR)"Text:", NULL, 1, 0, NULL, NULL };
     struct TagItem t1[] = { { GTST_String, (IPTR)"Amiga Workbench 3.2 ready" }, { GTST_MaxChars, 96 }, { TAG_DONE, 0 } };
     st->g_txt = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
-    struct NewGadget n2 = { 76, 56, 280, 18, (STRPTR)"Pitch:", NULL, 2, 0, NULL, NULL };
+    struct NewGadget n2 = { 76, 54, 168, 18, (STRPTR)"Pitch:", NULL, 2, 0, NULL, NULL };
     struct TagItem t2[] = { { GTSL_Min, 60 }, { GTSL_Max, 180 }, { GTSL_Level, 100 }, { TAG_DONE, 0 } };
     g = CreateGadgetA(SLIDER_KIND, g, &n2, t2);
-    struct NewGadget n3 = { 76, 80, 280, 18, (STRPTR)"Speed:", NULL, 3, 0, NULL, NULL };
+    struct NewGadget n6 = { 256, 54, 152, 20, NULL, NULL, 6, 0, NULL, NULL };
+    struct TagItem t6[] = { { GTCY_Labels, (IPTR)g_say_voices }, { GTCY_Active, 0 }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CYCLE_KIND, g, &n6, t6);
+    struct NewGadget n3 = { 76, 78, 332, 18, (STRPTR)"Speed:", NULL, 3, 0, NULL, NULL };
     struct TagItem t3[] = { { GTSL_Min, 60 }, { GTSL_Max, 180 }, { GTSL_Level, 100 }, { TAG_DONE, 0 } };
     g = CreateGadgetA(SLIDER_KIND, g, &n3, t3);
-    struct NewGadget n4 = { 14, 152, 96, 22, (STRPTR)"Speak", NULL, 4, 0, NULL, NULL };
+    struct NewGadget n4 = { 14, 198, 104, 22, (STRPTR)"Speak", NULL, 4, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
-    struct NewGadget n5 = { 260, 152, 96, 22, (STRPTR)"Close", NULL, 5, 0, NULL, NULL };
+    struct NewGadget n5 = { 304, 198, 104, 22, (STRPTR)"Close", NULL, 5, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 260 }, { WA_Top, 180 }, { WA_Width, 372 }, { WA_Height, 194 },
-        { WA_Title, (IPTR)"Say - Speech Synthesizer" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 444 }, { WA_Height, 244 },
+        { WA_Title, (IPTR)"Say - Klatt Formant Speech Synthesizer" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -709,9 +730,9 @@ void wb_app_format(void) {
     CreateGadgetA(BUTTON_KIND, g, &n6, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 270 }, { WA_Top, 170 }, { WA_Width, 360 }, { WA_Height, 214 },
+        { WA_Left, 270 }, { WA_Top, 170 }, { WA_Width, 374 }, { WA_Height, 226 },
         { WA_Title, (IPTR)"Format - Multi-FS Disk Formatter" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -765,9 +786,9 @@ void wb_app_diskcopy(void) {
     CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 280 }, { WA_Top, 190 }, { WA_Width, 352 }, { WA_Height, 168 },
+        { WA_Left, 280 }, { WA_Top, 190 }, { WA_Width, 366 }, { WA_Height, 180 },
         { WA_Title, (IPTR)"DiskCopy" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -779,17 +800,30 @@ void wb_app_diskcopy(void) {
 /* ==================== Find (Recursive File Search) ==================== */
 typedef struct find_st {
     struct Gadget *glist, *g_dir, *g_pat;
-    char hits[12][96];
+    char hits[64][96];
     int  hit_cnt;
+    int  scroll_y;
 } find_st_t;
 
+static void find_update_scroll(struct Window *w, find_st_t *st) {
+    if (!w || !st) return;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    LONG list_h = ih - 76;
+    if (list_h < 14) list_h = 14;
+    LONG ch = (LONG)(st->hit_cnt * 14 + 84);
+    if (ch < ih) ch = ih;
+    intuition_set_scroll(w, 460, ch, 0, st->scroll_y);
+    st->scroll_y = (int)w->ScrollY;
+    (void)list_h;
+}
+
 static void find_walk(find_st_t *st, const char *dir, const char *pat, int depth) {
-    if (depth > 4 || st->hit_cnt >= 12) return;
+    if (depth > 4 || st->hit_cnt >= 64) return;
     fs_dirent_t *ents = (fs_dirent_t *)wb_zalloc(sizeof(fs_dirent_t) * 64U);
     if (!ents) return;
     int n = vfs_readdir(dir, ents, 64);
     size_t dl = wb_strlen(dir);
-    for (int i = 0; i < n && st->hit_cnt < 12; i++) {
+    for (int i = 0; i < n && st->hit_cnt < 64; i++) {
         if (wb_strcmp(ents[i].name, ".") == 0 || wb_strcmp(ents[i].name, "..") == 0) continue;
         char fp[160];
         if (dl > 0 && (dir[dl - 1] == ':' || dir[dl - 1] == '/')) wb_snprintf(fp, sizeof(fp), "%s%s", dir, ents[i].name);
@@ -814,21 +848,40 @@ static void find_draw(struct Window *w, struct RastPort *rp) {
     gfx_draw_bevel(rp, 10, 62, iw - 20, ih - 72, TRUE, 0xFFFFFFFFU, 0xFF444444U);
     if (!st) return;
     if (st->hit_cnt == 0) gfx_draw_text_argb(rp, 18, 80, "No matches yet. Click Search.", -1, 0xFF666666U, 0, FALSE);
+    BOOL oc = rp->HasClip; struct Rectangle ob = rp->ClipBounds;
+    rp->HasClip = TRUE;
+    rp->ClipBounds.MinX = (WORD)(rp->OriginX + 12); rp->ClipBounds.MinY = (WORD)(rp->OriginY + 64);
+    rp->ClipBounds.MaxX = (WORD)(rp->OriginX + iw - 12); rp->ClipBounds.MaxY = (WORD)(rp->OriginY + ih - 12);
     for (int i = 0; i < st->hit_cnt; i++) {
-        gfx_draw_text_argb(rp, 16, 78 + i * 14, st->hits[i], -1, 0xFF002255U, 0, FALSE);
+        LONG py = 78 + i * 14 - st->scroll_y;
+        if (py >= 62 && py < ih - 6) {
+            gfx_draw_text_argb(rp, 16, py, st->hits[i], -1, 0xFF002255U, 0, FALSE);
+        }
     }
+    rp->HasClip = oc; rp->ClipBounds = ob;
 }
 static void find_ev(struct Window *w, struct IntuiMessage *m) {
     find_st_t *st = (find_st_t *)w->UserData;
     if (!st) return;
     if (m->Class == IDCMP_CLOSEWINDOW) { find_close(w); return; }
+    if (m->Class == IDCMP_NEWSIZE) { find_update_scroll(w, st); intuition_redraw_window(w); return; }
+    if (m->Class == IDCMP_MOUSEMOVE) {
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        LONG ch = (LONG)(st->hit_cnt * 14 + 84);
+        LONG max_y = (ch > ih) ? (ch - ih) : 0;
+        st->scroll_y = (max_y > 0) ? (int)(((ULONG)w->VScrollInfo.VertPot * (ULONG)max_y) / MAXPOT) : 0;
+        intuition_redraw_window(w);
+        return;
+    }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (g && g->GadgetID == 3) {
             const char *dir = ((struct StringInfo *)st->g_dir->SpecialInfo)->Buffer;
             const char *pat = ((struct StringInfo *)st->g_pat->SpecialInfo)->Buffer;
             st->hit_cnt = 0;
+            st->scroll_y = 0;
             find_walk(st, (dir && dir[0]) ? dir : "SYS:", pat ? pat : "", 0);
+            find_update_scroll(w, st);
             intuition_redraw_window(w);
         }
     }
@@ -847,14 +900,17 @@ void wb_app_find(void) {
     CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 200 }, { WA_Top, 130 }, { WA_Width, 472 }, { WA_Height, 274 },
+        { WA_Left, 200 }, { WA_Top, 130 }, { WA_Width, 486 }, { WA_Height, 286 },
         { WA_Title, (IPTR)"Find" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnRedraw = find_draw; w->OnEvent = find_ev; w->OnClose = find_close; }
-    else { FreeGadgets(glist); wb_free(st); }
+    if (w) {
+        w->CustomScroll = TRUE;
+        w->OnRedraw = find_draw; w->OnEvent = find_ev; w->OnClose = find_close;
+        find_update_scroll(w, st);
+    } else { FreeGadgets(glist); wb_free(st); }
     intuition_redraw_all();
 }
 
@@ -878,10 +934,21 @@ void wb_app_nofastmem(void) {
 typedef struct arc_st {
     struct Gadget *glist, *g_arc, *g_dst;
     dt_object_t *dto;
+    int scroll_y;
     char msg[96];
 } arc_st_t;
+static void arc_update_scroll(struct Window *w, arc_st_t *st) {
+    if (!w || !st) return;
+    int cnt = (st->dto && st->dto->arc_count > 0) ? st->dto->arc_count : 0;
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    LONG ch = (LONG)(cnt * 14 + 132);
+    if (ch < ih) ch = ih;
+    intuition_set_scroll(w, 450, ch, 0, st->scroll_y);
+    st->scroll_y = (int)w->ScrollY;
+}
 static void arc_reload(arc_st_t *st, const char *ap) {
     if (st->dto) { DisposeDTObject(st->dto); st->dto = NULL; }
+    st->scroll_y = 0;
     if (!ap || !ap[0]) return;
     dt_object_t *o = NewDTObjectA(ap, NULL);
     if (o && (o->dt_GroupID == GID_ARCHIVE || o->dt_GroupID == GID_DISKIMAGE)) {
@@ -915,14 +982,21 @@ static void arc_draw(struct Window *w, struct RastPort *rp) {
     if (!st) return;
     gfx_draw_text_argb(rp, 12, 74, st->msg, -1, 0xFF002255U, 0, FALSE);
     if (st->dto && st->dto->arc_count > 0) {
-        LONG y = 98;
-        for (int i = 0; i < st->dto->arc_count && y < ih - 44; i++) {
+        BOOL oc = rp->HasClip; struct Rectangle ob = rp->ClipBounds;
+        rp->HasClip = TRUE;
+        rp->ClipBounds.MinX = (WORD)(rp->OriginX + 12); rp->ClipBounds.MinY = (WORD)(rp->OriginY + 84);
+        rp->ClipBounds.MaxX = (WORD)(rp->OriginX + iw - 12); rp->ClipBounds.MaxY = (WORD)(rp->OriginY + ih - 42);
+        LONG y = 98 - st->scroll_y;
+        for (int i = 0; i < st->dto->arc_count && y < ih - 40; i++) {
             const dt_arc_entry_t *e = &st->dto->arc_entries[i];
-            char row[140];
-            wb_snprintf(row, sizeof(row), "%-34.34s %7u B %s", e->name, (unsigned)e->uncomp_size, e->is_dir ? "[DIR]" : "");
-            gfx_draw_text_argb(rp, 16, y, row, -1, 0xFF111111U, 0, FALSE);
+            if (y >= 82) {
+                char row[140];
+                wb_snprintf(row, sizeof(row), "%-34.34s %7u B %s", e->name, (unsigned)e->uncomp_size, e->is_dir ? "[DIR]" : "");
+                gfx_draw_text_argb(rp, 16, y, row, -1, 0xFF111111U, 0, FALSE);
+            }
             y += 14;
         }
+        rp->HasClip = oc; rp->ClipBounds = ob;
     } else {
         gfx_draw_text_argb(rp, 18, 104, "Click List to inspect archive or disk image contents.", -1, 0xFF666666U, 0, FALSE);
     }
@@ -931,6 +1005,16 @@ static void arc_ev(struct Window *w, struct IntuiMessage *m) {
     arc_st_t *st = (arc_st_t *)w->UserData;
     if (!st) return;
     if (m->Class == IDCMP_CLOSEWINDOW) { arc_close(w); return; }
+    if (m->Class == IDCMP_NEWSIZE) { arc_update_scroll(w, st); intuition_redraw_window(w); return; }
+    if (m->Class == IDCMP_MOUSEMOVE) {
+        int cnt = (st->dto && st->dto->arc_count > 0) ? st->dto->arc_count : 0;
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        LONG ch = (LONG)(cnt * 14 + 132);
+        LONG max_y = (ch > ih) ? (ch - ih) : 0;
+        st->scroll_y = (max_y > 0) ? (int)(((ULONG)w->VScrollInfo.VertPot * (ULONG)max_y) / MAXPOT) : 0;
+        intuition_redraw_window(w);
+        return;
+    }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
@@ -938,6 +1022,7 @@ static void arc_ev(struct Window *w, struct IntuiMessage *m) {
         const char *dp = ((struct StringInfo *)st->g_dst->SpecialInfo)->Buffer;
         if (g->GadgetID == 4) {
             arc_reload(st, ap);
+            arc_update_scroll(w, st);
             intuition_redraw_window(w);
         } else if (g->GadgetID == 3) {
             int cnt = 0; char err[64]; err[0] = 0;
@@ -1033,14 +1118,17 @@ void wb_app_unarc(const char *path) {
     CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 488 }, { WA_Top, 460 }, { WA_Width, 460 }, { WA_Height, 268 },
+        { WA_Left, 488 }, { WA_Top, 460 }, { WA_Width, 474 }, { WA_Height, 280 },
         { WA_Title, (IPTR)"UnArc - Archive & Disk Image Manager" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnRedraw = arc_draw; w->OnEvent = arc_ev; w->OnClose = arc_close; }
-    else { FreeGadgets(glist); if (st->dto) DisposeDTObject(st->dto); wb_free(st); }
+    if (w) {
+        w->CustomScroll = TRUE;
+        w->OnRedraw = arc_draw; w->OnEvent = arc_ev; w->OnClose = arc_close;
+        arc_update_scroll(w, st);
+    } else { FreeGadgets(glist); if (st->dto) DisposeDTObject(st->dto); wb_free(st); }
     intuition_redraw_all();
 }
 
@@ -1092,11 +1180,14 @@ void wb_app_hdtoolbox(void) {
     struct TagItem wt[] = {
         { WA_Left, 220 }, { WA_Top, 160 }, { WA_Width, 460 }, { WA_Height, 220 },
         { WA_Title, (ULONG)(uintptr_t)"HDToolBox" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) w->OnRedraw = hdtb_draw;
+    if (w) {
+        w->OnRedraw = hdtb_draw;
+        intuition_set_scroll(w, 440, (k68_blk_count() + vfs_mount_count()) * 16 + 80, 0, 0);
+    }
     intuition_redraw_all();
 }
 
@@ -1447,9 +1538,9 @@ void wb_app_intellifont(void) {
     st->glist = glist;
 
     struct TagItem wt[] = {
-        { WA_Left, 180 }, { WA_Top, 170 }, { WA_Width, 520 }, { WA_Height, 248 },
+        { WA_Left, 180 }, { WA_Top, 170 }, { WA_Width, 534 }, { WA_Height, 260 },
         { WA_Title, (ULONG)(uintptr_t)"Intellifont - Outline Font Manager (bullet.library)" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)st }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);

@@ -151,9 +151,9 @@ void wb_app_calculator(void) {
     }
     cs->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 760 }, { WA_Top, 232 }, { WA_Width, 214 }, { WA_Height, 224 },
+        { WA_Left, 760 }, { WA_Top, 232 }, { WA_Width, 228 }, { WA_Height, 236 },
         { WA_Title, (IPTR)"Calculator" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)cs }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -419,7 +419,7 @@ void wb_app_fontviewer(void) {
     struct TagItem wt[] = {
         { WA_Left, 76 }, { WA_Top, 130 }, { WA_Width, 592 }, { WA_Height, 360 },
         { WA_Title, (ULONG)(uintptr_t)"FontViewer - Bitmap / Hunk / Intellifont / TTF / OTF / WOFF" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)fs },
         { TAG_DONE, 0 }
     };
@@ -481,11 +481,14 @@ void wb_app_showconfig(void) {
     struct TagItem wt[] = {
         { WA_Left, 150 }, { WA_Top, 115 }, { WA_Width, 530 }, { WA_Height, 272 },
         { WA_Title, (IPTR)"ShowConfig" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) w->OnRedraw = showcfg_draw;
+    if (w) {
+        w->OnRedraw = showcfg_draw;
+        intuition_set_scroll(w, 500, 260, 0, 0);
+    }
     intuition_redraw_all();
 }
 
@@ -494,10 +497,26 @@ void wb_app_showconfig(void) {
 typedef struct ed_st {
     char *text;
     int   len;
+    int   scroll_x, scroll_y;
+    int   content_w, content_h;
     char  path[160];
     char  status[64];
     struct Gadget *glist;
 } ed_st_t;
+static void ed_update_scroll(struct Window *w, ed_st_t *es) {
+    if (!w || !es || !es->text) return;
+    int lines = 1, maxc = 0, curc = 0;
+    for (const char *p = es->text; *p; p++) {
+        if (*p == '\n') { lines++; if (curc > maxc) maxc = curc; curc = 0; }
+        else curc++;
+    }
+    if (curc > maxc) maxc = curc;
+    es->content_w = maxc * 8 + 24;
+    es->content_h = lines * 14 + 60;
+    intuition_set_scroll(w, es->content_w, es->content_h, es->scroll_x, es->scroll_y);
+    es->scroll_x = (int)w->ScrollX;
+    es->scroll_y = (int)w->ScrollY;
+}
 static void ed_load_file(ed_st_t *es, const char *p) {
     if (!es || !es->text || !p || !p[0]) return;
     wb_strncpy(es->path, p, 159);
@@ -520,16 +539,21 @@ static void ed_draw(struct Window *w, struct RastPort *rp) {
     gfx_fill_rect_argb(rp, 0, 28, iw, ih - 46, 0xFFFFFFFAU);
     gfx_fill_rect_argb(rp, 0, ih - 18, iw, 18, 0xFF2B4C7EU);
     if (!es || !es->text) return;
-    LONG py = 42;
+    BOOL oc = rp->HasClip; struct Rectangle ob = rp->ClipBounds;
+    rp->HasClip = TRUE;
+    rp->ClipBounds.MinX = (WORD)(rp->OriginX + 0); rp->ClipBounds.MinY = (WORD)(rp->OriginY + 28);
+    rp->ClipBounds.MaxX = (WORD)(rp->OriginX + iw - 1); rp->ClipBounds.MaxY = (WORD)(rp->OriginY + ih - 19);
+    LONG py = 42 - es->scroll_y;
     const char *p = es->text;
-    while (*p && py < ih - 20) {
+    while (*p && py < ih - 10) {
         const char *nl = wb_strchr(p, '\n');
         int l = nl ? (int)(nl - p) : (int)wb_strlen(p);
-        gfx_draw_text_argb(rp, 6, py, p, l, 0xFF101010U, 0, FALSE);
+        if (py >= 24) gfx_draw_text_argb(rp, 6 - es->scroll_x, py, p, l, 0xFF101010U, 0, FALSE);
         py += 14;
         if (!nl) break;
         p = nl + 1;
     }
+    rp->HasClip = oc; rp->ClipBounds = ob;
     char sb[96]; wb_snprintf(sb, sizeof(sb), "%s  |  %d/%d B  |  %s", es->path, es->len, ED_MAX_BUF - 1, es->status);
     gfx_draw_text_argb(rp, 6, ih - 5, sb, -1, 0xFFFFFFFFU, 0, FALSE);
 }
@@ -543,6 +567,17 @@ static void ed_ev(struct Window *w, struct IntuiMessage *m) {
     ed_st_t *es = (ed_st_t *)w->UserData;
     if (!es) return;
     if (m->Class == IDCMP_CLOSEWINDOW) { ed_close(w); return; }
+    if (m->Class == IDCMP_NEWSIZE) { ed_update_scroll(w, es); intuition_redraw_window(w); return; }
+    if (m->Class == IDCMP_MOUSEMOVE) {
+        LONG iw = w->Width - w->BorderLeft - w->BorderRight;
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        LONG max_x = (es->content_w > iw) ? (es->content_w - iw) : 0;
+        LONG max_y = (es->content_h > ih) ? (es->content_h - ih) : 0;
+        es->scroll_x = (max_x > 0) ? (int)(((ULONG)w->HScrollInfo.HorizPot * (ULONG)max_x) / MAXPOT) : 0;
+        es->scroll_y = (max_y > 0) ? (int)(((ULONG)w->VScrollInfo.VertPot * (ULONG)max_y) / MAXPOT) : 0;
+        intuition_redraw_window(w);
+        return;
+    }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
@@ -552,6 +587,8 @@ static void ed_ev(struct Window *w, struct IntuiMessage *m) {
                 if (AslRequest(fr, NULL) && fr->fr_File[0]) {
                     char fp[160]; wb_snprintf(fp, sizeof(fp), "%s/%s", fr->fr_Drawer, fr->fr_File);
                     ed_load_file(es, fp);
+                    es->scroll_x = 0; es->scroll_y = 0;
+                    ed_update_scroll(w, es);
                 }
                 FreeAslRequest(fr);
             }
@@ -571,6 +608,7 @@ static void ed_ev(struct Window *w, struct IntuiMessage *m) {
             es->text[es->len++] = (c == '\r') ? '\n' : c; es->text[es->len] = 0;
         }
         wb_strcpy(es->status, "Modified");
+        ed_update_scroll(w, es);
         intuition_redraw_window(w);
     }
 }
@@ -594,12 +632,15 @@ void wb_app_textedit(const char *path) {
     struct TagItem wt[] = {
         { WA_Left, 150 }, { WA_Top, 90 }, { WA_Width, 500 }, { WA_Height, 300 },
         { WA_Title, (IPTR)ttl },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)es }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnRedraw = ed_draw; w->OnEvent = ed_ev; w->OnClose = ed_close; }
-    else { FreeGadgets(glist); wb_free(es->text); wb_free(es); }
+    if (w) {
+        w->CustomScroll = TRUE;
+        w->OnRedraw = ed_draw; w->OnEvent = ed_ev; w->OnClose = ed_close;
+        ed_update_scroll(w, es);
+    } else { FreeGadgets(glist); wb_free(es->text); wb_free(es); }
     intuition_redraw_all();
 }
 
@@ -712,9 +753,9 @@ void wb_app_iconedit(const char *path) {
     CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
     ie->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 240 }, { WA_Top, 130 }, { WA_Width, 376 }, { WA_Height, 244 },
+        { WA_Left, 240 }, { WA_Top, 130 }, { WA_Width, 390 }, { WA_Height, 256 },
         { WA_Title, (IPTR)"IconEdit" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)ie }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -791,9 +832,9 @@ void wb_app_keyshow(void) {
     CreateGadgetA(CHECKBOX_KIND, g, &n3, NULL);
     ks->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 200 }, { WA_Top, 180 }, { WA_Width, 434 }, { WA_Height, 194 },
+        { WA_Left, 200 }, { WA_Top, 180 }, { WA_Width, 448 }, { WA_Height, 206 },
         { WA_Title, (IPTR)"KeyShow" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)ks }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
@@ -1531,9 +1572,9 @@ void wb_app_print_requester(const char *src_path, const ULONG *src_argb, ULONG s
 
     ps->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 148 }, { WA_Top, 54 }, { WA_Width, 628 }, { WA_Height, 474 },
+        { WA_Left, 148 }, { WA_Top, 54 }, { WA_Width, 642 }, { WA_Height, 486 },
         { WA_Title, (ULONG)(uintptr_t)ps->title_buf },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)ps },
         { TAG_DONE, 0 }
     };
