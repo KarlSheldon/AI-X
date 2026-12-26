@@ -496,8 +496,38 @@ LONG midi_dev_dispatch(struct IORequest *ior) {
             (void)midi_usb_inject_rx(io->io_Offset);
             io->io_Actual = 4U;
             return 0;
-        default:
+        case NSCMD_DEVICEQUERY:
+            if (!io->io_Data || io->io_Length < 16U) {
+                io->io_Error = (BYTE)IOERR_BADLENGTH;
+                return IOERR_BADLENGTH;
+            }
+            {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_CLEAR, CMD_FLUSH, CMD_READ, CMD_WRITE,
+                    MIDI_CMD_GETINFO, MIDI_CMD_SETTHRU, MIDI_CMD_SETLOOPBACK,
+                    MIDI_CMD_GETSTATS, MIDI_CMD_INJECT, NSCMD_DEVICEQUERY, 0
+                };
+                UBYTE *q = (UBYTE *)io->io_Data;
+                wb_memset(q, 0, 16);
+#ifdef __m68k__
+                q[4] = 0; q[5] = 0; q[6] = 0; q[7] = 16;
+                q[8] = 0; q[9] = (UBYTE)NSDEVTYPE_UNKNOWN;
+                ULONG cp = (ULONG)(uintptr_t)cmds;
+                q[12] = (UBYTE)(cp >> 24); q[13] = (UBYTE)(cp >> 16);
+                q[14] = (UBYTE)(cp >> 8);  q[15] = (UBYTE)cp;
+#else
+                ULONG sz = 16, cp = (ULONG)(uintptr_t)cmds;
+                UWORD dt = (UWORD)NSDEVTYPE_UNKNOWN;
+                wb_memcpy(q + 4, &sz, 4);
+                wb_memcpy(q + 8, &dt, 2);
+                wb_memcpy(q + 12, &cp, 4);
+#endif
+                io->io_Actual = 16U;
+            }
             return 0;
+        default:
+            io->io_Error = (BYTE)IOERR_NOCMD;
+            return IOERR_NOCMD;
     }
 }
 

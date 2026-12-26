@@ -209,3 +209,28 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - Redirection, separators & quoting: `*>>` (append stdout+stderr), `><` (bidirectional), configurable `_mchar` multi-command separator and `_pchar` pipe, skipped-`IF` guard in `dos_run_command_line()`, and apostrophes treated as literal characters (never single quotes).
   - Auto-executing `S:` scripts: `fs_host_tool.c` sets `+s` (`0x40`) on `/S/*` non-`.info` files during `mkpfs3`; updated `S:SPat`, `S:DPat` (`{$$}` temp names), and `S:PCD` (`ENV:OLDCD` toggle).
 
+## Standard Exec Devices, NSD & DOS Mount Handlers
+
+- **Permanent Audits & Live MC68060 Verification:**
+  - `scripts/audit_devices_handlers.py` — **8 / 8** static checks verifying all **23** registered Exec devices, dispatchers, `NSCMD_DEVICEQUERY`, NDK 3.2R4 ABI offsets, 64-bit/ETD/SCSI commands, all **11** DOS mount handlers, `Mount`/`DosList`/`DeviceProc`/`DAControl`, and `Devs/`/`L/` assets.
+  - `scripts/test_devices_handlers_qemu.sh` — builds & stages a real NDK 3.2R4 m68k Hunk binary (`devtest`) onto a 64 MiB FAT32 volume (`DF1:`) and verifies CLI commands (`DEVS`, `Mount`, `Mount RAD: FROM DEVS:MountList`, `Assign DEVICES`, `DAControl INFO`, `Echo >NULL:`, `Echo >SPEAK:`) plus **24 / 24** live MC68060 checks with **0 MMU faults**.
+- **23 Registered Exec Devices (`m68k_kernel/sched/exec_core.c`, `kickstart/libs/sys_libs_devices.c`):**
+  - Core & Storage: `timer.device`, `scsi.device`, `pcblk.device`, `trackdisk.device`, `ramdrive.device` (`ramdrive_KillRAD0`/`KillRAD`), `trackfile.device` v2.4 (`TF*` tag parsing + real unit backing), `cd.device` 40.1 (`CD_INFO`, `CD_GETGEOMETRY` / `DG_CDROM`, 2048 B sectors), `mfm.device` 47.1 (720 KiB DOS floppy geometry), `carddisk.device` 40.1.
+  - Console, Input, Net & Peripherals: `console.device`, `input.device`, `keyboard.device`, `gameport.device`, `amiganet.device` (`S2_*`), `serial.device`, `parallel.device`, `clipboard.device` (multi-unit isolation + `CBD_POST`/`CBD_CHANGEHOOK`), `printer.device`.
+  - Audio, Speech, MIDI & Imaging: `audio.device`, `ahi.device` (`m68k_kernel/audio/ahi_device.c`), `narrator.device`, `midi.device` (`m68k_kernel/midi/midi_subsystem.c`), `scanner.device` (`m68k_kernel/scanner/scanner_vendors.c`).
+  - Full `OpenDevice`/`CloseDevice` (`0xFFFFFFFFUL` closed sentinel), `NT_REPLYMSG` / `IOF_QUICK`, `NSCMD_DEVICEQUERY` (`0x4000`, `io_Length < 16` → `IOERR_BADLENGTH`), `TD_READ64..FORMAT64`, `NSCMD_TD_READ64..FORMAT64` (`0xC000..0xC003`, high 32-bit offset preserved from `io_Actual`), `ETD_*` (`iotd_Count` validation restricted via `is_etd_cmd()` to `0x8000..0xBFFF` so NSD64 `0xC000..0xC003` are never masked or falsely rejected), `HD_SCSICMD` (`0x00`/`0x03`/`0x12`/`0x1A`), and `IOERR_NOCMD` (`-3`) for unknown commands across all 23 devices.
+- **Exact NDK 3.2R4 ABI Fixes:**
+  - `ahi.device`: `NSCMD_DEVICEQUERY` now reports `NSDEVTYPE_AUDIOARD` (`8`), fixing the prior `11` (`NSDEVTYPE_SERIAL`) bug.
+  - `serial.device`: `IOExtSer.io_Status` at offset `80` (`sizeof=82`), `io_Baud` at `60` (rejects `0`).
+  - `parallel.device`: `IOExtPar.io_Status` at offset `52` (`sizeof=62`).
+  - `audio.device`: `IOAudio.ioa_AllocKey@32`, `ioa_Data@34`, `ioa_Length@38`, `ioa_Period@42`, `ioa_Volume@44`, `ioa_Cycles@46`; `sys_dev_dispatch()` skips zeroing `io_Actual` (`32..35`) for `audio.device` so `ioa_AllocKey`/`ioa_Data` remain intact.
+  - `narrator.device`: `mouth_rb.width@88`, `mouth_rb.height@89`.
+  - `trackfile.device`: exact **106-byte** big-endian `TrackFileUnitData` (`tfud_Size@4=106`, `tfud_VolumeValid@42`, `tfud_VolumeName@44`, `tfud_FileSysSignature@88`, `tfud_CacheEnabled@96`) and `IPTR`-clean `TagItem.ti_Data` handling in `tf_apply_tags()` for 64-bit host safety.
+- **11 Standard DOS Mount Handlers & Shell Redirection (`kickstart/libs/dos_lib.c`, `amigados/shell/amigados.c`):**
+  - `NIL:`, `NULL:`, `CON:`, `RAW:`, `PIPE:<name>[/buf/num]`, `QUEUE:<name>`, `AUX:` (interactive serial), `SER:` (raw serial), `PRT:`, `PAR:`, `SPEAK:[OPT/...]` (phoneme synth capped at 16,000 samples / 1.0 s).
+  - Handler-aware shell redirection: treats `NULL:` identically to `NIL:` and routes `<` / `>` / `>>` for non-filesystem handlers (`!dos_IsFileSystem(...)`) through `dos_Open`/`dos_Read`/`dos_Write`/`dos_Close`.
+  - `g_mounted_devs[32]` with aligned `FileSysStartupMsg` (16 B) + `DosEnvec` (80 B), **112-entry** `DosList`, `DeviceProc()` (`NIL:`/`NULL:`→`NULL`/`IoErr=0`, unknown→`NULL`/`IoErr=218`, `SYS:` != `CON:`), and `DoPkt()` (`ACTION_IS_FILESYSTEM`, `ACTION_WAIT_CHAR`, `ACTION_DISK_INFO`, `ACTION_INFO`, `ACTION_MORE_CACHE`, `ACTION_WRITE_PROTECT`, `ACTION_DIE`).
+- **Mount, DAControl & Disk Assets (`amigados.c`, `amigados_cmds.c`, `image/build_wb_assets.py`):**
+  - `Mount DEVICE/M,FROM/K,QUIET/S`: supports `/* */` and `;` comments, 27 keywords (base-0 hex), `#`-delimited `MountList` blocks, `dos_register_mount_entry()`, and `TFStartUnitTagList()` auto-start.
+  - `DAControl UNIT/N,INSERT/K,EJECT/S,START/S,STOP/S,WRITEPROTECT/S,INFO/S` driving `trackfile.device` v2.4; `Assign DEVICES` lists all 11 handlers + mounted DOSDrivers and `DISMOUNT` calls `dos_unmount_dev_entry()`.
+  - Updated workbench assets: **14** `Devs/*.device` descriptors (added `cd.device` 40.1, `carddisk.device` 40.1), **14** `L/` handlers (added `Null-Handler`; fixed `PIPE`→`L:Queue-Handler`, `PRT`/`SER`/`PAR`→`L:Port-Handler`), geometry keys across `DOSDrivers`, expanded `Devs/MountList`, and updated `Devs/NSDPatch.cfg`.

@@ -55,6 +55,7 @@ struct Node {
 #define NT_DEVICE   3
 #define NT_MSGPORT  4
 #define NT_MESSAGE  5
+#define NT_REPLYMSG 7
 #define NT_LIBRARY  9
 #define NT_RESOURCE 8
 #define NT_PROCESS  13
@@ -442,32 +443,87 @@ struct ColorWheelRGB {
     ULONG cw_Blue;
 };
 
+/* Standard Exec I/O error codes */
+#define IOERR_OPENFAIL       (-1)
+#define IOERR_ABORTED        (-2)
+#define IOERR_NOCMD          (-3)
+#define IOERR_BADLENGTH      (-4)
+#define IOERR_BADADDRESS     (-5)
+#define IOERR_UNITBUSY       (-6)
+#define IOERR_SELFTEST       (-7)
+#define TDERR_WriteProt      28
+#define TDERR_DiskChanged    29
+#define ADIOERR_ALLOCFAILED  (-11)
+#define ADIOERR_CHANNELSTOLEN (-12)
+
 /* Standard Exec device commands */
-#define CMD_INVALID   0U
-#define CMD_RESET     1U
-#define CMD_READ      2U
-#define CMD_WRITE     3U
-#define CMD_UPDATE    4U
-#define CMD_CLEAR     5U
-#define CMD_STOP      6U
-#define CMD_START     7U
-#define CMD_FLUSH     8U
-#define CMD_NONSTD    9U
-#define TR_ADDREQUEST 9U
-#define TR_GETSYSTIME 10U
-#define TR_SETSYSTIME 11U
-#define CBD_POST      9U
+#define CMD_INVALID        0U
+#define CMD_RESET          1U
+#define CMD_READ           2U
+#define CMD_WRITE          3U
+#define CMD_UPDATE         4U
+#define CMD_CLEAR          5U
+#define CMD_STOP           6U
+#define CMD_START          7U
+#define CMD_FLUSH          8U
+#define CMD_NONSTD         9U
+#define TR_ADDREQUEST      9U
+#define TR_GETSYSTIME      10U
+#define TR_SETSYSTIME      11U
+#define CBD_POST           9U
 #define CBD_CURRENTREADID  10U
 #define CBD_CURRENTWRITEID 11U
+#define CBD_CHANGEHOOK     12U
+#define TDF_EXTCOM         0x8000U
+#define TD_MOTOR           9U
+#define TD_SEEK            10U
+#define TD_FORMAT          11U
+#define TD_REMOVE          12U
+#define TD_CHANGENUM       13U
+#define TD_CHANGESTATE     14U
+#define TD_PROTSTATUS      15U
+#define TD_RAWREAD         16U
+#define TD_RAWWRITE        17U
+#define TD_GETDRIVETYPE    18U
 #define TD_GETNUMTRACKS    19U
+#define TD_ADDCHANGEINT    20U
+#define TD_REMCHANGEINT    21U
 #define TD_GETGEOMETRY     22U
+#define TD_EJECT           23U
 #define TD_READ64          24U
 #define TD_WRITE64         25U
+#define TD_SEEK64          26U
+#define TD_FORMAT64        27U
+#define HD_SCSICMD         28U
 #define NSCMD_DEVICEQUERY  0x4000U
+#define NSCMD_TD_READ64    0xC000U
+#define NSCMD_TD_WRITE64   0xC001U
+#define NSCMD_TD_SEEK64    0xC002U
+#define NSCMD_TD_FORMAT64  0xC003U
 #define PRD_RAWWRITE       9U
 #define PRD_PRTCOMMAND     10U
 #define PRD_DUMPRPORT      11U
+#define PRD_QUERY          12U
+#define PRD_READPREFS      17U
+#define PRD_WRITEPREFS     18U
+#define PRD_EDITPREFS      19U
+#define PRD_DUMPRPORTTAGS  21U
 #define IOF_QUICK          0x01U
+
+/* NewStyleDevice (NSD) nsdqr_DeviceType values per NDK 3.2R4 devices/newstyle.h */
+#define NSDEVTYPE_UNKNOWN   0U
+#define NSDEVTYPE_GAMEPORT  1U
+#define NSDEVTYPE_TIMER     2U
+#define NSDEVTYPE_KEYBOARD  3U
+#define NSDEVTYPE_INPUT     4U
+#define NSDEVTYPE_TRACKDISK 5U
+#define NSDEVTYPE_CONSOLE   6U
+#define NSDEVTYPE_SANA2     7U
+#define NSDEVTYPE_AUDIOARD  8U
+#define NSDEVTYPE_CLIPBOARD 9U
+#define NSDEVTYPE_PRINTER   10U
+#define NSDEVTYPE_SERIAL    11U
+#define NSDEVTYPE_PARALLEL  12U
 
 /* Shared Exec SysBase fixed address */
 #define ABS_EXEC_BASE_ADDR 0x00000004U

@@ -166,9 +166,48 @@ void dos_set_ioerr(LONG err);
 LONG dos_ioerr(void);
 LONG dos_Fault(LONG code, const char *hdr, STRPTR buf, LONG len);
 
-/* Device/Resource dispatch hooks implemented in sys_libs_devices.c */
+/* DOS mount-spec registry (Mount / DOSDrivers / MountList / DosList / DeviceProc) */
+typedef struct dos_mount_spec {
+    char     dev_name[24];    /* e.g. "PIPE", "RAD", "CD0", "DAC0" (no trailing ':') */
+    char     handler[64];     /* e.g. "L:Queue-Handler" */
+    char     filesystem[64];  /* e.g. "L:CrossDOSFileSystem" */
+    char     device[64];      /* e.g. "trackfile.device", "ramdrive.device" */
+    ULONG    unit;
+    ULONG    flags;
+    ULONG    stack_size;
+    LONG     priority;
+    LONG     globvec;
+    ULONG    surfaces;
+    ULONG    blocks_per_track;
+    ULONG    block_size;
+    ULONG    low_cyl;
+    ULONG    high_cyl;
+    ULONG    buffers;
+    ULONG    buf_mem_type;
+    ULONG    max_transfer;
+    ULONG    mask;
+    ULONG    reserved;
+    ULONG    prealloc;
+    ULONG    dos_type;
+    ULONG    activate;
+    LONG     boot_pri;
+    char     startup[64];
+    ULONG    control;
+    ULONG    is_filesystem;
+} dos_mount_spec_t;
+
+int  dos_register_mount_entry(const dos_mount_spec_t *spec);
+int  dos_unmount_dev_entry(const char *dev_name);
+int  dos_mounted_dev_count(void);
+int  dos_mounted_dev_get(int idx, dos_mount_spec_t *out);
+int  dos_find_mounted_dev(const char *dev_name, dos_mount_spec_t *out);
+
+/* Device/Resource dispatch hooks implemented in sys_libs_devices.c / os32_libs_ext.c */
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior);
 void sys_libs_register_all(void);
+int  tf_unit_rw(int unit, int is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
+int  tf_unit_get_info(int unit, int *has_media, int *is_ro, uint32_t *media_size, uint32_t *chgnum);
+void tf_unit_eject_notify(int unit);
 
 /* 68060 MMU & Physical Frame Allocator (POSIX Isolation + COW fork!) */
 void     mmu68_init(void);

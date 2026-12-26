@@ -213,4 +213,17 @@ Echo "P=$Prompt F=$FailAt"                # quote $Prompt because it contains '>
 SPat Echo RAM:mp/a/b/c/#?                 # +s S: script auto-execution
 DPat Echo RAM:mp/a/#?
 PCD RAM:mp/a/b                            # toggles previous CD via ENV:OLDCD
+
+# Audit standard AmigaOS 3.1/3.2 Exec devices (23), NSD/NSD64/TD64/ETD, ABI offsets & 11 DOS handlers
+python3 scripts/audit_devices_handlers.py
+python3 scripts/test_devices_handlers_qemu.sh
+
+# Device, Mount, DAControl & handler redirection examples
+DEVS                                      # lists all 23 Exec devices & 10 resources
+Mount                                     # mounts DEVS:DOSDrivers/#?
+Mount RAD: FROM DEVS:MountList            # parses #-delimited MountList with /* */ & ; comments
+Assign DEVICES                            # lists 11 handlers + mounted DOSDrivers
+DAControl INFO                            # reports DA0..DA3 (trackfile.device v2.4) & physical disks
+Echo >NULL: discarded                     # routes non-FS redirection through dos_Open/Write/Close
+Echo >SPEAK: hi                           # prints "[SPEAK:] HH IH" and speaks via narrator.device
 ```

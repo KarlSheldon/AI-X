@@ -375,18 +375,22 @@ LONG ahi_dev_dispatch(struct IORequest *ior) {
             ahi_hw_stop();
             return 0;
         case NSCMD_DEVICEQUERY:
-            if (io->io_Data) {
+            if (!io->io_Data || io->io_Length < 16U) {
+                io->io_Error = (BYTE)IOERR_BADLENGTH;
+                return IOERR_BADLENGTH;
+            }
+            {
                 static const UWORD cmds[] = { CMD_RESET, CMD_READ, CMD_WRITE, CMD_STOP, CMD_FLUSH, NSCMD_DEVICEQUERY, 0 };
                 UBYTE *q = (UBYTE *)io->io_Data;
+                wb_memset(q, 0, 16);
 #ifdef __m68k__
-                q[0]=0; q[1]=0; q[2]=0; q[3]=0;
                 q[4]=0; q[5]=0; q[6]=0; q[7]=16;
-                q[8]=0; q[9]=11; /* NSDEVTYPE_AUDIO */
+                q[8]=0; q[9]=(UBYTE)NSDEVTYPE_AUDIOARD; /* 8 per NDK 3.2R4 devices/newstyle.h */
                 ULONG cp = (ULONG)(uintptr_t)cmds;
                 q[12]=(UBYTE)(cp>>24); q[13]=(UBYTE)(cp>>16); q[14]=(UBYTE)(cp>>8); q[15]=(UBYTE)cp;
 #else
                 ULONG zero = 0, sz = 16, ptr = (ULONG)(uintptr_t)cmds;
-                UWORD dt = 11;
+                UWORD dt = (UWORD)NSDEVTYPE_AUDIOARD;
                 wb_memcpy(q + 0, &zero, 4);
                 wb_memcpy(q + 4, &sz, 4);
                 wb_memcpy(q + 8, &dt, 2);
@@ -396,7 +400,8 @@ LONG ahi_dev_dispatch(struct IORequest *ior) {
             }
             return 0;
         default:
-            return 0;
+            io->io_Error = (BYTE)IOERR_NOCMD;
+            return IOERR_NOCMD;
     }
 }
 

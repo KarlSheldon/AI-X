@@ -91,10 +91,13 @@ ULONG timer_ReadEClock(struct EClockVal *dest) {
     return 715909U; /* NTSC Amiga E-clock Hz */
 }
 
+static LONG g_timer_sec_offset = 0;
+
 void timer_GetSysTime(struct k68_timeval *dest) {
     if (!dest) return;
     uint32_t unix_s = k68_rtc_now_sec();
-    dest->tv_secs = (unix_s > 252460800U) ? (unix_s - 252460800U) : unix_s;
+    ULONG am = (unix_s > 252460800U) ? (unix_s - 252460800U) : unix_s;
+    dest->tv_secs = (ULONG)((LONG)am + g_timer_sec_offset);
     dest->tv_micro = (pv_r32(KPV_RTC_BASE + 0x08) % 1000U) * 1000U;
 }
 
@@ -107,182 +110,764 @@ LONG console_RawKeyConvert(APTR ie_p, STRPTR buf, LONG len, const struct KeyMap 
     return (LONG)MapRawKey(code, qual, buf, len, km);
 }
 
+/* ==================== NSD Query Helper (NDK 3.2R4 devices/newstyle.h) ==================== */
+static LONG fill_nsd_query(struct IOStdReq *io, UWORD dev_type, UWORD sub_type, const UWORD *cmds) {
+    if (!io->io_Data || io->io_Length < 16U) {
+        io->io_Error = (BYTE)IOERR_BADLENGTH;
+        return IOERR_BADLENGTH;
+    }
+    uint8_t *q = (uint8_t *)io->io_Data;
+    k68_memset(q, 0, 16);
+    fs_wr32be(q + 0,  0U);                               /* nsdqr_DevQueryFormat = 0 */
+    fs_wr32be(q + 4,  16U);                              /* nsdqr_SizeAvailable = 16 */
+    fs_wr16be(q + 8,  dev_type);                         /* nsdqr_DeviceType */
+    fs_wr16be(q + 10, sub_type);                         /* nsdqr_DeviceSubType */
+    fs_wr32be(q + 12, (uint32_t)(uintptr_t)cmds);        /* nsdqr_SupportedCommands */
+    io->io_Actual = 16U;
+    return 0;
+}
+
+static int is_64bit_blk_cmd(UWORD cmd) {
+    return (cmd == TD_READ64 || cmd == TD_WRITE64 || cmd == TD_SEEK64 || cmd == TD_FORMAT64 ||
+            cmd == NSCMD_TD_READ64 || cmd == NSCMD_TD_WRITE64 ||
+            cmd == NSCMD_TD_SEEK64 || cmd == NSCMD_TD_FORMAT64);
+}
+static int is_etd_cmd(UWORD cmd) {
+    /* TDF_EXTCOM is bit 15 (0x8000), while NSD64 commands are 0xC000..0xC003 (bits 15&14 set). */
+    return ((cmd & 0xC000U) == 0x8000U);
+}
+
 /* ==================== Central Exec Device I/O Dispatcher ==================== */
 static uint8_t g_ramdrive_buf[65536];
+static uint8_t g_mfm_buf[65536];
+extern ULONG card_CardChangeCount(void);
+extern int hmem_rad_unit0_rw(bool is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
+extern uint64_t hmem_rad_unit0_size(void);
+
+typedef struct ser_unit_params {
+    ULONG ctlchar;
+    ULONG rbuflen;
+    ULONG extflags;
+    ULONG baud;
+    ULONG brktime;
+    UBYTE termarray[8];
+    UBYTE readlen;
+    UBYTE writelen;
+    UBYTE stopbits;
+    UBYTE serflags;
+    int   inited;
+} ser_unit_params_t;
+
+typedef struct par_unit_params {
+    ULONG pextflags;
+    UBYTE parflags;
+    UBYTE ptermarray[8];
+    int   inited;
+} par_unit_params_t;
+
+static ser_unit_params_t g_ser_params[4];
+static par_unit_params_t g_par_params[2];
+
+static void ser_ensure_unit(int u) {
+    if (g_ser_params[u].inited) return;
+    g_ser_params[u].ctlchar  = 0x11130000U;
+    g_ser_params[u].rbuflen  = 512U;
+    g_ser_params[u].baud     = 9600U;
+    g_ser_params[u].brktime  = 250000U;
+    g_ser_params[u].readlen  = 8U;
+    g_ser_params[u].writelen = 8U;
+    g_ser_params[u].stopbits = 1U;
+    g_ser_params[u].serflags = 0U;
+    g_ser_params[u].inited   = 1;
+}
+
+static void write_geometry(uint8_t *g, uint32_t sec_sz, uint32_t tot_sec,
+                           uint32_t cyls, uint32_t heads, uint32_t spt,
+                           uint8_t dev_type, uint8_t flags) {
+    k68_memset(g, 0, 32);
+    fs_wr32be(g + 0,  sec_sz);       /* dg_SectorSize */
+    fs_wr32be(g + 4,  tot_sec);      /* dg_TotalSectors */
+    fs_wr32be(g + 8,  cyls);         /* dg_Cylinders */
+    fs_wr32be(g + 12, heads * spt);  /* dg_CylSectors */
+    fs_wr32be(g + 16, heads);        /* dg_Heads */
+    fs_wr32be(g + 20, spt);          /* dg_TrackSectors */
+    fs_wr32be(g + 24, MEMF_PUBLIC);  /* dg_BufMemType */
+    g[28] = dev_type;                /* dg_DeviceType (0=DG_DIRECT_ACCESS, 5=DG_CDROM) */
+    g[29] = flags;                   /* dg_Flags (1=DGF_REMOVABLE) */
+}
 
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
-    if (!devName || !ior) return -1;
+    if (!devName || !ior) return IOERR_OPENFAIL;
     ior->io_Error = 0;
 
     if (k68_stricmp(devName, "timer.device") == 0) {
         struct timerequest *tr = (struct timerequest *)ior;
-        if (ior->io_Command == TR_GETSYSTIME) {
+        UWORD cmd = ior->io_Command;
+        if (cmd == TR_GETSYSTIME) {
             timer_GetSysTime(&tr->tr_time);
             return 0;
-        } else if (ior->io_Command == TR_SETSYSTIME) {
+        } else if (cmd == TR_SETSYSTIME) {
+            uint32_t unix_s = k68_rtc_now_sec();
+            ULONG am = (unix_s > 252460800U) ? (unix_s - 252460800U) : unix_s;
+            g_timer_sec_offset = (LONG)(tr->tr_time.tv_secs - am);
             return 0;
-        } else if (ior->io_Command == TR_ADDREQUEST) {
+        } else if (cmd == TR_ADDREQUEST) {
             uint32_t ms = tr->tr_time.tv_secs * 1000U + tr->tr_time.tv_micro / 1000U;
             if (ms > 2000U) ms = 2000U;
             uint32_t st = pv_r32(KPV_RTC_BASE + 0x08);
             while ((pv_r32(KPV_RTC_BASE + 0x08) - st) < ms) { }
             return 0;
+        } else if (cmd == NSCMD_DEVICEQUERY) {
+            static const UWORD cmds[] = { TR_ADDREQUEST, TR_GETSYSTIME, TR_SETSYSTIME, NSCMD_DEVICEQUERY, 0 };
+            return fill_nsd_query((struct IOStdReq *)ior, (UWORD)NSDEVTYPE_TIMER, 0, cmds);
+        } else if (cmd == CMD_RESET || cmd == CMD_CLEAR || cmd == CMD_FLUSH || cmd == CMD_STOP || cmd == CMD_START) {
+            return 0;
         }
-        return 0;
+        ior->io_Error = (BYTE)IOERR_NOCMD;
+        return IOERR_NOCMD;
     }
 
     struct IOStdReq *io = (struct IOStdReq *)ior;
-    ULONG hi_off = (ior->io_Command == TD_READ64 || ior->io_Command == TD_WRITE64) ? io->io_Actual : 0U;
-    io->io_Actual = 0;
+    UWORD raw_cmd = ior->io_Command;
+    ULONG hi_off = is_64bit_blk_cmd(raw_cmd) ? io->io_Actual : 0U;
+    if (k68_stricmp(devName, "audio.device") != 0) io->io_Actual = 0;
 
     if (k68_stricmp(devName, "clipboard.device") == 0) {
+        static APTR g_clip_hooks[CLIP_MAX_UNITS][8];
         struct IOClipReq *cr = (struct IOClipReq *)ior;
-        int unit = 0;
-        if (ior->io_Command == CMD_WRITE) {
-            io->io_Actual = sys_clip_write(unit, io->io_Offset, io->io_Data, io->io_Length);
-            io->io_Offset += io->io_Actual;
-            cr->io_ClipID = g_clip_id[unit];
-            return 0;
-        } else if (ior->io_Command == CMD_READ) {
-            io->io_Actual = sys_clip_read(unit, io->io_Offset, io->io_Data, io->io_Length);
-            io->io_Offset += io->io_Actual;
-            return 0;
-        } else if (ior->io_Command == CMD_UPDATE || ior->io_Command == CMD_CLEAR) {
-            if (ior->io_Command == CMD_CLEAR) g_clip_len[unit] = 0;
-            return 0;
-        } else if (ior->io_Command == CBD_CURRENTREADID || ior->io_Command == CBD_CURRENTWRITEID) {
-            cr->io_ClipID = g_clip_id[unit];
-            return 0;
+        int unit = (int)(uintptr_t)ior->io_Unit;
+        if (unit < 0 || unit >= CLIP_MAX_UNITS) unit = 0;
+        switch (raw_cmd) {
+            case CMD_WRITE:
+                io->io_Actual = sys_clip_write(unit, io->io_Offset, io->io_Data, io->io_Length);
+                io->io_Offset += io->io_Actual;
+                cr->io_ClipID = g_clip_id[unit];
+                return 0;
+            case CMD_READ:
+                io->io_Actual = sys_clip_read(unit, io->io_Offset, io->io_Data, io->io_Length);
+                io->io_Offset += io->io_Actual;
+                return 0;
+            case CMD_UPDATE:
+            case CMD_RESET:
+            case CMD_FLUSH:
+                return 0;
+            case CMD_CLEAR:
+                g_clip_len[unit] = 0;
+                return 0;
+            case CBD_POST:
+                g_clip_id[unit]++;
+                cr->io_ClipID = g_clip_id[unit];
+                return 0;
+            case CBD_CURRENTREADID:
+            case CBD_CURRENTWRITEID:
+                cr->io_ClipID = g_clip_id[unit];
+                return 0;
+            case CBD_CHANGEHOOK:
+                if (io->io_Length == 0U) {
+                    for (int i = 0; i < 8; i++) {
+                        if (g_clip_hooks[unit][i] == io->io_Data) { g_clip_hooks[unit][i] = NULL; break; }
+                    }
+                } else if (io->io_Data) {
+                    for (int i = 0; i < 8; i++) {
+                        if (!g_clip_hooks[unit][i]) { g_clip_hooks[unit][i] = io->io_Data; break; }
+                    }
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
+                    CBD_POST, CBD_CURRENTREADID, CBD_CURRENTWRITEID, CBD_CHANGEHOOK,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_CLIPBOARD, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "console.device") == 0) {
-        if (ior->io_Command == CMD_WRITE && io->io_Data) {
-            const char *s = (const char *)io->io_Data;
-            for (ULONG i = 0; i < io->io_Length; i++) kcon_putc(s[i]);
-            io->io_Actual = io->io_Length;
-            return 0;
-        } else if (ior->io_Command == CMD_READ && io->io_Data) {
-            char *d = (char *)io->io_Data;
-            ULONG n = 0;
-            while (n < io->io_Length) {
-                int c = kcon_try_getc();
-                if (c < 0) break;
-                d[n++] = (char)c;
+        static const struct KeyMap *g_con_km = NULL;
+        static const struct KeyMap *g_con_def_km = NULL;
+        static UWORD g_con_sb_lines = 0;
+        switch (raw_cmd) {
+            case CMD_WRITE:
+                if (io->io_Data) {
+                    const char *s = (const char *)io->io_Data;
+                    for (ULONG i = 0; i < io->io_Length; i++) kcon_putc(s[i]);
+                    io->io_Actual = io->io_Length;
+                }
+                return 0;
+            case CMD_READ:
+                if (io->io_Data) {
+                    char *d = (char *)io->io_Data;
+                    ULONG n = 0;
+                    while (n < io->io_Length) {
+                        int c = kcon_try_getc();
+                        if (c < 0) break;
+                        d[n++] = (char)c;
+                    }
+                    io->io_Actual = n;
+                }
+                return 0;
+            case CMD_CLEAR:
+                kcon_puts("\033[2J\033[H");
+                return 0;
+            case CMD_RESET:
+            case CMD_FLUSH:
+                return 0;
+            case 9U /* CD_ASKKEYMAP */:
+                if (io->io_Data && io->io_Length >= 4U) {
+                    fs_wr32be((uint8_t *)io->io_Data, (uint32_t)(uintptr_t)g_con_km);
+                    io->io_Actual = 4U;
+                }
+                return 0;
+            case 10U /* CD_SETKEYMAP */:
+                g_con_km = (const struct KeyMap *)io->io_Data;
+                return 0;
+            case 11U /* CD_ASKDEFAULTKEYMAP */:
+                if (io->io_Data && io->io_Length >= 4U) {
+                    fs_wr32be((uint8_t *)io->io_Data, (uint32_t)(uintptr_t)g_con_def_km);
+                    io->io_Actual = 4U;
+                }
+                return 0;
+            case 12U /* CD_SETDEFAULTKEYMAP */:
+                g_con_def_km = (const struct KeyMap *)io->io_Data;
+                return 0;
+            case 13U /* CD_SETUPSCROLLBACK */:
+                if (io->io_Data && io->io_Length >= 6U) {
+                    g_con_sb_lines = fs_rd16be((const uint8_t *)io->io_Data + 4);
+                    io->io_Actual = 6U;
+                }
+                return 0;
+            case 14U /* CD_SETSCROLLBACKPOSITION */:
+                (void)g_con_sb_lines;
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_FLUSH,
+                    9U, 10U, 11U, 12U, 13U, 14U, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_CONSOLE, 0, cmds);
             }
-            io->io_Actual = n;
-            return 0;
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "printer.device") == 0) {
-        if (ior->io_Command == CMD_RESET) {
-            char st[96];
-            return prn_reset(st, sizeof(st));
-        } else if ((ior->io_Command == CMD_WRITE || ior->io_Command == PRD_RAWWRITE) && io->io_Data) {
-            char msg[160];
-            int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
-            io->io_Actual = (rc == 0) ? io->io_Length : 0;
-            return rc;
-        } else if (ior->io_Command == 10U /* PRD_PRTCOMMAND */ || ior->io_Command == 11U /* PRD_DUMPRPORT */) {
-            io->io_Actual = 0;
-            return 0;
-        } else if (ior->io_Command == 12U /* PRD_QUERY */) {
-            if (io->io_Data && io->io_Length >= 2U) {
-                uint8_t *q = (uint8_t *)io->io_Data;
-                q[0] = 0; q[1] = 0; /* parallel printer ready, online */
-                io->io_Actual = 2;
+        switch (raw_cmd) {
+            case CMD_RESET: {
+                char st[96];
+                return prn_reset(st, sizeof(st));
             }
-            return 0;
+            case CMD_FLUSH:
+            case CMD_STOP:
+            case CMD_START:
+            case CMD_CLEAR:
+                return 0;
+            case CMD_WRITE:
+            case PRD_RAWWRITE:
+                if (io->io_Data) {
+                    char msg[160];
+                    int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
+                    io->io_Actual = (rc == 0) ? io->io_Length : 0;
+                    return rc;
+                }
+                return 0;
+            case PRD_PRTCOMMAND:
+            case PRD_DUMPRPORT:
+            case PRD_DUMPRPORTTAGS:
+            case PRD_EDITPREFS:
+                io->io_Actual = 0;
+                return 0;
+            case PRD_QUERY:
+                if (io->io_Data && io->io_Length >= 2U) {
+                    uint8_t *q = (uint8_t *)io->io_Data;
+                    q[0] = 0; q[1] = 0; /* parallel printer ready, online */
+                    io->io_Actual = 2;
+                }
+                return 0;
+            case PRD_READPREFS:
+                if (io->io_Data && io->io_Length >= sizeof(k68_prn_prefs_t)) {
+                    prn_get_prefs((k68_prn_prefs_t *)io->io_Data);
+                    io->io_Actual = (ULONG)sizeof(k68_prn_prefs_t);
+                }
+                return 0;
+            case PRD_WRITEPREFS:
+                if (io->io_Data && io->io_Length >= sizeof(k68_prn_prefs_t)) {
+                    prn_set_prefs((const k68_prn_prefs_t *)io->io_Data);
+                    io->io_Actual = (ULONG)sizeof(k68_prn_prefs_t);
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                    PRD_RAWWRITE, PRD_PRTCOMMAND, PRD_DUMPRPORT, PRD_QUERY,
+                    PRD_READPREFS, PRD_WRITEPREFS, PRD_EDITPREFS, PRD_DUMPRPORTTAGS,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_PRINTER, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "ramdrive.device") == 0) {
-        extern int hmem_rad_unit0_rw(bool is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
-        if ((ior->io_Command == CMD_READ || ior->io_Command == CMD_WRITE ||
-             ior->io_Command == TD_READ64 || ior->io_Command == TD_WRITE64) && io->io_Data) {
-            bool wr = (ior->io_Command == CMD_WRITE || ior->io_Command == TD_WRITE64);
-            uint64_t off64 = io->io_Offset;
-            if (ior->io_Command == TD_READ64 || ior->io_Command == TD_WRITE64) {
-                off64 |= ((uint64_t)hi_off << 32);
-            }
-            uint32_t done = 0;
-            if (hmem_rad_unit0_rw(wr, off64, io->io_Data, io->io_Length, &done) == 0) {
-                io->io_Actual = done;
-                return 0;
-            }
+        static ULONG g_rad_chgnum = 1;
+        static ULONG g_rad_motor = 0;
+        UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
+        if (is_etd_cmd(raw_cmd) && ior->io_Message.mn_Length >= 52U) {
+            ULONG cnt = fs_rd32be((const uint8_t *)ior + 48);
+            if (cnt != g_rad_chgnum) { ior->io_Error = (BYTE)TDERR_DiskChanged; return TDERR_DiskChanged; }
         }
-        if (ior->io_Command == CMD_READ && io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
-            ULONG n = io->io_Length;
-            if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
-            k68_memcpy(io->io_Data, g_ramdrive_buf + io->io_Offset, n);
-            io->io_Actual = n;
-        } else if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
-            ULONG n = io->io_Length;
-            if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
-            k68_memcpy(g_ramdrive_buf + io->io_Offset, io->io_Data, n);
-            io->io_Actual = n;
-        }
-        return 0;
-    }
-
-    if (k68_stricmp(devName, "trackfile.device") == 0) {
-        static ULONG g_tf_motor[8];
-        static ULONG g_tf_chgnum[8];
-        int unit = (int)(uintptr_t)ior->io_Unit;
-        if (unit < 0 || unit >= 8) unit = 0;
-        switch (ior->io_Command) {
+        switch (cmd) {
             case CMD_READ:
-                if (io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
-                    ULONG n = io->io_Length;
-                    if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
-                    k68_memcpy(io->io_Data, g_ramdrive_buf + io->io_Offset, n);
-                    io->io_Actual = n;
-                } else { io->io_Actual = 0; }
-                return 0;
+            case TD_READ64:
+            case NSCMD_TD_READ64:
             case CMD_WRITE:
-            case 11U /* TD_FORMAT */:
-                if (io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
-                    ULONG n = io->io_Length;
-                    if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
-                    k68_memcpy(g_ramdrive_buf + io->io_Offset, io->io_Data, n);
-                    io->io_Actual = n;
-                } else { io->io_Actual = 0; }
+            case TD_WRITE64:
+            case NSCMD_TD_WRITE64:
+            case TD_FORMAT:
+            case TD_FORMAT64:
+            case NSCMD_TD_FORMAT64:
+                if (io->io_Data) {
+                    bool wr = (cmd == CMD_WRITE || cmd == TD_WRITE64 || cmd == NSCMD_TD_WRITE64 ||
+                               cmd == TD_FORMAT || cmd == TD_FORMAT64 || cmd == NSCMD_TD_FORMAT64);
+                    uint64_t off64 = ((uint64_t)hi_off << 32) | io->io_Offset;
+                    uint32_t done = 0;
+                    if (hmem_rad_unit0_rw(wr, off64, io->io_Data, io->io_Length, &done) == 0) {
+                        io->io_Actual = done;
+                        return 0;
+                    }
+                    if (off64 < sizeof(g_ramdrive_buf)) {
+                        ULONG n = io->io_Length;
+                        if (off64 + n > sizeof(g_ramdrive_buf)) n = (ULONG)(sizeof(g_ramdrive_buf) - off64);
+                        if (wr) k68_memcpy(g_ramdrive_buf + (size_t)off64, io->io_Data, n);
+                        else    k68_memcpy(io->io_Data, g_ramdrive_buf + (size_t)off64, n);
+                        io->io_Actual = n;
+                    }
+                }
                 return 0;
-            case 9U /* TD_MOTOR */:
-                io->io_Actual = g_tf_motor[unit];
-                g_tf_motor[unit] = io->io_Length ? 1U : 0U;
+            case TD_SEEK:
+            case TD_SEEK64:
+            case NSCMD_TD_SEEK64:
                 return 0;
-            case 13U /* TD_CHANGENUM */:
-                io->io_Actual = g_tf_chgnum[unit];
+            case TD_MOTOR:
+                io->io_Actual = g_rad_motor;
+                g_rad_motor = io->io_Length ? 1U : 0U;
                 return 0;
-            case 14U /* TD_CHANGESTATE */:
-                io->io_Actual = 0U; /* disk present if inserted */
+            case TD_CHANGENUM:
+                io->io_Actual = g_rad_chgnum;
                 return 0;
-            case 15U /* TD_PROTSTATUS */:
+            case TD_CHANGESTATE:
+                io->io_Actual = 0U; /* always present */
+                return 0;
+            case TD_PROTSTATUS:
                 io->io_Actual = 0U; /* writable */
                 return 0;
+            case TD_GETDRIVETYPE:
+                io->io_Actual = 1U; /* DRIVE3_5 */
+                return 0;
+            case TD_GETNUMTRACKS: {
+                uint64_t sz = hmem_rad_unit0_size();
+                if (!sz) sz = sizeof(g_ramdrive_buf);
+                io->io_Actual = (ULONG)(sz / (512ULL * 11ULL));
+                return 0;
+            }
             case TD_GETGEOMETRY:
-                if (io->io_Data) {
-                    uint8_t *g = (uint8_t *)io->io_Data;
-                    k68_memset(g, 0, 32);
-                    fs_wr32be(g + 0, 512U);   /* dg_SectorSize */
-                    fs_wr32be(g + 4, 1760U);  /* dg_TotalSectors (880 KiB DD ADF) */
-                    fs_wr32be(g + 8, 80U);    /* dg_Cylinders */
-                    fs_wr32be(g + 12, 22U);   /* dg_CylSectors */
-                    fs_wr32be(g + 16, 2U);    /* dg_Heads */
-                    fs_wr32be(g + 20, 11U);   /* dg_TrackSectors */
-                    io->io_Actual = 32;
+                if (io->io_Data && io->io_Length >= 32U) {
+                    uint64_t sz = hmem_rad_unit0_size();
+                    if (!sz) sz = sizeof(g_ramdrive_buf);
+                    uint32_t tot = (uint32_t)(sz / 512ULL);
+                    write_geometry((uint8_t *)io->io_Data, 512U, tot, (tot / 64U) ? (tot / 64U) : 1U, 1U, 64U, 0U, 0U);
+                    io->io_Actual = 32U;
                 }
                 return 0;
             case CMD_UPDATE:
             case CMD_CLEAR:
+            case CMD_RESET:
+            case CMD_FLUSH:
+            case TD_ADDCHANGEINT:
+            case TD_REMCHANGEINT:
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
+                    TD_MOTOR, TD_SEEK, TD_FORMAT, TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS,
+                    TD_GETDRIVETYPE, TD_GETNUMTRACKS, TD_GETGEOMETRY,
+                    TD_READ64, TD_WRITE64, TD_SEEK64, TD_FORMAT64,
+                    NSCMD_TD_READ64, NSCMD_TD_WRITE64, NSCMD_TD_SEEK64, NSCMD_TD_FORMAT64,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
+            }
             default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "trackfile.device") == 0) {
+        static ULONG g_tf_motor[8];
+        int unit = (int)(uintptr_t)ior->io_Unit;
+        if (unit < 0 || unit >= 8) unit = 0;
+        int has_media = 0, is_ro = 0;
+        uint32_t msz = 0, chgnum = 0;
+        (void)tf_unit_get_info(unit, &has_media, &is_ro, &msz, &chgnum);
+        UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
+        if (is_etd_cmd(raw_cmd) && ior->io_Message.mn_Length >= 52U) {
+            ULONG cnt = fs_rd32be((const uint8_t *)ior + 48);
+            if (cnt != chgnum) { ior->io_Error = (BYTE)TDERR_DiskChanged; return TDERR_DiskChanged; }
+        }
+        switch (cmd) {
+            case CMD_READ:
+            case TD_READ64:
+            case NSCMD_TD_READ64:
+            case CMD_WRITE:
+            case TD_WRITE64:
+            case NSCMD_TD_WRITE64:
+            case TD_FORMAT:
+            case TD_FORMAT64:
+            case NSCMD_TD_FORMAT64:
+                if (io->io_Data) {
+                    int wr = (cmd == CMD_WRITE || cmd == TD_WRITE64 || cmd == NSCMD_TD_WRITE64 ||
+                              cmd == TD_FORMAT || cmd == TD_FORMAT64 || cmd == NSCMD_TD_FORMAT64);
+                    uint64_t off64 = ((uint64_t)hi_off << 32) | io->io_Offset;
+                    uint32_t done = 0;
+                    int rrc = tf_unit_rw(unit, wr, off64, io->io_Data, io->io_Length, &done);
+                    if (rrc == 0) {
+                        io->io_Actual = done;
+                        return 0;
+                    }
+                    if (rrc == TDERR_WriteProt || rrc == TDERR_DiskChanged) {
+                        ior->io_Error = (BYTE)rrc;
+                        return rrc;
+                    }
+                    if (off64 < sizeof(g_ramdrive_buf)) {
+                        ULONG n = io->io_Length;
+                        if (off64 + n > sizeof(g_ramdrive_buf)) n = (ULONG)(sizeof(g_ramdrive_buf) - off64);
+                        if (wr) k68_memcpy(g_ramdrive_buf + (size_t)off64, io->io_Data, n);
+                        else    k68_memcpy(io->io_Data, g_ramdrive_buf + (size_t)off64, n);
+                        io->io_Actual = n;
+                    }
+                }
+                return 0;
+            case TD_SEEK:
+            case TD_SEEK64:
+            case NSCMD_TD_SEEK64:
+                return 0;
+            case TD_MOTOR:
+                io->io_Actual = g_tf_motor[unit];
+                g_tf_motor[unit] = io->io_Length ? 1U : 0U;
+                return 0;
+            case TD_CHANGENUM:
+                io->io_Actual = chgnum;
+                return 0;
+            case TD_CHANGESTATE:
+                io->io_Actual = has_media ? 0U : 1U;
+                return 0;
+            case TD_PROTSTATUS:
+                io->io_Actual = is_ro ? 1U : 0U;
+                return 0;
+            case TD_GETDRIVETYPE:
+                io->io_Actual = 1U; /* DRIVE3_5 */
+                return 0;
+            case TD_GETNUMTRACKS: {
+                uint32_t sz = msz ? msz : 901120U;
+                io->io_Actual = (sz >= 1802240U) ? 160U : (sz / (512U * 11U));
+                return 0;
+            }
+            case TD_GETGEOMETRY:
+                if (io->io_Data && io->io_Length >= 32U) {
+                    uint32_t sz = msz ? msz : 901120U;
+                    uint32_t tot = sz / 512U;
+                    uint32_t spt = (sz == 1802240U) ? 22U : 11U;
+                    uint32_t cyls = (tot / (2U * spt)) ? (tot / (2U * spt)) : 80U;
+                    write_geometry((uint8_t *)io->io_Data, 512U, tot, cyls, 2U, spt, 0U, 1U /* DGF_REMOVABLE */);
+                    io->io_Actual = 32U;
+                }
+                return 0;
+            case TD_EJECT:
+                tf_unit_eject_notify(unit);
+                return 0;
+            case CMD_UPDATE:
+            case CMD_CLEAR:
+            case CMD_RESET:
+            case CMD_FLUSH:
+            case TD_ADDCHANGEINT:
+            case TD_REMCHANGEINT:
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
+                    TD_MOTOR, TD_SEEK, TD_FORMAT, TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS,
+                    TD_GETDRIVETYPE, TD_GETNUMTRACKS, TD_ADDCHANGEINT, TD_REMCHANGEINT,
+                    TD_GETGEOMETRY, TD_EJECT, TD_READ64, TD_WRITE64, TD_SEEK64, TD_FORMAT64,
+                    NSCMD_TD_READ64, NSCMD_TD_WRITE64, NSCMD_TD_SEEK64, NSCMD_TD_FORMAT64,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "cd.device") == 0) {
+        static ULONG g_cd_motor = 0;
+        static ULONG g_cd_chgnum = 1;
+        static UWORD g_cd_playspeed = 75, g_cd_readspeed = 150, g_cd_xl = 75, g_cd_xlecc = 0, g_cd_ejrst = 0;
+        static UBYTE g_cd_paused = 0;
+        UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
+        switch (cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+            case CMD_STOP:
+            case CMD_START:
+            case 10U /* CD_SEEK */:
+            case 20U /* CD_ADDCHANGEINT */:
+            case 21U /* CD_REMCHANGEINT */:
+            case 45U /* CD_ADDFRAMEINT */:
+            case 46U /* CD_REMFRAMEINT */:
+                return 0;
+            case CMD_READ:
+            case 36U /* CD_READXL */:
                 io->io_Actual = 0;
                 return 0;
+            case 9U /* CD_MOTOR */:
+                io->io_Actual = g_cd_motor;
+                g_cd_motor = io->io_Length ? 1U : 0U;
+                return 0;
+            case 13U /* CD_CHANGENUM */:
+                io->io_Actual = g_cd_chgnum;
+                return 0;
+            case 14U /* CD_CHANGESTATE */:
+                io->io_Actual = 1U; /* no disc inserted by default */
+                return 0;
+            case 15U /* CD_PROTSTATUS */:
+                io->io_Actual = 1U; /* read-only */
+                return 0;
+            case 18U /* CD_GETDRIVETYPE */:
+                io->io_Actual = 0x10U; /* CD-ROM */
+                return 0;
+            case 19U /* CD_GETNUMTRACKS */:
+                io->io_Actual = 0U;
+                return 0;
+            case 22U /* CD_GETGEOMETRY */:
+                if (io->io_Data && io->io_Length >= 32U) {
+                    write_geometry((uint8_t *)io->io_Data, 2048U, 333000U, 1000U, 1U, 333U, 5U /* DG_CDROM */, 1U /* DGF_REMOVABLE */);
+                    io->io_Actual = 32U;
+                }
+                return 0;
+            case 23U /* CD_EJECT */:
+                g_cd_chgnum++;
+                io->io_Actual = 0U;
+                return 0;
+            case 32U /* CD_INFO */:
+                if (io->io_Data && io->io_Length >= 34U) {
+                    uint8_t *ci = (uint8_t *)io->io_Data;
+                    k68_memset(ci, 0, 34);
+                    fs_wr16be(ci + 0,  g_cd_playspeed);
+                    fs_wr16be(ci + 2,  g_cd_readspeed);
+                    fs_wr16be(ci + 4,  g_cd_xl);
+                    fs_wr16be(ci + 6,  2048U);
+                    fs_wr16be(ci + 8,  g_cd_xlecc);
+                    fs_wr16be(ci + 10, g_cd_ejrst);
+                    fs_wr16be(ci + 20, 150U); /* MaxSpeed */
+                    fs_wr16be(ci + 22, 0U);   /* AudioPrecision */
+                    fs_wr16be(ci + 24, g_cd_paused ? 0x0040U : 0x0001U); /* Status */
+                    io->io_Actual = 34U;
+                }
+                return 0;
+            case 33U /* CD_CONFIG */:
+                io->io_Actual = 0U;
+                return 0;
+            case 34U /* CD_TOCMSF */:
+            case 35U /* CD_TOCLSN */:
+                if (io->io_Data && io->io_Length >= 6U) {
+                    k68_memset(io->io_Data, 0, 6);
+                    io->io_Actual = 6U;
+                }
+                return 0;
+            case 37U /* CD_PLAYTRACK */:
+            case 38U /* CD_PLAYMSF */:
+            case 39U /* CD_PLAYLSN */:
+            case 41U /* CD_SEARCH */:
+                g_cd_paused = 0;
+                return 0;
+            case 40U /* CD_PAUSE */:
+                io->io_Actual = g_cd_paused;
+                g_cd_paused = io->io_Length ? 1U : 0U;
+                return 0;
+            case 42U /* CD_QCODEMSF */:
+            case 43U /* CD_QCODELSN */:
+                if (io->io_Data && io->io_Length >= 12U) {
+                    k68_memset(io->io_Data, 0, 12);
+                    io->io_Actual = 12U;
+                }
+                return 0;
+            case 44U /* CD_ATTENUATE */:
+                io->io_Actual = io->io_Length;
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                    9U, 10U, 13U, 14U, 15U, 18U, 19U, 20U, 21U, 22U, 23U,
+                    32U, 33U, 34U, 35U, 36U, 37U, 38U, 39U, 40U, 41U, 42U, 43U, 44U, 45U, 46U,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "carddisk.device") == 0) {
+        static ULONG g_crd_motor = 0;
+        UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
+        switch (cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+            case CMD_UPDATE:
+            case TD_ADDCHANGEINT:
+            case TD_REMCHANGEINT:
+                return 0;
+            case TD_MOTOR:
+                io->io_Actual = g_crd_motor;
+                g_crd_motor = io->io_Length ? 1U : 0U;
+                return 0;
+            case TD_CHANGENUM:
+                io->io_Actual = card_CardChangeCount();
+                return 0;
+            case TD_CHANGESTATE:
+                io->io_Actual = 1U; /* no PCMCIA card inserted */
+                return 0;
+            case TD_PROTSTATUS:
+                io->io_Actual = 0U;
+                return 0;
+            case TD_GETGEOMETRY:
+                if (io->io_Data && io->io_Length >= 32U) {
+                    write_geometry((uint8_t *)io->io_Data, 512U, 0U, 0U, 1U, 1U, 0U, 1U /* DGF_REMOVABLE */);
+                    io->io_Actual = 32U;
+                }
+                return 0;
+            case CMD_READ:
+            case CMD_WRITE:
+            case TD_FORMAT:
+                ior->io_Error = (BYTE)TDERR_DiskChanged;
+                return TDERR_DiskChanged;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
+                    TD_MOTOR, TD_FORMAT, TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS,
+                    TD_ADDCHANGEINT, TD_REMCHANGEINT, TD_GETGEOMETRY, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "mfm.device") == 0) {
+        static ULONG g_mfm_motor[4];
+        static ULONG g_mfm_chgnum = 1;
+        int unit = (int)(uintptr_t)ior->io_Unit;
+        if (unit < 0 || unit >= 4) unit = 0;
+        UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
+        if (is_etd_cmd(raw_cmd) && ior->io_Message.mn_Length >= 52U) {
+            ULONG cnt = fs_rd32be((const uint8_t *)ior + 48);
+            if (cnt != g_mfm_chgnum) { ior->io_Error = (BYTE)TDERR_DiskChanged; return TDERR_DiskChanged; }
+        }
+        switch (cmd) {
+            case CMD_READ:
+            case TD_READ64:
+            case NSCMD_TD_READ64:
+            case CMD_WRITE:
+            case TD_WRITE64:
+            case NSCMD_TD_WRITE64:
+            case TD_FORMAT:
+            case TD_FORMAT64:
+            case NSCMD_TD_FORMAT64:
+                if (io->io_Data) {
+                    int wr = (cmd == CMD_WRITE || cmd == TD_WRITE64 || cmd == NSCMD_TD_WRITE64 ||
+                              cmd == TD_FORMAT || cmd == TD_FORMAT64 || cmd == NSCMD_TD_FORMAT64);
+                    uint64_t off64 = ((uint64_t)hi_off << 32) | io->io_Offset;
+                    if (off64 < sizeof(g_mfm_buf)) {
+                        ULONG n = io->io_Length;
+                        if (off64 + n > sizeof(g_mfm_buf)) n = (ULONG)(sizeof(g_mfm_buf) - off64);
+                        if (wr) k68_memcpy(g_mfm_buf + (size_t)off64, io->io_Data, n);
+                        else    k68_memcpy(io->io_Data, g_mfm_buf + (size_t)off64, n);
+                        io->io_Actual = n;
+                    }
+                }
+                return 0;
+            case TD_MOTOR:
+                io->io_Actual = g_mfm_motor[unit];
+                g_mfm_motor[unit] = io->io_Length ? 1U : 0U;
+                return 0;
+            case TD_SEEK:
+            case TD_SEEK64:
+            case NSCMD_TD_SEEK64:
+            case CMD_RESET:
+            case CMD_UPDATE:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+            case TD_REMOVE:
+            case TD_ADDCHANGEINT:
+            case TD_REMCHANGEINT:
+                return 0;
+            case TD_CHANGENUM:
+                io->io_Actual = g_mfm_chgnum;
+                return 0;
+            case TD_CHANGESTATE:
+                io->io_Actual = 0U;
+                return 0;
+            case TD_PROTSTATUS:
+                io->io_Actual = 0U;
+                return 0;
+            case TD_GETDRIVETYPE:
+                io->io_Actual = 1U; /* DRIVE3_5 */
+                return 0;
+            case TD_GETNUMTRACKS:
+                io->io_Actual = 160U;
+                return 0;
+            case TD_GETGEOMETRY:
+                if (io->io_Data && io->io_Length >= 32U) {
+                    /* Standard 720 KiB MS-DOS DD floppy geometry (512 * 1440, 80x2x9) */
+                    write_geometry((uint8_t *)io->io_Data, 512U, 1440U, 80U, 2U, 9U, 0U, 1U /* DGF_REMOVABLE */);
+                    io->io_Actual = 32U;
+                }
+                return 0;
+            case TD_EJECT:
+                g_mfm_chgnum++;
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
+                    TD_MOTOR, TD_SEEK, TD_FORMAT, TD_REMOVE, TD_CHANGENUM, TD_CHANGESTATE,
+                    TD_PROTSTATUS, TD_GETDRIVETYPE, TD_GETNUMTRACKS, TD_ADDCHANGEINT,
+                    TD_REMCHANGEINT, TD_GETGEOMETRY, TD_EJECT,
+                    TD_READ64, TD_WRITE64, TD_SEEK64, TD_FORMAT64,
+                    NSCMD_TD_READ64, NSCMD_TD_WRITE64, NSCMD_TD_SEEK64, NSCMD_TD_FORMAT64,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
     }
 
@@ -290,286 +875,529 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         k68_stricmp(devName, "pcblk.device") == 0 ||
         k68_stricmp(devName, "trackdisk.device") == 0) {
         static ULONG g_td_motor[8];
+        static ULONG g_td_chgnum[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
         int unit = (int)(uintptr_t)ior->io_Unit;
+        int ui = (unit >= 0 && unit < 8) ? unit : 0;
         k68_disk_t *dk = k68_blk_get(unit);
         if (!dk) dk = k68_blk_get(0);
-        if (ior->io_Command == TD_GETGEOMETRY && io->io_Data && dk) {
-            uint8_t *g = (uint8_t *)io->io_Data;
-            k68_memset(g, 0, 32);
-            fs_wr32be(g + 0, dk->sector_size ? dk->sector_size : 512U);
-            fs_wr32be(g + 4, (uint32_t)dk->total_sectors);
-            fs_wr32be(g + 8, (uint32_t)(dk->total_sectors / 64ULL));
-            fs_wr32be(g + 12, 64U);
-            fs_wr32be(g + 16, 1U);
-            fs_wr32be(g + 20, 64U);
-            io->io_Actual = 32;
-            return 0;
-        } else if (ior->io_Command == NSCMD_DEVICEQUERY && io->io_Data) {
-            static const UWORD cmds[] = {
-                CMD_READ, CMD_WRITE,
-                9U /* TD_MOTOR */, 11U /* TD_FORMAT */, 13U /* TD_CHANGENUM */, 14U /* TD_CHANGESTATE */,
-                15U /* TD_PROTSTATUS */, 18U /* TD_GETDRIVETYPE */, 19U /* TD_GETNUMTRACKS */, TD_GETGEOMETRY,
-                TD_READ64, TD_WRITE64, 28U /* HD_SCSICMD */, NSCMD_DEVICEQUERY, 0
-            };
-            uint8_t *q = (uint8_t *)io->io_Data;
-            fs_wr32be(q + 0, 0);
-            fs_wr32be(q + 4, 16);
-            q[8] = 0; q[9] = 5; /* NSDEVTYPE_TRACKDISK */
-            fs_wr32be(q + 12, (uint32_t)(uintptr_t)cmds);
-            io->io_Actual = 16;
-            return 0;
-        } else if (ior->io_Command == 9U /* TD_MOTOR */) {
-            int ui = (unit >= 0 && unit < 8) ? unit : 0;
-            io->io_Actual = g_td_motor[ui];
-            g_td_motor[ui] = io->io_Length ? 1U : 0U;
-            return 0;
-        } else if (ior->io_Command == 13U /* TD_CHANGENUM */) {
-            io->io_Actual = 1;
-            return 0;
-        } else if (ior->io_Command == 14U /* TD_CHANGESTATE */) {
-            io->io_Actual = dk ? 0U : 1U; /* 0 = disk present */
-            return 0;
-        } else if (ior->io_Command == 15U /* TD_PROTSTATUS */) {
-            io->io_Actual = 0; /* writable */
-            return 0;
-        } else if (ior->io_Command == 18U /* TD_GETDRIVETYPE */) {
-            io->io_Actual = 1; /* DRIVE3_5 */
-            return 0;
-        } else if (ior->io_Command == 19U /* TD_GETNUMTRACKS */) {
-            io->io_Actual = dk ? (ULONG)(dk->total_sectors / 64ULL) : 0U;
-            return 0;
-        } else if ((ior->io_Command == CMD_READ || ior->io_Command == TD_READ64) && io->io_Data && dk) {
-            uint64_t lba = (((uint64_t)hi_off << 32) | io->io_Offset) / 512ULL;
-            uint32_t secs = io->io_Length / 512U;
-            if (secs > 0 && dk->bdev.read(&dk->bdev, lba, secs, io->io_Data) == 0) {
-                io->io_Actual = secs * 512U;
-                return 0;
-            }
-            ior->io_Error = -1;
-            return -1;
-        } else if ((ior->io_Command == CMD_WRITE || ior->io_Command == TD_WRITE64 ||
-                    ior->io_Command == 11U /* TD_FORMAT */) && io->io_Data && dk) {
-            uint64_t lba = (((uint64_t)hi_off << 32) | io->io_Offset) / 512ULL;
-            uint32_t secs = io->io_Length / 512U;
-            if (secs > 0 && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, secs, io->io_Data) == 0) {
-                io->io_Actual = secs * 512U;
-                return 0;
-            }
-            ior->io_Error = -1;
-            return -1;
-        } else if (ior->io_Command == 28U /* HD_SCSICMD */ && io->io_Data && dk) {
-            uint8_t *sc = (uint8_t *)io->io_Data;
-            uint8_t *sdata = (uint8_t *)(uintptr_t)fs_rd32be(sc + 0);
-            uint32_t slen = fs_rd32be(sc + 4);
-            const uint8_t *cdb = (const uint8_t *)(uintptr_t)fs_rd32be(sc + 12);
-            uint16_t clen = fs_rd16be(sc + 16);
-            fs_wr32be(sc + 8, 0);
-            fs_wr16be(sc + 18, clen);
-            sc[21] = 0; /* scsi_Status = GOOD */
-            if (!cdb || clen == 0) { ior->io_Error = 45; return 45; }
-            uint8_t op = cdb[0];
-            if (op == 0x00U) { /* TEST UNIT READY */
-                io->io_Actual = sizeof(uint32_t) * 7U;
-                return 0;
-            } else if (op == 0x12U && sdata && slen >= 36U) { /* INQUIRY */
-                k68_memset(sdata, 0, 36);
-                sdata[0] = 0x00; /* direct-access block device */
-                sdata[2] = 0x02; /* SCSI-2 */
-                sdata[3] = 0x02;
-                sdata[4] = 31;
-                k68_memcpy(sdata + 8,  "AMIGA68K", 8);
-                k68_memcpy(sdata + 16, "VIRTUAL SCSI HD ", 16);
-                k68_memcpy(sdata + 32, "4710", 4);
-                fs_wr32be(sc + 8, 36);
-                io->io_Actual = 36;
-                return 0;
-            } else if (op == 0x25U && sdata && slen >= 8U) { /* READ CAPACITY */
-                uint32_t last_lba = dk->total_sectors ? (uint32_t)(dk->total_sectors - 1ULL) : 0U;
-                uint32_t blk_sz = dk->sector_size ? dk->sector_size : 512U;
-                fs_wr32be(sdata + 0, last_lba);
-                fs_wr32be(sdata + 4, blk_sz);
-                fs_wr32be(sc + 8, 8);
-                io->io_Actual = 8;
-                return 0;
-            } else if (op == 0x28U && sdata && clen >= 10U) { /* READ(10) */
-                uint32_t lba = fs_rd32be(cdb + 2);
-                uint32_t cnt = fs_rd16be(cdb + 7);
-                if (cnt > 0 && slen >= cnt * 512U && dk->bdev.read(&dk->bdev, lba, cnt, sdata) == 0) {
-                    fs_wr32be(sc + 8, cnt * 512U);
-                    io->io_Actual = cnt * 512U;
-                    return 0;
-                }
-                sc[21] = 2; ior->io_Error = -1; return -1;
-            } else if (op == 0x2AU && sdata && clen >= 10U) { /* WRITE(10) */
-                uint32_t lba = fs_rd32be(cdb + 2);
-                uint32_t cnt = fs_rd16be(cdb + 7);
-                if (cnt > 0 && slen >= cnt * 512U && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, cnt, sdata) == 0) {
-                    fs_wr32be(sc + 8, cnt * 512U);
-                    io->io_Actual = cnt * 512U;
-                    return 0;
-                }
-                sc[21] = 2; ior->io_Error = -1; return -1;
-            }
-            sc[21] = 2; /* CHECK CONDITION */
-            ior->io_Error = 45;
-            return 45;
+        UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
+        if (is_etd_cmd(raw_cmd) && ior->io_Message.mn_Length >= 52U) {
+            ULONG cnt = fs_rd32be((const uint8_t *)ior + 48);
+            if (cnt != g_td_chgnum[ui]) { ior->io_Error = (BYTE)TDERR_DiskChanged; return TDERR_DiskChanged; }
         }
-        return 0;
+        switch (cmd) {
+            case CMD_RESET:
+            case CMD_UPDATE:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+            case TD_SEEK:
+            case TD_SEEK64:
+            case NSCMD_TD_SEEK64:
+            case TD_REMOVE:
+            case TD_ADDCHANGEINT:
+            case TD_REMCHANGEINT:
+            case TD_RAWREAD:
+            case TD_RAWWRITE:
+            case TD_EJECT:
+                return 0;
+            case TD_GETGEOMETRY:
+                if (io->io_Data && io->io_Length >= 32U && dk) {
+                    uint32_t ss = dk->sector_size ? dk->sector_size : 512U;
+                    uint32_t tot = (uint32_t)dk->total_sectors;
+                    uint8_t fl = (k68_stricmp(devName, "trackdisk.device") == 0) ? 1U : 0U;
+                    write_geometry((uint8_t *)io->io_Data, ss, tot, (tot / 64U) ? (tot / 64U) : 1U, 1U, 64U, 0U, fl);
+                    io->io_Actual = 32U;
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
+                    TD_MOTOR, TD_SEEK, TD_FORMAT, TD_REMOVE, TD_CHANGENUM, TD_CHANGESTATE,
+                    TD_PROTSTATUS, TD_RAWREAD, TD_RAWWRITE, TD_GETDRIVETYPE, TD_GETNUMTRACKS,
+                    TD_ADDCHANGEINT, TD_REMCHANGEINT, TD_GETGEOMETRY, TD_EJECT,
+                    TD_READ64, TD_WRITE64, TD_SEEK64, TD_FORMAT64, HD_SCSICMD,
+                    NSCMD_TD_READ64, NSCMD_TD_WRITE64, NSCMD_TD_SEEK64, NSCMD_TD_FORMAT64,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
+            }
+            case TD_MOTOR:
+                io->io_Actual = g_td_motor[ui];
+                g_td_motor[ui] = io->io_Length ? 1U : 0U;
+                return 0;
+            case TD_CHANGENUM:
+                io->io_Actual = g_td_chgnum[ui];
+                return 0;
+            case TD_CHANGESTATE:
+                io->io_Actual = dk ? 0U : 1U;
+                return 0;
+            case TD_PROTSTATUS:
+                io->io_Actual = 0U;
+                return 0;
+            case TD_GETDRIVETYPE:
+                io->io_Actual = 1U; /* DRIVE3_5 */
+                return 0;
+            case TD_GETNUMTRACKS:
+                io->io_Actual = dk ? (ULONG)(dk->total_sectors / 64ULL) : 0U;
+                return 0;
+            case CMD_READ:
+            case TD_READ64:
+            case NSCMD_TD_READ64:
+                if (io->io_Data && dk) {
+                    uint64_t lba = (((uint64_t)hi_off << 32) | io->io_Offset) / 512ULL;
+                    uint32_t secs = io->io_Length / 512U;
+                    if (secs > 0 && dk->bdev.read(&dk->bdev, lba, secs, io->io_Data) == 0) {
+                        io->io_Actual = secs * 512U;
+                        return 0;
+                    }
+                }
+                ior->io_Error = (BYTE)IOERR_OPENFAIL;
+                return IOERR_OPENFAIL;
+            case CMD_WRITE:
+            case TD_WRITE64:
+            case NSCMD_TD_WRITE64:
+            case TD_FORMAT:
+            case TD_FORMAT64:
+            case NSCMD_TD_FORMAT64:
+                if (io->io_Data && dk) {
+                    uint64_t lba = (((uint64_t)hi_off << 32) | io->io_Offset) / 512ULL;
+                    uint32_t secs = io->io_Length / 512U;
+                    if (secs > 0 && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, secs, io->io_Data) == 0) {
+                        io->io_Actual = secs * 512U;
+                        return 0;
+                    }
+                }
+                ior->io_Error = (BYTE)IOERR_OPENFAIL;
+                return IOERR_OPENFAIL;
+            case HD_SCSICMD:
+                if (io->io_Data && dk) {
+                    uint8_t *sc = (uint8_t *)io->io_Data;
+                    uint8_t *sdata = (uint8_t *)(uintptr_t)fs_rd32be(sc + 0);
+                    uint32_t slen = fs_rd32be(sc + 4);
+                    const uint8_t *cdb = (const uint8_t *)(uintptr_t)fs_rd32be(sc + 12);
+                    uint16_t clen = fs_rd16be(sc + 16);
+                    fs_wr32be(sc + 8, 0);
+                    fs_wr16be(sc + 18, clen);
+                    sc[21] = 0; /* GOOD */
+                    if (!cdb || clen == 0) { ior->io_Error = 45; return 45; }
+                    uint8_t op = cdb[0];
+                    if (op == 0x00U) { /* TEST UNIT READY */
+                        io->io_Actual = 28U;
+                        return 0;
+                    } else if (op == 0x03U && sdata && slen >= 18U) { /* REQUEST SENSE */
+                        k68_memset(sdata, 0, 18);
+                        sdata[0] = 0x70;
+                        sdata[7] = 10;
+                        fs_wr32be(sc + 8, 18);
+                        io->io_Actual = 18;
+                        return 0;
+                    } else if (op == 0x12U && sdata && slen >= 36U) { /* INQUIRY */
+                        k68_memset(sdata, 0, 36);
+                        sdata[0] = 0x00; sdata[2] = 0x02; sdata[3] = 0x02; sdata[4] = 31;
+                        k68_memcpy(sdata + 8,  "AMIGA68K", 8);
+                        k68_memcpy(sdata + 16, "VIRTUAL SCSI HD ", 16);
+                        k68_memcpy(sdata + 32, "4710", 4);
+                        fs_wr32be(sc + 8, 36);
+                        io->io_Actual = 36;
+                        return 0;
+                    } else if (op == 0x1AU && sdata && slen >= 4U) { /* MODE SENSE(6) */
+                        k68_memset(sdata, 0, slen < 12U ? slen : 12U);
+                        sdata[0] = 3;
+                        fs_wr32be(sc + 8, 4);
+                        io->io_Actual = 4;
+                        return 0;
+                    } else if (op == 0x25U && sdata && slen >= 8U) { /* READ CAPACITY */
+                        uint32_t last_lba = dk->total_sectors ? (uint32_t)(dk->total_sectors - 1ULL) : 0U;
+                        uint32_t blk_sz = dk->sector_size ? dk->sector_size : 512U;
+                        fs_wr32be(sdata + 0, last_lba);
+                        fs_wr32be(sdata + 4, blk_sz);
+                        fs_wr32be(sc + 8, 8);
+                        io->io_Actual = 8;
+                        return 0;
+                    } else if (op == 0x28U && sdata && clen >= 10U) { /* READ(10) */
+                        uint32_t lba = fs_rd32be(cdb + 2);
+                        uint32_t cnt = fs_rd16be(cdb + 7);
+                        if (cnt > 0 && slen >= cnt * 512U && dk->bdev.read(&dk->bdev, lba, cnt, sdata) == 0) {
+                            fs_wr32be(sc + 8, cnt * 512U);
+                            io->io_Actual = cnt * 512U;
+                            return 0;
+                        }
+                        sc[21] = 2; ior->io_Error = -1; return -1;
+                    } else if (op == 0x2AU && sdata && clen >= 10U) { /* WRITE(10) */
+                        uint32_t lba = fs_rd32be(cdb + 2);
+                        uint32_t cnt = fs_rd16be(cdb + 7);
+                        if (cnt > 0 && slen >= cnt * 512U && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, cnt, sdata) == 0) {
+                            fs_wr32be(sc + 8, cnt * 512U);
+                            io->io_Actual = cnt * 512U;
+                            return 0;
+                        }
+                        sc[21] = 2; ior->io_Error = -1; return -1;
+                    }
+                    sc[21] = 2; /* CHECK CONDITION */
+                    ior->io_Error = 45;
+                    return 45;
+                }
+                ior->io_Error = (BYTE)IOERR_BADADDRESS;
+                return IOERR_BADADDRESS;
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
     }
 
     if (k68_stricmp(devName, "input.device") == 0) {
-        static APTR g_inp_handlers[8];
-        if (ior->io_Command == 9U /* IND_ADDHANDLER */ && io->io_Data) {
-            for (int i = 0; i < 8; i++) {
-                if (!g_inp_handlers[i]) { g_inp_handlers[i] = io->io_Data; break; }
+        static APTR g_inp_handlers[16];
+        static ULONG g_inp_thresh = 0, g_inp_period = 0;
+        static APTR g_inp_mport = NULL;
+        static UBYTE g_inp_mtype = 1;
+        static UBYTE g_inp_mtrig[8];
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_FLUSH:
+                return 0;
+            case 9U /* IND_ADDHANDLER */:
+                if (io->io_Data) {
+                    for (int i = 0; i < 16; i++) {
+                        if (!g_inp_handlers[i]) { g_inp_handlers[i] = io->io_Data; break; }
+                    }
+                }
+                return 0;
+            case 10U /* IND_REMHANDLER */:
+                if (io->io_Data) {
+                    for (int i = 0; i < 16; i++) {
+                        if (g_inp_handlers[i] == io->io_Data) { g_inp_handlers[i] = NULL; break; }
+                    }
+                }
+                return 0;
+            case 11U /* IND_WRITEEVENT */:
+            case 24U /* IND_ADDEVENT (V47) */:
+                return 0;
+            case 12U /* IND_SETTHRESH */:
+                g_inp_thresh = io->io_Length;
+                (void)g_inp_thresh;
+                return 0;
+            case 13U /* IND_SETPERIOD */:
+                g_inp_period = io->io_Length;
+                (void)g_inp_period;
+                return 0;
+            case 14U /* IND_SETMPORT */:
+                g_inp_mport = io->io_Data;
+                (void)g_inp_mport;
+                return 0;
+            case 15U /* IND_SETMTYPE */:
+                g_inp_mtype = (UBYTE)(io->io_Length & 0xFFU);
+                (void)g_inp_mtype;
+                return 0;
+            case 16U /* IND_SETMTRIG */:
+                if (io->io_Data && io->io_Length >= 8U) k68_memcpy(g_inp_mtrig, io->io_Data, 8);
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_FLUSH,
+                    9U, 10U, 11U, 12U, 13U, 14U, 15U, 16U, 24U,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_INPUT, 0, cmds);
             }
-            return 0;
-        } else if (ior->io_Command == 10U /* IND_REMHANDLER */ && io->io_Data) {
-            for (int i = 0; i < 8; i++) {
-                if (g_inp_handlers[i] == io->io_Data) { g_inp_handlers[i] = NULL; break; }
-            }
-            return 0;
-        } else if (ior->io_Command >= 11U && ior->io_Command <= 16U) {
-            /* IND_WRITEEVENT / SETTHRESH / SETPERIOD / SETMPORT / SETMTYPE / SETMTRIG */
-            return 0;
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "keyboard.device") == 0) {
-        if (ior->io_Command == 10U /* KBD_READMATRIX */ && io->io_Data) {
-            ULONG n = io->io_Length < 16U ? io->io_Length : 16U;
-            k68_memset(io->io_Data, 0, n);
-            io->io_Actual = n;
-            return 0;
-        } else if (ior->io_Command == 9U /* KBD_READEVENT */) {
-            io->io_Actual = 0;
-            return 0;
+        static APTR g_kbd_reset_h[8];
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+                return 0;
+            case 9U /* KBD_READEVENT */:
+                io->io_Actual = 0;
+                return 0;
+            case 10U /* KBD_READMATRIX */:
+                if (io->io_Data) {
+                    ULONG n = io->io_Length < 16U ? io->io_Length : 16U;
+                    k68_memset(io->io_Data, 0, n);
+                    io->io_Actual = n;
+                }
+                return 0;
+            case 11U /* KBD_ADDRESETHANDLER */:
+                if (io->io_Data) {
+                    for (int i = 0; i < 8; i++) {
+                        if (!g_kbd_reset_h[i]) { g_kbd_reset_h[i] = io->io_Data; break; }
+                    }
+                }
+                return 0;
+            case 12U /* KBD_REMRESETHANDLER */:
+                if (io->io_Data) {
+                    for (int i = 0; i < 8; i++) {
+                        if (g_kbd_reset_h[i] == io->io_Data) { g_kbd_reset_h[i] = NULL; break; }
+                    }
+                }
+                return 0;
+            case 13U /* KBD_RESETHANDLERDONE */:
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_CLEAR, CMD_FLUSH,
+                    9U, 10U, 11U, 12U, 13U, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_KEYBOARD, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "gameport.device") == 0) {
-        static uint8_t g_gp_ctype = 1; /* GPCT_MOUSE */
-        static uint8_t g_gp_trig[8];
-        if (ior->io_Command == 10U /* GPD_ASKCTYPE */ && io->io_Data && io->io_Length >= 1U) {
-            *(uint8_t *)io->io_Data = g_gp_ctype;
-            io->io_Actual = 1;
-            return 0;
-        } else if (ior->io_Command == 11U /* GPD_SETCTYPE */ && io->io_Data && io->io_Length >= 1U) {
-            g_gp_ctype = *(const uint8_t *)io->io_Data;
-            io->io_Actual = 1;
-            return 0;
-        } else if (ior->io_Command == 12U /* GPD_ASKTRIGGER */ && io->io_Data && io->io_Length >= 8U) {
-            k68_memcpy(io->io_Data, g_gp_trig, 8);
-            io->io_Actual = 8;
-            return 0;
-        } else if (ior->io_Command == 13U /* GPD_SETTRIGGER */ && io->io_Data && io->io_Length >= 8U) {
-            k68_memcpy(g_gp_trig, io->io_Data, 8);
-            io->io_Actual = 8;
-            return 0;
-        } else if (ior->io_Command == 9U /* GPD_READEVENT */) {
-            io->io_Actual = 0;
-            return 0;
+        static uint8_t g_gp_ctype[2] = { 1, 0 }; /* unit 0 = GPCT_MOUSE, unit 1 = GPCT_NOCONTROLLER */
+        static uint8_t g_gp_trig[2][8];
+        int u = (int)(uintptr_t)ior->io_Unit;
+        if (u < 0 || u >= 2) u = 0;
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+                return 0;
+            case 9U /* GPD_READEVENT */:
+                io->io_Actual = 0;
+                return 0;
+            case 10U /* GPD_ASKCTYPE */:
+                if (io->io_Data && io->io_Length >= 1U) {
+                    *(uint8_t *)io->io_Data = g_gp_ctype[u];
+                    io->io_Actual = 1U;
+                }
+                return 0;
+            case 11U /* GPD_SETCTYPE */:
+                if (io->io_Data && io->io_Length >= 1U) {
+                    g_gp_ctype[u] = *(const uint8_t *)io->io_Data;
+                    io->io_Actual = 1U;
+                }
+                return 0;
+            case 12U /* GPD_ASKTRIGGER */:
+                if (io->io_Data && io->io_Length >= 8U) {
+                    k68_memcpy(io->io_Data, g_gp_trig[u], 8);
+                    io->io_Actual = 8U;
+                }
+                return 0;
+            case 13U /* GPD_SETTRIGGER */:
+                if (io->io_Data && io->io_Length >= 8U) {
+                    k68_memcpy(g_gp_trig[u], io->io_Data, 8);
+                    io->io_Actual = 8U;
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_CLEAR, CMD_FLUSH,
+                    9U, 10U, 11U, 12U, 13U, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_GAMEPORT, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "serial.device") == 0) {
-        if (ior->io_Command == CMD_WRITE && io->io_Data) {
-            const char *s = (const char *)io->io_Data;
-            for (ULONG i = 0; i < io->io_Length; i++) kcon_serial_putc_raw(s[i]);
-            io->io_Actual = io->io_Length;
-            return 0;
-        } else if (ior->io_Command == CMD_READ && io->io_Data) {
-            char *d = (char *)io->io_Data;
-            ULONG n = 0;
-            while (n < io->io_Length) {
-                int c = kcon_serial_try_getc();
-                if (c < 0) break;
-                d[n++] = (char)c;
+        int u = (int)(uintptr_t)ior->io_Unit;
+        if (u < 0 || u >= 4) u = 0;
+        ser_ensure_unit(u);
+        switch (raw_cmd) {
+            case CMD_WRITE:
+                if (io->io_Data) {
+                    const char *s = (const char *)io->io_Data;
+                    for (ULONG i = 0; i < io->io_Length; i++) kcon_serial_putc_raw(s[i]);
+                    io->io_Actual = io->io_Length;
+                }
+                return 0;
+            case CMD_READ:
+                if (io->io_Data) {
+                    char *d = (char *)io->io_Data;
+                    ULONG n = 0;
+                    while (n < io->io_Length) {
+                        int c = kcon_serial_try_getc();
+                        if (c < 0) break;
+                        d[n++] = (char)c;
+                    }
+                    io->io_Actual = n;
+                }
+                return 0;
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+            case CMD_STOP:
+            case CMD_START:
+            case 10U /* SDCMD_BREAK */:
+                return 0;
+            case 9U /* SDCMD_QUERY */:
+                /* Exact NDK 3.2R4 IOExtSer.io_Status offset = 80 (UWORD), sizeof == 82 */
+                if (ior->io_Message.mn_Length >= 82U) {
+                    uint8_t *raw = (uint8_t *)ior;
+                    raw[80] = 0; raw[81] = 0;
+                }
+                io->io_Actual = 0;
+                return 0;
+            case 11U /* SDCMD_SETPARAMS */:
+                if (ior->io_Message.mn_Length >= 80U) {
+                    const uint8_t *raw = (const uint8_t *)ior;
+                    ULONG baud = fs_rd32be(raw + 60);
+                    if (baud == 0U) {
+                        ior->io_Error = 1; /* SerErr_BaudMismatch */
+                        return 1;
+                    }
+                    g_ser_params[u].ctlchar  = fs_rd32be(raw + 48);
+                    g_ser_params[u].rbuflen  = fs_rd32be(raw + 52);
+                    g_ser_params[u].extflags = fs_rd32be(raw + 56);
+                    g_ser_params[u].baud     = baud;
+                    g_ser_params[u].brktime  = fs_rd32be(raw + 64);
+                    k68_memcpy(g_ser_params[u].termarray, raw + 68, 8);
+                    g_ser_params[u].readlen  = raw[76];
+                    g_ser_params[u].writelen = raw[77];
+                    g_ser_params[u].stopbits = raw[78];
+                    g_ser_params[u].serflags = raw[79];
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                    9U, 10U, 11U, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_SERIAL, 0, cmds);
             }
-            io->io_Actual = n;
-            return 0;
-        } else if (ior->io_Command == 9U /* SDCMD_QUERY */) {
-            if (ior->io_Message.mn_Length >= 34) {
-                uint8_t *raw = (uint8_t *)ior;
-                raw[32] = 0; raw[33] = 0; /* io_Status = ready */
-            }
-            io->io_Actual = 0;
-            return 0;
-        } else if (ior->io_Command == 11U /* SDCMD_SETPARAMS */) {
-            return 0;
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "parallel.device") == 0) {
-        if (ior->io_Command == CMD_WRITE && io->io_Data) {
-            char msg[160];
-            int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
-            io->io_Actual = (rc == 0) ? io->io_Length : 0;
-            return rc;
-        } else if (ior->io_Command == 9U /* PDCMD_QUERY */) {
-            if (ior->io_Message.mn_Length >= 33) ((uint8_t *)ior)[32] = 0;
-            io->io_Actual = 0;
-            return 0;
-        } else if (ior->io_Command == 10U /* PDCMD_SETPARAMS */) {
-            return 0;
+        int u = (int)(uintptr_t)ior->io_Unit;
+        if (u < 0 || u >= 2) u = 0;
+        switch (raw_cmd) {
+            case CMD_WRITE:
+                if (io->io_Data) {
+                    char msg[160];
+                    int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
+                    io->io_Actual = (rc == 0) ? io->io_Length : 0;
+                    return rc;
+                }
+                return 0;
+            case CMD_READ:
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+            case CMD_STOP:
+            case CMD_START:
+                io->io_Actual = 0;
+                return 0;
+            case 9U /* PDCMD_QUERY */:
+                /* Exact NDK 3.2R4 IOExtPar.io_Status offset = 52 (UBYTE), sizeof == 62 */
+                if (ior->io_Message.mn_Length >= 53U) {
+                    ((uint8_t *)ior)[52] = 0;
+                }
+                io->io_Actual = 0;
+                return 0;
+            case 10U /* PDCMD_SETPARAMS */:
+                if (ior->io_Message.mn_Length >= 62U) {
+                    const uint8_t *raw = (const uint8_t *)ior;
+                    g_par_params[u].pextflags = fs_rd32be(raw + 48);
+                    g_par_params[u].parflags  = raw[53];
+                    k68_memcpy(g_par_params[u].ptermarray, raw + 54, 8);
+                    g_par_params[u].inited = 1;
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                    9U, 10U, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_PARALLEL, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "amiganet.device") == 0) {
         static BOOL g_s2_online = TRUE;
-        if (ior->io_Command == 9U /* S2_DEVICEQUERY */ && io->io_Data) {
-            uint8_t *q = (uint8_t *)io->io_Data;
-            uint32_t avail = fs_rd32be(q + 0);
-            if (avail >= 30U) {
-                fs_wr32be(q + 4, 30U);         /* SizeSupplied */
-                fs_wr32be(q + 8, 0U);          /* DevQueryFormat */
-                fs_wr32be(q + 12, 0U);         /* DeviceLevel */
-                fs_wr16be(q + 16, 48U);        /* AddrFieldSize (bits) */
-                fs_wr32be(q + 18, 1500U);      /* MTU */
-                fs_wr32be(q + 22, 100000000U); /* BPS (100 Mbps) */
-                fs_wr32be(q + 26, 1U);         /* S2WireType_Ethernet */
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_FLUSH:
+            case 11U /* S2_CONFIGINTERFACE */:
+            case 23U /* S2_ONLINE */:
+                g_s2_online = TRUE;
+                return 0;
+            case 22U /* S2_OFFLINE */:
+                g_s2_online = FALSE;
+                return 0;
+            case 9U /* S2_DEVICEQUERY */:
+                if (io->io_Data) {
+                    uint8_t *q = (uint8_t *)io->io_Data;
+                    uint32_t avail = fs_rd32be(q + 0);
+                    if (avail >= 30U) {
+                        fs_wr32be(q + 4, 30U);         /* SizeSupplied */
+                        fs_wr32be(q + 8, 0U);          /* DevQueryFormat */
+                        fs_wr32be(q + 12, 0U);         /* DeviceLevel */
+                        fs_wr16be(q + 16, 48U);        /* AddrFieldSize (bits) */
+                        fs_wr32be(q + 18, 1500U);      /* MTU */
+                        fs_wr32be(q + 22, 100000000U); /* BPS (100 Mbps) */
+                        fs_wr32be(q + 26, 1U);         /* S2WireType_Ethernet */
+                    }
+                }
+                return 0;
+            case 10U /* S2_GETSTATIONADDRESS */: {
+                uint32_t mlo = pv_r32(KPV_NET_BASE + 0x04);
+                uint32_t mhi = pv_r32(KPV_NET_BASE + 0x08);
+                uint8_t mac[6];
+                mac[0] = (uint8_t)(mlo >> 24); mac[1] = (uint8_t)(mlo >> 16);
+                mac[2] = (uint8_t)(mlo >> 8);  mac[3] = (uint8_t)mlo;
+                mac[4] = (uint8_t)(mhi >> 8);  mac[5] = (uint8_t)mhi;
+                if (ior->io_Message.mn_Length >= 74U) {
+                    uint8_t *raw = (uint8_t *)ior;
+                    k68_memcpy(raw + 52, mac, 6); /* ios2_SrcAddr */
+                    k68_memcpy(raw + 68, mac, 6); /* ios2_DstAddr */
+                }
+                return 0;
             }
-            io->io_Actual = 0;
-            return 0;
-        } else if (ior->io_Command == 10U /* S2_GETSTATIONADDRESS */) {
-            uint32_t mlo = pv_r32(KPV_NET_BASE + 0x04);
-            uint32_t mhi = pv_r32(KPV_NET_BASE + 0x08);
-            uint8_t mac[6];
-            mac[0] = (uint8_t)(mlo >> 24); mac[1] = (uint8_t)(mlo >> 16);
-            mac[2] = (uint8_t)(mlo >> 8);  mac[3] = (uint8_t)mlo;
-            mac[4] = (uint8_t)(mhi >> 8);  mac[5] = (uint8_t)mhi;
-            if (ior->io_Message.mn_Length >= 74) {
-                uint8_t *raw = (uint8_t *)ior;
-                k68_memcpy(raw + 52, mac, 6); /* ios2_SrcAddr */
-                k68_memcpy(raw + 68, mac, 6); /* ios2_DstAddr */
+            case 12U /* S2_ADDMULTICASTADDRESS */:
+            case 13U /* S2_DELMULTICASTADDRESS */:
+            case 15U /* S2_TRACKTYPE */:
+            case 16U /* S2_UNTRACKTYPE */:
+            case 24U /* S2_ONEVENT */:
+            case 25U /* S2_READORPHAN */:
+                return 0;
+            case 17U /* S2_GETTYPESTATS */:
+            case 18U /* S2_GETGLOBALSTATS */:
+            case 19U /* S2_GETSPECIALSTATS */:
+                if (io->io_Data) {
+                    k68_memset(io->io_Data, 0, io->io_Length ? io->io_Length : 64U);
+                }
+                return 0;
+            case CMD_WRITE:
+            case 26U /* S2_BROADCAST */:
+            case 27U /* S2_MULTICAST */:
+                if (!g_s2_online) { ior->io_Error = 1; return 1; }
+                io->io_Actual = io->io_Length;
+                return 0;
+            case CMD_READ:
+                io->io_Actual = 0;
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_FLUSH,
+                    9U, 10U, 11U, 12U, 13U, 15U, 16U, 17U, 18U, 19U, 22U, 23U, 24U, 25U, 26U, 27U,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_SANA2, 0, cmds);
             }
-            return 0;
-        } else if (ior->io_Command == 11U /* S2_CONFIGINTERFACE */) {
-            g_s2_online = TRUE;
-            return 0;
-        } else if (ior->io_Command == 18U /* S2_GETGLOBALSTATS */ && io->io_Data) {
-            k68_memset(io->io_Data, 0, io->io_Length ? io->io_Length : 64U);
-            return 0;
-        } else if (ior->io_Command == 22U /* S2_OFFLINE */) {
-            g_s2_online = FALSE;
-            return 0;
-        } else if (ior->io_Command == 23U /* S2_ONLINE */) {
-            g_s2_online = TRUE;
-            return 0;
-        } else if (ior->io_Command == CMD_WRITE || ior->io_Command == 26U /* S2_BROADCAST */) {
-            if (!g_s2_online) { ior->io_Error = 1; return 1; }
-            io->io_Actual = io->io_Length;
-            return 0;
-        } else if (ior->io_Command == CMD_READ) {
-            io->io_Actual = 0;
-            return 0;
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "ahi.device") == 0) {
@@ -586,75 +1414,204 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     }
 
     if (k68_stricmp(devName, "audio.device") == 0) {
-        if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Length > 0) {
-            const signed char *s8 = (const signed char *)io->io_Data;
-            ULONG len = io->io_Length;
-            if (len > 65536U) len = 65536U;
-            UBYTE *u8 = (UBYTE *)k68_malloc(len);
-            if (u8) {
-                for (ULONG i = 0; i < len; i++) u8[i] = (UBYTE)((int)s8[i] + 128);
-                /* Classic IOAudio period (UWORD at offset 54) -> PAL clock / period */
-                UWORD period = 0;
-                if (ior->io_Message.mn_Length >= 56) {
-                    const UBYTE *raw = (const UBYTE *)ior;
-                    period = (UWORD)(((UWORD)raw[54] << 8) | raw[55]);
+        static UWORD g_aud_key[4];
+        static UWORD g_aud_next_key = 1;
+        static BYTE  g_aud_prec[4];
+        static UBYTE g_aud_locked = 0;
+        static UWORD g_aud_per = 322, g_aud_vol = 64;
+        /* Exact NDK 3.2R4 struct IOAudio offsets (sizeof == 68):
+         *   ioa_AllocKey@32 (UWORD), ioa_Data@34 (UBYTE*), ioa_Length@38 (ULONG),
+         *   ioa_Period@42 (UWORD), ioa_Volume@44 (UWORD), ioa_Cycles@46 (UWORD) */
+        const UBYTE *raw = (const UBYTE *)ior;
+        UBYTE *raw_rw = (UBYTE *)ior;
+        switch (raw_cmd) {
+            case 32U /* ADCMD_ALLOCATE */: {
+                UBYTE mask = 0;
+                if (ior->io_Message.mn_Length >= 42U) {
+                    const UBYTE *maps = (const UBYTE *)(uintptr_t)fs_rd32be(raw + 34);
+                    ULONG nmaps = fs_rd32be(raw + 38);
+                    if (maps && nmaps > 0U) {
+                        for (ULONG i = 0; i < nmaps; i++) {
+                            UBYTE m = (UBYTE)(maps[i] & 0x0FU);
+                            if (m == 0U) continue;
+                            int ok = 1;
+                            for (int c = 0; c < 4; c++) {
+                                if ((m & (1U << c)) && g_aud_key[c] != 0U) { ok = 0; break; }
+                            }
+                            if (ok) { mask = m; break; }
+                        }
+                    } else {
+                        mask = 0x01U;
+                    }
+                } else {
+                    mask = 0x01U;
                 }
-                ULONG rate = (period >= 74 && period <= 886) ? (3546895U / (ULONG)period) : 11025U;
-                if (rate < 4000U) rate = 4000U;
-                if (rate > 48000U) rate = 48000U;
-                pv_w32(KPV_AUD_BASE + 0x04, rate);
-                pv_w32(KPV_AUD_BASE + 0x08, (1U << 8) | 8U);
-                pv_w32(KPV_AUD_BASE + 0x00, 1);
-                pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(u8));
-                pv_w32(KPV_AUD_BASE + 0x10, len);
-                pv_w32(KPV_AUD_BASE + 0x00, 2);
-                pv_w32(KPV_AUD_BASE + 0x00, 3);
-                k68_free(u8);
+                if (mask == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_ALLOCFAILED;
+                    return ADIOERR_ALLOCFAILED;
+                }
+                UWORD key = fs_rd16be(raw + 32);
+                if (key == 0U) { key = g_aud_next_key++; if (g_aud_next_key == 0U) g_aud_next_key = 1U; }
+                for (int c = 0; c < 4; c++) {
+                    if (mask & (1U << c)) {
+                        g_aud_key[c] = key;
+                        g_aud_prec[c] = ior->io_Message.mn_Node.ln_Pri;
+                    }
+                }
+                ior->io_Unit = (struct Unit *)(uintptr_t)mask;
+                if (ior->io_Message.mn_Length >= 34U) fs_wr16be(raw_rw + 32, key);
+                return 0;
             }
-            io->io_Actual = io->io_Length;
-            return 0;
-        } else if (ior->io_Command == CMD_STOP || ior->io_Command == CMD_FLUSH || ior->io_Command == CMD_RESET) {
-            pv_w32(KPV_AUD_BASE + 0x00, 4);
-            return 0;
+            case 9U /* ADCMD_FREE */: {
+                UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+                UWORD key = (ior->io_Message.mn_Length >= 34U) ? fs_rd16be(raw + 32) : 0U;
+                for (int c = 0; c < 4; c++) {
+                    if ((!mask || (mask & (1U << c))) && (!key || g_aud_key[c] == key)) {
+                        g_aud_key[c] = 0U;
+                        g_aud_locked &= (UBYTE)~(1U << c);
+                    }
+                }
+                return 0;
+            }
+            case 10U /* ADCMD_SETPREC */: {
+                UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+                for (int c = 0; c < 4; c++) {
+                    if (mask & (1U << c)) g_aud_prec[c] = ior->io_Message.mn_Node.ln_Pri;
+                }
+                return 0;
+            }
+            case 11U /* ADCMD_FINISH */:
+                pv_w32(KPV_AUD_BASE + 0x00, 4);
+                return 0;
+            case 12U /* ADCMD_PERVOL */:
+                if (ior->io_Message.mn_Length >= 46U) {
+                    UWORD p = fs_rd16be(raw + 42);
+                    UWORD v = fs_rd16be(raw + 44);
+                    if (p) g_aud_per = p;
+                    g_aud_vol = (v <= 64U) ? v : 64U;
+                }
+                return 0;
+            case 13U /* ADCMD_LOCK */:
+                g_aud_locked |= (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+                return 0;
+            case 14U /* ADCMD_WAITCYCLE */:
+                return 0;
+            case CMD_READ: {
+                UBYTE mask = 0;
+                for (int c = 0; c < 4; c++) if (g_aud_key[c]) mask |= (UBYTE)(1U << c);
+                io->io_Actual = (ULONG)mask;
+                return 0;
+            }
+            case CMD_WRITE:
+                if (ior->io_Message.mn_Length >= 46U) {
+                    const signed char *s8 = (const signed char *)(uintptr_t)fs_rd32be(raw + 34);
+                    ULONG len = fs_rd32be(raw + 38);
+                    UWORD period = fs_rd16be(raw + 42);
+                    UWORD vol = fs_rd16be(raw + 44);
+                    if (!period) period = g_aud_per;
+                    if (vol > 64U) vol = g_aud_vol;
+                    if (s8 && len > 0U) {
+                        ULONG plen = (len > 65536U) ? 65536U : len;
+                        UBYTE *u8 = (UBYTE *)k68_malloc(plen);
+                        if (u8) {
+                            for (ULONG i = 0; i < plen; i++) {
+                                int smp = ((int)s8[i] * (int)vol) / 64;
+                                u8[i] = (UBYTE)(smp + 128);
+                            }
+                            ULONG rate = (period >= 74U && period <= 886U) ? (3546895U / (ULONG)period) : 11025U;
+                            if (rate < 4000U) rate = 4000U;
+                            if (rate > 48000U) rate = 48000U;
+                            pv_w32(KPV_AUD_BASE + 0x04, rate);
+                            pv_w32(KPV_AUD_BASE + 0x08, (1U << 8) | 8U);
+                            pv_w32(KPV_AUD_BASE + 0x00, 1);
+                            pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(u8));
+                            pv_w32(KPV_AUD_BASE + 0x10, plen);
+                            pv_w32(KPV_AUD_BASE + 0x00, 2);
+                            pv_w32(KPV_AUD_BASE + 0x00, 3);
+                            k68_free(u8);
+                        }
+                        io->io_Actual = len;
+                    }
+                }
+                return 0;
+            case CMD_STOP:
+            case CMD_FLUSH:
+            case CMD_RESET:
+            case CMD_START:
+                if (raw_cmd != CMD_START) pv_w32(KPV_AUD_BASE + 0x00, 4);
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_STOP, CMD_START, CMD_FLUSH,
+                    9U, 10U, 11U, 12U, 13U, 14U, 32U, NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_AUDIOARD, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
     if (k68_stricmp(devName, "narrator.device") == 0) {
-        if (ior->io_Command == CMD_WRITE && io->io_Data && io->io_Length > 0) {
-            ULONG len = io->io_Length;
-            if (len > 511U) len = 511U;
-            char ph[512];
-            k68_memcpy(ph, io->io_Data, len);
-            ph[len] = '\0';
-            int speed_pct = 100, pitch_pct = 100;
-            BOOL female = FALSE;
-            if (ior->io_Message.mn_Length >= 56) {
-                const UBYTE *raw = (const UBYTE *)ior;
-                UWORD nrate  = (UWORD)(((UWORD)raw[48] << 8) | raw[49]);
-                UWORD npitch = (UWORD)(((UWORD)raw[50] << 8) | raw[51]);
-                UWORD nsex   = (UWORD)(((UWORD)raw[54] << 8) | raw[55]);
-                if (nrate >= 40U && nrate <= 400U) speed_pct = (int)(((ULONG)nrate * 100U) / 150U);
-                if (npitch >= 65U && npitch <= 320U) pitch_pct = (int)(((ULONG)npitch * 100U) / 110U);
-                if (nsex == 1U) female = TRUE;
+        switch (raw_cmd) {
+            case CMD_WRITE:
+                if (io->io_Data && io->io_Length > 0) {
+                    ULONG len = io->io_Length;
+                    if (len > 511U) len = 511U;
+                    char ph[512];
+                    k68_memcpy(ph, io->io_Data, len);
+                    ph[len] = '\0';
+                    int speed_pct = 100, pitch_pct = 100;
+                    BOOL female = FALSE;
+                    if (ior->io_Message.mn_Length >= 56U) {
+                        const UBYTE *raw = (const UBYTE *)ior;
+                        UWORD nrate  = fs_rd16be(raw + 48);
+                        UWORD npitch = fs_rd16be(raw + 50);
+                        UWORD nsex   = fs_rd16be(raw + 54);
+                        if (nrate >= 40U && nrate <= 400U) speed_pct = (int)(((ULONG)nrate * 100U) / 150U);
+                        if (npitch >= 65U && npitch <= 320U) pitch_pct = (int)(((ULONG)npitch * 100U) / 110U);
+                        if (nsex == 1U) female = TRUE;
+                    }
+                    int16_t *pcm = (int16_t *)k68_malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
+                    if (pcm) {
+                        ULONG n = narrator_synth_phonemes(ph, pitch_pct, speed_pct, female, pcm, NARRATOR_MAX_SAMPLES);
+                        if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
+                        k68_free(pcm);
+                    }
+                    io->io_Actual = io->io_Length;
+                }
+                return 0;
+            case CMD_READ:
+                /* Exact NDK 3.2R4 struct mouth_rb: width@88, height@89 */
+                if (ior->io_Message.mn_Length >= 90U) {
+                    UBYTE *raw = (UBYTE *)ior;
+                    raw[88] = 0; /* mouth width */
+                    raw[89] = 0; /* mouth height */
+                    io->io_Actual = 2U;
+                }
+                return 0;
+            case CMD_STOP:
+            case CMD_FLUSH:
+            case CMD_RESET:
+            case CMD_START:
+                if (raw_cmd != CMD_START) pv_w32(KPV_AUD_BASE + 0x00, 4);
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_STOP, CMD_START, CMD_FLUSH,
+                    NSCMD_DEVICEQUERY, 0
+                };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_UNKNOWN, 0, cmds);
             }
-            int16_t *pcm = (int16_t *)k68_malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
-            if (pcm) {
-                ULONG n = narrator_synth_phonemes(ph, pitch_pct, speed_pct, female, pcm, NARRATOR_MAX_SAMPLES);
-                if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
-                k68_free(pcm);
-            }
-            io->io_Actual = io->io_Length;
-            return 0;
-        } else if (ior->io_Command == CMD_STOP || ior->io_Command == CMD_FLUSH || ior->io_Command == CMD_RESET) {
-            pv_w32(KPV_AUD_BASE + 0x00, 4);
-            return 0;
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
         }
-        return 0;
     }
 
-    if (ior->io_Command == CMD_WRITE) io->io_Actual = io->io_Length;
-    return 0;
+    ior->io_Error = (BYTE)IOERR_NOCMD;
+    return IOERR_NOCMD;
 }
 
 /* ==================== Resources ==================== */

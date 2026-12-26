@@ -17,6 +17,11 @@ extern int rx_cli_hi(void);
 extern int rx_cli_tco(void);
 extern int rx_cli_tcc(void);
 extern int rx_cli_waitforport(const char *name);
+extern BPTR dos_Open(const char *name, LONG mode);
+extern BOOL dos_Close(BPTR fh_b);
+extern LONG dos_Read(BPTR fh_b, APTR buf, LONG len);
+extern LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len);
+extern BOOL dos_IsFileSystem(const char *name);
 
 char g_cwd[256]    = "SYS:";
 char g_prompt[64]  = "%N.%S> ";
@@ -1055,7 +1060,8 @@ static const struct { const char *cmd; const char *tmpl; } g_cmd_templates[] = {
     { "FASTMEMFIRST", "" },
     { "NOFASTMEM", "" },
     { "FLUSH", "" },
-    { "MOUNT", "DEVICE,QUIET/S" },
+    { "MOUNT", "DEVICE/M,FROM/K,QUIET/S" },
+    { "DACONTROL", "UNIT/N,INSERT/K,EJECT/S,START/S,STOP/S,WRITEPROTECT/S,INFO/S" },
     { "FORMAT", "DRIVE/A,NAME/K,FFS/S,PFS3/S,QUICK/S" },
     { NULL, NULL }
 };
@@ -1393,41 +1399,250 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         return 0;
     }
     if (k68_stricmp(cmd, "MOUNT") == 0) {
+        extern LONG TFStartUnitTagList(LONG which_unit, const struct TagItem *tags);
         int drv_cnt = 0;
-        int quiet = (k68_strstr(args, "QUIET") || k68_strstr(args, "quiet"));
-        const char *mp = args;
+        int quiet = 0;
+        char from_file[256] = "";
+        char devs[8][160];
+        int ndevs = 0;
+        const char *mp = args ? args : "";
         char tok[160];
-        tok[0] = '\0';
-        dos_tok(&mp, tok, sizeof(tok));
-        if (!tok[0] || k68_stricmp(tok, "QUIET") == 0) {
-            vfs_rescan_and_mount();
-            k68_strcpy(tok, "DEVS:DOSDrivers/#?");
+        while (1) {
+            tok[0] = '\0';
+            dos_tok(&mp, tok, sizeof(tok));
+            if (!tok[0]) break;
+            if (k68_stricmp(tok, "QUIET") == 0) { quiet = 1; continue; }
+            if (k68_stricmp(tok, "FROM") == 0) { dos_tok(&mp, from_file, sizeof(from_file)); continue; }
+            if (k68_strnicmp(tok, "FROM=", 5) == 0) { k68_strncpy(from_file, tok + 5, sizeof(from_file) - 1); continue; }
+            if (ndevs < 8) { k68_strncpy(devs[ndevs], tok, sizeof(devs[ndevs]) - 1); devs[ndevs][sizeof(devs[ndevs]) - 1] = '\0'; ndevs++; }
         }
-        /* Helper inline macro-style block for printing parsed Key=Value summary */
-        if (dos_has_wildcard(tok)) {
-            char dir[256], pat[128], pbuf[256];
-            dos_split_dir_pat(tok, dir, sizeof(dir), pat, sizeof(pat));
-            dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 64);
-            if (ents) {
-                int n = vfs_readdir(dir, ents, 64);
-                for (int i = 0; i < n; i++) {
-                    if (ents[i].is_dir) continue;
-                    size_t nl = k68_strlen(ents[i].name);
-                    if (nl > 5 && k68_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
-                    if (!dos_match_pattern(pbuf, ents[i].name, TRUE)) continue;
-                    char fp[256];
-                    dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
+        /* Parse key=value lines into dos_mount_spec_t (supports 0x... hex, ;, #, and block comments) */
+        #define MNT_PARSE_U32(s) ((uint32_t)k68_strtol((s), NULL, 0))
+        #define MNT_APPLY_KV(sp, key, val) do { \
+            if (k68_stricmp((key), "Handler") == 0) k68_strncpy((sp)->handler, (val), sizeof((sp)->handler) - 1); \
+            else if (k68_stricmp((key), "FileSystem") == 0) { k68_strncpy((sp)->filesystem, (val), sizeof((sp)->filesystem) - 1); (sp)->is_filesystem = 1U; } \
+            else if (k68_stricmp((key), "Device") == 0) k68_strncpy((sp)->device, (val), sizeof((sp)->device) - 1); \
+            else if (k68_stricmp((key), "Unit") == 0) (sp)->unit = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Flags") == 0) (sp)->flags = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "StackSize") == 0) (sp)->stack_size = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Priority") == 0) (sp)->priority = (LONG)k68_strtol((val), NULL, 0); \
+            else if (k68_stricmp((key), "GlobVec") == 0) (sp)->globvec = (LONG)k68_strtol((val), NULL, 0); \
+            else if (k68_stricmp((key), "Surfaces") == 0) (sp)->surfaces = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "BlocksPerTrack") == 0) (sp)->blocks_per_track = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "BlockSize") == 0) (sp)->block_size = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "LowCyl") == 0) (sp)->low_cyl = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "HighCyl") == 0) (sp)->high_cyl = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Buffers") == 0) (sp)->buffers = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "BufMemType") == 0) (sp)->buf_mem_type = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "MaxTransfer") == 0) (sp)->max_transfer = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Mask") == 0) (sp)->mask = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Reserved") == 0) (sp)->reserved = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "PreAlloc") == 0) (sp)->prealloc = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "DosType") == 0) (sp)->dos_type = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Activate") == 0) (sp)->activate = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "BootPri") == 0) (sp)->boot_pri = (LONG)k68_strtol((val), NULL, 0); \
+            else if (k68_stricmp((key), "Startup") == 0) k68_strncpy((sp)->startup, (val), sizeof((sp)->startup) - 1); \
+            else if (k68_stricmp((key), "Control") == 0) (sp)->control = MNT_PARSE_U32(val); \
+            else if (k68_stricmp((key), "Interleave") == 0 || k68_stricmp((key), "SectorPerBlock") == 0 || k68_stricmp((key), "Mount") == 0) { /* accepted */ } \
+        } while (0)
+        #define MNT_COMMIT(sp) do { \
+            if ((sp).filesystem[0] && k68_stricmp((sp).filesystem, "GDRIVE") == 0) k68_strcpy((sp).handler, "L:GDrive-Handler"); \
+            if ((sp).device[0] && (k68_stricmp((sp).device, "trackfile.device") == 0 || k68_stricmp((sp).device, "DEVS:trackfile.device") == 0)) { \
+                (void)TFStartUnitTagList((LONG)(sp).unit, NULL); \
+            } \
+            (void)dos_register_mount_entry(&(sp)); \
+            drv_cnt++; \
+            if (!quiet) { \
+                const char *src = (sp).handler[0] ? (sp).handler : ((sp).device[0] ? (sp).device : ((sp).filesystem[0] ? (sp).filesystem : "builtin")); \
+                kcon_printf("Mounted %s: (%s%s%u%s%s%s%u)\n", (sp).dev_name, src, \
+                            (sp).device[0] ? " unit=" : " pri=", (sp).device[0] ? (unsigned)(sp).unit : (unsigned)(sp).priority, \
+                            (sp).filesystem[0] ? " fs=" : "", (sp).filesystem, \
+                            (sp).buffers ? " buffers=" : " stack=", (sp).buffers ? (unsigned)(sp).buffers : (unsigned)(sp).stack_size); \
+            } \
+            if (k68_strstr((sp).handler, "GDrive") || k68_strstr((sp).handler, "gdrive")) { \
+                (void)cmd_mountgdrive("--mount"); \
+            } \
+        } while (0)
+
+        if (from_file[0]) {
+            char rp[256]; dos_resolve_rel(from_file, rp, sizeof(rp));
+            uint8_t *mb = NULL; uint32_t msz = 0;
+            if (dos_read_file_dyn(rp, &mb, &msz) != 0 || !mb) {
+                if (!quiet) kcon_printf("Mount: cannot open '%s'\n", from_file);
+                return 10;
+            }
+            const char *s = (const char *)mb;
+            dos_mount_spec_t sp; k68_memset(&sp, 0, sizeof(sp));
+            int in_blk = 0;
+            int in_cmt = 0;
+            while (*s) {
+                if (in_cmt) {
+                    if (s[0] == '*' && s[1] == '/') { in_cmt = 0; s += 2; }
+                    else s++;
+                    continue;
+                }
+                while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+                if (!*s) break;
+                if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; continue; }
+                if (*s == ';') { while (*s && *s != '\n') s++; continue; }
+                if (*s == '#') {
+                    if (in_blk && sp.dev_name[0]) {
+                        int want = (ndevs == 0);
+                        for (int di = 0; di < ndevs; di++) {
+                            char dn[24]; k68_strncpy(dn, devs[di], sizeof(dn) - 1); dn[sizeof(dn) - 1] = '\0';
+                            size_t dl = k68_strlen(dn); if (dl > 0 && dn[dl - 1] == ':') dn[dl - 1] = '\0';
+                            if (k68_stricmp(dn, sp.dev_name) == 0) want = 1;
+                        }
+                        if (want) MNT_COMMIT(sp);
+                    }
+                    k68_memset(&sp, 0, sizeof(sp));
+                    in_blk = 0;
+                    s++;
+                    continue;
+                }
+                char line[192]; size_t k = 0;
+                while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) {
+                    if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; break; }
+                    if (*s == ';') { while (*s && *s != '\n') s++; break; }
+                    line[k++] = *s++;
+                }
+                line[k] = '\0';
+                while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '\t')) line[--k] = '\0';
+                if (!line[0]) continue;
+                char *eq = (char *)k68_strchr(line, '=');
+                if (!eq) {
+                    if (line[k - 1] == ':') {
+                        if (in_blk && sp.dev_name[0]) {
+                            int want = (ndevs == 0);
+                            for (int di = 0; di < ndevs; di++) {
+                                char dn[24]; k68_strncpy(dn, devs[di], sizeof(dn) - 1); dn[sizeof(dn) - 1] = '\0';
+                                size_t dl = k68_strlen(dn); if (dl > 0 && dn[dl - 1] == ':') dn[dl - 1] = '\0';
+                                if (k68_stricmp(dn, sp.dev_name) == 0) want = 1;
+                            }
+                            if (want) MNT_COMMIT(sp);
+                        }
+                        k68_memset(&sp, 0, sizeof(sp));
+                        line[k - 1] = '\0';
+                        k68_strncpy(sp.dev_name, line, sizeof(sp.dev_name) - 1);
+                        sp.stack_size = 4096U; sp.globvec = -1; sp.activate = 1U;
+                        in_blk = 1;
+                    }
+                    continue;
+                }
+                *eq++ = '\0';
+                char *ke = eq - 1;
+                while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+                while (*eq == ' ' || *eq == '\t') eq++;
+                if (in_blk) MNT_APPLY_KV(&sp, line, eq);
+            }
+            if (in_blk && sp.dev_name[0]) {
+                int want = (ndevs == 0);
+                for (int di = 0; di < ndevs; di++) {
+                    char dn[24]; k68_strncpy(dn, devs[di], sizeof(dn) - 1); dn[sizeof(dn) - 1] = '\0';
+                    size_t dl = k68_strlen(dn); if (dl > 0 && dn[dl - 1] == ':') dn[dl - 1] = '\0';
+                    if (k68_stricmp(dn, sp.dev_name) == 0) want = 1;
+                }
+                if (want) MNT_COMMIT(sp);
+            }
+            k68_free(mb);
+            if (!quiet) kcon_printf("Mounted %d volume(s), %d DOSDriver(s).\n", vfs_mount_count(), drv_cnt);
+            return 0;
+        }
+
+        if (ndevs == 0) {
+            vfs_rescan_and_mount();
+            k68_strcpy(devs[0], "DEVS:DOSDrivers/#?");
+            ndevs = 1;
+        }
+        for (int di = 0; di < ndevs; di++) {
+            const char *cur_tok = devs[di];
+            if (dos_has_wildcard(cur_tok)) {
+                char dir[256], pat[128], pbuf[256];
+                dos_split_dir_pat(cur_tok, dir, sizeof(dir), pat, sizeof(pat));
+                dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
+                fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 64);
+                if (ents) {
+                    int n = vfs_readdir(dir, ents, 64);
+                    for (int i = 0; i < n; i++) {
+                        if (ents[i].is_dir) continue;
+                        size_t nl = k68_strlen(ents[i].name);
+                        if (nl > 5 && k68_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
+                        if (!dos_match_pattern(pbuf, ents[i].name, TRUE)) continue;
+                        char fp[256];
+                        dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
+                        uint8_t *db = NULL; uint32_t dsz = 0;
+                        if (dos_read_file_dyn(fp, &db, &dsz) == 0 && db) {
+                            dos_mount_spec_t sp; k68_memset(&sp, 0, sizeof(sp));
+                            k68_strncpy(sp.dev_name, ents[i].name, sizeof(sp.dev_name) - 1);
+                            sp.stack_size = 4096U; sp.globvec = -1; sp.activate = 1U;
+                            const char *s = (const char *)db;
+                            int in_cmt = 0;
+                            while (*s) {
+                                if (in_cmt) { if (s[0] == '*' && s[1] == '/') { in_cmt = 0; s += 2; } else s++; continue; }
+                                while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+                                if (!*s) break;
+                                if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; continue; }
+                                if (*s == ';' || *s == '#') { while (*s && *s != '\n') s++; continue; }
+                                char line[192]; size_t k = 0;
+                                while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) {
+                                    if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; break; }
+                                    if (*s == ';') { while (*s && *s != '\n') s++; break; }
+                                    line[k++] = *s++;
+                                }
+                                line[k] = '\0';
+                                char *eq = (char *)k68_strchr(line, '=');
+                                if (!eq) continue;
+                                *eq++ = '\0';
+                                char *ke = eq - 1;
+                                while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+                                while (*eq == ' ' || *eq == '\t') eq++;
+                                MNT_APPLY_KV(&sp, line, eq);
+                            }
+                            MNT_COMMIT(sp);
+                            k68_free(db);
+                        }
+                    }
+                    k68_free(ents);
+                }
+            } else {
+                char rp[256];
+                dos_resolve_rel(cur_tok, rp, sizeof(rp));
+                size_t rl = k68_strlen(rp);
+                if (!(rl > 5 && k68_stricmp(rp + rl - 5, ".info") == 0)) {
+                    if ((rl >= 4 && (k68_stricmp(rp + rl - 4, ".adf") == 0 || k68_stricmp(rp + rl - 4, ".adz") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".hdf") == 0 || k68_stricmp(rp + rl - 4, ".iso") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".bin") == 0 || k68_stricmp(rp + rl - 4, ".cue") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".img") == 0 || k68_stricmp(rp + rl - 4, ".ima") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".zip") == 0 || k68_stricmp(rp + rl - 4, ".rar") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".lha") == 0 || k68_stricmp(rp + rl - 4, ".lzh") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".lhz") == 0 || k68_stricmp(rp + rl - 4, ".tar") == 0 ||
+                                     k68_stricmp(rp + rl - 4, ".tgz") == 0 || k68_stricmp(rp + rl - 4, ".bz2") == 0 ||
+                                     k68_stricmp(rp + rl - 3, ".7z") == 0  || k68_stricmp(rp + rl - 3, ".gz") == 0  ||
+                                     k68_stricmp(rp + rl - 3, ".xz") == 0)) ||
+                        k68_stricmp(cur_tok, "IMAGE") == 0 || k68_stricmp(cur_tok, "LIST") == 0) {
+                        return dcmd_mountimage(args);
+                    }
                     uint8_t *db = NULL; uint32_t dsz = 0;
-                    if (dos_read_file_dyn(fp, &db, &dsz) == 0 && db) {
-                        char dev[64] = "", unit[16] = "", fs[64] = "", hnd[64] = "", bufs[16] = "";
+                    if (dos_read_file_dyn(rp, &db, &dsz) == 0 && db) {
+                        dos_mount_spec_t sp; k68_memset(&sp, 0, sizeof(sp));
+                        const char *bn = cur_tok;
+                        for (const char *q = cur_tok; *q; q++) if (*q == '/' || *q == ':') bn = q + 1;
+                        k68_strncpy(sp.dev_name, bn[0] ? bn : cur_tok, sizeof(sp.dev_name) - 1);
+                        sp.stack_size = 4096U; sp.globvec = -1; sp.activate = 1U;
                         const char *s = (const char *)db;
+                        int in_cmt = 0;
                         while (*s) {
+                            if (in_cmt) { if (s[0] == '*' && s[1] == '/') { in_cmt = 0; s += 2; } else s++; continue; }
                             while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
                             if (!*s) break;
+                            if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; continue; }
                             if (*s == ';' || *s == '#') { while (*s && *s != '\n') s++; continue; }
-                            char line[160]; size_t k = 0;
-                            while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+                            char line[192]; size_t k = 0;
+                            while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) {
+                                if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; break; }
+                                if (*s == ';') { while (*s && *s != '\n') s++; break; }
+                                line[k++] = *s++;
+                            }
                             line[k] = '\0';
                             char *eq = (char *)k68_strchr(line, '=');
                             if (!eq) continue;
@@ -1435,91 +1650,56 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
                             char *ke = eq - 1;
                             while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
                             while (*eq == ' ' || *eq == '\t') eq++;
-                            if (k68_stricmp(line, "Device") == 0) k68_strncpy(dev, eq, sizeof(dev) - 1);
-                            else if (k68_stricmp(line, "Unit") == 0) k68_strncpy(unit, eq, sizeof(unit) - 1);
-                            else if (k68_stricmp(line, "FileSystem") == 0) k68_strncpy(fs, eq, sizeof(fs) - 1);
-                            else if (k68_stricmp(line, "Handler") == 0) k68_strncpy(hnd, eq, sizeof(hnd) - 1);
-                            else if (k68_stricmp(line, "Buffers") == 0) k68_strncpy(bufs, eq, sizeof(bufs) - 1);
+                            MNT_APPLY_KV(&sp, line, eq);
                         }
-                        drv_cnt++;
-                        if (!quiet) {
-                            kcon_printf("Mounted %s: (%s%s%s%s%s%s%s)\n", ents[i].name,
-                                        hnd[0] ? hnd : (dev[0] ? dev : "builtin"),
-                                        unit[0] ? " unit=" : "", unit,
-                                        fs[0] ? " fs=" : "", fs,
-                                        bufs[0] ? " buffers=" : "", bufs);
-                        }
+                        MNT_COMMIT(sp);
                         k68_free(db);
-                    }
-                }
-                k68_free(ents);
-            }
-        } else {
-            char rp[256];
-            dos_resolve_rel(tok, rp, sizeof(rp));
-            size_t rl = k68_strlen(rp);
-            if (!(rl > 5 && k68_stricmp(rp + rl - 5, ".info") == 0)) {
-                if ((rl >= 4 && (k68_stricmp(rp + rl - 4, ".adf") == 0 || k68_stricmp(rp + rl - 4, ".adz") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".hdf") == 0 || k68_stricmp(rp + rl - 4, ".iso") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".bin") == 0 || k68_stricmp(rp + rl - 4, ".cue") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".img") == 0 || k68_stricmp(rp + rl - 4, ".ima") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".zip") == 0 || k68_stricmp(rp + rl - 4, ".rar") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".lha") == 0 || k68_stricmp(rp + rl - 4, ".lzh") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".lhz") == 0 || k68_stricmp(rp + rl - 4, ".tar") == 0 ||
-                                 k68_stricmp(rp + rl - 4, ".tgz") == 0 || k68_stricmp(rp + rl - 4, ".bz2") == 0 ||
-                                 k68_stricmp(rp + rl - 3, ".7z") == 0  || k68_stricmp(rp + rl - 3, ".gz") == 0  ||
-                                 k68_stricmp(rp + rl - 3, ".xz") == 0)) ||
-                    k68_stricmp(tok, "IMAGE") == 0 || k68_stricmp(tok, "LIST") == 0) {
-                    return dcmd_mountimage(args);
-                }
-                uint8_t *db = NULL; uint32_t dsz = 0;
-                if (dos_read_file_dyn(rp, &db, &dsz) == 0 && db) {
-                    char dev[64] = "", unit[16] = "", hnd[64] = "";
-                    const char *s = (const char *)db;
-                    while (*s) {
-                        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
-                        if (!*s) break;
-                        if (*s == ';' || *s == '#') { while (*s && *s != '\n') s++; continue; }
-                        char line[160]; size_t k = 0;
-                        while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
-                        line[k] = '\0';
-                        char *eq = (char *)k68_strchr(line, '=');
-                        if (!eq) continue;
-                        *eq++ = '\0';
-                        char *ke = eq - 1;
-                        while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
-                        while (*eq == ' ' || *eq == '\t') eq++;
-                        if (k68_stricmp(line, "Device") == 0) k68_strncpy(dev, eq, sizeof(dev) - 1);
-                        else if (k68_stricmp(line, "Unit") == 0) k68_strncpy(unit, eq, sizeof(unit) - 1);
-                        else if (k68_stricmp(line, "Handler") == 0) k68_strncpy(hnd, eq, sizeof(hnd) - 1);
-                        else if (k68_stricmp(line, "FileSystem") == 0 && k68_stricmp(eq, "GDRIVE") == 0) k68_strcpy(hnd, "L:GDrive-Handler");
-                    }
-                    drv_cnt++;
-                    if (!quiet) {
-                        kcon_printf("Mounted DOSDriver %s (%s%s%s)\n", tok,
-                                    hnd[0] ? hnd : (dev[0] ? dev : "builtin"),
-                                    unit[0] ? " unit=" : "", unit);
-                    }
-                    k68_free(db);
-                    if (k68_strstr(hnd, "GDrive") || k68_strstr(hnd, "gdrive")) {
-                        (void)cmd_mountgdrive("--mount");
-                    }
-                } else if (vfs_stat("Devs:MountList", &(fs_stat_t){0}) == 0) {
-                    uint8_t *mb = NULL; uint32_t msz = 0;
-                    if (dos_read_file_dyn("Devs:MountList", &mb, &msz) == 0 && mb) {
-                        char key[48];
-                        k68_snprintf(key, sizeof(key), "%s:", tok);
-                        const char *hit = k68_strstr((const char *)mb, key);
-                        if (!hit) hit = k68_strstr((const char *)mb, tok);
-                        if (hit) {
-                            drv_cnt++;
-                            if (!quiet) kcon_printf("Mounted %s from Devs:MountList\n", tok);
+                    } else if (vfs_stat("Devs:MountList", &(fs_stat_t){0}) == 0) {
+                        uint8_t *mb = NULL; uint32_t msz = 0;
+                        if (dos_read_file_dyn("Devs:MountList", &mb, &msz) == 0 && mb) {
+                            char clean[24]; k68_strncpy(clean, cur_tok, sizeof(clean) - 1); clean[sizeof(clean) - 1] = '\0';
+                            size_t cl = k68_strlen(clean); if (cl > 0 && clean[cl - 1] == ':') clean[cl - 1] = '\0';
+                            const char *s = (const char *)mb;
+                            dos_mount_spec_t sp; k68_memset(&sp, 0, sizeof(sp));
+                            int in_blk = 0, in_cmt = 0;
+                            while (*s) {
+                                if (in_cmt) { if (s[0] == '*' && s[1] == '/') { in_cmt = 0; s += 2; } else s++; continue; }
+                                while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+                                if (!*s) break;
+                                if (s[0] == '/' && s[1] == '*') { in_cmt = 1; s += 2; continue; }
+                                if (*s == ';') { while (*s && *s != '\n') s++; continue; }
+                                if (*s == '#') {
+                                    if (in_blk && k68_stricmp(sp.dev_name, clean) == 0) { MNT_COMMIT(sp); break; }
+                                    k68_memset(&sp, 0, sizeof(sp)); in_blk = 0; s++; continue;
+                                }
+                                char line[192]; size_t k = 0;
+                                while (*s && *s != '\r' && *s != '\n' && k + 1 < sizeof(line)) { line[k++] = *s++; }
+                                line[k] = '\0';
+                                while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '\t')) line[--k] = '\0';
+                                char *eq = (char *)k68_strchr(line, '=');
+                                if (!eq && k > 0 && line[k - 1] == ':') {
+                                    k68_memset(&sp, 0, sizeof(sp));
+                                    line[k - 1] = '\0';
+                                    k68_strncpy(sp.dev_name, line, sizeof(sp.dev_name) - 1);
+                                    sp.stack_size = 4096U; sp.globvec = -1; sp.activate = 1U;
+                                    in_blk = 1;
+                                } else if (eq && in_blk) {
+                                    *eq++ = '\0';
+                                    char *ke = eq - 1;
+                                    while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+                                    while (*eq == ' ' || *eq == '\t') eq++;
+                                    MNT_APPLY_KV(&sp, line, eq);
+                                }
+                            }
+                            k68_free(mb);
                         }
-                        k68_free(mb);
                     }
                 }
             }
         }
+        #undef MNT_PARSE_U32
+        #undef MNT_APPLY_KV
+        #undef MNT_COMMIT
         if (!quiet) kcon_printf("Mounted %d volume(s), %d DOSDriver(s).\n", vfs_mount_count(), drv_cnt);
         return 0;
     }
@@ -1760,7 +1940,7 @@ static int run_single_stage(const char *raw_stage) {
             if (is_out) {
                 has_out = 1; out_append = app;
                 k68_strncpy(out_path, tgt, sizeof(out_path) - 1);
-                if (k68_stricmp(tgt, "NIL:") == 0 || k68_strcmp(tgt, "/dev/null") == 0) out_null = 1;
+                if (k68_stricmp(tgt, "NIL:") == 0 || k68_stricmp(tgt, "NULL:") == 0 || k68_strcmp(tgt, "/dev/null") == 0) out_null = 1;
             }
             if (is_in && !is_out) {
                 has_in = 1;
@@ -1807,13 +1987,32 @@ static int run_single_stage(const char *raw_stage) {
     /* Setup input & output redirection */
     uint8_t *in_buf = NULL; uint32_t in_sz = 0;
     if (has_in && in_path[0]) {
-        char rip[256]; dos_resolve_rel(in_path, rip, sizeof(rip));
-        if (dos_read_file_dyn(rip, &in_buf, &in_sz) != 0) {
-            kcon_printf("Cannot open input '%s'\n", in_path);
-            g_ioerr = 205;
-            return 10;
+        if (!dos_IsFileSystem(in_path)) {
+            BPTR ifh = dos_Open(in_path, 1005 /* MODE_OLDFILE */);
+            if (!ifh) {
+                kcon_printf("Cannot open input '%s'\n", in_path);
+                g_ioerr = 205;
+                return 10;
+            }
+            in_buf = (uint8_t *)k68_malloc(65536);
+            if (in_buf) {
+                LONG got = 0;
+                while (in_sz < 65535U && (got = dos_Read(ifh, in_buf + in_sz, (LONG)(65535U - in_sz))) > 0) {
+                    in_sz += (uint32_t)got;
+                }
+                in_buf[in_sz] = '\0';
+            }
+            (void)dos_Close(ifh);
+            if (in_buf) kcon_input_push((const char *)in_buf, in_sz);
+        } else {
+            char rip[256]; dos_resolve_rel(in_path, rip, sizeof(rip));
+            if (dos_read_file_dyn(rip, &in_buf, &in_sz) != 0) {
+                kcon_printf("Cannot open input '%s'\n", in_path);
+                g_ioerr = 205;
+                return 10;
+            }
+            kcon_input_push((const char *)in_buf, in_sz);
         }
-        kcon_input_push((const char *)in_buf, in_sz);
     }
 
     char *cap_buf = NULL; size_t cap_len = 0;
@@ -1944,9 +2143,17 @@ static int run_single_stage(const char *raw_stage) {
             kcon_capture_pop();
         } else if (cap_buf) {
             kcon_capture_pop();
-            char rop[256]; dos_resolve_rel(out_path, rop, sizeof(rop));
-            if (out_append) (void)dos_append_file(rop, cap_buf, (uint32_t)cap_len);
-            else            (void)vfs_write_all(rop, cap_buf, (uint32_t)cap_len);
+            if (!dos_IsFileSystem(out_path)) {
+                BPTR ofh = dos_Open(out_path, 1006 /* MODE_NEWFILE */);
+                if (ofh) {
+                    if (cap_len > 0) (void)dos_Write(ofh, cap_buf, (LONG)cap_len);
+                    (void)dos_Close(ofh);
+                }
+            } else {
+                char rop[256]; dos_resolve_rel(out_path, rop, sizeof(rop));
+                if (out_append) (void)dos_append_file(rop, cap_buf, (uint32_t)cap_len);
+                else            (void)vfs_write_all(rop, cap_buf, (uint32_t)cap_len);
+            }
             k68_free(cap_buf);
         }
     }

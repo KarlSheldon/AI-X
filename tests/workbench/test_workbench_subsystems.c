@@ -3282,6 +3282,79 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* ==================== Devices: trackfile.device v2.4 & NSD queries ==================== */
+    {
+        extern LONG TFStartUnitTagList(LONG which_unit, const struct TagItem *tags);
+        extern LONG TFStopUnitTagList(LONG which_unit, const struct TagItem *tags);
+        extern LONG TFInsertMediaTagList(LONG which_unit, const struct TagItem *tags);
+        extern LONG TFEjectMediaTagList(LONG which_unit, const struct TagItem *tags);
+        extern APTR TFGetUnitData(LONG which_unit);
+        extern void TFFreeUnitData(APTR tfud);
+        extern LONG ahi_dev_dispatch(struct IORequest *ior);
+        extern LONG midi_dev_dispatch(struct IORequest *ior);
+        extern LONG scanner_dev_dispatch(struct IORequest *ior);
+
+        struct TagItem tf_tags[3];
+        tf_tags[0].ti_Tag = TAG_USER + 0x20200401U; /* TF_ImageFileName */
+        tf_tags[0].ti_Data = (IPTR)"RAM:wb_test.adf";
+        tf_tags[1].ti_Tag = TAG_USER + 0x20200403U; /* TF_WriteProtected */
+        tf_tags[1].ti_Data = 1U;
+        tf_tags[2].ti_Tag = TAG_DONE;
+        tf_tags[2].ti_Data = 0U;
+
+        CHECK(TFStartUnitTagList(2, NULL) == 0, "TFStartUnitTagList(2)");
+        CHECK(TFInsertMediaTagList(2, tf_tags) == 0, "TFInsertMediaTagList(2)");
+        UBYTE *ud = (UBYTE *)TFGetUnitData(2);
+        CHECK(ud != NULL, "TFGetUnitData(2) non-NULL");
+        if (ud) {
+            ULONG sz  = ((ULONG)ud[4] << 24) | ((ULONG)ud[5] << 16) | ((ULONG)ud[6] << 8) | ud[7];
+            ULONG uno = ((ULONG)ud[8] << 24) | ((ULONG)ud[9] << 16) | ((ULONG)ud[10] << 8) | ud[11];
+            UWORD act = (UWORD)(((UWORD)ud[24] << 8) | ud[25]);
+            UWORD wrt = (UWORD)(((UWORD)ud[26] << 8) | ud[27]);
+            UWORD med = (UWORD)(((UWORD)ud[28] << 8) | ud[29]);
+            UWORD vvl = (UWORD)(((UWORD)ud[42] << 8) | ud[43]);
+            ULONG sig = ((ULONG)ud[88] << 24) | ((ULONG)ud[89] << 16) | ((ULONG)ud[90] << 8) | ud[91];
+            CHECK(sz == 106U && uno == 2U, "TrackFileUnitData size=106 & unit=2");
+            CHECK(act == 0xFFFFU && med == 0xFFFFU && wrt == 0U, "TrackFileUnitData active/media/RO flags");
+            CHECK(vvl == 0xFFFFU && sig == 0x444F5301U && strcmp((char *)(ud + 44), "DA2") == 0,
+                  "TrackFileUnitData volume valid/name/DOS1 signature");
+            TFFreeUnitData(ud);
+        }
+        CHECK(TFEjectMediaTagList(2, NULL) == 0, "TFEjectMediaTagList(2)");
+        CHECK(TFStopUnitTagList(2, NULL) == 0, "TFStopUnitTagList(2)");
+
+        /* NSD queries for ahi, midi, scanner */
+        UBYTE nsdq[16];
+        struct IOStdReq req;
+        memset(&req, 0, sizeof(req));
+        req.io_Command = NSCMD_DEVICEQUERY;
+        req.io_Data = nsdq;
+        req.io_Length = 16;
+        memset(nsdq, 0, sizeof(nsdq));
+        CHECK(ahi_dev_dispatch((struct IORequest *)&req) == 0 && req.io_Actual == 16, "ahi NSCMD_DEVICEQUERY");
+        UWORD ahi_dt = 0;
+        memcpy(&ahi_dt, nsdq + 8, 2);
+        CHECK(ahi_dt == NSDEVTYPE_AUDIOARD, "ahi nsdqr_DeviceType == NSDEVTYPE_AUDIOARD (8)");
+
+        memset(&req, 0, sizeof(req));
+        req.io_Command = NSCMD_DEVICEQUERY;
+        req.io_Data = nsdq;
+        req.io_Length = 16;
+        CHECK(midi_dev_dispatch((struct IORequest *)&req) == 0 && req.io_Actual == 16, "midi NSCMD_DEVICEQUERY");
+
+        memset(&req, 0, sizeof(req));
+        req.io_Command = NSCMD_DEVICEQUERY;
+        req.io_Data = nsdq;
+        req.io_Length = 16;
+        CHECK(scanner_dev_dispatch((struct IORequest *)&req) == 0 && req.io_Actual == 16, "scanner NSCMD_DEVICEQUERY");
+
+        /* Undersized buffer returns IOERR_BADLENGTH */
+        req.io_Length = 4;
+        CHECK(midi_dev_dispatch((struct IORequest *)&req) == IOERR_BADLENGTH, "midi NSD bad length");
+        CHECK(scanner_dev_dispatch((struct IORequest *)&req) == IOERR_BADLENGTH, "scanner NSD bad length");
+        CHECK(ahi_dev_dispatch((struct IORequest *)&req) == IOERR_BADLENGTH, "ahi NSD bad length");
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

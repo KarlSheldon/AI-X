@@ -1189,6 +1189,7 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
         LONG rc = (LONG)(uintptr_t)k68_call_lib_lvo(dev, -6, unitNum, flags, ior);
         if (rc != 0) return rc;
         ior->io_Device = dev;
+        ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
         return 0;
     }
     if (k68_stricmp(lookup, "ahi.device") == 0) {
@@ -1199,14 +1200,19 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     }
     dev->dd_Library.lib_OpenCnt++;
     ior->io_Device = dev;
+    ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
     return 0;
 }
 
 void exec_close_device(struct IORequest *ior) {
-    if (!ior || !ior->io_Device) return;
+    if (!ior || !ior->io_Device ||
+        ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL) {
+        return;
+    }
     if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
         (void)k68_call_lib_lvo(ior->io_Device, -12, 0, 0, ior);
-        ior->io_Device = NULL;
+        ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+        ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
         return;
     }
     if (ior->io_Device->dd_Library.lib_Node.ln_Name &&
@@ -1214,27 +1220,44 @@ void exec_close_device(struct IORequest *ior) {
         ahi_dev_close(ior);
     }
     if (ior->io_Device->dd_Library.lib_OpenCnt > 0) ior->io_Device->dd_Library.lib_OpenCnt--;
-    ior->io_Device = NULL;
+    ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+    ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
 }
 
 LONG exec_do_io(struct IORequest *ior) {
-    if (!ior || !ior->io_Device || !ior->io_Device->dd_Library.lib_Node.ln_Name) return -1;
+    if (!ior || !ior->io_Device ||
+        ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL ||
+        !ior->io_Device->dd_Library.lib_Node.ln_Name) {
+        return -1;
+    }
+    ior->io_Flags |= IOF_QUICK;
     if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
-        ior->io_Flags |= IOF_QUICK;
         (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+        ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
         return (LONG)ior->io_Error;
     }
-    return sys_dev_dispatch(ior->io_Device->dd_Library.lib_Node.ln_Name, ior);
+    LONG rc = sys_dev_dispatch(ior->io_Device->dd_Library.lib_Node.ln_Name, ior);
+    ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+    return rc;
 }
 
 void exec_send_io(struct IORequest *ior) {
-    if (!ior) return;
-    if (ior->io_Device && (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK)) {
-        (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+    if (!ior || !ior->io_Device ||
+        ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL) {
         return;
     }
-    (void)exec_do_io(ior);
-    if (!(ior->io_Flags & IOF_QUICK) && ior->io_Message.mn_ReplyPort) {
+    ior->io_Flags &= (UBYTE)~IOF_QUICK;
+    if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
+        (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+        ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+        return;
+    }
+    if (ior->io_Device->dd_Library.lib_Node.ln_Name) {
+        (void)sys_dev_dispatch(ior->io_Device->dd_Library.lib_Node.ln_Name, ior);
+    }
+    ior->io_Flags &= (UBYTE)~IOF_QUICK;
+    ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+    if (ior->io_Message.mn_ReplyPort) {
         exec_reply_msg(&ior->io_Message);
     }
 }
@@ -2813,6 +2836,9 @@ void kickstart_register_all_modules(void) {
     exec_register_device("serial.device",    40, 1, "serial 40.1 (COM1)");
     exec_register_device("parallel.device",  40, 1, "parallel 40.1");
     exec_register_device("clipboard.device", 40, 1, "clipboard 40.1");
+    exec_register_device("cd.device",        40, 1, "cd 40.1 (ISO9660/CDDA)");
+    exec_register_device("mfm.device",       47, 1, "mfm 47.1 (CrossDOS PC Floppy)");
+    exec_register_device("carddisk.device",  40, 1, "carddisk 40.1 (PCMCIA SRAM Disk)");
 
     exec_register_resource("battclock.resource",  40, 1, "battclock 40.1");
     exec_register_resource("battmem.resource",    40, 1, "battmem 40.1");

@@ -593,7 +593,16 @@ int dcmd_assign(const char *args) {
             k68_mount_t *mt = vfs_get_mount(i);
             kcon_printf("  %s:\n", mt->dev_name);
         }
-        kcon_puts("  RAM:  CON:  NIL:  PIPE:  AUX:  SPEAK:  PRT:\n");
+        kcon_puts("  RAM:  CON:  RAW:  NIL:  NULL:  PIPE:  QUEUE:  AUX:  SER:  PRT:  PAR:  SPEAK:\n");
+        int mc = dos_mounted_dev_count();
+        if (mc > 0) {
+            kcon_puts("  DOSDrivers:");
+            for (int i = 0; i < mc; i++) {
+                dos_mount_spec_t sp;
+                if (dos_mounted_dev_get(i, &sp) == 0) kcon_printf(" %s:", sp.dev_name);
+            }
+            kcon_puts("\n");
+        }
         dos_free_args(ra); return 0;
     }
     if (arr[10]) { /* DIRS */
@@ -603,7 +612,8 @@ int dcmd_assign(const char *args) {
     }
     if (arr[4] && clean_nm[0]) { /* DISMOUNT */
         int urc = vfs_unmount(clean_nm);
-        if (urc == 0) {
+        int drc = dos_unmount_dev_entry(clean_nm);
+        if (urc == 0 || drc == 0) {
             kcon_printf("Dismounted %s:\n", clean_nm);
             dos_free_args(ra);
             return 0;
@@ -2887,13 +2897,73 @@ int dcmd_loadresource(const char *args) {
     return 5;
 }
 
+extern LONG TFStartUnitTagList(LONG which_unit, const struct TagItem *tags);
+extern LONG TFStopUnitTagList(LONG which_unit, const struct TagItem *tags);
+extern LONG TFInsertMediaTagList(LONG which_unit, const struct TagItem *tags);
+extern LONG TFEjectMediaTagList(LONG which_unit, const struct TagItem *tags);
+
 int dcmd_dacontrol(const char *args) {
-    (void)args;
-    kcon_puts("DAControl virtual disk devices:\n");
-    for (int i = 0; i < k68_blk_count(); i++) {
-        k68_disk_t *dk = k68_blk_get(i);
-        kcon_printf("  %s: %s (%u MB)\n", dk->name, dk->model, (unsigned)((dk->total_sectors * 512ULL) / (1024ULL * 1024ULL)));
+    LONG arr[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    APTR ra = parse_cmd_args("UNIT/N,INSERT/K,EJECT/S,START/S,STOP/S,WRITEPROTECT/S,INFO/S", arr, 7, args);
+    if (!ra) return 10;
+    int has_action = (arr[1] || arr[2] || arr[3] || arr[4]);
+    int unit = (arr[0]) ? (int)(*(LONG *)(uintptr_t)arr[0]) : 0;
+    if (unit < 0 || unit >= 8) {
+        kcon_puts("DAControl: UNIT must be 0..7\n");
+        dos_free_args(ra);
+        return 10;
     }
+    if (arr[3]) { /* START */
+        (void)TFStartUnitTagList((LONG)unit, NULL);
+        kcon_printf("DAControl: Started DA%d: (trackfile.device unit %d)\n", unit, unit);
+    }
+    if (arr[1]) { /* INSERT */
+        const char *img = (const char *)(uintptr_t)arr[1];
+        char rp[256];
+        dos_resolve_rel(img, rp, sizeof(rp));
+        struct TagItem tags[3];
+        tags[0].ti_Tag  = TAG_USER + 0x20200401U; /* TF_ImageFileName */
+        tags[0].ti_Data = (ULONG)(uintptr_t)rp;
+        tags[1].ti_Tag  = TAG_USER + 0x20200403U; /* TF_WriteProtected */
+        tags[1].ti_Data = arr[5] ? 1UL : 0UL;
+        tags[2].ti_Tag  = TAG_DONE;
+        tags[2].ti_Data = 0UL;
+        if (TFInsertMediaTagList((LONG)unit, tags) == 0) {
+            kcon_printf("DAControl: Inserted '%s' into DA%d:%s\n", img, unit, arr[5] ? " (write-protected)" : "");
+        } else {
+            kcon_printf("DAControl: Failed to insert '%s' into DA%d:\n", img, unit);
+            dos_free_args(ra);
+            return 10;
+        }
+    }
+    if (arr[2]) { /* EJECT */
+        (void)TFEjectMediaTagList((LONG)unit, NULL);
+        kcon_printf("DAControl: Ejected media from DA%d:\n", unit);
+    }
+    if (arr[4]) { /* STOP */
+        (void)TFStopUnitTagList((LONG)unit, NULL);
+        kcon_printf("DAControl: Stopped DA%d:\n", unit);
+    }
+    if (arr[6] || !has_action) { /* INFO or default */
+        kcon_puts("DAControl virtual disk devices (trackfile.device v2.4):\n");
+        for (int u = 0; u < 8; u++) {
+            int hm = 0, ro = 0;
+            uint32_t msz = 0, chg = 0;
+            (void)tf_unit_get_info(u, &hm, &ro, &msz, &chg);
+            if (hm || u < 4) {
+                kcon_printf("  DA%d: %s%s (%u B, chg=%u)\n", u,
+                            hm ? "MEDIA" : "EMPTY",
+                            (hm && ro) ? " RO" : "",
+                            (unsigned)msz, (unsigned)chg);
+            }
+        }
+        kcon_puts("Physical block devices:\n");
+        for (int i = 0; i < k68_blk_count(); i++) {
+            k68_disk_t *dk = k68_blk_get(i);
+            kcon_printf("  %s: %s (%u MB)\n", dk->name, dk->model, (unsigned)((dk->total_sectors * 512ULL) / (1024ULL * 1024ULL)));
+        }
+    }
+    dos_free_args(ra);
     return 0;
 }
 

@@ -213,6 +213,11 @@ int hmem_rad_unit0_rw(bool is_write, uint64_t byte_off, void *buf, uint32_t len,
     return rc;
 }
 
+uint64_t hmem_rad_unit0_size(void) {
+    if (!g_rads[0].used) return 0ULL;
+    return (uint64_t)g_rads[0].mib << 20;
+}
+
 int hmem_rad_apply_prefs(void) {
     k68_hmem_prefs_t p;
     if (k68_hmem_prefs_load(&p, NULL) != 0 || p.rad_mib == 0) return 0;

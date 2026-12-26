@@ -5,6 +5,7 @@
  */
 #include "k68_kernel.h"
 #include "utility/date.h"
+#include "devices/narrator_synth.h"
 
 #define DOS_MAX_FHS     48
 #define DOS_MAX_LOCKS   48
@@ -30,6 +31,7 @@
 #define ERR_INVALID_COMPONENT     210
 #define ERR_INVALID_LOCK          211
 #define ERR_OBJECT_WRONG_TYPE     212
+#define ERR_DEVICE_NOT_MOUNTED    218
 #define ERR_DISK_FULL             221
 #define ERR_DELETE_PROTECTED      222
 #define ERR_FILE_PROTECTED        223
@@ -66,10 +68,17 @@ typedef struct dos_fh {
     int      is_raw;
     int      is_nil;
     int      is_pipe;
+    int      is_queue;
     int      pipe_id;
     int      is_prt;
+    int      is_par;
     int      is_ser;
+    int      is_aux;
     int      is_speak;
+    int      speak_female;
+    int      speak_pitch;
+    int      speak_speed;
+    int      speak_direct;
     uint8_t *spool_buf;
     uint32_t spool_len;
     uint32_t spool_cap;
@@ -82,7 +91,7 @@ typedef struct dos_fh {
     int      owns_close;
 } dos_fh_t;
 
-#define DOS_MAX_PIPES 8
+#define DOS_MAX_PIPES 16
 #define DOS_PIPE_CAP  8192U
 typedef struct dos_pipe {
     int      in_use;
@@ -253,7 +262,7 @@ BPTR dos_Open(const char *name, LONG mode) {
     fh->unget_ch = -1;
     fh->owns_close = 1;
 
-    if (k68_stricmp(name, "NIL:") == 0) {
+    if (k68_stricmp(name, "NIL:") == 0 || k68_stricmp(name, "NULL:") == 0) {
         fh->is_nil = 1;
         fh->fh_Port = NULL;
         fh->fh_Type = NULL;
@@ -275,12 +284,19 @@ BPTR dos_Open(const char *name, LONG mode) {
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
-    if (k68_strnicmp(name, "PIPE:", 5) == 0) {
-        const char *pname = name + 5;
-        if (!pname[0]) pname = "default";
+    if (k68_strnicmp(name, "PIPE:", 5) == 0 || k68_strnicmp(name, "QUEUE:", 6) == 0) {
+        int is_q = (k68_strnicmp(name, "QUEUE:", 6) == 0);
+        const char *raw_p = is_q ? (name + 6) : (name + 5);
+        char pname[48];
+        size_t pi = 0;
+        if (is_q) { pname[pi++] = 'q'; pname[pi++] = ':'; }
+        while (*raw_p && *raw_p != '/' && pi + 1 < sizeof(pname)) pname[pi++] = *raw_p++;
+        pname[pi] = '\0';
+        if ((is_q && pi == 2) || (!is_q && pi == 0)) k68_strcat(pname, "default");
         int pid = dos_pipe_find_or_alloc(pname, 1);
         if (pid < 0) { fh->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return 0; }
-        fh->is_pipe = 1;
+        fh->is_pipe = is_q ? 0 : 1;
+        fh->is_queue = is_q ? 1 : 0;
         fh->pipe_id = pid;
         fh->fh_Port = NULL;
         fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
@@ -297,13 +313,21 @@ BPTR dos_Open(const char *name, LONG mode) {
         return MKBADDR(fh);
     }
     if (k68_strnicmp(name, "PRT:", 4) == 0 || k68_strnicmp(name, "PAR:", 4) == 0) {
-        fh->is_prt = 1;
+        fh->is_prt = (k68_strnicmp(name, "PRT:", 4) == 0) ? 1 : 0;
+        fh->is_par = fh->is_prt ? 0 : 1;
         fh->fh_Port = NULL;
         fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
-    if (k68_strnicmp(name, "SER:", 4) == 0 || k68_strnicmp(name, "AUX:", 4) == 0) {
+    if (k68_strnicmp(name, "AUX:", 4) == 0) {
+        fh->is_aux = 1;
+        fh->fh_Port = (struct MsgPort *)(uintptr_t)0xFFFFFFFFUL;
+        fh->fh_Type = (struct MsgPort *)dos_GetConsoleTask();
+        dos_set_ioerr(0);
+        return MKBADDR(fh);
+    }
+    if (k68_strnicmp(name, "SER:", 4) == 0) {
         fh->is_ser = 1;
         fh->fh_Port = NULL;
         fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
@@ -312,6 +336,27 @@ BPTR dos_Open(const char *name, LONG mode) {
     }
     if (k68_strnicmp(name, "SPEAK:", 6) == 0) {
         fh->is_speak = 1;
+        fh->speak_pitch = 100;
+        fh->speak_speed = 100;
+        fh->speak_female = 0;
+        fh->speak_direct = 0;
+        const char *opt = name + 6;
+        if (k68_strnicmp(opt, "OPT/", 4) == 0) opt += 4;
+        while (*opt) {
+            char c = *opt++;
+            if (c == 'f' || c == 'F') fh->speak_female = 1;
+            else if (c == 'm' || c == 'M') fh->speak_female = 0;
+            else if (c == 'a' || c == 'A') fh->speak_direct = 1;
+            else if (c == 'p' || c == 'P') {
+                int v = 0;
+                while (*opt >= '0' && *opt <= '9') { v = v * 10 + (*opt++ - '0'); }
+                if (v >= 65 && v <= 320) fh->speak_pitch = (v * 100) / 110;
+            } else if (c == 's' || c == 'S') {
+                int v = 0;
+                while (*opt >= '0' && *opt <= '9') { v = v * 10 + (*opt++ - '0'); }
+                if (v >= 40 && v <= 400) fh->speak_speed = (v * 100) / 150;
+            }
+        }
         fh->fh_Port = NULL;
         fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         dos_set_ioerr(0);
@@ -352,7 +397,7 @@ BPTR dos_Open(const char *name, LONG mode) {
 BOOL dos_Close(BPTR fh_b) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
-    if (fh->is_pipe && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
+    if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
         dos_pipe_t *p = &g_pipes[fh->pipe_id];
         if (fh->mode == MODE_NEWFILE && p->writers > 0) p->writers--;
         else if (fh->mode == MODE_OLDFILE && p->readers > 0) p->readers--;
@@ -364,14 +409,29 @@ BOOL dos_Close(BPTR fh_b) {
             if (p->buf) exec_free_mem(p->buf, DOS_PIPE_CAP);
             k68_memset(p, 0, sizeof(*p));
         }
-    } else if (fh->is_prt && fh->spool_buf && fh->spool_len > 0) {
+    } else if ((fh->is_prt || fh->is_par) && fh->spool_buf && fh->spool_len > 0) {
         char msg[128];
         (void)prn_write_job(NULL, fh->spool_buf, fh->spool_len, msg, sizeof(msg));
         exec_free_mem(fh->spool_buf, fh->spool_cap);
         fh->spool_buf = NULL; fh->spool_len = 0; fh->spool_cap = 0;
     } else if (fh->is_speak && fh->spool_buf && fh->spool_len > 0) {
         char ph[512];
-        (void)trans_Translate((const char *)fh->spool_buf, (LONG)fh->spool_len, ph, sizeof(ph));
+        if (fh->speak_direct) {
+            size_t nl = (fh->spool_len < sizeof(ph) - 1) ? fh->spool_len : (sizeof(ph) - 1);
+            k68_memcpy(ph, fh->spool_buf, nl);
+            ph[nl] = '\0';
+        } else {
+            (void)trans_Translate((const char *)fh->spool_buf, (LONG)fh->spool_len, ph, sizeof(ph));
+        }
+        /* Cap synthesis to 1.0 s (16000 samples @ 16 kHz) so headless shells return promptly */
+        int16_t *pcm = (int16_t *)k68_malloc(16000U * sizeof(int16_t));
+        if (pcm) {
+            ULONG n = narrator_synth_phonemes(ph, fh->speak_pitch ? fh->speak_pitch : 100,
+                                              fh->speak_speed ? fh->speak_speed : 100,
+                                              fh->speak_female ? TRUE : FALSE, pcm, 16000U);
+            if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
+            k68_free(pcm);
+        }
         kcon_printf("[SPEAK:] %s\n", ph);
         exec_free_mem(fh->spool_buf, fh->spool_cap);
         fh->spool_buf = NULL; fh->spool_len = 0; fh->spool_cap = 0;
@@ -389,7 +449,7 @@ LONG dos_Read(BPTR fh_b, APTR buf, LONG len) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh || !buf || len < 0) { dos_set_ioerr(ERR_OBJECT_WRONG_TYPE); return -1; }
     if (len == 0) return 0;
-    if (fh->is_nil || fh->is_prt || fh->is_speak) { fh->eof = 1; return 0; }
+    if (fh->is_nil || fh->is_prt || fh->is_par || fh->is_speak) { fh->eof = 1; return 0; }
     uint8_t *dst = (uint8_t *)buf;
     LONG got = 0;
     if (fh->unget_ch >= 0) {
@@ -397,7 +457,7 @@ LONG dos_Read(BPTR fh_b, APTR buf, LONG len) {
         fh->unget_ch = -1;
         if (got == len) return got;
     }
-    if (fh->is_pipe && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
+    if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
         dos_pipe_t *p = &g_pipes[fh->pipe_id];
         while (got < len && p->count > 0) {
             dst[got++] = p->buf[p->rpos];
@@ -405,6 +465,20 @@ LONG dos_Read(BPTR fh_b, APTR buf, LONG len) {
             p->count--;
         }
         if (got == 0 && p->writers == 0) fh->eof = 1;
+        dos_set_ioerr(0);
+        return got;
+    }
+    if (fh->is_aux) {
+        while (got < len) {
+            int c = kcon_serial_try_getc();
+            if (c < 0) break;
+            if (!fh->is_raw && c == '\r') c = '\n';
+            dst[got++] = (uint8_t)c;
+            if (!fh->is_raw) {
+                kcon_serial_putc_raw((char)c);
+                if (c == '\n') break;
+            }
+        }
         dos_set_ioerr(0);
         return got;
     }
@@ -444,7 +518,7 @@ LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len) {
     if (len == 0) return 0;
     if (fh->is_nil) return len;
     const uint8_t *src = (const uint8_t *)buf;
-    if (fh->is_pipe && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
+    if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
         dos_pipe_t *p = &g_pipes[fh->pipe_id];
         LONG wr = 0;
         while (wr < len && p->count < DOS_PIPE_CAP) {
@@ -455,8 +529,16 @@ LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len) {
         dos_set_ioerr(0);
         return wr;
     }
-    if (fh->is_prt || fh->is_speak) {
+    if (fh->is_prt || fh->is_par || fh->is_speak) {
         dos_spool_append(fh, src, len);
+        dos_set_ioerr(0);
+        return len;
+    }
+    if (fh->is_aux) {
+        for (LONG i = 0; i < len; i++) {
+            if (!fh->is_raw && src[i] == '\n') kcon_serial_putc_raw('\r');
+            kcon_serial_putc_raw((char)src[i]);
+        }
         dos_set_ioerr(0);
         return len;
     }
@@ -483,7 +565,8 @@ LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len) {
 LONG dos_Seek(BPTR fh_b, LONG pos, LONG mode) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh) { dos_set_ioerr(ERR_INVALID_LOCK); return -1; }
-    if (fh->is_console || fh->is_nil || fh->is_pipe || fh->is_ser || fh->is_prt || fh->is_speak) return 0;
+    if (fh->is_console || fh->is_nil || fh->is_pipe || fh->is_queue ||
+        fh->is_ser || fh->is_aux || fh->is_prt || fh->is_par || fh->is_speak) return 0;
     LONG old = (LONG)fh->pos;
     int64_t np = old;
     if (mode == OFFSET_BEGINNING) np = pos;
@@ -1606,7 +1689,7 @@ LONG dos_ChangeFilePosition(BPTR fh_b, LONG pos, LONG mode) {
 
 BOOL dos_IsInteractive(BPTR fh_b) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
-    return (fh && (fh->is_console || fh->is_raw)) ? TRUE : FALSE;
+    return (fh && (fh->is_console || fh->is_raw || fh->is_aux)) ? TRUE : FALSE;
 }
 
 extern void k68_hunk_unwind(LONG rc);
@@ -1619,10 +1702,10 @@ BOOL dos_WaitForChar(BPTR fh_b, LONG timeout_us) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh) return FALSE;
     if (fh->unget_ch >= 0) return TRUE;
-    if (fh->is_pipe && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
+    if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
         return g_pipes[fh->pipe_id].count > 0 ? TRUE : FALSE;
     }
-    if (fh->is_ser) return FALSE;
+    if (fh->is_ser || fh->is_aux) return FALSE;
     if (fh->is_console) {
         if (kcon_has_key()) return TRUE;
         uint32_t wait_ms = (timeout_us > 0) ? (uint32_t)(timeout_us / 1000L) : 0U;
@@ -1880,8 +1963,142 @@ BPTR dos_GetProgramDir(void) {
     return pr ? pr->pr_HomeDir : 0;
 }
 
+/* ==================== Mounted DOSDriver Registry (FileSysStartupMsg + DosEnvec) ==================== */
+#define DOS_MAX_MOUNTED_DEVS 32
+typedef struct dos_mounted_rec {
+    int              in_use;
+    dos_mount_spec_t spec;
+    uint32_t        *startup_mem; /* 4-byte aligned: FSSM(16) + DosEnvec(80) + dev BSTR(64) */
+} dos_mounted_rec_t;
+
+static dos_mounted_rec_t *g_mounted_devs = NULL;
+
+static void dos_ensure_mounted_devs(void) {
+    if (!g_mounted_devs) {
+        g_mounted_devs = (dos_mounted_rec_t *)exec_alloc_mem(
+            sizeof(dos_mounted_rec_t) * DOS_MAX_MOUNTED_DEVS, MEMF_PUBLIC | MEMF_CLEAR);
+    }
+}
+
+static void dos_strip_colon(const char *in, char *out, size_t osz) {
+    if (!in || !out || osz == 0) return;
+    size_t l = k68_strlen(in);
+    if (l > 0 && in[l - 1] == ':') l--;
+    if (l >= osz) l = osz - 1;
+    k68_memcpy(out, in, l);
+    out[l] = '\0';
+}
+
+int dos_register_mount_entry(const dos_mount_spec_t *spec) {
+    if (!spec || !spec->dev_name[0]) return -1;
+    dos_ensure_mounted_devs();
+    if (!g_mounted_devs) return -1;
+    char clean[24];
+    dos_strip_colon(spec->dev_name, clean, sizeof(clean));
+    if (!clean[0]) return -1;
+    int slot = -1;
+    for (int i = 0; i < DOS_MAX_MOUNTED_DEVS; i++) {
+        if (g_mounted_devs[i].in_use && k68_stricmp(g_mounted_devs[i].spec.dev_name, clean) == 0) {
+            slot = i;
+            break;
+        }
+        if (!g_mounted_devs[i].in_use && slot < 0) slot = i;
+    }
+    if (slot < 0) return -1;
+    dos_mounted_rec_t *r = &g_mounted_devs[slot];
+    r->in_use = 1;
+    r->spec = *spec;
+    k68_strncpy(r->spec.dev_name, clean, sizeof(r->spec.dev_name) - 1);
+    r->spec.dev_name[sizeof(r->spec.dev_name) - 1] = '\0';
+    if (r->spec.device[0]) {
+        if (!r->startup_mem) {
+            r->startup_mem = (uint32_t *)exec_alloc_mem(160U, MEMF_PUBLIC | MEMF_CLEAR);
+        } else {
+            k68_memset(r->startup_mem, 0, 160U);
+        }
+        if (r->startup_mem) {
+            uint8_t *fssm = (uint8_t *)r->startup_mem;      /* offset 0..15 */
+            uint8_t *de   = fssm + 16;                      /* offset 16..95 (80 B) */
+            uint8_t *bs   = fssm + 96;                      /* offset 96..159 (64 B BSTR) */
+            size_t dl = k68_strlen(r->spec.device);
+            if (dl > 60) dl = 60;
+            bs[0] = (uint8_t)dl;
+            k68_memcpy(bs + 1, r->spec.device, dl);
+            bs[1 + dl] = '\0';
+            ULONG blk_sz = r->spec.block_size ? r->spec.block_size : 512U;
+            fs_wr32be(de + 0,  19U);                        /* de_TableSize */
+            fs_wr32be(de + 4,  blk_sz / 4U);                /* de_SizeBlock (longwords) */
+            fs_wr32be(de + 12, r->spec.surfaces ? r->spec.surfaces : 1U);
+            fs_wr32be(de + 16, 1U);                         /* de_SectorPerBlock */
+            fs_wr32be(de + 20, r->spec.blocks_per_track ? r->spec.blocks_per_track : 11U);
+            fs_wr32be(de + 24, r->spec.reserved);
+            fs_wr32be(de + 28, r->spec.prealloc);
+            fs_wr32be(de + 36, r->spec.low_cyl);
+            fs_wr32be(de + 40, r->spec.high_cyl);
+            fs_wr32be(de + 44, r->spec.buffers ? r->spec.buffers : 10U);
+            fs_wr32be(de + 48, r->spec.buf_mem_type ? r->spec.buf_mem_type : MEMF_PUBLIC);
+            fs_wr32be(de + 52, r->spec.max_transfer ? r->spec.max_transfer : 0x001FE000U);
+            fs_wr32be(de + 56, r->spec.mask ? r->spec.mask : 0x7FFFFFFEU);
+            fs_wr32be(de + 60, (ULONG)r->spec.boot_pri);
+            fs_wr32be(de + 64, r->spec.dos_type ? r->spec.dos_type : 0x444F5303U);
+            fs_wr32be(fssm + 0,  r->spec.unit);             /* fssm_Unit */
+            fs_wr32be(fssm + 4,  MKBADDR(bs));              /* fssm_Device */
+            fs_wr32be(fssm + 8,  MKBADDR(de));              /* fssm_Environ */
+            fs_wr32be(fssm + 12, r->spec.flags);            /* fssm_Flags */
+        }
+    }
+    return 0;
+}
+
+int dos_unmount_dev_entry(const char *dev_name) {
+    if (!dev_name || !g_mounted_devs) return -1;
+    char clean[24];
+    dos_strip_colon(dev_name, clean, sizeof(clean));
+    for (int i = 0; i < DOS_MAX_MOUNTED_DEVS; i++) {
+        if (g_mounted_devs[i].in_use && k68_stricmp(g_mounted_devs[i].spec.dev_name, clean) == 0) {
+            g_mounted_devs[i].in_use = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int dos_mounted_dev_count(void) {
+    if (!g_mounted_devs) return 0;
+    int c = 0;
+    for (int i = 0; i < DOS_MAX_MOUNTED_DEVS; i++) if (g_mounted_devs[i].in_use) c++;
+    return c;
+}
+
+int dos_mounted_dev_get(int idx, dos_mount_spec_t *out) {
+    if (!g_mounted_devs || idx < 0) return -1;
+    int cur = 0;
+    for (int i = 0; i < DOS_MAX_MOUNTED_DEVS; i++) {
+        if (!g_mounted_devs[i].in_use) continue;
+        if (cur == idx) {
+            if (out) *out = g_mounted_devs[i].spec;
+            return 0;
+        }
+        cur++;
+    }
+    return -1;
+}
+
+int dos_find_mounted_dev(const char *dev_name, dos_mount_spec_t *out) {
+    if (!dev_name || !g_mounted_devs) return -1;
+    char clean[24];
+    dos_strip_colon(dev_name, clean, sizeof(clean));
+    for (int i = 0; i < DOS_MAX_MOUNTED_DEVS; i++) {
+        if (g_mounted_devs[i].in_use && k68_stricmp(g_mounted_devs[i].spec.dev_name, clean) == 0) {
+            if (out) *out = g_mounted_devs[i].spec;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 /* ==================== DosList (Devices / Volumes / Assigns) ==================== */
-#define DOS_MAX_DL_ENTRIES 48
+#define DOS_MAX_DL_ENTRIES 112
 typedef struct dos_list_ent {
     BPTR   dol_Next;
     LONG   dol_Type;     /* 0=DLT_DEVICE, 1=DLT_DIRECTORY, 2=DLT_VOLUME */
@@ -1895,6 +2112,32 @@ static dos_list_ent_t *g_dl_ents = NULL;
 static uint32_t       *g_dl_names = NULL; /* 4-byte aligned BSTR slots (64 bytes each) */
 static int             g_dl_cnt = 0;
 
+static int dos_dl_has_dev(const char *name) {
+    for (int i = 0; i < g_dl_cnt; i++) {
+        if (g_dl_ents[i].dol_Type != 0L) continue;
+        const uint8_t *bs = (const uint8_t *)BADDR(g_dl_ents[i].dol_Name);
+        if (bs && k68_stricmp((const char *)(bs + 1), name) == 0) return 1;
+    }
+    return 0;
+}
+
+static void dos_dl_push(const char *name, LONG type, APTR task, BPTR startup_bptr) {
+    if (!name || !name[0] || g_dl_cnt >= DOS_MAX_DL_ENTRIES) return;
+    dos_list_ent_t *e = &g_dl_ents[g_dl_cnt];
+    uint8_t *bs = ((uint8_t *)g_dl_names) + (size_t)g_dl_cnt * 64U;
+    size_t nl = k68_strlen(name);
+    if (nl > 60) nl = 60;
+    bs[0] = (uint8_t)nl;
+    k68_memcpy(bs + 1, name, nl);
+    bs[1 + nl] = '\0';
+    e->dol_Type = type;
+    e->dol_Task = task;
+    e->dol_Misc[0] = (ULONG)startup_bptr;
+    e->dol_Name = MKBADDR(bs);
+    if (g_dl_cnt > 0) g_dl_ents[g_dl_cnt - 1].dol_Next = MKBADDR(e);
+    g_dl_cnt++;
+}
+
 static void dos_rebuild_doslist(void) {
     if (!g_dl_ents) {
         g_dl_ents  = (dos_list_ent_t *)exec_alloc_mem(sizeof(dos_list_ent_t) * DOS_MAX_DL_ENTRIES, MEMF_PUBLIC | MEMF_CLEAR);
@@ -1904,40 +2147,56 @@ static void dos_rebuild_doslist(void) {
     k68_memset(g_dl_ents, 0, sizeof(dos_list_ent_t) * DOS_MAX_DL_ENTRIES);
     g_dl_cnt = 0;
 
+    APTR fs_t = dos_GetFileSysTask();
+    APTR con_t = dos_GetConsoleTask();
+
+    /* 1. VFS mounted volumes (DLT_DEVICE + DLT_VOLUME) */
     int mc = vfs_mount_count();
     for (int i = 0; i < mc && g_dl_cnt + 2 <= DOS_MAX_DL_ENTRIES; i++) {
         char dev[24], mp[40]; const char *fsn = NULL;
         if (vfs_get_mount_info(i, dev, mp, &fsn) != 0) continue;
         size_t dl = k68_strlen(dev);
         if (dl > 0 && dev[dl - 1] == ':') dev[--dl] = '\0';
-        for (int pass = 0; pass < 2; pass++) {
-            dos_list_ent_t *e = &g_dl_ents[g_dl_cnt];
-            uint8_t *bs = ((uint8_t *)g_dl_names) + (size_t)g_dl_cnt * 64U;
-            size_t nl = (dl > 60) ? 60 : dl;
-            bs[0] = (uint8_t)nl;
-            k68_memcpy(bs + 1, dev, nl);
-            bs[1 + nl] = '\0';
-            e->dol_Type = (pass == 0) ? 0L : 2L; /* DLT_DEVICE / DLT_VOLUME */
-            e->dol_Name = MKBADDR(bs);
-            if (g_dl_cnt > 0) g_dl_ents[g_dl_cnt - 1].dol_Next = MKBADDR(e);
-            g_dl_cnt++;
+        dos_dl_push(dev, 0L, fs_t, 0);
+        dos_dl_push(dev, 2L, fs_t, 0);
+    }
+
+    /* 2. Built-in RAM: device/volume + all 11 standard AmigaOS DOS handlers */
+    if (!dos_dl_has_dev("RAM")) {
+        dos_dl_push("RAM", 0L, fs_t, 0);
+        dos_dl_push("RAM", 2L, fs_t, 0);
+    }
+    static const struct { const char *name; int is_con; int is_nil; } k_handlers[11] = {
+        { "CON",   1, 0 }, { "RAW",   1, 0 }, { "AUX",   1, 0 },
+        { "NIL",   0, 1 }, { "NULL",  0, 1 },
+        { "PIPE",  0, 0 }, { "QUEUE", 0, 0 }, { "SER",   0, 0 },
+        { "PRT",   0, 0 }, { "PAR",   0, 0 }, { "SPEAK", 0, 0 },
+    };
+    for (int i = 0; i < 11; i++) {
+        if (!dos_dl_has_dev(k_handlers[i].name)) {
+            APTR t = k_handlers[i].is_nil ? NULL : (k_handlers[i].is_con ? con_t : fs_t);
+            dos_dl_push(k_handlers[i].name, 0L, t, 0);
         }
     }
-    k68_assign_t asg[24];
-    int ac = vfs_assign_list(asg, 24);
+
+    /* 3. Dynamically mounted DOSDrivers / MountList entries */
+    if (g_mounted_devs) {
+        for (int i = 0; i < DOS_MAX_MOUNTED_DEVS; i++) {
+            if (!g_mounted_devs[i].in_use) continue;
+            if (!dos_dl_has_dev(g_mounted_devs[i].spec.dev_name)) {
+                BPTR fssm_b = g_mounted_devs[i].startup_mem ? MKBADDR(g_mounted_devs[i].startup_mem) : 0;
+                dos_dl_push(g_mounted_devs[i].spec.dev_name, 0L, fs_t, fssm_b);
+            }
+        }
+    }
+
+    /* 4. Assigns (DLT_DIRECTORY) */
+    k68_assign_t asg[32];
+    int ac = vfs_assign_list(asg, 32);
     for (int i = 0; i < ac && g_dl_cnt < DOS_MAX_DL_ENTRIES; i++) {
-        dos_list_ent_t *e = &g_dl_ents[g_dl_cnt];
-        uint8_t *bs = ((uint8_t *)g_dl_names) + (size_t)g_dl_cnt * 64U;
-        size_t nl = k68_strlen(asg[i].name);
-        if (nl > 0 && asg[i].name[nl - 1] == ':') nl--;
-        if (nl > 60) nl = 60;
-        bs[0] = (uint8_t)nl;
-        k68_memcpy(bs + 1, asg[i].name, nl);
-        bs[1 + nl] = '\0';
-        e->dol_Type = 1L; /* DLT_DIRECTORY */
-        e->dol_Name = MKBADDR(bs);
-        if (g_dl_cnt > 0) g_dl_ents[g_dl_cnt - 1].dol_Next = MKBADDR(e);
-        g_dl_cnt++;
+        char clean[24];
+        dos_strip_colon(asg[i].name, clean, sizeof(clean));
+        dos_dl_push(clean, 1L, fs_t, 0);
     }
 }
 
@@ -2005,7 +2264,9 @@ void dos_FreeDosEntry(APTR dlist) {
 BOOL dos_IsFileSystem(const char *name) {
     if (!name) return FALSE;
     if (k68_strnicmp(name, "CON:", 4) == 0 || k68_strnicmp(name, "RAW:", 4) == 0 ||
-        k68_strnicmp(name, "NIL:", 4) == 0 || k68_strnicmp(name, "PIPE:", 5) == 0 ||
+        k68_strnicmp(name, "CONSOLE:", 8) == 0 ||
+        k68_strnicmp(name, "NIL:", 4) == 0 || k68_strnicmp(name, "NULL:", 5) == 0 ||
+        k68_strnicmp(name, "PIPE:", 5) == 0 || k68_strnicmp(name, "QUEUE:", 6) == 0 ||
         k68_strnicmp(name, "SER:", 4) == 0 || k68_strnicmp(name, "PRT:", 4) == 0 ||
         k68_strnicmp(name, "PAR:", 4) == 0 || k68_strnicmp(name, "AUX:", 4) == 0 ||
         k68_strnicmp(name, "SPEAK:", 6) == 0) {
@@ -2153,9 +2414,63 @@ APTR dos_FindVar(const char *name, ULONG type) {
 static APTR g_dos_con_task = NULL;
 static APTR g_dos_fs_task = NULL;
 
+static int dos_is_stream_handler(const char *dev) {
+    return (k68_stricmp(dev, "CON") == 0 || k68_stricmp(dev, "RAW") == 0 ||
+            k68_stricmp(dev, "CONSOLE") == 0 || k68_stricmp(dev, "NIL") == 0 ||
+            k68_stricmp(dev, "NULL") == 0 || k68_stricmp(dev, "PIPE") == 0 ||
+            k68_stricmp(dev, "QUEUE") == 0 || k68_stricmp(dev, "AUX") == 0 ||
+            k68_stricmp(dev, "SER") == 0 || k68_stricmp(dev, "PRT") == 0 ||
+            k68_stricmp(dev, "PAR") == 0 || k68_stricmp(dev, "SPEAK") == 0);
+}
+
 APTR dos_DeviceProc(const char *name) {
-    (void)name;
-    return dos_GetFileSysTask();
+    if (!name || !name[0]) { dos_set_ioerr(0); return dos_GetFileSysTask(); }
+    if (k68_strcmp(name, "*") == 0) { dos_set_ioerr(0); return dos_GetConsoleTask(); }
+    const char *colon = k68_strchr(name, ':');
+    if (!colon) { dos_set_ioerr(0); return dos_GetFileSysTask(); }
+    size_t dl = (size_t)(colon - name);
+    if (dl == 0) { dos_set_ioerr(0); return dos_GetFileSysTask(); }
+    if (dl >= 32) dl = 31;
+    char dev[32];
+    k68_memcpy(dev, name, dl);
+    dev[dl] = '\0';
+    if (k68_stricmp(dev, "NIL") == 0 || k68_stricmp(dev, "NULL") == 0) {
+        dos_set_ioerr(0);
+        return NULL;
+    }
+    if (k68_stricmp(dev, "CON") == 0 || k68_stricmp(dev, "RAW") == 0 ||
+        k68_stricmp(dev, "CONSOLE") == 0 || k68_stricmp(dev, "AUX") == 0) {
+        dos_set_ioerr(0);
+        return dos_GetConsoleTask();
+    }
+    if (k68_stricmp(dev, "SYS") == 0 || k68_stricmp(dev, "RAM") == 0 ||
+        dos_is_stream_handler(dev) || dos_find_mounted_dev(dev, NULL) == 0) {
+        dos_set_ioerr(0);
+        return dos_GetFileSysTask();
+    }
+    int mc = vfs_mount_count();
+    for (int i = 0; i < mc; i++) {
+        char md[24], mp[40]; const char *fsn = NULL;
+        if (vfs_get_mount_info(i, md, mp, &fsn) != 0) continue;
+        size_t ml = k68_strlen(md);
+        if (ml > 0 && md[ml - 1] == ':') md[--ml] = '\0';
+        if (k68_stricmp(md, dev) == 0) { dos_set_ioerr(0); return dos_GetFileSysTask(); }
+        k68_mount_t *m = vfs_get_mount(i);
+        if (m && m->mnt && k68_stricmp(m->mnt->label, dev) == 0) {
+            dos_set_ioerr(0); return dos_GetFileSysTask();
+        }
+    }
+    k68_assign_t asg[32];
+    int ac = vfs_assign_list(asg, 32);
+    for (int i = 0; i < ac; i++) {
+        size_t al = k68_strlen(asg[i].name);
+        if (al > 0 && asg[i].name[al - 1] == ':') al--;
+        if (al == dl && k68_strnicmp(asg[i].name, dev, dl) == 0) {
+            dos_set_ioerr(0); return dos_GetFileSysTask();
+        }
+    }
+    dos_set_ioerr(218); /* ERR_DEVICE_NOT_MOUNTED */
+    return NULL;
 }
 
 int dos_try_dispatch_packet(struct MsgPort *mp, struct Message *msg) {
@@ -2170,13 +2485,41 @@ int dos_try_dispatch_packet(struct MsgPort *mp, struct Message *msg) {
     struct MsgPort *reply = (struct MsgPort *)(uintptr_t)fs_rd32be(dp + 4);
     int32_t dp_type = (int32_t)fs_rd32be(dp + 8);
     if (dp_type == 20) { /* ACTION_WAIT_CHAR */
-        fs_wr32be(dp + 12, 0U);
+        fs_wr32be(dp + 12, (is_con && kcon_has_key()) ? 0xFFFFFFFFU : 0U);
         fs_wr32be(dp + 16, 0U);
     } else if (dp_type == 1027) { /* ACTION_IS_FILESYSTEM */
         fs_wr32be(dp + 12, is_fs ? 0xFFFFFFFFU : 0U);
         fs_wr32be(dp + 16, 0U);
-    } else if (dp_type == 34 || dp_type == 21 || dp_type == 28 || dp_type == 27 || dp_type == 31 || dp_type == 994) {
-        /* ACTION_SET_DATE, SET_PROTECT, SET_COMMENT, FLUSH, INHIBIT, SCREEN_MODE */
+    } else if (dp_type == 25 || dp_type == 26) { /* ACTION_DISK_INFO / ACTION_INFO */
+        BPTR id_b = (dp_type == 25) ? (BPTR)fs_rd32be(dp + 20) : (BPTR)fs_rd32be(dp + 24);
+        APTR id_p = id_b ? BADDR(id_b) : NULL;
+        if (id_p && is_fs) {
+            uint64_t tot = 64ULL * 1024ULL * 1024ULL, fr = 32ULL * 1024ULL * 1024ULL;
+            (void)vfs_statfs("/", &tot, &fr);
+            uint8_t *id = (uint8_t *)id_p;
+            k68_memset(id, 0, 36);
+            uint32_t blks = (uint32_t)(tot / 512ULL);
+            uint32_t used = (uint32_t)((tot >= fr ? tot - fr : 0) / 512ULL);
+            fs_wr32be(id + 8,  2U);          /* ID_VALIDATED */
+            fs_wr32be(id + 12, blks);        /* id_NumBlocks */
+            fs_wr32be(id + 16, used);        /* id_NumBlocksUsed */
+            fs_wr32be(id + 20, 512U);        /* id_BytesPerBlock */
+            fs_wr32be(id + 24, 0x444F5303U); /* ID_FFS_DISK */
+            fs_wr32be(dp + 12, 0xFFFFFFFFU);
+            fs_wr32be(dp + 16, 0U);
+        } else {
+            fs_wr32be(dp + 12, is_fs ? 0xFFFFFFFFU : 0U);
+            fs_wr32be(dp + 16, 0U);
+        }
+    } else if (dp_type == 18) { /* ACTION_MORE_CACHE */
+        int32_t delta = (int32_t)fs_rd32be(dp + 20);
+        uint32_t out = 60U;
+        (void)vfs_set_buffers("DH0", (int)delta, &out);
+        fs_wr32be(dp + 12, out);
+        fs_wr32be(dp + 16, 0U);
+    } else if (dp_type == 34 || dp_type == 21 || dp_type == 28 || dp_type == 27 ||
+               dp_type == 31 || dp_type == 994 || dp_type == 1023 || dp_type == 5) {
+        /* SET_DATE, SET_PROTECT, SET_COMMENT, FLUSH, INHIBIT, SCREEN_MODE, WRITE_PROTECT, DIE */
         fs_wr32be(dp + 12, 0xFFFFFFFFU); /* DOSTRUE */
         fs_wr32be(dp + 16, 0U);
     } else {

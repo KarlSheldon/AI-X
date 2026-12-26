@@ -994,25 +994,68 @@ def main():
     ], (100, 110, 130))
 
     # 5c. DOSDrivers, Keymaps, Printers, MountList & System Config
-    for folder, drv_list in [
-        ("Devs",    [("PIPE", "L:Port-Handler", "PIPE:"), ("AUX", "L:Aux-Handler", "AUX:"),
-                     ("SPEAK", "L:Speak-Handler", "SPEAK:"), ("PC0", "L:CrossDOSFileSystem", "FAT32"),
-                     ("RAD", "DEVS:ramdrive.device", "RAD:"), ("CD0", "L:CDFileSystem", "ISO9660"),
-                     ("CON", "L:Con-Handler", "CON:"), ("RAW", "L:Con-Handler", "RAW:")]),
-        ("Storage", [("PC1", "L:CrossDOSFileSystem", "FAT32"), ("DF0", "DEVS:trackdisk.device", "OFS/FFS"),
-                     ("DF1", "DEVS:trackdisk.device", "OFS/FFS"), ("PRT", "DEVS:printer.device", "PDF"),
-                     ("SER", "DEVS:serial.device", "UART"), ("PAR", "DEVS:parallel.device", "LPT"),
-                     ("DAC0", "DEVS:trackfile.device", "ADF/HDF Unit 0"), ("DAC1", "DEVS:trackfile.device", "ADF/HDF Unit 1"),
-                     ("DAC2", "DEVS:trackfile.device", "ADF/HDF Unit 2"), ("DAC3", "DEVS:trackfile.device", "ADF/HDF Unit 3"),
-                     ("NULL", "L:Queue-Handler", "NULL:"), ("QUEUE", "L:Queue-Handler", "QUEUE:")]),
-    ]:
-        for dname, handler, desc in drv_list:
+    handler_drivers = {
+        "Devs": [
+            ("PIPE",  "L:Queue-Handler", "PIPE: FIFO IPC stream"),
+            ("AUX",   "L:Aux-Handler",   "AUX: interactive serial console"),
+            ("SPEAK", "L:Speak-Handler", "SPEAK: Klatt speech synthesizer"),
+            ("CON",   "L:Con-Handler",   "CON: cooked console"),
+            ("RAW",   "L:Con-Handler",   "RAW: raw console"),
+        ],
+        "Storage": [
+            ("PRT",   "L:Port-Handler",  "PRT: printer spooler"),
+            ("SER",   "L:Port-Handler",  "SER: raw UART serial"),
+            ("PAR",   "L:Port-Handler",  "PAR: parallel port"),
+            ("NULL",  "L:Null-Handler",  "NULL: bit-bucket sink"),
+            ("QUEUE", "L:Queue-Handler", "QUEUE: buffered FIFO queue"),
+        ],
+    }
+    block_drivers = {
+        "Devs": [
+            ("PC0", "L:CrossDOSFileSystem", "mfm.device", 0,
+             "Surfaces = 2\nBlocksPerTrack = 9\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 5\nBufMemType = 1\nDosType = 0x4D534400\n"),
+            ("RAD", "", "ramdrive.device", 0,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 10\nBufMemType = 1\nDosType = 0x444F5303\n"),
+            ("CD0", "L:CDFileSystem", "cd.device", 0,
+             "Surfaces = 1\nBlocksPerTrack = 1\nBlockSize = 2048\nLowCyl = 0\nHighCyl = 333000\nBuffers = 30\nBufMemType = 1\nDosType = 0x43443031\n"),
+        ],
+        "Storage": [
+            ("PC1", "L:CrossDOSFileSystem", "mfm.device", 1,
+             "Surfaces = 2\nBlocksPerTrack = 9\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 5\nBufMemType = 1\nDosType = 0x4D534400\n"),
+            ("DF0", "L:FastFileSystem", "trackdisk.device", 0,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 5\nBufMemType = 1\nDosType = 0x444F5303\n"),
+            ("DF1", "L:FastFileSystem", "trackdisk.device", 1,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 5\nBufMemType = 1\nDosType = 0x444F5303\n"),
+            ("DAC0", "L:FastFileSystem", "trackfile.device", 0,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 10\nBufMemType = 1\nDosType = 0x444F5303\n"),
+            ("DAC1", "L:FastFileSystem", "trackfile.device", 1,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 10\nBufMemType = 1\nDosType = 0x444F5303\n"),
+            ("DAC2", "L:FastFileSystem", "trackfile.device", 2,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 10\nBufMemType = 1\nDosType = 0x444F5303\n"),
+            ("DAC3", "L:FastFileSystem", "trackfile.device", 3,
+             "Surfaces = 2\nBlocksPerTrack = 11\nBlockSize = 512\nLowCyl = 0\nHighCyl = 79\nBuffers = 10\nBufMemType = 1\nDosType = 0x444F5303\n"),
+        ],
+    }
+    for folder in ("Devs", "Storage"):
+        for dname, handler, desc in handler_drivers[folder]:
             dp = os.path.join(sys_dir, folder, "DOSDrivers", dname)
-            extra = ""
-            if dname.startswith("DAC") and dname[3:].isdigit():
-                extra = f"Unit = {dname[3:]}\n"
             with open(dp, "w") as f:
-                f.write(f"/* {dname} DOSDriver ({desc}) */\nHandler = {handler}\n{extra}StackSize = 8192\nPriority = 5\nGlobVec = -1\nACTIVATE = 1\n")
+                f.write(
+                    f"/* {dname} DOSDriver ({desc}) */\n"
+                    f"Handler = {handler}\n"
+                    f"StackSize = 8192\nPriority = 5\nGlobVec = -1\nActivate = 1\n"
+                )
+            with open(dp + ".info", "wb") as f:
+                f.write(build_info_bytes(4, (105, 130, 165), default_tool="C:Mount"))
+        for dname, fs_hnd, dev_name, unit, geom in block_drivers[folder]:
+            dp = os.path.join(sys_dir, folder, "DOSDrivers", dname)
+            fs_line = f"FileSystem = {fs_hnd}\n" if fs_hnd else ""
+            with open(dp, "w") as f:
+                f.write(
+                    f"/* {dname} DOSDriver ({dev_name} unit {unit}) */\n"
+                    f"{fs_line}Device = {dev_name}\nUnit = {unit}\n"
+                    f"{geom}StackSize = 8192\nPriority = 5\nGlobVec = -1\nActivate = 1\n"
+                )
             with open(dp + ".info", "wb") as f:
                 f.write(build_info_bytes(4, (105, 130, 165), default_tool="C:Mount"))
 
@@ -1024,9 +1067,28 @@ def main():
             f.write(build_info_bytes(4, (100, 140, 200)))
 
     with open(os.path.join(sys_dir, "Devs", "MountList"), "w") as f:
-        f.write("/* AmigaOS68k MountList */\nPIPE:\n  Handler = L:Port-Handler\n  StackSize = 4096\n  Priority = 5\n  GlobVec = -1\n#\nRAD:\n  Device = ramdrive.device\n  Unit = 0\n  Buffers = 10\n#\n")
+        f.write(
+            "/* AmigaOS68k Standard MountList */\n"
+            "PIPE:\n  Handler = L:Queue-Handler\n  StackSize = 4096\n  Priority = 5\n  GlobVec = -1\n  Activate = 1\n#\n"
+            "AUX:\n  Handler = L:Aux-Handler\n  StackSize = 4096\n  Priority = 5\n  GlobVec = -1\n  Activate = 1\n#\n"
+            "SPEAK:\n  Handler = L:Speak-Handler\n  StackSize = 8192\n  Priority = 5\n  GlobVec = -1\n  Activate = 1\n#\n"
+            "RAD:\n  Device = ramdrive.device\n  Unit = 0\n  Surfaces = 2\n  BlocksPerTrack = 11\n  BlockSize = 512\n  LowCyl = 0\n  HighCyl = 79\n  Buffers = 10\n  BufMemType = 1\n  DosType = 0x444F5303\n  Activate = 1\n#\n"
+            "PC0:\n  FileSystem = L:CrossDOSFileSystem\n  Device = mfm.device\n  Unit = 0\n  Surfaces = 2\n  BlocksPerTrack = 9\n  BlockSize = 512\n  LowCyl = 0\n  HighCyl = 79\n  Buffers = 5\n  BufMemType = 1\n  DosType = 0x4D534400\n  Activate = 1\n#\n"
+            "CD0:\n  FileSystem = L:CDFileSystem\n  Device = cd.device\n  Unit = 0\n  Surfaces = 1\n  BlocksPerTrack = 1\n  BlockSize = 2048\n  LowCyl = 0\n  HighCyl = 333000\n  Buffers = 30\n  BufMemType = 1\n  DosType = 0x43443031\n  Activate = 1\n#\n"
+            "DAC0:\n  FileSystem = L:FastFileSystem\n  Device = trackfile.device\n  Unit = 0\n  Surfaces = 2\n  BlocksPerTrack = 11\n  BlockSize = 512\n  LowCyl = 0\n  HighCyl = 79\n  Buffers = 10\n  BufMemType = 1\n  DosType = 0x444F5303\n  Activate = 1\n#\n"
+        )
     with open(os.path.join(sys_dir, "Devs", "NSDPatch.cfg"), "w") as f:
-        f.write("; AmigaOS68k NSD64 configuration\nDEVICE scsi.device 0..7 64BIT\nDEVICE pcblk.device 0..7 64BIT\nDEVICE trackfile.device 0..7 64BIT\n")
+        f.write(
+            "; AmigaOS68k NSD64 configuration\n"
+            "DEVICE scsi.device 0..7 64BIT\n"
+            "DEVICE pcblk.device 0..7 64BIT\n"
+            "DEVICE trackdisk.device 0..3 64BIT\n"
+            "DEVICE ramdrive.device 0..3 64BIT\n"
+            "DEVICE trackfile.device 0..7 64BIT\n"
+            "DEVICE mfm.device 0..3 64BIT\n"
+            "DEVICE cd.device 0..3 NSD\n"
+            "DEVICE carddisk.device 0 NSD\n"
+        )
     with open(os.path.join(sys_dir, "Devs", "system-configuration"), "wb") as f:
         f.write(b"SYSCONF47\x00")
 
@@ -1293,7 +1355,8 @@ def main():
     for lf in [
         "FastFileSystem", "CrossDOSFileSystem", "CDFileSystem", "Port-Handler",
         "Queue-Handler", "Aux-Handler", "Speak-Handler", "Con-Handler",
-        "Ram-Handler", "Shell-Seg", "GDrive-Handler", "Disk-Validator", "ProfFileSystem",
+        "Null-Handler", "Ram-Handler", "Shell-Seg", "GDrive-Handler",
+        "Disk-Validator", "ProfFileSystem",
     ]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
             f.write(f"$VER: {lf} 47.1 (25.12.2026) AmigaOS68k Handler\n")
@@ -1330,7 +1393,8 @@ def main():
             f.write(f"$VER: {p96f} {ver} (25.12.2026) AmigaOS68k Picasso96 ROM-resident\n")
 
     for devf, dver in [
-        ("ahi.device", "6.6"), ("clipboard.device", "47.1"), ("mfm.device", "47.1"),
+        ("ahi.device", "6.6"), ("carddisk.device", "40.1"), ("cd.device", "40.1"),
+        ("clipboard.device", "47.1"), ("mfm.device", "47.1"),
         ("midi.device", "40.1"), ("narrator.device", "37.7"), ("parallel.device", "47.1"),
         ("printer.device", "47.1"), ("ramdrive.device", "47.1"), ("scanner.device", "40.1"),
         ("scsi.device", "47.1"), ("serial.device", "47.1"), ("trackfile.device", "2.4"),

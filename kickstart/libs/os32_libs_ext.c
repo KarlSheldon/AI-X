@@ -501,11 +501,21 @@ APTR con_CDInputHandler(APTR events, APTR consoleDevice) {
 }
 
 /* ==================== ramdrive.device (2 public LVOs) ==================== */
+#ifdef PFS3_FREESTANDING
+extern int hmem_rad_remove(const char *dev_or_label);
+#endif
 STRPTR ramdrive_KillRAD0(void) {
+#ifdef PFS3_FREESTANDING
+    (void)hmem_rad_remove("RAD");
+#endif
     return (STRPTR)"RAD:";
 }
 STRPTR ramdrive_KillRAD(ULONG unit) {
+#ifdef PFS3_FREESTANDING
+    if (unit == 0U) (void)hmem_rad_remove("RAD");
+#else
     (void)unit;
+#endif
     return (STRPTR)"RAD:";
 }
 
@@ -534,19 +544,89 @@ ULONG card_CardChangeCount(void) { return g_card_change_cnt; }
 ULONG card_CardInterface(void) { return 0U; /* CARD_INTERFACE_AMIGA_0 */ }
 
 /* ==================== trackfile.device v2.4 (8 virtual ADF/HDF units) ==================== */
-#define TF_MAX_UNITS 8
+#define TF_MAX_UNITS        8
+#define TF_TAG_DUMMY        (TAG_USER + 0x20200400U)
+#define TF_TAG_IMAGEFILE    (TF_TAG_DUMMY + 1U)
+#define TF_TAG_WRITEPROT    (TF_TAG_DUMMY + 3U)
+#define TF_TAG_DRIVETYPE    (TF_TAG_DUMMY + 4U)
+#define TF_TAG_CHECKSUMS    (TF_TAG_DUMMY + 6U)
+#define TF_TAG_ENABLECACHE  (TF_TAG_DUMMY + 9U)
+
 typedef struct tf_unit {
     int   started;
     int   has_media;
+    int   write_protected;
+    int   checksums;
+    int   cache_enabled;
+    ULONG drive_type;
     ULONG media_size;
+    ULONG chgnum;
+    char  dev_name[8];
     char  image_path[160];
 } tf_unit_t;
 static tf_unit_t g_tf_units[TF_MAX_UNITS];
 
+static void tf_init_unit_name(int unit) {
+    if (!g_tf_units[unit].dev_name[0]) {
+        wb_snprintf(g_tf_units[unit].dev_name, sizeof(g_tf_units[unit].dev_name), "DA%d", unit);
+    }
+    if (g_tf_units[unit].drive_type == 0U) g_tf_units[unit].drive_type = 1U; /* DRIVE3_5 */
+}
+
+static void tf_wr16be(UBYTE *p, UWORD v) {
+    p[0] = (UBYTE)(v >> 8);
+    p[1] = (UBYTE)(v & 0xFFU);
+}
+
+static void tf_wr32be(UBYTE *p, ULONG v) {
+    p[0] = (UBYTE)(v >> 24);
+    p[1] = (UBYTE)(v >> 16);
+    p[2] = (UBYTE)(v >> 8);
+    p[3] = (UBYTE)(v & 0xFFU);
+}
+
+static void tf_apply_tags(int unit, const struct TagItem *tags) {
+    if (!tags) return;
+    for (int guard = 0; guard < 64 && tags[guard].ti_Tag != TAG_DONE; guard++) {
+        ULONG t = tags[guard].ti_Tag;
+        IPTR  d = tags[guard].ti_Data;
+        if (t == TAG_IGNORE) continue;
+        if (t == TAG_MORE) {
+            tags = (const struct TagItem *)d;
+            guard = -1;
+            if (!tags) break;
+            continue;
+        }
+        if (t == TF_TAG_IMAGEFILE && d) {
+            const char *fn = (const char *)d;
+            wb_strncpy(g_tf_units[unit].image_path, fn, sizeof(g_tf_units[unit].image_path) - 1U);
+            g_tf_units[unit].image_path[sizeof(g_tf_units[unit].image_path) - 1U] = '\0';
+            g_tf_units[unit].media_size = 901120U;
+#ifdef PFS3_FREESTANDING
+            {
+                fs_stat_t st;
+                if (vfs_stat(fn, &st) == 0 && !(st.mode & FS_MODE_IFDIR)) {
+                    g_tf_units[unit].media_size = (ULONG)st.size;
+                }
+            }
+#endif
+        } else if (t == TF_TAG_WRITEPROT) {
+            g_tf_units[unit].write_protected = d ? 1 : 0;
+        } else if (t == TF_TAG_DRIVETYPE) {
+            g_tf_units[unit].drive_type = d ? (ULONG)d : 1U;
+        } else if (t == TF_TAG_CHECKSUMS) {
+            g_tf_units[unit].checksums = d ? 1 : 0;
+        } else if (t == TF_TAG_ENABLECACHE) {
+            g_tf_units[unit].cache_enabled = d ? 1 : 0;
+        }
+    }
+}
+
 LONG TFStartUnitTagList(LONG which_unit, const struct TagItem *tags) {
-    (void)tags;
     if (which_unit < 0 || which_unit >= TF_MAX_UNITS) return -1;
+    tf_init_unit_name((int)which_unit);
     g_tf_units[which_unit].started = 1;
+    tf_apply_tags((int)which_unit, tags);
     return 0;
 }
 LONG TFStopUnitTagList(LONG which_unit, const struct TagItem *tags) {
@@ -556,35 +636,62 @@ LONG TFStopUnitTagList(LONG which_unit, const struct TagItem *tags) {
     return 0;
 }
 LONG TFInsertMediaTagList(LONG which_unit, const struct TagItem *tags) {
-    (void)tags;
     if (which_unit < 0 || which_unit >= TF_MAX_UNITS) return -1;
+    tf_init_unit_name((int)which_unit);
+    g_tf_units[which_unit].started = 1;
+    g_tf_units[which_unit].write_protected = 0;
+    tf_apply_tags((int)which_unit, tags);
     g_tf_units[which_unit].has_media = 1;
+    if (g_tf_units[which_unit].media_size == 0U) g_tf_units[which_unit].media_size = 901120U;
+    g_tf_units[which_unit].chgnum++;
     return 0;
 }
 LONG TFEjectMediaTagList(LONG which_unit, const struct TagItem *tags) {
     (void)tags;
     if (which_unit < 0 || which_unit >= TF_MAX_UNITS) return -1;
     g_tf_units[which_unit].has_media = 0;
-    g_tf_units[which_unit].media_size = 0;
+    g_tf_units[which_unit].media_size = 0U;
+    g_tf_units[which_unit].write_protected = 0;
+    g_tf_units[which_unit].image_path[0] = '\0';
+    g_tf_units[which_unit].chgnum++;
     return 0;
 }
 APTR TFGetUnitData(LONG which_unit) {
     if (which_unit < 0 || which_unit >= TF_MAX_UNITS) return NULL;
-    ULONG *ud = (ULONG *)wb_zalloc(32);
-    if (ud) {
-        ud[0] = (ULONG)which_unit;
-        ud[1] = (ULONG)g_tf_units[which_unit].started;
-        ud[2] = (ULONG)g_tf_units[which_unit].has_media;
-        ud[3] = g_tf_units[which_unit].media_size;
+    tf_init_unit_name((int)which_unit);
+    tf_unit_t *u = &g_tf_units[which_unit];
+    /* Exact 106-byte NDK 3.2R4 struct TrackFileUnitData (big-endian m68k ABI layout) */
+    UBYTE *b = (UBYTE *)wb_zalloc(106U);
+    if (!b) return NULL;
+    tf_wr32be(b + 0,  0U);                                     /* tfud_Next */
+    tf_wr32be(b + 4,  106U);                                   /* tfud_Size */
+    tf_wr32be(b + 8,  (ULONG)which_unit);                      /* tfud_UnitNumber */
+    tf_wr32be(b + 12, u->drive_type);                          /* tfud_DriveType */
+    tf_wr32be(b + 16, (ULONG)(uintptr_t)u->dev_name);          /* tfud_DeviceName */
+    tf_wr32be(b + 20, u->image_path[0] ? (ULONG)(uintptr_t)u->image_path : 0U); /* tfud_FileName */
+    tf_wr16be(b + 24, u->started ? 0xFFFFU : 0U);              /* tfud_IsActive */
+    tf_wr16be(b + 26, (u->has_media && !u->write_protected) ? 0xFFFFU : 0U); /* tfud_IsWritable */
+    tf_wr16be(b + 28, u->has_media ? 0xFFFFU : 0U);            /* tfud_MediumIsPresent */
+    tf_wr16be(b + 30, 0U);                                     /* tfud_IsBusy */
+    tf_wr16be(b + 32, u->checksums ? 0xFFFFU : 0U);            /* tfud_ChecksumsEnabled */
+    tf_wr16be(b + 42, u->has_media ? 0xFFFFU : 0U);            /* tfud_VolumeValid */
+    if (u->has_media) {
+        size_t nl = wb_strlen(u->dev_name);
+        if (nl > 31U) nl = 31U;
+        wb_memcpy(b + 44, u->dev_name, nl);                    /* tfud_VolumeName */
     }
-    return ud;
+    tf_wr32be(b + 88, u->has_media ? 0x444F5301U : 0U);        /* tfud_FileSysSignature ('DOS\1') */
+    tf_wr16be(b + 96, u->cache_enabled ? 0xFFFFU : 0U);        /* tfud_CacheEnabled */
+    return b;
 }
 void TFFreeUnitData(APTR tfud) {
     if (tfud) wb_free(tfud);
 }
 LONG TFChangeUnitTagList(LONG which_unit, const struct TagItem *tags) {
-    (void)tags;
-    return (which_unit >= 0 && which_unit < TF_MAX_UNITS) ? 0 : -1;
+    if (which_unit < 0 || which_unit >= TF_MAX_UNITS) return -1;
+    tf_init_unit_name((int)which_unit);
+    tf_apply_tags((int)which_unit, tags);
+    return 0;
 }
 LONG TFExamineFileSize(ULONG file_size) {
     /* Standard Amiga ADF sizes: DD=901120 (880 KiB), HD=1802240 (1760 KiB) */
@@ -592,6 +699,44 @@ LONG TFExamineFileSize(ULONG file_size) {
     if (file_size == 1802240U) return 2; /* TFF_HD */
     if (file_size >= 512U && (file_size % 512U) == 0U) return 3; /* generic block image */
     return 0; /* unsupported */
+}
+
+int tf_unit_get_info(int unit, int *has_media, int *is_ro, uint32_t *media_size, uint32_t *chgnum) {
+    if (unit < 0 || unit >= TF_MAX_UNITS) return -1;
+    tf_init_unit_name(unit);
+    if (has_media)  *has_media  = g_tf_units[unit].has_media;
+    if (is_ro)      *is_ro      = g_tf_units[unit].write_protected;
+    if (media_size) *media_size = g_tf_units[unit].media_size;
+    if (chgnum)     *chgnum     = (uint32_t)g_tf_units[unit].chgnum;
+    return 0;
+}
+
+void tf_unit_eject_notify(int unit) {
+    if (unit >= 0 && unit < TF_MAX_UNITS) (void)TFEjectMediaTagList((LONG)unit, NULL);
+}
+
+int tf_unit_rw(int unit, int is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done) {
+    if (out_done) *out_done = 0U;
+    if (unit < 0 || unit >= TF_MAX_UNITS || !buf) return -1;
+    tf_unit_t *u = &g_tf_units[unit];
+    if (!u->has_media) return 29; /* TDERR_DiskChanged */
+    if (is_write && u->write_protected) return 28; /* TDERR_WriteProt */
+    if (!u->image_path[0]) return -2; /* caller falls back to scratch buffer */
+#ifdef PFS3_FREESTANDING
+    {
+        uint32_t done = 0U;
+        int rc = is_write ? vfs_write_at(u->image_path, byte_off, buf, len, &done)
+                          : vfs_read_at(u->image_path, byte_off, buf, len, &done);
+        if (rc == 0) {
+            if (out_done) *out_done = done;
+            return 0;
+        }
+        return -1;
+    }
+#else
+    (void)byte_off; (void)len;
+    return -2;
+#endif
 }
 
 /* ==================== MuManual 68040/68060/680x0/mmu.library ==================== */
