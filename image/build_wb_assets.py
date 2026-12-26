@@ -9,7 +9,7 @@ Clean-room AmigaOS Workbench 3.1 / 3.2 asset builder:
   - Generates authentic binary .info icons (planar + FORM ICON GlowIcons ARGB)
   - Generates DataType descriptors & real sample media (ILBM, PNG, BMP, JPEG, AmigaGuide, 8SVX, WAV, ANIM)
 """
-import bz2, gzip, lzma, math, os, shutil, struct, subprocess, sys, tarfile, tempfile, zipfile, zlib
+import bz2, gzip, io, lzma, math, os, shutil, struct, subprocess, sys, tarfile, tempfile, zipfile, zlib
 from PIL import Image, ImageDraw, ImageFont
 
 def wbe16(v): return struct.pack(">H", v & 0xFFFF)
@@ -701,7 +701,7 @@ def main():
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
         "Modules",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
-        "Samples", "Samples/Web", "Downloads", "Trashcan",
+        "Samples", "Samples/Web", "Samples/CrossPlatform", "Downloads", "Trashcan",
     ]
     for d in dirs:
         os.makedirs(os.path.join(sys_dir, d), exist_ok=True)
@@ -844,16 +844,25 @@ def main():
             f.write(f"#!AMIGACMD {rn}\n$VER: {rn} 36.23 (25.12.2026) AmigaOS68k Clean-Room\n")
         os.chmod(rp, 0o755)
 
-    # 5. DataType descriptors in SYS:Devs/DataTypes/
+    # 5. DataType descriptors in SYS:Devs/DataTypes/ (v47.4: 113 registered DataTypes)
+    _dt_v474 = {
+        "ACBM", "AmigaIcon", "FTXT", "MOD", "16SV", "DMS", "XPK", "Hunk", "AmigaFont", "SMUS",
+        "DEGAS", "NEO", "GEMIMG", "YM", "AtariST", "ATR", "TOS", "AtariARC",
+        "PICT", "MacPaint", "ICNS", "CAF", "MacBin", "DMG", "MachO", "Plist", "RSRC",
+        "Koala", "SID", "D64", "T64", "C64PRG", "PETSCII", "CBMARC",
+        "PCX", "FLI", "VOC", "ANSI", "DOSEXE", "DBF", "DOSARC",
+        "TIFF", "CUR", "WMF", "PE", "OLE2", "WinMeta", "VHD",
+        "XPM", "ELF", "DEB", "RPM", "CPIO", "ZSTD", "LinuxDoc",
+    }
     for dt in ["ILBM", "PNG", "BMP", "JPEG", "GIF", "WEBP", "TGA", "PNM", "QOI", "ICO",
                "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU", "MIDI",
                "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
                "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG",
                "HTML", "CSS", "JavaScript", "JSON", "XML", "SVG", "WOFF", "WOFF2", "Ogg",
                "WebM", "Brotli", "WASM", "MHTML",
-               "Markdown", "Office", "SQLite", "CSV", "YAML"]:
+               "Markdown", "Office", "SQLite", "CSV", "YAML"] + sorted(_dt_v474):
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
-            ver = "47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2"
+            ver = "47.4" if dt in _dt_v474 else ("47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2")
             f.write(f"DATATYPE={dt}\nVERSION={ver}\n$VER: {dt} {ver} (25.12.2026)\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
@@ -1323,7 +1332,16 @@ def main():
         with open(os.path.join(help_dir, f"{hcmd}.help"), "w") as f:
             f.write(f"NAME\n  {hcmd}\n\nFORMAT\n  {hcmd} {fmt}\n\nDESCRIPTION\n  {desc}\n\nEXAMPLE\n  {ex}\n")
 
-    # 5e. Classes (all 65 DataTypes incl. animation + all 39/39 ReAction/BOOPSI classes)
+    # 5e. Classes (all 120 DataTypes incl. cross-platform + all 39/39 ReAction/BOOPSI classes)
+    _dt_cls_v474 = {
+        "acbm", "amigaicon", "ftxt", "mod", "16sv", "dms", "xpk", "hunk", "amigafont", "smus",
+        "degas", "neo", "gemimg", "ym", "atarist", "atr", "tos", "atariarc",
+        "pict", "macpaint", "icns", "caf", "macbin", "dmg", "macho", "plist", "rsrc",
+        "koala", "sid", "d64", "t64", "c64prg", "petscii", "cbmarc",
+        "pcx", "fli", "voc", "ansi", "dosexe", "dbf", "dosarc",
+        "tiff", "cur", "wmf", "pe", "ole2", "winmeta", "vhd",
+        "xpm", "elf", "deb", "rpm", "cpio", "zstd", "linuxdoc",
+    }
     for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "webp", "tga", "pnm", "qoi", "ico",
                  "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au", "midi",
                  "anim", "animation", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
@@ -1331,9 +1349,9 @@ def main():
                  "html", "css", "js", "json", "xml", "svg", "woff", "woff2", "ogg",
                  "webm", "brotli", "wasm", "mhtml",
                  "markdown", "office", "sqlite", "csv", "yaml",
-                 "picture", "sound", "text", "movie", "archive", "diskimage"]:
+                 "picture", "sound", "text", "movie", "archive", "diskimage"] + sorted(_dt_cls_v474):
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
-            ver = "47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2"
+            ver = "47.4" if dt_c in _dt_cls_v474 else ("47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2")
             f.write(f"$VER: {dt_c}.datatype {ver} (25.12.2026) ROM-resident\n")
     for gc in [
         "button", "checkbox", "chooser", "clicktab", "colorwheel", "datebrowser",
@@ -2397,6 +2415,212 @@ def main():
         with open(os.path.join(wdir, wf + ".info"), "wb") as f:
             f.write(build_info_bytes(4, (45, 130, 195), default_tool="SYS:Utilities/MultiView"))
 
+    # 6b. Cross-Platform DataTypes v47.4 sample media (Amiga, Atari, Mac, Commodore, DOS, Windows, Linux)
+    cpdir = os.path.join(sys_dir, "Samples", "CrossPlatform")
+    # 1. Amiga ACBM (64x64 4-plane colorful stripes)
+    _acbm_bmhd = struct.pack(">HHhhBBBBHBBHH", 64, 64, 0, 0, 4, 0, 0, 0, 0, 1, 1, 64, 64)
+    _acbm_cmap = bytearray()
+    for _i in range(16):
+        _acbm_cmap.extend(((_i * 17) & 255, ((15 - _i) * 17) & 255, ((_i * 37) & 255)))
+    _acbm_abit = bytearray(4 * 64 * 8)
+    for _y in range(64):
+        for _bx in range(8):
+            _v = ((_y // 4 + _bx) % 16)
+            for _pl in range(4):
+                _bit = 0xFF if ((_v >> _pl) & 1) else 0x00
+                _acbm_abit[_pl * 64 * 8 + _y * 8 + _bx] = _bit
+    def _iff_chunk(cid, payload):
+        pad = b"\x00" if (len(payload) & 1) else b""
+        return cid + struct.pack(">I", len(payload)) + payload + pad
+    _acbm_body = b"ACBM" + _iff_chunk(b"BMHD", _acbm_bmhd) + _iff_chunk(b"CMAP", bytes(_acbm_cmap)) + _iff_chunk(b"ABIT", bytes(_acbm_abit))
+    with open(os.path.join(cpdir, "amiga_pic.acbm"), "wb") as f:
+        f.write(b"FORM" + struct.pack(">I", len(_acbm_body)) + _acbm_body)
+
+    # 2. Amiga ProTracker MOD
+    _mod = bytearray(1084 + 1024 + 64)
+    _mod[0:13] = b"AMIGA68K CHIP"
+    _mod[20:26] = b"LEAD01"
+    _mod[42:44] = struct.pack(">H", 32)
+    _mod[45] = 64
+    _mod[950] = 1
+    _mod[951] = 127
+    _mod[1080:1084] = b"M.K."
+    for _i in range(64):
+        _mod[1084 + 1024 + _i] = ((_i * 8) & 0xFF)
+    with open(os.path.join(cpdir, "amiga_chip.mod"), "wb") as f:
+        f.write(_mod)
+
+    # 3. Atari ST DEGAS PI1 (320x200 16-color)
+    _pi1 = bytearray(32034)
+    _pi1[0:2] = struct.pack(">H", 0)
+    _st_pal = [0x000,0x700,0x070,0x770,0x007,0x707,0x077,0x777,0x333,0x733,0x373,0x773,0x337,0x737,0x377,0x555]
+    for _i, _c in enumerate(_st_pal):
+        _pi1[2 + _i * 2:4 + _i * 2] = struct.pack(">H", _c)
+    for _y in range(200):
+        for _w in range(20):
+            _ci = (_y // 16 + _w) % 16
+            _off = 34 + _y * 160 + _w * 8
+            for _pl in range(4):
+                _pi1[_off + _pl * 2:_off + _pl * 2 + 2] = struct.pack(">H", 0xFFFF if ((_ci >> _pl) & 1) else 0x0000)
+    with open(os.path.join(cpdir, "atari_gem.pi1"), "wb") as f:
+        f.write(_pi1)
+
+    # 4. Atari ST YM5! Chiptune
+    _ym = bytearray(b"YM5!LeOnArD!")
+    _ym.extend(struct.pack(">IIHIIIH", 4, 0, 0, 2000000, 50, 0, 0))
+    _ym.extend(b"\x00" * (4 * 16))
+    _ym.extend(b"Atari ST Demo\x00AmigaOS68k\x00YM5\x00End!")
+    with open(os.path.join(cpdir, "atari_tune.ym"), "wb") as f:
+        f.write(_ym)
+
+    # 5. Apple Mac PICT v2 (512B leader + header + FillRect + EndPic)
+    _pict = bytearray(512)
+    _pict.extend(struct.pack(">HHHHH", 0, 0, 0, 64, 64))
+    _pict.extend(struct.pack(">HH", 0x0011, 0x02FF))
+    _pict.extend(struct.pack(">H", 0x0031) + struct.pack(">HHHH", 4, 4, 60, 60))
+    _pict.extend(struct.pack(">H", 0x00FF))
+    with open(os.path.join(cpdir, "mac_logo.pict"), "wb") as f:
+        f.write(_pict)
+
+    # 6. Apple Mac ICNS (embedding a compact PNG)
+    _icns_png = io.BytesIO()
+    make_boing_frame(32, 32, 0).save(_icns_png, "PNG")
+    _ipb = _icns_png.getvalue()
+    _ic_chunk = b"icp5" + struct.pack(">I", 8 + len(_ipb)) + _ipb
+    with open(os.path.join(cpdir, "mac_icon.icns"), "wb") as f:
+        f.write(b"icns" + struct.pack(">I", 8 + len(_ic_chunk)) + _ic_chunk)
+
+    # 7. Commodore 64 Koala Painter (.koa, 10003 bytes)
+    _koa = bytearray(10003)
+    _koa[0:2] = b"\x00\x60"
+    for _i in range(8000):
+        _koa[2 + _i] = 0xAA if ((_i // 8) % 2 == 0) else 0x55
+    for _i in range(1000):
+        _koa[8002 + _i] = (((_i % 40) % 15 + 1) << 4) | ((_i // 40) % 15 + 1)
+        _koa[9002 + _i] = ((_i % 15) + 1)
+    _koa[10002] = 6
+    with open(os.path.join(cpdir, "c64_art.koa"), "wb") as f:
+        f.write(_koa)
+
+    # 8. Commodore 1541 D64 Disk Image (174848 bytes, with HELLO PRG)
+    _d64 = bytearray(174848)
+    def _d64_off(t, s):
+        sec = sum((21 if k <= 17 else 19 if k <= 24 else 18 if k <= 30 else 17) for k in range(1, t))
+        return (sec + s) * 256
+    _bam = _d64_off(18, 0)
+    _d64[_bam:_bam + 4] = bytes([18, 1, 0x41, 0])
+    _dname = b"AMIGA68K C64 DISK\xa0\xa0"[:16]
+    _d64[_bam + 0x90:_bam + 0xA0] = _dname
+    _dir = _d64_off(18, 1)
+    _d64[_dir:_dir + 2] = bytes([0, 0xFF])
+    _d64[_dir + 2:_dir + 5] = bytes([0x82, 1, 0]) # PRG at T1/S0
+    _fn = b"HELLO" + b"\xa0" * 11
+    _d64[_dir + 5:_dir + 21] = _fn
+    _d64[_dir + 30:_dir + 32] = struct.pack("<H", 1)
+    _fsec = _d64_off(1, 0)
+    _prg = b"\x01\x08HELLO FROM C64 D64!\x00"
+    _d64[_fsec:_fsec + 2] = bytes([0, 2 + len(_prg) - 1])
+    _d64[_fsec + 2:_fsec + 2 + len(_prg)] = _prg
+    with open(os.path.join(cpdir, "c64_disk.d64"), "wb") as f:
+        f.write(_d64)
+
+    # 9. Commodore 64 PSID Music (.sid)
+    _sid = bytearray(0x7C + 16)
+    _sid[0:4] = b"PSID"
+    _sid[4:16] = struct.pack(">HHHHHH", 2, 0x7C, 0x1000, 0x1000, 0x1003, 1)
+    _sid[16:18] = struct.pack(">H", 1)
+    _sid[0x16:0x16 + 10] = b"C64 ANTHEM"
+    _sid[0x36:0x36 + 10] = b"AMIGAOS68K"
+    _sid[0x7C] = 0x60 # RTS
+    with open(os.path.join(cpdir, "c64_tune.sid"), "wb") as f:
+        f.write(_sid)
+
+    # 10. MS-DOS ZSoft PCX (128x64, 8bpp VGA RLE)
+    _pcx = bytearray(128)
+    _pcx[0:4] = bytes([0x0A, 5, 1, 8])
+    _pcx[4:12] = struct.pack("<HHHH", 0, 0, 127, 63)
+    _pcx[12:16] = struct.pack("<HH", 72, 72)
+    _pcx[65] = 1
+    _pcx[66:68] = struct.pack("<H", 128)
+    for _y in range(64):
+        for _x in range(0, 128, 32):
+            _col = ((_y // 8 + _x // 32) * 16) & 0xFF
+            _pcx.extend(bytes([0xC0 | 32, _col]))
+    _pcx.append(0x0C)
+    for _i in range(256):
+        _pcx.extend(bytes([_i, (255 - _i), ((_i * 3) & 0xFF)]))
+    with open(os.path.join(cpdir, "dos_art.pcx"), "wb") as f:
+        f.write(_pcx)
+
+    # 11. MS-DOS ANSI Art (.ans + SAUCE00)
+    _ans = bytearray(b"\x1b[1;36m\xdb\xdb\xdb\xdb\x1b[1;33m AMIGAOS68K ANSI \x1b[1;35m\xb2\xb1\xb0\x1b[0m\r\n")
+    _ans.append(0x1A)
+    _sauce = bytearray(128)
+    _sauce[0:7] = b"SAUCE00"
+    _sauce[7:21] = b"DOS ANSI Demo "
+    _sauce[42:52] = b"AmigaOS68k"
+    _sauce[62:70] = b"RetroGrp"
+    _ans.extend(_sauce)
+    with open(os.path.join(cpdir, "dos_banner.ans"), "wb") as f:
+        f.write(_ans)
+
+    # 12. MS Windows TIFF (32x32 24bpp RGB LE)
+    _tif_px = bytearray()
+    for _y in range(32):
+        for _x in range(32):
+            _tif_px.extend(bytes([(_x * 8) & 255, (_y * 8) & 255, 160]))
+    _tif = bytearray(b"II" + struct.pack("<HI", 42, 8))
+    _tif.extend(struct.pack("<H", 7))
+    _strip_off = 8 + 2 + 7 * 12 + 4
+    _bps_off = _strip_off + len(_tif_px)
+    _tif.extend(struct.pack("<HHII", 256, 4, 1, 32))
+    _tif.extend(struct.pack("<HHII", 257, 4, 1, 32))
+    _tif.extend(struct.pack("<HHII", 258, 3, 3, _bps_off))
+    _tif.extend(struct.pack("<HHII", 259, 3, 1, 1))
+    _tif.extend(struct.pack("<HHII", 262, 3, 1, 2))
+    _tif.extend(struct.pack("<HHII", 273, 4, 1, _strip_off))
+    _tif.extend(struct.pack("<HHII", 277, 3, 1, 3))
+    _tif.extend(struct.pack("<I", 0))
+    _tif.extend(_tif_px)
+    _tif.extend(struct.pack("<HHH", 8, 8, 8))
+    with open(os.path.join(cpdir, "win_photo.tif"), "wb") as f:
+        f.write(_tif)
+
+    # 13. MS Windows Shell Link (.lnk)
+    _lnk = bytearray(76)
+    _lnk[0:4] = struct.pack("<I", 0x0000004C)
+    _lnk[20:24] = struct.pack("<I", 0x00000081)
+    _lnk[52:56] = struct.pack("<I", 12345)
+    with open(os.path.join(cpdir, "win_doc.lnk"), "wb") as f:
+        f.write(_lnk)
+
+    # 14. Linux X11 XPM (16x16 color diamond)
+    _xpm = (
+        '/* XPM */\nstatic char *icon_xpm[] = {\n"16 16 3 1",\n'
+        '". c #102040",\n"# c #FFAA00",\n"o c #FFFFFF",\n'
+    )
+    for _y in range(16):
+        _row = ""
+        for _x in range(16):
+            _d = abs(_x - 7) + abs(_y - 7)
+            _row += "o" if _d <= 2 else ("#" if _d <= 5 else ".")
+        _xpm += f'"{_row}"' + (",\n" if _y < 15 else "\n};\n")
+    with open(os.path.join(cpdir, "linux_icon.xpm"), "w") as f:
+        f.write(_xpm)
+
+    # 15. Linux Debian .deb Package (ar archive)
+    def _ar_entry(nm, data):
+        hdr = f"{nm:<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(data):<10}`\n".encode("ascii")
+        return hdr + data + (b"\n" if (len(data) & 1) else b"")
+    with open(os.path.join(cpdir, "linux_pkg.deb"), "wb") as f:
+        f.write(b"!<arch>\n" + _ar_entry("debian-binary", b"2.0\n") + _ar_entry("control.tar", b"Package: amigaos68k-demo\n"))
+
+    for _cf in sorted(os.listdir(cpdir)):
+        if _cf.endswith(".info"):
+            continue
+        with open(os.path.join(cpdir, _cf + ".info"), "wb") as f:
+            f.write(build_info_bytes(4, (120, 145, 200), default_tool="SYS:Utilities/MultiView"))
+
     # 7. Authentic .info Icons for Disk, ALL Canonical Drawers, System, Utilities, Tools, Commodities, Prefs, WBStartup & Samples
     with open(os.path.join(sys_dir, "Disk.info"), "wb") as f: f.write(build_info_bytes(1, (46,105,181), drawer_pos=(90, 60, 560, 360)))
     drawer_defs = [
@@ -2407,7 +2631,7 @@ def main():
         ("Prefs/Env-Archive/Sys", (165,85,120)),
         ("Fonts", (110,110,190)), ("Fonts/_Bullet", (130,115,195)),
         ("Fonts/_TrueType", (120,125,205)), ("Fonts/_OpenType", (105,130,210)),
-        ("Samples", (60,150,170)), ("Samples/Web", (45,130,195)), ("Downloads", (45,125,215)), ("Trashcan", (130,130,135)),
+        ("Samples", (60,150,170)), ("Samples/Web", (45,130,195)), ("Samples/CrossPlatform", (120,145,200)), ("Downloads", (45,125,215)), ("Trashcan", (130,130,135)),
         ("WBStartup", (80,160,120)), ("Devs", (95,120,165)), ("Devs/Monitors", (60,120,195)),
         ("Devs/DOSDrivers", (105,130,165)), ("Devs/Keymaps", (130,100,175)), ("Devs/Printers", (135,145,160)),
         ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Devs/MIDI", (65,165,115)), ("Devs/Scanners", (90,145,195)), ("Libs/Picasso96", (55,115,205)),
@@ -2579,7 +2803,7 @@ def main():
             with open(os.path.join(samp, nm + ".info"), "wb") as f:
                 f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/UnArc"))
 
-    print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.3, Samples + Containers) in {sys_dir}")
+    print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.4, Samples + CrossPlatform + Containers) in {sys_dir}")
 
 if __name__ == "__main__":
     main()

@@ -298,5 +298,7 @@ int dt_decode_diskimage(const UBYTE *d, ULONG len, const char *filename, dt_obje
 }
 
 int dt_diskimage_extract_all(const UBYTE *d, ULONG len, const char *filename, const char *dest_dir, int *out_files) {
-    return di_open_and_walk(d, len, filename, NULL, dest_dir, out_files);
+    int rc = di_open_and_walk(d, len, filename, NULL, dest_dir, out_files);
+    if (rc == 0) return 0;
+    return dt_retro_disk_extract(d, len, filename, dest_dir, out_files);
 }

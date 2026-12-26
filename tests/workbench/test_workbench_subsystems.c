@@ -3491,6 +3491,388 @@ int main(int argc, char **argv) {
               "NDK Requester IDCMP/Gadget constants exact");
     }
 
+    /* ==================== DataTypes v47.4: 55 New Cross-Platform Decoders & Extraction ==================== */
+    {
+        CHECK(datatypes_count() >= 113, "datatypes_count() >= 113 (v47.4)");
+
+        #define DT_W16BE(b,o,v) do { (b)[(o)]=(UBYTE)((v)>>8); (b)[(o)+1]=(UBYTE)(v); } while(0)
+        #define DT_W32BE(b,o,v) do { (b)[(o)]=(UBYTE)((v)>>24); (b)[(o)+1]=(UBYTE)((v)>>16); (b)[(o)+2]=(UBYTE)((v)>>8); (b)[(o)+3]=(UBYTE)(v); } while(0)
+        #define DT_W16LE(b,o,v) do { (b)[(o)]=(UBYTE)(v); (b)[(o)+1]=(UBYTE)((v)>>8); } while(0)
+        #define DT_W32LE(b,o,v) do { (b)[(o)]=(UBYTE)(v); (b)[(o)+1]=(UBYTE)((v)>>8); (b)[(o)+2]=(UBYTE)((v)>>16); (b)[(o)+3]=(UBYTE)((v)>>24); } while(0)
+        #define DT_EXPECT(nm, buf, len, base, gid) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o != NULL && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == (gid), \
+                  "DT v47.4 " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+
+        /* --- AMIGA (10) --- */
+        { /* 1. ACBM */
+            static UBYTE acbm[12 + 28 + 14 + 12];
+            memset(acbm, 0, sizeof(acbm));
+            memcpy(acbm, "FORM", 4); DT_W32BE(acbm, 4, sizeof(acbm) - 8); memcpy(acbm + 8, "ACBM", 4);
+            memcpy(acbm + 12, "BMHD", 4); DT_W32BE(acbm, 16, 20);
+            DT_W16BE(acbm, 20, 8); DT_W16BE(acbm, 22, 2); acbm[28] = 1;
+            memcpy(acbm + 40, "CMAP", 4); DT_W32BE(acbm, 44, 6); acbm[48]=0; acbm[51]=255;
+            memcpy(acbm + 54, "ABIT", 4); DT_W32BE(acbm, 58, 4); acbm[62]=0xAA; acbm[64]=0x55;
+            DT_EXPECT("test.acbm", acbm, sizeof(acbm), "acbm", GID_PICTURE);
+        }
+        { /* 2. Amiga Icon (DiskObject 0xE310) */
+            static UBYTE icn[128]; memset(icn, 0, sizeof(icn));
+            DT_W16BE(icn, 0, 0xE310); DT_W16BE(icn, 2, 1);
+            DT_W16BE(icn, 12, 8); DT_W16BE(icn, 14, 8);
+            icn[48] = 4; /* WBPROJECT */
+            DT_W32BE(icn, 50, 0); DT_W32BE(icn, 22, 1); /* has gadget render */
+            DT_W16BE(icn, 78 + 4, 8); DT_W16BE(icn, 78 + 6, 4); DT_W16BE(icn, 78 + 8, 1);
+            DT_EXPECT("disk.info", icn, sizeof(icn), "amigaicon", GID_PICTURE);
+        }
+        { /* 3. IFF FTXT */
+            const char *txt = "Hello IFF FTXT!";
+            UBYTE ftxt[64]; memset(ftxt, 0, sizeof(ftxt));
+            ULONG tl = (ULONG)strlen(txt), pad = tl & 1;
+            memcpy(ftxt, "FORM", 4); DT_W32BE(ftxt, 4, 4 + 8 + tl + pad); memcpy(ftxt + 8, "FTXT", 4);
+            memcpy(ftxt + 12, "CHRS", 4); DT_W32BE(ftxt, 16, tl); memcpy(ftxt + 20, txt, tl);
+            DT_EXPECT("note.ftxt", ftxt, 20 + tl + pad, "ftxt", GID_DOCUMENT);
+        }
+        { /* 4. Amiga MOD */
+            static UBYTE mod[1084 + 1024 + 16]; memset(mod, 0, sizeof(mod));
+            memcpy(mod, "TESTMOD", 7); mod[950] = 1; memcpy(mod + 1080, "M.K.", 4);
+            DT_EXPECT("chip.mod", mod, sizeof(mod), "mod", GID_SOUND);
+        }
+        { /* 5. IFF 16SV */
+            static UBYTE sv[64]; memset(sv, 0, sizeof(sv));
+            memcpy(sv, "FORM", 4); DT_W32BE(sv, 4, sizeof(sv) - 8); memcpy(sv + 8, "16SV", 4);
+            memcpy(sv + 12, "VHDR", 4); DT_W32BE(sv, 16, 20); DT_W16BE(sv, 32, 11025);
+            memcpy(sv + 40, "BODY", 4); DT_W32BE(sv, 44, 16);
+            DT_EXPECT("tone.16sv", sv, sizeof(sv), "16sv", GID_SOUND);
+        }
+        { /* 6. Amiga DMS */
+            static UBYTE dms[64]; memset(dms, 0, sizeof(dms));
+            memcpy(dms, "DMS!", 4); DT_W16BE(dms, 16, 0); DT_W16BE(dms, 18, 79);
+            DT_EXPECT("disk.dms", dms, sizeof(dms), "dms", GID_DISKIMAGE);
+        }
+        { /* 7. Amiga XPK/PP20 */
+            static UBYTE xpk[40]; memset(xpk, 0, sizeof(xpk));
+            memcpy(xpk, "XPKF", 4); DT_W32BE(xpk, 4, 24); memcpy(xpk + 8, "NUKE", 4); DT_W32BE(xpk, 12, 128);
+            DT_EXPECT("pack.xpk", xpk, sizeof(xpk), "xpk", GID_ARCHIVE);
+        }
+        { /* 8. Amiga Hunk */
+            static UBYTE hk[40]; memset(hk, 0, sizeof(hk));
+            DT_W32BE(hk, 0, 0x000003F3); DT_W32BE(hk, 8, 1); DT_W32BE(hk, 20, 4);
+            DT_W32BE(hk, 24, 0x000003E9); DT_W32BE(hk, 28, 1); DT_W32BE(hk, 32, 0x4E750000);
+            DT_EXPECT("prog.hunk", hk, sizeof(hk), "hunk", GID_SYSTEM);
+        }
+        { /* 9. Amiga Bitmap Font */
+            static UBYTE fnt[32]; memset(fnt, 0, sizeof(fnt));
+            DT_W16BE(fnt, 0, 0x0F00); DT_W16BE(fnt, 2, 1);
+            DT_EXPECT("topaz.font", fnt, sizeof(fnt), "amigafont", GID_DOCUMENT);
+        }
+        { /* 10. IFF SMUS */
+            static UBYTE smus[32]; memset(smus, 0, sizeof(smus));
+            memcpy(smus, "FORM", 4); DT_W32BE(smus, 4, 24); memcpy(smus + 8, "SMUS", 4);
+            memcpy(smus + 12, "NAME", 4); DT_W32BE(smus, 16, 4); memcpy(smus + 20, "Song", 4);
+            DT_EXPECT("score.smus", smus, sizeof(smus), "smus", GID_DOCUMENT);
+        }
+
+        /* --- ATARI (8) --- */
+        { /* 11. DEGAS PI1 */
+            UBYTE *pi1 = (UBYTE *)calloc(1, 32034); CHECK(pi1 != NULL, "alloc PI1");
+            if (pi1) { DT_W16BE(pi1, 2, 0x0700); DT_W16BE(pi1, 34, 0xFFFF); DT_EXPECT("art.pi1", pi1, 32034, "degas", GID_PICTURE); free(pi1); }
+        }
+        { /* 12. NEOchrome */
+            UBYTE *neo = (UBYTE *)calloc(1, 32128); CHECK(neo != NULL, "alloc NEO");
+            if (neo) { DT_W16BE(neo, 6, 0x0070); DT_EXPECT("art.neo", neo, 32128, "neo", GID_PICTURE); free(neo); }
+        }
+        { /* 13. GEM IMG */
+            static UBYTE gimg[32] = {0,1,0,8,0,1,0,2,0,1,0,1,0,8,0,1,0x80,1,0xAA};
+            DT_EXPECT("pic.ximg", gimg, sizeof(gimg), "gemimg", GID_PICTURE);
+        }
+        { /* 14. Atari YM5 */
+            static UBYTE ym[128]; memset(ym, 0, sizeof(ym));
+            memcpy(ym, "YM5!LeOnArD!", 12); DT_W32BE(ym, 12, 2); DT_W32BE(ym, 22, 2000000); DT_W16BE(ym, 26, 50);
+            DT_EXPECT("tune.ym", ym, sizeof(ym), "ym", GID_SOUND);
+        }
+        { /* 15. Atari ST MSA */
+            static UBYTE msa[32]; memset(msa, 0, sizeof(msa));
+            DT_W16BE(msa, 0, 0x0E0F); DT_W16BE(msa, 2, 9); DT_W16BE(msa, 4, 0); DT_W16BE(msa, 6, 0); DT_W16BE(msa, 8, 0);
+            DT_W16BE(msa, 10, 4); msa[12] = 0xE5; msa[13] = 0x00; DT_W16BE(msa, 14, 9 * 512);
+            DT_EXPECT("floppy.msa", msa, sizeof(msa), "atarist", GID_DISKIMAGE);
+        }
+        { /* 16. Atari 8-bit ATR */
+            static UBYTE atr[16 + 128]; memset(atr, 0, sizeof(atr));
+            DT_W16LE(atr, 0, 0x0296); DT_W16LE(atr, 2, 8); DT_W16LE(atr, 4, 128);
+            DT_EXPECT("disk.atr", atr, sizeof(atr), "atr", GID_DISKIMAGE);
+        }
+        { /* 17. Atari TOS PRG */
+            static UBYTE tos[40]; memset(tos, 0, sizeof(tos));
+            DT_W16BE(tos, 0, 0x601A); DT_W32BE(tos, 2, 12);
+            DT_EXPECT("app.tos", tos, sizeof(tos), "tos", GID_SYSTEM);
+        }
+        { /* 18. Atari ARC */
+            static UBYTE arc[40]; memset(arc, 0, sizeof(arc));
+            arc[0] = 0x1A; arc[1] = 2; memcpy(arc + 2, "HELLO.TXT", 9);
+            DT_W32LE(arc, 15, 5); DT_W32LE(arc, 25, 5); memcpy(arc + 29, "HELLO", 5);
+            DT_EXPECT("old.arc", arc, 34, "atariarc", GID_ARCHIVE);
+        }
+
+        /* --- APPLE MAC (9) --- */
+        { /* 19. Mac PICT v2 */
+            static UBYTE pict[512 + 24]; memset(pict, 0, sizeof(pict));
+            DT_W16BE(pict, 518, 32); DT_W16BE(pict, 520, 32);
+            DT_W16BE(pict, 522, 0x0011); DT_W16BE(pict, 524, 0x02FF);
+            DT_W16BE(pict, 526, 0x00FF);
+            DT_EXPECT("logo.pict", pict, sizeof(pict), "pict", GID_PICTURE);
+        }
+        { /* 20. MacPaint */
+            static UBYTE pntg[512 + 200]; memset(pntg, 0, sizeof(pntg));
+            DT_W32BE(pntg, 0, 2);
+            memset(pntg + 512, 0xFF, 2); /* packbits run */
+            DT_EXPECT("sketch.pntg", pntg, sizeof(pntg), "macpaint", GID_PICTURE);
+        }
+        { /* 21. Apple ICNS */
+            static UBYTE icns[16 + 16 * 16 * 3]; memset(icns, 0, sizeof(icns));
+            memcpy(icns, "icns", 4); DT_W32BE(icns, 4, sizeof(icns));
+            memcpy(icns + 8, "is32", 4); DT_W32BE(icns, 12, 8 + 16 * 16 * 3);
+            DT_EXPECT("app.icns", icns, sizeof(icns), "icns", GID_PICTURE);
+        }
+        { /* 22. Apple CAF */
+            static UBYTE caf[76]; memset(caf, 0, sizeof(caf));
+            memcpy(caf, "caff", 4); DT_W16BE(caf, 4, 1);
+            memcpy(caf + 8, "desc", 4); DT_W32BE(caf, 16, 32);
+            caf[20] = 0x40; caf[21] = 0xE5; caf[22] = 0x88; /* 44100.0 IEEE-754 BE */
+            memcpy(caf + 28, "lpcm", 4); DT_W32BE(caf, 36, 2); DT_W32BE(caf, 40, 1); DT_W32BE(caf, 44, 1); DT_W32BE(caf, 48, 16);
+            memcpy(caf + 52, "data", 4); DT_W32BE(caf, 60, 12); /* 4B editCount + 8B audio */
+            caf[68] = 0x10; caf[70] = 0x20; caf[72] = 0xF0;
+            DT_EXPECT("sfx.caf", caf, sizeof(caf), "caf", GID_SOUND);
+        }
+        { /* 23. Mac StuffIt / BinHex */
+            static UBYTE sit[32]; memset(sit, 0, sizeof(sit));
+            memcpy(sit, "SIT!", 4); DT_W16BE(sit, 4, 1); DT_W32BE(sit, 6, 100);
+            DT_EXPECT("old.sit", sit, sizeof(sit), "macbin", GID_ARCHIVE);
+        }
+        { /* 24. Apple DMG (koly trailer) */
+            static UBYTE dmg[512]; memset(dmg, 0, sizeof(dmg));
+            memcpy(dmg, "koly", 4); DT_W32BE(dmg, 4, 4);
+            DT_EXPECT("img.dmg", dmg, sizeof(dmg), "dmg", GID_DISKIMAGE);
+        }
+        { /* 25. Apple Mach-O */
+            static UBYTE mo[32]; memset(mo, 0, sizeof(mo));
+            DT_W32LE(mo, 0, 0xFEEDFACFU); DT_W32LE(mo, 4, 0x01000007U); DT_W32LE(mo, 12, 2);
+            DT_EXPECT("lib.dylib", mo, sizeof(mo), "macho", GID_SYSTEM);
+        }
+        { /* 26. Apple Plist XML */
+            const char *pl = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>k</key><string>v</string></dict></plist>";
+            DT_EXPECT("Info.plist", (const UBYTE *)pl, strlen(pl), "plist", GID_DOCUMENT);
+        }
+        { /* 27. Mac Resource Fork / AppleSingle */
+            static UBYTE rsrc[32]; memset(rsrc, 0, sizeof(rsrc));
+            DT_W32BE(rsrc, 0, 0x00051600U); DT_W32BE(rsrc, 4, 0x00020000U); DT_W16BE(rsrc, 24, 1);
+            DT_EXPECT("meta.as", rsrc, sizeof(rsrc), "rsrc", GID_SYSTEM);
+        }
+
+        /* --- COMMODORE (7) --- */
+        { /* 28. Koala */
+            UBYTE *koa = (UBYTE *)calloc(1, 10003); CHECK(koa != NULL, "alloc KOA");
+            if (koa) { koa[0] = 0; koa[1] = 0x60; koa[10002] = 6; DT_EXPECT("pic.koa", koa, 10003, "koala", GID_PICTURE); free(koa); }
+        }
+        { /* 29. SID */
+            static UBYTE sid[0x7C + 4]; memset(sid, 0, sizeof(sid));
+            memcpy(sid, "PSID", 4); DT_W16BE(sid, 4, 2); DT_W16BE(sid, 6, 0x7C); DT_W16BE(sid, 14, 1);
+            memcpy(sid + 0x16, "TEST SID", 8);
+            DT_EXPECT("tune.sid", sid, sizeof(sid), "sid", GID_SOUND);
+        }
+        { /* 30. D64 + extraction hook */
+            UBYTE *d64 = (UBYTE *)calloc(1, 174848); CHECK(d64 != NULL, "alloc D64");
+            if (d64) {
+                ULONG bam = 357U * 256U, dir = 358U * 256U, fsec = 0;
+                d64[bam] = 18; d64[bam + 1] = 1; d64[bam + 2] = 0x41;
+                memcpy(d64 + bam + 0x90, "TEST64\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0", 16);
+                d64[dir] = 0; d64[dir + 1] = 0xFF; d64[dir + 2] = 0x82; d64[dir + 3] = 1; d64[dir + 4] = 0;
+                memcpy(d64 + dir + 5, "HI\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0\xa0", 16);
+                d64[dir + 30] = 1;
+                d64[fsec] = 0; d64[fsec + 1] = 6; memcpy(d64 + fsec + 2, "\x01\x08HI!", 5);
+                DT_EXPECT("demo.d64", d64, 174848, "d64", GID_DISKIMAGE);
+                int nf = 0;
+                int rc = dt_diskimage_extract_all(d64, 174848, "demo.d64", "/tmp/dt_test_d64", &nf);
+                CHECK(rc == 0 && nf == 1, "dt_diskimage_extract_all D64 extracted 1 file");
+                free(d64);
+            }
+        }
+        { /* 31. T64 + extraction hook */
+            static UBYTE t64[128]; memset(t64, 0, sizeof(t64));
+            memcpy(t64, "C64 tape image file", 19); DT_W16LE(t64, 34, 1); DT_W16LE(t64, 36, 1);
+            t64[64] = 1; t64[65] = 0x82; DT_W16LE(t64, 66, 0x0801); DT_W16LE(t64, 68, 0x0805);
+            DT_W32LE(t64, 72, 96); memcpy(t64 + 80, "GAME", 4); memcpy(t64 + 96, "ABCD", 4);
+            DT_EXPECT("tape.t64", t64, sizeof(t64), "t64", GID_ARCHIVE);
+            int nf = 0; char err[64];
+            CHECK(dt_archive_extract_mem(t64, sizeof(t64), "tape.t64", "/tmp/dt_test_t64", &nf, err, sizeof(err)) == 0 && nf == 1,
+                  "dt_archive_extract_mem T64");
+        }
+        { /* 32. C64 P00/PRG */
+            static UBYTE p00[32]; memset(p00, 0, sizeof(p00));
+            memcpy(p00, "C64File\0", 8); memcpy(p00 + 8, "HELLO", 5);
+            DT_EXPECT("hello.p00", p00, sizeof(p00), "c64prg", GID_SYSTEM);
+        }
+        { /* 33. PETSCII */
+            const UBYTE pet[] = {0x48,0x45,0x4C,0x4C,0x4F,0x0D};
+            DT_EXPECT("msg.pet", pet, sizeof(pet), "petscii", GID_TEXT);
+        }
+        { /* 34. CBM LNX */
+            static UBYTE lnx[80]; memset(lnx, ' ', sizeof(lnx));
+            memcpy(lnx + 12, "LYNX ARCHIVE", 12);
+            DT_EXPECT("pkg.lnx", lnx, sizeof(lnx), "cbmarc", GID_ARCHIVE);
+        }
+
+        /* --- MS-DOS (7) --- */
+        { /* 35. PCX */
+            static UBYTE pcx[128 + 16]; memset(pcx, 0, sizeof(pcx));
+            pcx[0] = 0x0A; pcx[1] = 5; pcx[2] = 1; pcx[3] = 8;
+            DT_W16LE(pcx, 8, 7); DT_W16LE(pcx, 10, 1); pcx[65] = 1; DT_W16LE(pcx, 66, 8);
+            DT_EXPECT("art.pcx", pcx, sizeof(pcx), "pcx", GID_PICTURE);
+        }
+        { /* 36. FLI */
+            static UBYTE fli[128 + 16 + 6 + 16]; memset(fli, 0, sizeof(fli));
+            DT_W32LE(fli, 0, sizeof(fli)); DT_W16LE(fli, 4, 0xAF11); DT_W16LE(fli, 6, 1);
+            DT_W16LE(fli, 8, 4); DT_W16LE(fli, 10, 4); DT_W32LE(fli, 16, 5);
+            DT_W32LE(fli, 128, 16 + 6 + 16); DT_W16LE(fli, 132, 0xF1FA); DT_W16LE(fli, 134, 1);
+            DT_W32LE(fli, 144, 6 + 16); DT_W16LE(fli, 148, 16); /* LITERAL */
+            DT_EXPECT("anim.fli", fli, sizeof(fli), "fli", GID_ANIMATION);
+        }
+        { /* 37. VOC */
+            static UBYTE voc[48]; memset(voc, 0, sizeof(voc));
+            memcpy(voc, "Creative Voice File\x1A", 20); DT_W16LE(voc, 20, 26);
+            voc[26] = 1; voc[27] = 10; voc[30] = 165; voc[31] = 0;
+            for (int i = 0; i < 8; i++) voc[32 + i] = (UBYTE)(128 + (i & 1 ? 40 : -40));
+            DT_EXPECT("sfx.voc", voc, sizeof(voc), "voc", GID_SOUND);
+        }
+        { /* 38. ANSI + SAUCE00 */
+            static UBYTE ans[160]; memset(ans, 0, sizeof(ans));
+            memcpy(ans, "\x1B[1;36mHI\x1B[0m", 13);
+            memcpy(ans + 32, "SAUCE00", 7); memcpy(ans + 39, "Banner", 6);
+            DT_EXPECT("bbs.ans", ans, sizeof(ans), "ansi", GID_PICTURE);
+        }
+        { /* 39. DOS MZ EXE */
+            static UBYTE mz[32]; memset(mz, 0, sizeof(mz));
+            mz[0] = 'M'; mz[1] = 'Z'; DT_W16LE(mz, 4, 1); DT_W16LE(mz, 8, 2);
+            DT_EXPECT("game.exe", mz, sizeof(mz), "dosexe", GID_SYSTEM);
+        }
+        { /* 40. dBASE DBF */
+            static UBYTE dbf[65 + 10]; memset(dbf, 0, sizeof(dbf));
+            dbf[0] = 0x03; DT_W32LE(dbf, 4, 1); DT_W16LE(dbf, 8, 65); DT_W16LE(dbf, 10, 6);
+            memcpy(dbf + 32, "NAME", 4); dbf[43] = 'C'; dbf[48] = 5; dbf[64] = 0x0D;
+            memcpy(dbf + 65, " AMIGA", 6);
+            DT_EXPECT("data.dbf", dbf, sizeof(dbf), "dbf", GID_DOCUMENT);
+        }
+        { /* 41. DOS PAK / WAD + extraction */
+            static UBYTE pak[12 + 4 + 64]; memset(pak, 0, sizeof(pak));
+            memcpy(pak, "PACK", 4); DT_W32LE(pak, 4, 16); DT_W32LE(pak, 8, 64);
+            memcpy(pak + 12, "DATA", 4);
+            memcpy(pak + 16, "test.bin", 8); DT_W32LE(pak, 16 + 56, 12); DT_W32LE(pak, 16 + 60, 4);
+            DT_EXPECT("pak0.pak", pak, sizeof(pak), "dosarc", GID_ARCHIVE);
+            int nf = 0; char err[64];
+            CHECK(dt_archive_extract_mem(pak, sizeof(pak), "pak0.pak", "/tmp/dt_test_pak", &nf, err, sizeof(err)) == 0 && nf == 1,
+                  "dt_archive_extract_mem PAK");
+        }
+
+        /* --- MS WINDOWS (7) --- */
+        { /* 42. TIFF */
+            static UBYTE tif[8 + 2 + 6 * 12 + 4 + 16]; memset(tif, 0, sizeof(tif));
+            tif[0] = 'I'; tif[1] = 'I'; DT_W16LE(tif, 2, 42); DT_W32LE(tif, 4, 8);
+            DT_W16LE(tif, 8, 6);
+            ULONG s_off = 8 + 2 + 6 * 12 + 4;
+            DT_W16LE(tif, 10, 256); DT_W16LE(tif, 12, 4); DT_W32LE(tif, 14, 1); DT_W32LE(tif, 18, 4);
+            DT_W16LE(tif, 22, 257); DT_W16LE(tif, 24, 4); DT_W32LE(tif, 26, 1); DT_W32LE(tif, 30, 4);
+            DT_W16LE(tif, 34, 258); DT_W16LE(tif, 36, 3); DT_W32LE(tif, 38, 1); DT_W32LE(tif, 42, 8);
+            DT_W16LE(tif, 46, 259); DT_W16LE(tif, 48, 3); DT_W32LE(tif, 50, 1); DT_W32LE(tif, 54, 1);
+            DT_W16LE(tif, 58, 262); DT_W16LE(tif, 60, 3); DT_W32LE(tif, 62, 1); DT_W32LE(tif, 66, 1);
+            DT_W16LE(tif, 70, 273); DT_W16LE(tif, 72, 4); DT_W32LE(tif, 74, 1); DT_W32LE(tif, 78, s_off);
+            DT_EXPECT("scan.tif", tif, sizeof(tif), "tiff", GID_PICTURE);
+        }
+        { /* 43. CUR */
+            static UBYTE cur[22 + 40 + 16]; memset(cur, 0, sizeof(cur));
+            DT_W16LE(cur, 2, 2); DT_W16LE(cur, 4, 1); cur[6] = 2; cur[7] = 2;
+            DT_W32LE(cur, 14, 40 + 16); DT_W32LE(cur, 18, 22);
+            DT_W32LE(cur, 22, 40); DT_W32LE(cur, 26, 2); DT_W32LE(cur, 30, 4); DT_W16LE(cur, 36, 32);
+            DT_EXPECT("arrow.cur", cur, sizeof(cur), "cur", GID_PICTURE);
+        }
+        { /* 44. WMF */
+            static UBYTE wmf[22 + 18 + 6]; memset(wmf, 0, sizeof(wmf));
+            DT_W32LE(wmf, 0, 0x9AC6CDD7U); DT_W16LE(wmf, 10, 32); DT_W16LE(wmf, 12, 32);
+            DT_W16LE(wmf, 22, 1); DT_W16LE(wmf, 24, 9); DT_W32LE(wmf, 40, 3);
+            DT_EXPECT("vec.wmf", wmf, sizeof(wmf), "wmf", GID_PICTURE);
+        }
+        { /* 45. Windows PE */
+            static UBYTE pe[128]; memset(pe, 0, sizeof(pe));
+            pe[0] = 'M'; pe[1] = 'Z'; DT_W32LE(pe, 60, 64);
+            memcpy(pe + 64, "PE\0\0", 4); DT_W16LE(pe, 68, 0x014C); DT_W16LE(pe, 70, 0); DT_W16LE(pe, 88, 0x010B);
+            DT_EXPECT("lib.dll", pe, sizeof(pe), "pe", GID_SYSTEM);
+        }
+        { /* 46. OLE2 */
+            static UBYTE ole[1024]; memset(ole, 0, sizeof(ole));
+            static const UBYTE osig[8] = {0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1};
+            memcpy(ole, osig, 8); DT_W16LE(ole, 30, 9); DT_W32LE(ole, 48, 0);
+            DT_EXPECT("doc.doc", ole, sizeof(ole), "ole2", GID_DOCUMENT);
+        }
+        { /* 47. WinMeta LNK */
+            static UBYTE lnk[76]; memset(lnk, 0, sizeof(lnk));
+            DT_W32LE(lnk, 0, 0x4C); DT_W32LE(lnk, 52, 4096);
+            DT_EXPECT("short.lnk", lnk, sizeof(lnk), "winmeta", GID_DOCUMENT);
+        }
+        { /* 48. VHD */
+            static UBYTE vhd[512]; memset(vhd, 0, sizeof(vhd));
+            memcpy(vhd, "conectix", 8); DT_W32BE(vhd, 60, 2);
+            DT_EXPECT("vm.vhd", vhd, sizeof(vhd), "vhd", GID_DISKIMAGE);
+        }
+
+        /* --- LINUX / UNIX (7) --- */
+        { /* 49. XPM */
+            const char *xpm = "/* XPM */\nstatic char *x[]={\n\"2 2 2 1\",\n\". c #000000\",\n\"# c #FF0000\",\n\".#\",\n\"#.\"\n};\n";
+            DT_EXPECT("icon.xpm", (const UBYTE *)xpm, strlen(xpm), "xpm", GID_PICTURE);
+        }
+        { /* 50. ELF */
+            static UBYTE elf[64]; memset(elf, 0, sizeof(elf));
+            elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F'; elf[4] = 1; elf[5] = 2;
+            DT_W16BE(elf, 16, 2); DT_W16BE(elf, 18, 4); DT_W32BE(elf, 24, 0x00010000);
+            DT_EXPECT("app.elf", elf, sizeof(elf), "elf", GID_SYSTEM);
+        }
+        { /* 51. DEB / AR + extraction */
+            const char *ar = "!<arch>\ndebian-binary   0           0     0     100644  4         `\n2.0\n";
+            DT_EXPECT("pkg.deb", (const UBYTE *)ar, strlen(ar), "deb", GID_ARCHIVE);
+            int nf = 0; char err[64];
+            CHECK(dt_archive_extract_mem((const UBYTE *)ar, (ULONG)strlen(ar), "pkg.deb", "/tmp/dt_test_deb", &nf, err, sizeof(err)) == 0 && nf == 1,
+                  "dt_archive_extract_mem DEB");
+        }
+        { /* 52. RPM */
+            static UBYTE rpm[128]; memset(rpm, 0, sizeof(rpm));
+            DT_W32BE(rpm, 0, 0xEDABEADBU); memcpy(rpm + 10, "demo-1.0", 8);
+            DT_EXPECT("demo.rpm", rpm, sizeof(rpm), "rpm", GID_ARCHIVE);
+        }
+        { /* 53. CPIO newc + extraction */
+            const char *cpio =
+                "07070100000001000081A40000000000000000000000010000000000000004000000000000000000000000000000000000000700000000hi.txt\0\0\0hi!\n"
+                "07070100000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000B00000000TRAILER!!!\0\0\0";
+            DT_EXPECT("init.cpio", (const UBYTE *)cpio, 110 + 8 + 4 + 110 + 12, "cpio", GID_ARCHIVE);
+            int nf = 0; char err[64];
+            CHECK(dt_archive_extract_mem((const UBYTE *)cpio, 110 + 8 + 4 + 110 + 12, "init.cpio", "/tmp/dt_test_cpio", &nf, err, sizeof(err)) == 0 && nf == 1,
+                  "dt_archive_extract_mem CPIO");
+        }
+        { /* 54. ZSTD */
+            static UBYTE zst[16]; memset(zst, 0, sizeof(zst));
+            DT_W32LE(zst, 0, 0xFD2FB528U);
+            DT_EXPECT("data.zst", zst, sizeof(zst), "zstd", GID_ARCHIVE);
+        }
+        { /* 55. Linux .desktop */
+            const char *dsk = "[Desktop Entry]\nName=AmigaOS68k\nExec=shell\n";
+            DT_EXPECT("app.desktop", (const UBYTE *)dsk, strlen(dsk), "linuxdoc", GID_TEXT);
+        }
+
+        #undef DT_W16BE
+        #undef DT_W32BE
+        #undef DT_W16LE
+        #undef DT_W32LE
+        #undef DT_EXPECT
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

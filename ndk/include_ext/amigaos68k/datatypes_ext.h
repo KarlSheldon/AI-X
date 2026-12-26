@@ -28,12 +28,20 @@
 #define MDTA_MidiEvents   (0x80001000UL + 904UL)
 #endif
 
-/* Supported modern DataType base names (SYS:Devs/DataTypes/):
- * Pictures:  ilbm, png, bmp, jpeg, gif, webp, tga, pnm, qoi, ico, pdf
- * Audio:     8svx, wav, aiff, au, mp3, mp2, flac, midi (SMF 0/1/2 + RIFF-RMID)
- * Video:     anim, avi (MJPEG+PCM), mpg (MPEG-1+MP2), mp4 (H.264+MP3)
- * Archives:  zip, 7z, gzip, bzip2, xz, tar, lha, lhz, rar
- * Containers: adf, adz, hdf, iso (ISO9660+Joliet+RockRidge), bincue, diskimg
+/* Supported DataType base names (v47.4, 113 registered, SYS:Devs/DataTypes/):
+ * Pictures:   ilbm, png, bmp, jpeg, gif, webp, tga, pnm, qoi, ico, svg, woff,
+ *             acbm, amigaicon, degas, neochrome, gemimg, pict, macpaint, icns,
+ *             koala, pcx, ansi, tiff, curani, wmfemf, xpmxbm
+ * Audio:      8svx, wav, aiff, au, mp3, mp2, flac, midi, ogg,
+ *             mod, 16sv, ym, caf, sid, voc
+ * Video/Anim: anim, avi, mpg, mp4, webm, fli
+ * Documents:  ascii, amigaguide, pdf, html, css, js, json, xml, woff2, mhtml,
+ *             markdown, office, sqlite, csv, yaml,
+ *             ftxt, amigafont, smusdr2d, plist, petscii, dbf, ole2, winmeta, linuxdoc
+ * Archives:   zip, 7z, gzip, bzip2, xz, tar, lha, lhz, rar, brotli,
+ *             xpk, atariarc, macbin, t64, cbmarc, dosarc, debar, rpm, cpio, zstdlz4
+ * DiskImages: adf, adz, hdf, iso, bincue, diskimg, dms, ataridisk, atr, dmg, d64, vhd
+ * System/Bin: wasm, hunk, tos, macho, rsrc, c64prg, dosexe, pe, elf
  */
 
 #endif /* AMIGAOS68K_DATATYPES_EXT_H */

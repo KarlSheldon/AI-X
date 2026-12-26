@@ -63,6 +63,8 @@ WB_SRCS=(
   m68k_kernel/scanner/scanner_vendors.c
   kickstart/libs/datatypes_lib.c
   kickstart/libs/datatypes_web.c
+  kickstart/libs/dt_retro_platforms.c
+  kickstart/libs/dt_pc_unix_platforms.c
   kickstart/libs/dt_audio_codecs.c
   kickstart/libs/dt_video_codecs.c
   kickstart/libs/dt_archive_codecs.c
@@ -169,6 +171,8 @@ host_files = [
     "m68k_kernel/scanner/scanner_vendors.c",
     "kickstart/libs/datatypes_lib.c",
     "kickstart/libs/datatypes_web.c",
+    "kickstart/libs/dt_retro_platforms.c",
+    "kickstart/libs/dt_pc_unix_platforms.c",
     "kickstart/libs/dt_audio_codecs.c",
     "kickstart/libs/dt_video_codecs.c",
     "kickstart/libs/dt_archive_codecs.c",

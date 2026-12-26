@@ -89,6 +89,8 @@ if(BUILD_HOST_TESTS)
         m68k_kernel/scanner/scanner_vendors.c
         kickstart/libs/datatypes_lib.c
         kickstart/libs/datatypes_web.c
+        kickstart/libs/dt_retro_platforms.c
+        kickstart/libs/dt_pc_unix_platforms.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c
@@ -307,6 +309,8 @@ if(BUILD_M68K_OS)
         m68k_kernel/scanner/scanner_vendors.c
         kickstart/libs/datatypes_lib.c
         kickstart/libs/datatypes_web.c
+        kickstart/libs/dt_retro_platforms.c
+        kickstart/libs/dt_pc_unix_platforms.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c

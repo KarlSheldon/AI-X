@@ -247,4 +247,75 @@ int dt_decode_sqlite  (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_csv     (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_yaml    (const UBYTE *data, ULONG len, dt_object_t *out);
 
+/* Clean-room Retro Platform DataTypes (kickstart/libs/dt_retro_platforms.c) */
+/* Amiga (10) */
+int dt_decode_acbm        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_amiga_icon  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ftxt        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mod         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_16sv        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dms         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_xpk         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_hunk        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_amigafont   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_smus_dr2d   (const UBYTE *data, ULONG len, dt_object_t *out);
+/* Atari (8) */
+int dt_decode_degas       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_neo         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_gemimg      (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ym          (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_atarist_disk(const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_atr         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_tos         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_atari_arc   (const UBYTE *data, ULONG len, dt_object_t *out);
+/* Apple Mac (9) */
+int dt_decode_pict        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_macpaint    (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_icns        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_caf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_macbin      (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dmg         (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_macho       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_plist       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rsrc        (const UBYTE *data, ULONG len, dt_object_t *out);
+/* Commodore (7) */
+int dt_decode_koala       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_sid         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_d64         (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_t64         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_c64prg      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_petscii     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cbm_arc     (const UBYTE *data, ULONG len, dt_object_t *out);
+/* Retro disk & archive extraction hooks */
+int dt_retro_disk_extract (const UBYTE *d, ULONG len, const char *filename, const char *dest_dir, int *out_files);
+int dt_retro_arc_extract  (const UBYTE *d, ULONG len, const char *name_hint, const char *dest_dir, int *out_files);
+
+/* Clean-room MS-DOS / Windows / Linux Platform DataTypes (kickstart/libs/dt_pc_unix_platforms.c) */
+/* MS-DOS (7) */
+int dt_decode_pcx         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_fli         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_voc         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ansi        (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_dosexe      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_dbf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dos_arc     (const UBYTE *data, ULONG len, dt_object_t *out);
+/* MS Windows (7) */
+int dt_decode_tiff        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cur_ani     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wmf_emf     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pe          (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ole2        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_winmeta     (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_vhd         (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+/* Linux / UNIX (7) */
+int dt_decode_xpm_xbm     (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_elf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_deb_ar      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_rpm         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cpio        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_zstd_lz4    (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_linux_doc   (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+/* PC/UNIX archive extraction hook */
+int dt_pcunix_arc_extract (const UBYTE *d, ULONG len, const char *name_hint, const char *dest_dir, int *out_files);
+
 #endif
