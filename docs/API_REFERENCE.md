@@ -234,3 +234,29 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - `Mount DEVICE/M,FROM/K,QUIET/S`: supports `/* */` and `;` comments, 27 keywords (base-0 hex), `#`-delimited `MountList` blocks, `dos_register_mount_entry()`, and `TFStartUnitTagList()` auto-start.
   - `DAControl UNIT/N,INSERT/K,EJECT/S,START/S,STOP/S,WRITEPROTECT/S,INFO/S` driving `trackfile.device` v2.4; `Assign DEVICES` lists all 11 handlers + mounted DOSDrivers and `DISMOUNT` calls `dos_unmount_dev_entry()`.
   - Updated workbench assets: **14** `Devs/*.device` descriptors (added `cd.device` 40.1, `carddisk.device` 40.1), **14** `L/` handlers (added `Null-Handler`; fixed `PIPE`→`L:Queue-Handler`, `PRT`/`SER`/`PAR`→`L:Port-Handler`), geometry keys across `DOSDrivers`, expanded `Devs/MountList`, and updated `Devs/NSDPatch.cfg`.
+
+## Native AmigaOS 3.1/3.2 Compatibility (Validated with WordWorth 2 Demo)
+
+Verified unmodified Aminet `WordWorth2demo.lha` (`Ww AboutWordworth2` and the bundled `Wordworth2Demo` script) on live MC68060 AmigaOS68k QEMU with **0 `[68060 MMU FAULT]`**, clean modal `WWReq.library` requester interaction, and full Intellifont CG Palacio WYSIWYG rendering:
+
+- **Hunk & Overlay Loader (`m68k_kernel/posix/posix_loaders.c`, `m68k_kernel/include/k68_kernel.h`, `kickstart/libs/dos_lib.c`):** Expanded segment limit to 83+ hunks and implemented `HUNK_OVERLAY` support.
+- **NDK 3.2R4 `AvailFonts` & `AnchorPath` ABIs (`kickstart/include/libraries/diskfont.h`, `kickstart/libs/font_amiga_bullet.c`, `kickstart/libs/dos_lib.c`, `kickstart/libs/gadtools_asl.c`, `workbench/utilities/wb_utilities.c`, `workbench/utilities/wb_tools.c`):**
+  - 10-byte NDK `struct AvailFonts` ABI with multi-assign `FONTS:` scanning (`AssignAdd` / `AssignLock(NULL)`).
+  - Exact NDK `struct AnchorPath` / `AChain` layout for `MatchFirst()` / `MatchNext()` / `MatchEnd()`.
+- **Cooperative Exec Scheduler & `GfxBase` Display Metrics (`m68k_kernel/sched/exec_core.c`, `kickstart/libs/lvo_trampolines.S`):**
+  - 32-slot cooperative Exec task scheduler with async `CreateProc()` / `CreateNewProc()`, `AddPort()`, `Delay()`, `Forbid()` / `Permit()`.
+  - Populated `GfxBase` display fields in `exec_sync_lib_bases()`: `DisplayFlags` (`+206 = 0x0004` PAL), `MaxDisplayRow` (`+212`), `MaxDisplayColumn` (`+214`), `NormalDisplayRows` (`+216`), `NormalDisplayColumns` (`+218`), `NormalDPMX` (`+220 = 1142` dots/m), and `NormalDPMY` (`+222 = 1200` dots/m) so scaling libraries like `WWReq.library` compute valid requester dimensions.
+- **40-Byte Planar `BitMap` & `$00DFF000` Software Blitter Engine (`m68k_kernel/include/k68_kernel.h`, `m68k_kernel/mm/libk68_mm.c`, `kickstart/include/graphics/gfx.h`, `kickstart/libs/graphics_layers.c`, `kickstart/libs/os32_gfx_ext.c`, `kickstart/libs/lvo_trampolines.S`):**
+  - Full 40-byte classic NDK planar `struct BitMap` support across `graphics.library`.
+  - Reserved 4 KiB custom chip register page at `$00DFF000..$00DFFFFF` (`K68_CUSTOM_CHIP_BASE`), zeroed in `k68_heap_init()`.
+  - Implemented host-testable OCS/ECS software Blitter engine `gfx_exec_hw_blitter_at()` / `gfx_flush_hw_blitter()` (supports full 32-bit Fast/Exec addresses, shifts, `FW`/`LW` masks, all 256 minterms, descending mode, `BLTSIZE` and ECS `BLTSIZV`/`BLTSIZH`), hooked into `WaitBlit`, `OwnBlitter`, `DisownBlitter`, `BltClear`, `BltTemplate`, `BltPattern`, `BltBitMap`, `BltBitMapRastPort`, and `BltMaskBitMapRastPort`.
+  - Updated `lvo2_gfx_waitblit`, `lvo2_gfx_ownblit`, and `lvo2_gfx_disownblit` to preserve **all** registers (`%d0-%d7/%a0-%a6`) per the AmigaOS NDK contract.
+- **NDK `TextFont` Strike Data (`kickstart/libs/font_amiga_bullet.c`, `kickstart/libs/font_ttf_otf.c`):**
+  - Populated `tf_Message.mn_Node.ln_Name` across all font loaders and `tf_CharData` / `tf_Modulo` / `tf_CharLoc` / `tf_CharSpace` / `tf_CharKern` for built-in `topaz`, hunk diskfonts, and AMBF fonts.
+- **Intuition Frame, Pointer & Modal Requester Support (`kickstart/include/intuition/intuition.h`, `kickstart/libs/intuition_lib.c`, `kickstart/libs/os32_intuition_ext.c`):**
+  - `SetWindowTitles()` handles `NULL` titles and refreshes window frame/screen bar.
+  - `RefreshWindowFrame()` temporarily saves/clears/restores `w->WLayer->ClipRegion` and guards pointer redraw on overlap.
+  - `DisplayBeep()` guards `restore_pointer_under()` / `intuition_draw_pointer()` when the mouse pointer overlaps the screen bar (`ptr_in_bar`), preventing stale background boxes over client areas.
+  - Added exact 112-byte NDK 3.2 `struct Requester`, `IDCMP_REQSET`/`REQVERIFY`/`REQCLEAR`, `GACT_ENDGADGET`/`GTYP_REQGADGET`, and modal `Request()`/`EndRequest()` with `ReqLayer`, backing-store pixel save/restore, `RefreshGList(g, w, req, n)`, and gadget click/release routing.
+- **MMU Fault Diagnostics (`m68k_kernel/mm/libk68_mm.c`):** Permanent register, stack, `A6` library name, `@pc` code words, and hunk offset dump on `[68060 MMU FAULT]`.
+

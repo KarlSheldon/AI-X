@@ -814,6 +814,30 @@ k68_hunk_unwind:
 .Lunwind_noop:
     rts
 
+/* ==================== Cooperative Exec Multitasking Context Switch ==================== */
+.global k68_task_switch_asm
+k68_task_switch_asm:
+    move.l  4(%sp), %a0          /* uint32_t *save_sp */
+    move.l  8(%sp), %a1          /* uint32_t new_sp */
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  %sp, (%a0)
+    move.l  %a1, %sp
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global k68_task_trampoline
+k68_task_trampoline:
+    move.l  %d3, -(%sp)          /* AmigaDOS CLI ABI: 4(%sp) = usable stack size */
+    move.l  %a4, %a0             /* arg_ptr */
+    move.l  %d2, %d0             /* arg_len */
+    move.l  4.w, %a6             /* SysBase */
+    jsr     (%a2)                /* task/process entry */
+    addq.l  #4, %sp
+    move.l  %d0, -(%sp)
+    jsr     exec_task_finish     /* marks zombie and switches away; never returns */
+.Ltask_halt:
+    bra.s   .Ltask_halt
+
 .section .bss
 .align 4
 k68_hunk_sp_stack:
@@ -821,6 +845,20 @@ k68_hunk_sp_stack:
 k68_hunk_depth:
     .long 0
 .text
+
+.global lvo2_exec_forbid
+lvo2_exec_forbid:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     exec_forbid
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo2_exec_permit
+lvo2_exec_permit:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     exec_permit
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
 
 .macro LVO9 name, cfunc, r0, r1, r2, r3, r4, r5, r6, r7, r8
 .global \name
@@ -1200,13 +1238,28 @@ LVO1 lvo2_asl_freefr,        FreeFileRequest,        %a0
 LVO1 lvo2_asl_reqfile,       RequestFile,            %a0
 
 LVO8 lvo2_gfx_blttmpl,       BltTemplate,            %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
-LVO0 lvo2_gfx_waitblit,      WaitBlit
+.global lvo2_gfx_waitblit
+lvo2_gfx_waitblit:
+    movem.l %d0-%d7/%a0-%a6, -(%sp)
+    jsr     WaitBlit
+    movem.l (%sp)+, %d0-%d7/%a0-%a6
+    rts
 LVO0 lvo2_gfx_waittof,       WaitTOF
 LVO3 lvo2_gfx_bltclear,      BltClear,               %a1, %d0, %d1
 LVO7 lvo2_gfx_bltpat,        BltPattern,             %a1, %a0, %d0, %d1, %d2, %d3, %d4
 LVO3 lvo2_gfx_polydraw,      PolyDraw,               %a1, %d0, %a0
-LVO0 lvo2_gfx_ownblit,       OwnBlitter
-LVO0 lvo2_gfx_disownblit,    DisownBlitter
+.global lvo2_gfx_ownblit
+lvo2_gfx_ownblit:
+    movem.l %d0-%d7/%a0-%a6, -(%sp)
+    jsr     OwnBlitter
+    movem.l (%sp)+, %d0-%d7/%a0-%a6
+    rts
+.global lvo2_gfx_disownblit
+lvo2_gfx_disownblit:
+    movem.l %d0-%d7/%a0-%a6, -(%sp)
+    jsr     DisownBlitter
+    movem.l (%sp)+, %d0-%d7/%a0-%a6
+    rts
 LVO2 lvo2_gfx_allocrast,     AllocRaster,            %d0, %d1
 LVO3 lvo2_gfx_freerast,      FreeRaster,             %a0, %d0, %d1
 LVO6 lvo2_gfx_rdpxline8,     ReadPixelLine8,         %a0, %d0, %d1, %d2, %a2, %a1

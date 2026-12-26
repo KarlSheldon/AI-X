@@ -1403,20 +1403,20 @@ typedef struct if_state {
 static void if_scan(if_state_t *st) {
     if (st->afh) { wb_free(st->afh); st->afh = NULL; }
     st->n_out = 0;
-    LONG cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+    LONG cap = 4096;
     st->afh = (struct AvailFontsHeader *)wb_zalloc((size_t)cap);
     if (!st->afh) return;
-    LONG def = AvailFonts(st->afh, cap, AFF_DISK);
+    LONG def = AvailFonts(st->afh, cap, AFF_DISK | AFF_TYPE);
     if (def > 0) {
-        LONG ncap = cap + def + (LONG)sizeof(struct AvailFonts);
+        LONG ncap = cap + def + 64;
         struct AvailFontsHeader *big = (struct AvailFontsHeader *)wb_zalloc((size_t)ncap);
-        if (big) { wb_free(st->afh); st->afh = big; (void)AvailFonts(st->afh, ncap, AFF_DISK); }
+        if (big) { wb_free(st->afh); st->afh = big; (void)AvailFonts(st->afh, ncap, AFF_DISK | AFF_TYPE); }
     }
     int nf = (int)st->afh->afh_NumEntries;
     for (int i = 0; i < nf && st->n_out < 63; i++) {
-        UBYTE k = st->afh->afh_Entries[i].af_FontKind;
-        if (k == FONTKIND_INTELLIFONT || k == FONTKIND_TRUETYPE || k == FONTKIND_OPENTYPE) {
-            const char *nm = st->afh->afh_Entries[i].af_Name;
+        if ((st->afh->afh_Entries[i].af_Type & AFF_OTAG) != 0) {
+            const char *nm = st->afh->afh_Entries[i].af_Attr.ta_Name;
+            if (!nm) continue;
             BOOL dup = FALSE;
             for (int j = 0; j < st->n_out; j++) {
                 if (wb_stricmp(st->names[j], nm) == 0) { dup = TRUE; break; }
@@ -1448,11 +1448,12 @@ static void if_draw_bullet_preview(if_state_t *st, struct RastPort *rp, LONG x0,
     gfx_draw_bevel(rp, x0, y0, w, h, TRUE, 0xFFFFFFFFU, 0xFF444444U);
     if (!st->ge || !st->afh || st->n_out == 0) return;
     struct AvailFonts *af = &st->afh->afh_Entries[st->map[st->sel]];
+    const char *af_nm = af->af_Attr.ta_Name ? af->af_Attr.ta_Name : "";
     char otag[128];
-    if (wb_strstr(af->af_Name, ".otag") || wb_strstr(af->af_Name, ".OTAG"))
-        wb_snprintf(otag, sizeof(otag), "SYS:Fonts/%s", af->af_Name);
+    if (wb_strstr(af_nm, ".otag") || wb_strstr(af_nm, ".OTAG"))
+        wb_snprintf(otag, sizeof(otag), "SYS:Fonts/%s", af_nm);
     else {
-        char stem[64]; wb_strncpy(stem, af->af_Name, 63); stem[63] = 0;
+        char stem[64]; wb_strncpy(stem, af_nm, 63); stem[63] = 0;
         char *dot = if_last_dot(stem); if (dot) *dot = 0;
         wb_snprintf(otag, sizeof(otag), "SYS:Fonts/%s.otag", stem);
     }
@@ -1528,9 +1529,10 @@ static void if_draw_bullet_preview(if_state_t *st, struct RastPort *rp, LONG x0,
 static void if_bake_bitmap(if_state_t *st) {
     if (!st->afh || st->n_out == 0) return;
     struct AvailFonts *af = &st->afh->afh_Entries[st->map[st->sel]];
-    char stem[48]; wb_strncpy(stem, af->af_Name, 47); stem[47] = 0;
+    const char *af_nm = af->af_Attr.ta_Name ? af->af_Attr.ta_Name : "";
+    char stem[48]; wb_strncpy(stem, af_nm, 47); stem[47] = 0;
     char *dot = if_last_dot(stem); if (dot) *dot = 0;
-    struct TextAttr ta = { af->af_Name, st->sz, 0, 0 };
+    struct TextAttr ta = { (STRPTR)af_nm, st->sz, 0, 0 };
     struct TextFont *tf = OpenDiskFont(&ta);
     if (!tf || !tf->tf_RenderGlyph) { wb_strcpy(st->status, "Bake failed: OpenDiskFont error."); return; }
 

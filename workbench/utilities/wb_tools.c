@@ -195,7 +195,7 @@ static UBYTE fv_style(const fv_state_t *fs) {
 static void fv_reload_cur(fv_state_t *fs) {
     if (fs->cur_tf) { CloseFont(fs->cur_tf); fs->cur_tf = NULL; }
     if (!fs->afh || fs->sel < 0 || fs->sel >= fs->n_names) return;
-    struct TextAttr ta = { fs->afh->afh_Entries[fs->map[fs->sel]].af_Name, fs->sz, fv_style(fs), 0 };
+    struct TextAttr ta = { fs->afh->afh_Entries[fs->map[fs->sel]].af_Attr.ta_Name, fs->sz, fv_style(fs), 0 };
     fs->cur_tf = OpenDiskFont(&ta);
 }
 
@@ -367,19 +367,20 @@ void wb_app_fontviewer(void) {
     struct TextAttr bta = { (STRPTR)"DejaVuSerif.ttf", 16, FSF_BOLD, 0 };
     fs->bold_tf = OpenDiskFont(&bta);
 
-    LONG cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+    LONG cap = 4096;
     fs->afh = (struct AvailFontsHeader *)wb_zalloc((size_t)cap);
     if (fs->afh) {
-        LONG def = AvailFonts(fs->afh, cap, AFF_DISK | AFF_MEMORY);
+        LONG def = AvailFonts(fs->afh, cap, AFF_DISK | AFF_MEMORY | AFF_TYPE);
         if (def > 0) {
-            LONG ncap = cap + def + (LONG)sizeof(struct AvailFonts);
+            LONG ncap = cap + def + 64;
             struct AvailFontsHeader *big = (struct AvailFontsHeader *)wb_zalloc((size_t)ncap);
-            if (big) { wb_free(fs->afh); fs->afh = big; (void)AvailFonts(fs->afh, ncap, AFF_DISK | AFF_MEMORY); }
+            if (big) { wb_free(fs->afh); fs->afh = big; (void)AvailFonts(fs->afh, ncap, AFF_DISK | AFF_MEMORY | AFF_TYPE); }
         }
         int nf = (int)fs->afh->afh_NumEntries;
         fs->n_names = 0;
         for (int i = 0; i < nf && fs->n_names < 95; i++) {
-            const char *nm = fs->afh->afh_Entries[i].af_Name;
+            const char *nm = fs->afh->afh_Entries[i].af_Attr.ta_Name;
+            if (!nm) continue;
             BOOL dup = FALSE;
             for (int j = 0; j < fs->n_names; j++) {
                 if (wb_stricmp(fs->names[j], nm) == 0) { dup = TRUE; break; }

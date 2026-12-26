@@ -557,23 +557,35 @@ int main(int argc, char **argv) {
         CHECK(ObtainInfoA(ge, ob8) == 0 && gm8 && gm8->glm_BlackWidth > 4, "bullet TTF 8-bit glyph");
         CloseEngine(ge);
 
-        /* diskfont.library V36-V47 APIs */
-        struct AvailFontsHeader *af_small = (struct AvailFontsHeader *)calloc(1, sizeof(struct AvailFontsHeader) + sizeof(struct AvailFonts));
-        LONG def = AvailFonts(af_small, (LONG)(sizeof(struct AvailFontsHeader) + sizeof(struct AvailFonts)), AFF_DISK);
+        /* diskfont.library V36-V47 APIs (NDK 3.2R4 tail-packed ABI) */
+        struct AvailFontsHeader *af_small = (struct AvailFontsHeader *)calloc(1, 20);
+        LONG def = AvailFonts(af_small, 20, AFF_DISK);
         CHECK(def > 0, "AvailFonts returns positive byte deficit when buffer too small");
         free(af_small);
-        LONG af_cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+        LONG af_cap = 4096;
         struct AvailFontsHeader *afh = (struct AvailFontsHeader *)calloc(1, (size_t)af_cap);
-        CHECK(AvailFonts(afh, af_cap, AFF_DISK) == 0 && afh->afh_NumEntries >= 15, "AvailFonts dynamic scan >= 15 entries");
+        CHECK(AvailFonts(afh, af_cap, AFF_DISK | AFF_TYPE) == 0 && afh->afh_NumEntries >= 15, "AvailFonts dynamic scan >= 15 entries");
         {
-            BOOL has_dj_otag = FALSE, has_dj_ttf = FALSE;
+            BOOL has_dj_otag = FALSE, has_dj_ttf = FALSE, ptrs_ok = TRUE;
+            const UBYTE *lo = (const UBYTE *)afh;
+            const UBYTE *hi = lo + af_cap;
             for (UWORD i = 0; i < afh->afh_NumEntries; i++) {
-                if (wb_stricmp(afh->afh_Entries[i].af_Name, "DejaVuSans.otag") == 0) has_dj_otag = TRUE;
-                if (wb_stricmp(afh->afh_Entries[i].af_Name, "DejaVuSans.ttf") == 0) has_dj_ttf = TRUE;
+                const char *nm = afh->afh_Entries[i].af_Attr.ta_Name;
+                if (!nm || (const UBYTE *)nm < lo || (const UBYTE *)nm >= hi) { ptrs_ok = FALSE; continue; }
+                if (wb_stricmp(nm, "DejaVuSans.otag") == 0) has_dj_otag = TRUE;
+                if (wb_stricmp(nm, "DejaVuSans.ttf") == 0) has_dj_ttf = TRUE;
             }
+            CHECK(ptrs_ok, "AvailFonts ta_Name pointers lie within caller buffer");
             CHECK(has_dj_otag && !has_dj_ttf, "AvailFonts deduplicates .otag vs raw .ttf");
         }
         free(afh);
+        {
+            LONG taf_cap = 4096;
+            struct TAvailFontsHeader *tafh = (struct TAvailFontsHeader *)calloc(1, (size_t)taf_cap);
+            CHECK(AvailFonts(tafh, taf_cap, AFF_DISK | AFF_TYPE | AFF_TAGGED) == 0 && tafh->tafh_NumEntries >= 15,
+                  "AvailFonts AFF_TAGGED returns valid TAvailFonts entries");
+            free(tafh);
+        }
 
         struct TextAttr dia_ta = { (STRPTR)"diamond.font", 18, 0, 0 };
         struct TextFont *dia_tf = OpenDiskFont(&dia_ta);
@@ -3353,6 +3365,130 @@ int main(int argc, char **argv) {
         CHECK(midi_dev_dispatch((struct IORequest *)&req) == IOERR_BADLENGTH, "midi NSD bad length");
         CHECK(scanner_dev_dispatch((struct IORequest *)&req) == IOERR_BADLENGTH, "scanner NSD bad length");
         CHECK(ahi_dev_dispatch((struct IORequest *)&req) == IOERR_BADLENGTH, "ahi NSD bad length");
+    }
+
+    /* OCS/ECS $00DFF000 Software Blitter engine tests */
+    {
+        UBYTE regs[256];
+        UBYTE mem[256];
+        memset(regs, 0, sizeof(regs));
+        memset(mem, 0, sizeof(mem));
+        /* Local BE helpers */
+        #define TB_W16(buf, off, v) do { (buf)[(off)] = (UBYTE)((v) >> 8); (buf)[(off)+1] = (UBYTE)((v) & 0xFFU); } while (0)
+        #define TB_W32(buf, off, v) do { TB_W16(buf, off, (UWORD)((v) >> 16)); TB_W16(buf, (off)+2, (UWORD)((v) & 0xFFFFU)); } while (0)
+        #define TB_R16(buf, off) ((UWORD)(((UWORD)(buf)[(off)] << 8) | (UWORD)(buf)[(off)+1]))
+
+        /* 1. 0x0DFC 8px font OR-blit: ASH=0, BSH=8, W=1, H=2, BLTAFWM=0xFF00, BLTALWM=0xFFFF */
+        TB_W16(mem, 0x10, 0xA55AU); /* A row 0 -> masked by 0xFF00 => 0xA500 */
+        TB_W16(mem, 0x12, 0x3C99U); /* A row 1 -> masked by 0xFF00 => 0x3C00 */
+        TB_W16(mem, 0x20, 0xF000U); /* B row 0 -> >>8 => 0x00F0, b_prev becomes 0xF000 */
+        TB_W16(mem, 0x22, 0x1200U); /* B row 1 -> (0xF000<<8)|(0x1200>>8) => 0x0012 */
+        memset(regs, 0, sizeof(regs));
+        TB_W16(regs, 0x40, 0x0DFCU);
+        TB_W16(regs, 0x42, 0x8000U); /* BSH=8 */
+        TB_W16(regs, 0x44, 0xFF00U); /* BLTAFWM */
+        TB_W16(regs, 0x46, 0xFFFFU); /* BLTALWM */
+        TB_W32(regs, 0x50, 0x10U);   /* BLTAPT */
+        TB_W32(regs, 0x4C, 0x20U);   /* BLTBPT */
+        TB_W32(regs, 0x54, 0x40U);   /* BLTDPT */
+        TB_W16(regs, 0x58, (UWORD)((2U << 6) | 1U)); /* H=2, W=1 */
+        CHECK(gfx_exec_hw_blitter_at(regs, (uintptr_t)mem) == 1, "hw_blitter 0x0DFC executed");
+        CHECK(TB_R16(mem, 0x40) == 0xA5F0U && TB_R16(mem, 0x42) == 0x3C12U,
+              "hw_blitter 0x0DFC 8px font OR-blit with BSH=8 & persist shift");
+        CHECK(TB_R16(regs, 0x58) == 0U, "hw_blitter clears BLTSIZE");
+
+        /* 2. 0x0FCA shifted Intellifont cookie-cut: shift=4, W=2, H=2, FWM=FFFF, LWM=0000, AMOD=BMOD=-2 */
+        memset(mem, 0, sizeof(mem));
+        memset(regs, 0, sizeof(regs));
+        TB_W16(mem, 0x00, 0xFF00U); /* A row 0 word 0 */
+        TB_W16(mem, 0x02, 0x0F00U); /* A row 1 word 0 (reached via AMOD=-2 after LWM word) */
+        TB_W16(mem, 0x10, 0xA500U); /* B row 0 word 0 */
+        TB_W16(mem, 0x12, 0x0C00U); /* B row 1 word 0 */
+        TB_W16(mem, 0x30, 0x1234U); /* C/D row 0 word 0 */
+        TB_W16(mem, 0x32, 0x5678U); /* C/D row 0 word 1 */
+        TB_W16(mem, 0x34, 0x9ABCU); /* C/D row 1 word 0 */
+        TB_W16(mem, 0x36, 0xDEF0U); /* C/D row 1 word 1 */
+        TB_W16(regs, 0x40, 0x4FCAU); /* ASH=4, USEA|B|C|D, LF=0xCA */
+        TB_W16(regs, 0x42, 0x4000U); /* BSH=4 */
+        TB_W16(regs, 0x44, 0xFFFFU); /* FWM */
+        TB_W16(regs, 0x46, 0x0000U); /* LWM=0 */
+        TB_W16(regs, 0x64, 0xFFFEU); /* AMOD=-2 */
+        TB_W16(regs, 0x62, 0xFFFEU); /* BMOD=-2 */
+        TB_W16(regs, 0x60, 0x0000U); /* CMOD=0 */
+        TB_W16(regs, 0x66, 0x0000U); /* DMOD=0 */
+        TB_W32(regs, 0x50, 0x00U);   /* A */
+        TB_W32(regs, 0x4C, 0x10U);   /* B */
+        TB_W32(regs, 0x48, 0x30U);   /* C */
+        TB_W32(regs, 0x54, 0x30U);   /* D */
+        TB_W16(regs, 0x58, (UWORD)((2U << 6) | 2U)); /* H=2, W=2 */
+        CHECK(gfx_exec_hw_blitter_at(regs, (uintptr_t)mem) == 1, "hw_blitter 0x0FCA executed");
+        /* Row 0: a_sh=0x0FF0, b_sh=0x0A50, c=0x1234 -> (0x0A50)|(0x1004) = 0x1A54
+         *        word 1: a_raw masked 0 -> a_sh=0x0000, b_raw shifted=0x0000? Wait: a_prev=0xFF00 -> (0xFF00<<12)=0x0000
+         *        b_prev=0xA500 -> b_sh=(0xA500<<12)|... = 0x0000; so D[0,1]=0x5678 preserved!
+         * Row 1: a_raw=0x0F00, a_prev=0 -> a_sh=0x00F0, b_sh=0x00C0, c=0x9ABC -> 0x9ACC; word 1: 0xDEF0 preserved! */
+        CHECK(TB_R16(mem, 0x30) == 0x1A54U && TB_R16(mem, 0x32) == 0x5678U &&
+              TB_R16(mem, 0x34) == 0x9ACCU && TB_R16(mem, 0x36) == 0xDEF0U,
+              "hw_blitter 0x0FCA shifted cookie-cut glyph & preserved surround");
+
+        /* 3a. 0x09F0 straight copy */
+        memset(mem, 0, sizeof(mem));
+        memset(regs, 0, sizeof(regs));
+        TB_W16(mem, 0x00, 0x1122U);
+        TB_W16(mem, 0x02, 0x3344U);
+        TB_W16(mem, 0x04, 0x5566U);
+        TB_W16(regs, 0x40, 0x09F0U); /* USEA|USED, LF=A */
+        TB_W16(regs, 0x42, 0x0000U);
+        TB_W16(regs, 0x44, 0xFFFFU);
+        TB_W16(regs, 0x46, 0xFFFFU);
+        TB_W32(regs, 0x50, 0x00U);
+        TB_W32(regs, 0x54, 0x20U);
+        TB_W16(regs, 0x58, (UWORD)((1U << 6) | 3U));
+        CHECK(gfx_exec_hw_blitter_at(regs, (uintptr_t)mem) == 1 &&
+              TB_R16(mem, 0x20) == 0x1122U && TB_R16(mem, 0x22) == 0x3344U && TB_R16(mem, 0x24) == 0x5566U,
+              "hw_blitter 0x09F0 copy");
+
+        /* 3b. DESC=1 overlapping descending copy (+2 bytes forward without clobbering) */
+        memset(regs, 0, sizeof(regs));
+        TB_W16(regs, 0x40, 0x09F0U);
+        TB_W16(regs, 0x42, 0x0002U); /* DESC=1 */
+        TB_W16(regs, 0x44, 0xFFFFU);
+        TB_W16(regs, 0x46, 0xFFFFU);
+        TB_W32(regs, 0x50, 0x04U);   /* last word of source (0x00..0x04) */
+        TB_W32(regs, 0x54, 0x06U);   /* last word of dest   (0x02..0x06) */
+        TB_W16(regs, 0x58, (UWORD)((1U << 6) | 3U));
+        CHECK(gfx_exec_hw_blitter_at(regs, (uintptr_t)mem) == 1 &&
+              TB_R16(mem, 0x02) == 0x1122U && TB_R16(mem, 0x04) == 0x3344U && TB_R16(mem, 0x06) == 0x5566U,
+              "hw_blitter 0x09F0 DESC=1 overlapping copy");
+
+        #undef TB_W16
+        #undef TB_W32
+        #undef TB_R16
+    }
+
+    /* NDK 3.2 struct Requester ABI layout & flags verification */
+    {
+#if UINTPTR_MAX == 0xFFFFFFFFU
+        CHECK(sizeof(struct Requester) == 112U, "NDK struct Requester sizeof == 112");
+        CHECK(offsetof(struct Requester, LeftEdge)  == 4U &&
+              offsetof(struct Requester, TopEdge)   == 6U &&
+              offsetof(struct Requester, Width)     == 8U &&
+              offsetof(struct Requester, Height)    == 10U &&
+              offsetof(struct Requester, ReqGadget) == 16U &&
+              offsetof(struct Requester, ReqBorder) == 20U &&
+              offsetof(struct Requester, ReqText)   == 24U &&
+              offsetof(struct Requester, Flags)     == 28U &&
+              offsetof(struct Requester, BackFill)  == 30U &&
+              offsetof(struct Requester, ReqLayer)  == 32U &&
+              offsetof(struct Requester, ImageBMap) == 68U &&
+              offsetof(struct Requester, RWindow)   == 72U &&
+              offsetof(struct Requester, ReqImage)  == 76U,
+              "NDK struct Requester field offsets exact");
+#else
+        CHECK(sizeof(struct Requester) >= 112U, "struct Requester covers 112-byte NDK layout");
+#endif
+        CHECK(IDCMP_REQSET == 0x80U && IDCMP_REQVERIFY == 0x800U && IDCMP_REQCLEAR == 0x1000U &&
+              GACT_ENDGADGET == 0x0004U && GTYP_REQGADGET == 0x1000U,
+              "NDK Requester IDCMP/Gadget constants exact");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

@@ -321,37 +321,57 @@ void ScrollRasterBF(struct RastPort *rp, LONG dx, LONG dy, LONG xMin, LONG yMin,
 void BltMaskBitMapRastPort(const struct BitMap *srcBM, LONG xSrc, LONG ySrc,
                           struct RastPort *destRP, LONG xDest, LONG yDest,
                           LONG xSize, LONG ySize, ULONG minterm, CONST_APTR bltMask) {
-    if (!srcBM || !destRP || xSize <= 0 || ySize <= 0) return;
+    gfx_flush_hw_blitter();
+    if (!srcBM || !destRP || !destRP->BitMap || xSize <= 0 || ySize <= 0) return;
     if (!bltMask) {
         BltBitMapRastPort(srcBM, xSrc, ySrc, destRP, xDest, yDest, xSize, ySize, minterm);
         return;
     }
+    BOOL is_rtg = ((srcBM->Flags & BMF_RTG_ARGB32) && srcBM->bm_ARGB) ? TRUE : FALSE;
+    LONG src_w = is_rtg ? (LONG)srcBM->bm_Width : (LONG)srcBM->BytesPerRow * 8;
+    LONG src_h = is_rtg ? (LONG)srcBM->bm_Height : (LONG)srcBM->Rows;
+    LONG bpr = (LONG)(srcBM->BytesPerRow ? srcBM->BytesPerRow : (((src_w + 15) / 16) * 2));
+    ULONG depth = (srcBM->Depth > 8) ? 8U : (ULONG)srcBM->Depth;
     const UBYTE *mask = (const UBYTE *)bltMask;
-    LONG bpr = (LONG)(srcBM->BytesPerRow ? srcBM->BytesPerRow : (((srcBM->bm_Width + 15U) / 16U) * 2U));
     UBYTE old_fg = destRP->FgPen;
+    BOOL old_use_argb = destRP->UseFgARGB;
+    ULONG old_fg_argb = destRP->FgARGB;
+    UBYTE old_dm = destRP->DrawMode;
+    destRP->DrawMode = JAM1;
     for (LONG y = 0; y < ySize; y++) {
         LONG sy = ySrc + y;
-        if (sy < 0 || sy >= (LONG)srcBM->bm_Height) continue;
+        if (sy < 0 || sy >= src_h) continue;
         const UBYTE *mrow = mask + (ULONG)sy * (ULONG)bpr;
         for (LONG x = 0; x < xSize; x++) {
             LONG sx = xSrc + x;
-            if (sx < 0 || sx >= (LONG)srcBM->bm_Width) continue;
+            if (sx < 0 || sx >= src_w) continue;
             if ((mrow[sx >> 3] & (0x80U >> (sx & 7))) != 0) {
-                if (srcBM->bm_ARGB) {
-                    ULONG argb = srcBM->bm_ARGB[(ULONG)sy * srcBM->bm_Width + (ULONG)sx];
-                    if (destRP->BitMap && destRP->BitMap->bm_ARGB &&
-                        xDest + x >= 0 && yDest + y >= 0 &&
-                        xDest + x < (LONG)destRP->BitMap->bm_Width &&
-                        yDest + y < (LONG)destRP->BitMap->bm_Height) {
-                        destRP->BitMap->bm_ARGB[(ULONG)(yDest + y) * destRP->BitMap->bm_Width + (ULONG)(xDest + x)] = argb;
-                    }
+                if (is_rtg) {
+                    ULONG argb = srcBM->bm_ARGB[(ULONG)sy * srcBM->bm_Stride + (ULONG)sx];
+                    gfx_set_fg_argb(destRP, argb);
+                    WritePixel(destRP, xDest + x, yDest + y);
                 } else {
+                    ULONG pen = 0;
+                    ULONG boff = (ULONG)sy * (ULONG)srcBM->BytesPerRow + (ULONG)(sx >> 3);
+                    UBYTE bmsk = (UBYTE)(0x80U >> (sx & 7));
+                    for (ULONG p = 0; p < depth; p++) {
+                        const UBYTE *pl = srcBM->Planes[p];
+                        if (pl == (const UBYTE *)(uintptr_t)0xFFFFFFFFUL) pen |= (1UL << p);
+                        else if (pl && (pl[boff] & bmsk)) pen |= (1UL << p);
+                    }
+                    SetAPen(destRP, pen);
                     WritePixel(destRP, xDest + x, yDest + y);
                 }
             }
         }
     }
-    SetAPen(destRP, old_fg);
+    destRP->FgPen = old_fg;
+    destRP->UseFgARGB = old_use_argb;
+    destRP->FgARGB = old_fg_argb;
+    destRP->DrawMode = old_dm;
+    if ((destRP->BitMap->Flags & BMF_RTG_ARGB32) && destRP->BitMap->bm_ARGB) {
+        gfx_invalidate_rect(xDest + destRP->OriginX, yDest + destRP->OriginY, xSize, ySize);
+    }
 }
 
 BOOL AttemptLockLayerRom(struct Layer *layer) {

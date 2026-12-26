@@ -664,8 +664,33 @@ struct TextFont *font_builtin_topaz(UWORD ysize) {
     tf->tf_FontKind = FONTKIND_BITMAP;
     tf->tf_NumGlyphs = 224;
     wb_strcpy(tf->tf_FontName, "topaz.font");
+    tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
     wb_strcpy(tf->tf_FamilyName, "topaz");
     wb_strcpy(tf->tf_StyleName, "Regular");
+    if (d->src_ysize == 8 || d->src_ysize == 9) {
+        static BOOL g_topaz_ndk_init = FALSE;
+        static UBYTE g_topaz8_cd[8 * 224];
+        static UBYTE g_topaz9_cd[9 * 224];
+        static UBYTE g_topaz_loc[224 * 4];
+        if (!g_topaz_ndk_init) {
+            for (int i = 0; i < 224; i++) {
+                ULONG cp = (ULONG)(32 + i);
+                for (int r = 0; r < 8; r++) g_topaz8_cd[r * 224 + i] = topaz_get_row(cp, r);
+                for (int r = 0; r < 9; r++) g_topaz9_cd[r * 224 + i] = (r < 8) ? topaz_get_row(cp, r) : 0;
+                ULONG bit_off = (ULONG)(i * 8);
+                g_topaz_loc[i * 4 + 0] = (UBYTE)(bit_off >> 8);
+                g_topaz_loc[i * 4 + 1] = (UBYTE)(bit_off & 0xFFU);
+                g_topaz_loc[i * 4 + 2] = 0;
+                g_topaz_loc[i * 4 + 3] = 8;
+            }
+            g_topaz_ndk_init = TRUE;
+        }
+        tf->tf_CharData = (d->src_ysize == 9) ? (APTR)g_topaz9_cd : (APTR)g_topaz8_cd;
+        tf->tf_Modulo = 224;
+        tf->tf_CharLoc = (APTR)g_topaz_loc;
+        tf->tf_CharSpace = NULL;
+        tf->tf_CharKern = NULL;
+    }
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
@@ -794,8 +819,13 @@ static struct TextFont *load_hunk_diskfont(const UBYTE *buf, ULONG len, const ch
     tf->tf_NumGlyphs = (UWORD)nchars;
     const char *dfh_nm = (const char *)(hunk + dfh_id_off + 8U);
     wb_strncpy(tf->tf_FontName, name ? name : dfh_nm, sizeof(tf->tf_FontName) - 1);
+    tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
     wb_strncpy(tf->tf_FamilyName, dfh_nm, sizeof(tf->tf_FamilyName) - 1);
     wb_strcpy(tf->tf_StyleName, "Regular");
+    tf->tf_CharData  = (APTR)d->char_data;
+    tf->tf_CharLoc   = (APTR)d->char_loc;
+    tf->tf_CharSpace = (APTR)d->char_space;
+    tf->tf_CharKern  = (APTR)d->char_kern;
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
@@ -863,8 +893,13 @@ struct TextFont *font_load_amiga_bitmap(const char *path, const char *name, UWOR
     tf->tf_FontKind = FONTKIND_BITMAP;
     tf->tf_NumGlyphs = (UWORD)nchars;
     wb_strncpy(tf->tf_FontName, name ? name : "bitmap.font", sizeof(tf->tf_FontName) - 1);
+    tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
     wb_strncpy(tf->tf_FamilyName, tf->tf_FontName, sizeof(tf->tf_FamilyName) - 1);
     wb_strcpy(tf->tf_StyleName, "Regular");
+    tf->tf_CharData  = (APTR)d->char_data;
+    tf->tf_CharLoc   = (APTR)d->char_loc;
+    tf->tf_CharSpace = (APTR)d->char_space;
+    tf->tf_CharKern  = (APTR)d->char_kern;
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
@@ -926,6 +961,7 @@ struct TextFont *font_open_bdf_psf(const char *path, UWORD req_ysize, UBYTE styl
         tf->tf_FontKind = FONTKIND_BDF_PSF;
         tf->tf_NumGlyphs = (UWORD)(nglyph > 65535 ? 65535 : nglyph);
         wb_strncpy(tf->tf_FontName, base, sizeof(tf->tf_FontName) - 1);
+        tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
         wb_strncpy(tf->tf_FamilyName, base, sizeof(tf->tf_FamilyName) - 1);
         wb_strcpy(tf->tf_StyleName, "PSF2");
         tf->tf_EngineData = d;
@@ -1052,6 +1088,7 @@ struct TextFont *font_open_bdf_psf(const char *path, UWORD req_ysize, UBYTE styl
     tf->tf_FontKind = FONTKIND_BDF_PSF;
     tf->tf_NumGlyphs = (UWORD)nchars;
     wb_strncpy(tf->tf_FontName, base, sizeof(tf->tf_FontName) - 1);
+    tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
     wb_strncpy(tf->tf_FamilyName, base, sizeof(tf->tf_FamilyName) - 1);
     wb_strcpy(tf->tf_StyleName, "BDF");
     tf->tf_EngineData = d;
@@ -1281,6 +1318,7 @@ struct TextFont *font_open_intellifont(const char *otag_path, const char *type_p
     tf->tf_NumGlyphs = d->nglyphs;
     tf->tf_Upem = d->upem;
     wb_strncpy(tf->tf_FontName, fam, sizeof(tf->tf_FontName) - 1);
+    tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
     wb_strncpy(tf->tf_FamilyName, fam, sizeof(tf->tf_FamilyName) - 1);
     wb_strcpy(tf->tf_StyleName, (style & FSF_BOLD) ? ((style & FSF_ITALIC) ? "Bold Italic" : "Bold")
                                                    : ((style & FSF_ITALIC) ? "Italic" : "Regular"));
@@ -1595,19 +1633,62 @@ static void join_path(char *out, size_t cap, const char *dir, const char *name) 
     else wb_snprintf(out, cap, "%s/%s", dir, name);
 }
 
+static int diskfont_get_search_dirs(char dirs[4][192]) {
+    int n = 0;
+#ifdef PFS3_FREESTANDING
+    k68_assign_t asg[32];
+    int ac = vfs_assign_list(asg, 32);
+    for (int i = 0; i < ac; i++) {
+        if (wb_stricmp(asg[i].name, "FONTS") == 0) {
+            if (asg[i].target[0] && n < 4) {
+                wb_strncpy(dirs[n], asg[i].target, 191);
+                dirs[n][191] = 0;
+                n++;
+            }
+            for (int e = 0; e < asg[i].extra_cnt && n < 4; e++) {
+                if (!asg[i].extra[e][0]) continue;
+                BOOL dup = FALSE;
+                for (int k = 0; k < n; k++) {
+                    if (wb_stricmp(dirs[k], asg[i].extra[e]) == 0) { dup = TRUE; break; }
+                }
+                if (!dup) {
+                    wb_strncpy(dirs[n], asg[i].extra[e], 191);
+                    dirs[n][191] = 0;
+                    n++;
+                }
+            }
+            break;
+        }
+    }
+#endif
+    if (n == 0) {
+        wb_strncpy(dirs[0], g_fonts_dir, 191);
+        dirs[0][191] = 0;
+        n = 1;
+    }
+    return n;
+}
+
 static void resolve_font_ref(const char *path, char *out, size_t out_sz) {
     if (!out || out_sz == 0) return;
     out[0] = 0;
     if (!path || !path[0]) return;
     if (!wb_file_exists(path)) {
+        const char *rest = NULL;
         if (wb_strnicmp(path, "SYS:Fonts/", 10) == 0) {
-            join_path(out, out_sz, g_fonts_dir, path + 10);
-            return;
-        }
-        if (wb_strnicmp(path, "FONTS:", 6) == 0) {
-            const char *rest = path + 6;
+            rest = path + 10;
+        } else if (wb_strnicmp(path, "FONTS:", 6) == 0) {
+            rest = path + 6;
             while (*rest == '/') rest++;
-            join_path(out, out_sz, g_fonts_dir, rest);
+        }
+        if (rest) {
+            char dirs[4][192];
+            int ndirs = diskfont_get_search_dirs(dirs);
+            for (int d = 0; d < ndirs; d++) {
+                join_path(out, out_sz, dirs[d], rest);
+                if (wb_file_exists(out)) return;
+            }
+            join_path(out, out_sz, dirs[0], rest);
             return;
         }
     }
@@ -1687,16 +1768,35 @@ struct OutlineFont *OpenOutlineFont(const char *name, struct List *list, ULONG f
     if (!name || !name[0]) return NULL;
     char base[64]; strip_ext(name, base, sizeof(base));
     char fname[80]; wb_snprintf(fname, sizeof(fname), "%s.otag", base);
-    char opath[256];
-    if (wb_strchr(name, ':') || wb_strchr(name, '/')) resolve_font_ref(name, opath, sizeof(opath));
-    else join_path(opath, sizeof(opath), g_fonts_dir, fname);
-    opath[sizeof(opath) - 1] = 0;
-
     char eng[32] = "bullet", fam[48] = "", ref[192] = "";
-    UBYTE *ob = NULL; ULONG ol = 0;
-    if (wb_file_read_all(opath, &ob, &ol) == 0) {
-        otag_parse(ob, ol, eng, sizeof(eng), fam, sizeof(fam), ref, sizeof(ref));
-        wb_free(ob);
+    char opath[256];
+    opath[0] = 0;
+    BOOL found_otag = FALSE;
+    char dirs[4][192];
+    int ndirs = diskfont_get_search_dirs(dirs);
+
+    if (wb_strchr(name, ':') || wb_strchr(name, '/')) {
+        resolve_font_ref(name, opath, sizeof(opath));
+        UBYTE *ob = NULL; ULONG ol = 0;
+        if (wb_file_read_all(opath, &ob, &ol) == 0) {
+            otag_parse(ob, ol, eng, sizeof(eng), fam, sizeof(fam), ref, sizeof(ref));
+            wb_free(ob);
+            found_otag = TRUE;
+        }
+    } else {
+        for (int d = 0; d < ndirs; d++) {
+            join_path(opath, sizeof(opath), dirs[d], fname);
+            UBYTE *ob = NULL; ULONG ol = 0;
+            if (wb_file_read_all(opath, &ob, &ol) == 0) {
+                otag_parse(ob, ol, eng, sizeof(eng), fam, sizeof(fam), ref, sizeof(ref));
+                wb_free(ob);
+                found_otag = TRUE;
+                break;
+            }
+        }
+    }
+
+    if (found_otag) {
         if (ref[0]) {
             char rref[256];
             resolve_font_ref(ref, rref, sizeof(rref));
@@ -1704,19 +1804,18 @@ struct OutlineFont *OpenOutlineFont(const char *name, struct List *list, ULONG f
             ref[sizeof(ref) - 1] = 0;
         }
     } else {
-        /* Try direct outline directories */
-        char probe[256];
-        wb_snprintf(probe, sizeof(probe), "%s/_TrueType/%s.ttf", g_fonts_dir, base);
-        if (wb_file_exists(probe)) { wb_strcpy(ref, probe); wb_strcpy(fam, base); }
-        else {
-            wb_snprintf(probe, sizeof(probe), "%s/_OpenType/%s.otf", g_fonts_dir, base);
-            if (wb_file_exists(probe)) { wb_strcpy(ref, probe); wb_strcpy(fam, base); }
-            else {
-                wb_snprintf(probe, sizeof(probe), "%s/_Bullet/%s.type", g_fonts_dir, base);
-                if (wb_file_exists(probe)) { wb_strcpy(ref, probe); wb_strcpy(fam, base); }
-                else return NULL;
-            }
+        /* Try direct outline directories across all FONTS: search dirs */
+        BOOL found_ref = FALSE;
+        for (int d = 0; d < ndirs && !found_ref; d++) {
+            char probe[256];
+            wb_snprintf(probe, sizeof(probe), "%s/_TrueType/%s.ttf", dirs[d], base);
+            if (wb_file_exists(probe)) { wb_strcpy(ref, probe); wb_strcpy(fam, base); found_ref = TRUE; break; }
+            wb_snprintf(probe, sizeof(probe), "%s/_OpenType/%s.otf", dirs[d], base);
+            if (wb_file_exists(probe)) { wb_strcpy(ref, probe); wb_strcpy(fam, base); found_ref = TRUE; break; }
+            wb_snprintf(probe, sizeof(probe), "%s/_Bullet/%s.type", dirs[d], base);
+            if (wb_file_exists(probe)) { wb_strcpy(ref, probe); wb_strcpy(fam, base); found_ref = TRUE; break; }
         }
+        if (!found_ref) return NULL;
     }
     struct OutlineFont *olf = (struct OutlineFont *)wb_zalloc(sizeof(struct OutlineFont));
     if (!olf) return NULL;
@@ -1800,30 +1899,30 @@ struct TextFont *OpenDiskFontPath(const char *fullpath, UWORD ysize, UBYTE style
     return font_load_amiga_bitmap(resolved, clean, ysize, style);
 }
 
-static struct TextFont *try_styled_outline(const char *base, UWORD sz, UBYTE req_style) {
+static struct TextFont *try_styled_outline(const char *fonts_dir, const char *base, UWORD sz, UBYTE req_style) {
     static const char *const suffixes[4] = { "-BoldItalic", "-BoldOblique", "-Bold", "-Italic" };
     static const char *const alt_ital[2] = { "-Oblique", "-Regular" };
     char path[256];
     if ((req_style & (FSF_BOLD | FSF_ITALIC)) == (FSF_BOLD | FSF_ITALIC)) {
         for (int s = 0; s < 2; s++) {
-            wb_snprintf(path, sizeof(path), "%s/_TrueType/%s%s.ttf", g_fonts_dir, base, suffixes[s]);
+            wb_snprintf(path, sizeof(path), "%s/_TrueType/%s%s.ttf", fonts_dir, base, suffixes[s]);
             if (wb_file_exists(path)) {
                 struct TextFont *tf = font_open_truetype(path, sz, (UBYTE)(req_style & ~(FSF_BOLD | FSF_ITALIC)));
                 if (tf) { tf->tf_Style |= (FSF_BOLD | FSF_ITALIC); return tf; }
             }
-            wb_snprintf(path, sizeof(path), "%s/_OpenType/%s%s.otf", g_fonts_dir, base, suffixes[s]);
+            wb_snprintf(path, sizeof(path), "%s/_OpenType/%s%s.otf", fonts_dir, base, suffixes[s]);
             if (wb_file_exists(path)) {
                 struct TextFont *tf = font_open_opentype(path, sz, (UBYTE)(req_style & ~(FSF_BOLD | FSF_ITALIC)));
                 if (tf) { tf->tf_Style |= (FSF_BOLD | FSF_ITALIC); return tf; }
             }
         }
     } else if (req_style & FSF_BOLD) {
-        wb_snprintf(path, sizeof(path), "%s/_TrueType/%s-Bold.ttf", g_fonts_dir, base);
+        wb_snprintf(path, sizeof(path), "%s/_TrueType/%s-Bold.ttf", fonts_dir, base);
         if (wb_file_exists(path)) {
             struct TextFont *tf = font_open_truetype(path, sz, (UBYTE)(req_style & ~FSF_BOLD));
             if (tf) { tf->tf_Style |= FSF_BOLD; return tf; }
         }
-        wb_snprintf(path, sizeof(path), "%s/_OpenType/%s-Bold.otf", g_fonts_dir, base);
+        wb_snprintf(path, sizeof(path), "%s/_OpenType/%s-Bold.otf", fonts_dir, base);
         if (wb_file_exists(path)) {
             struct TextFont *tf = font_open_opentype(path, sz, (UBYTE)(req_style & ~FSF_BOLD));
             if (tf) { tf->tf_Style |= FSF_BOLD; return tf; }
@@ -1831,12 +1930,12 @@ static struct TextFont *try_styled_outline(const char *base, UWORD sz, UBYTE req
     } else if (req_style & FSF_ITALIC) {
         const char *ital_sufs[2] = { "-Italic", alt_ital[0] };
         for (int s = 0; s < 2; s++) {
-            wb_snprintf(path, sizeof(path), "%s/_TrueType/%s%s.ttf", g_fonts_dir, base, ital_sufs[s]);
+            wb_snprintf(path, sizeof(path), "%s/_TrueType/%s%s.ttf", fonts_dir, base, ital_sufs[s]);
             if (wb_file_exists(path)) {
                 struct TextFont *tf = font_open_truetype(path, sz, (UBYTE)(req_style & ~FSF_ITALIC));
                 if (tf) { tf->tf_Style |= FSF_ITALIC; return tf; }
             }
-            wb_snprintf(path, sizeof(path), "%s/_OpenType/%s%s.otf", g_fonts_dir, base, ital_sufs[s]);
+            wb_snprintf(path, sizeof(path), "%s/_OpenType/%s%s.otf", fonts_dir, base, ital_sufs[s]);
             if (wb_file_exists(path)) {
                 struct TextFont *tf = font_open_opentype(path, sz, (UBYTE)(req_style & ~FSF_ITALIC));
                 if (tf) { tf->tf_Style |= FSF_ITALIC; return tf; }
@@ -1847,9 +1946,9 @@ static struct TextFont *try_styled_outline(const char *base, UWORD sz, UBYTE req
     return NULL;
 }
 
-static struct TextFont *try_open_fch_font(const char *base, UWORD req_sz, UBYTE st, const char *orig_nm) {
+static struct TextFont *try_open_fch_font(const char *fonts_dir, const char *base, UWORD req_sz, UBYTE st, const char *orig_nm) {
     char fpath[256];
-    wb_snprintf(fpath, sizeof(fpath), "%s/%s.font", g_fonts_dir, base);
+    wb_snprintf(fpath, sizeof(fpath), "%s/%s.font", fonts_dir, base);
     UBYTE *fb = NULL; ULONG fl = 0;
     if (wb_file_read_all(fpath, &fb, &fl) != 0 || fl < 4) { if (fb) wb_free(fb); return NULL; }
     UWORD fid = wb_be16(fb);
@@ -1876,7 +1975,7 @@ static struct TextFont *try_open_fch_font(const char *base, UWORD req_sz, UBYTE 
     wb_free(fb);
     if (best_idx < 0 || !best_rel[0]) return NULL;
     char full[256];
-    join_path(full, sizeof(full), g_fonts_dir, best_rel);
+    join_path(full, sizeof(full), fonts_dir, best_rel);
     if (!wb_file_exists(full)) return NULL;
     struct TextFont *base_tf = font_load_amiga_bitmap(full, orig_nm, best_sz, st);
     if (!base_tf) return NULL;
@@ -1920,60 +2019,68 @@ struct TextFont *OpenDiskFont(const struct TextAttr *ta) {
         return tf;
     }
 
+    char dirs[4][192];
+    int ndirs = diskfont_get_search_dirs(dirs);
+
     /* 3. Native styled outline face matching (Bold/Italic/Oblique) */
     if (st & (FSF_BOLD | FSF_ITALIC)) {
-        struct TextFont *stf = try_styled_outline(base, sz, st);
-        if (stf) return stf;
+        for (int d = 0; d < ndirs; d++) {
+            struct TextFont *stf = try_styled_outline(dirs[d], base, sz, st);
+            if (stf) return stf;
+        }
     }
 
     char path[256];
     /* 4. Outline directories: _TrueType (.ttf/.ttc/.woff), _OpenType (.otf/.woff), .otag, _Bullet (.type) */
-    const char *tt_exts[3] = { ".ttf", ".ttc", ".woff" };
-    for (int i = 0; i < 3; i++) {
-        wb_snprintf(path, sizeof(path), "%s/_TrueType/%s%s", g_fonts_dir, base, tt_exts[i]);
-        if (wb_file_exists(path)) {
-            struct TextFont *tf = font_open_truetype(path, sz, st);
-            if (tf) return tf;
+    for (int d = 0; d < ndirs; d++) {
+        const char *fdir = dirs[d];
+        const char *tt_exts[3] = { ".ttf", ".ttc", ".woff" };
+        for (int i = 0; i < 3; i++) {
+            wb_snprintf(path, sizeof(path), "%s/_TrueType/%s%s", fdir, base, tt_exts[i]);
+            if (wb_file_exists(path)) {
+                struct TextFont *tf = font_open_truetype(path, sz, st);
+                if (tf) return tf;
+            }
         }
-    }
-    const char *ot_exts[2] = { ".otf", ".woff" };
-    for (int i = 0; i < 2; i++) {
-        wb_snprintf(path, sizeof(path), "%s/_OpenType/%s%s", g_fonts_dir, base, ot_exts[i]);
-        if (wb_file_exists(path)) {
-            struct TextFont *tf = font_open_opentype(path, sz, st);
-            if (tf) return tf;
+        const char *ot_exts[2] = { ".otf", ".woff" };
+        for (int i = 0; i < 2; i++) {
+            wb_snprintf(path, sizeof(path), "%s/_OpenType/%s%s", fdir, base, ot_exts[i]);
+            if (wb_file_exists(path)) {
+                struct TextFont *tf = font_open_opentype(path, sz, st);
+                if (tf) return tf;
+            }
         }
-    }
-    wb_snprintf(path, sizeof(path), "%s/%s.otag", g_fonts_dir, base);
-    if (wb_file_exists(path)) {
-        struct TextFont *tf = OpenDiskFontPath(path, sz, st);
-        if (tf) return tf;
-    }
-    wb_snprintf(path, sizeof(path), "%s/_Bullet/%s.type", g_fonts_dir, base);
-    if (wb_file_exists(path)) {
-        struct TextFont *tf = font_open_intellifont(NULL, path, sz, st);
-        if (tf) return tf;
-    }
-    /* 5. Top-level font files (.ttf/.otf/.ttc/.woff/.bdf/.psf) */
-    const char *top_exts[6] = { ".ttf", ".otf", ".ttc", ".woff", ".bdf", ".psf" };
-    for (int i = 0; i < 6; i++) {
-        wb_snprintf(path, sizeof(path), "%s/%s%s", g_fonts_dir, base, top_exts[i]);
+        wb_snprintf(path, sizeof(path), "%s/%s.otag", fdir, base);
         if (wb_file_exists(path)) {
             struct TextFont *tf = OpenDiskFontPath(path, sz, st);
             if (tf) return tf;
         }
-    }
-    /* 6. Amiga .font FontContentsHeader (exact or closest + NewScaledDiskFont) */
-    struct TextFont *ftf = try_open_fch_font(base, sz, st, nm);
-    if (ftf) return ftf;
+        wb_snprintf(path, sizeof(path), "%s/_Bullet/%s.type", fdir, base);
+        if (wb_file_exists(path)) {
+            struct TextFont *tf = font_open_intellifont(NULL, path, sz, st);
+            if (tf) return tf;
+        }
+        /* 5. Top-level font files (.ttf/.otf/.ttc/.woff/.bdf/.psf) */
+        const char *top_exts[6] = { ".ttf", ".otf", ".ttc", ".woff", ".bdf", ".psf" };
+        for (int i = 0; i < 6; i++) {
+            wb_snprintf(path, sizeof(path), "%s/%s%s", fdir, base, top_exts[i]);
+            if (wb_file_exists(path)) {
+                struct TextFont *tf = OpenDiskFontPath(path, sz, st);
+                if (tf) return tf;
+            }
+        }
+        /* 6. Amiga .font FontContentsHeader (exact or closest + NewScaledDiskFont) */
+        struct TextFont *ftf = try_open_fch_font(fdir, base, sz, st, nm);
+        if (ftf) return ftf;
 
-    /* 7. Direct bitmap strike <base>/<size> */
-    wb_snprintf(path, sizeof(path), "%s/%s/%u", g_fonts_dir, base, (unsigned)sz);
-    if (wb_file_exists(path)) return font_load_amiga_bitmap(path, nm, sz, st);
-    static const UWORD try_sizes[] = {18, 15, 13, 12, 11, 9, 8};
-    for (int i = 0; i < 7; i++) {
-        wb_snprintf(path, sizeof(path), "%s/%s/%u", g_fonts_dir, base, (unsigned)try_sizes[i]);
+        /* 7. Direct bitmap strike <base>/<size> */
+        wb_snprintf(path, sizeof(path), "%s/%s/%u", fdir, base, (unsigned)sz);
         if (wb_file_exists(path)) return font_load_amiga_bitmap(path, nm, sz, st);
+        static const UWORD try_sizes[] = {18, 15, 13, 12, 11, 9, 8};
+        for (int i = 0; i < 7; i++) {
+            wb_snprintf(path, sizeof(path), "%s/%s/%u", fdir, base, (unsigned)try_sizes[i]);
+            if (wb_file_exists(path)) return font_load_amiga_bitmap(path, nm, sz, st);
+        }
     }
     return font_builtin_topaz(sz);
 }
@@ -1999,36 +2106,44 @@ static const char *path_base(const char *p) {
     return base;
 }
 
+#define AF_MAX_ENTRIES 256
+
+typedef struct af_tmp {
+    char  name[64];
+    UWORD ysize;
+    UWORD type;
+    UBYTE style;
+    UBYTE tflags;
+} af_tmp_t;
+
 typedef struct af_accum {
-    struct AvailFonts *out;
+    af_tmp_t *items;
     int max_e;
     int count;
-    int total_found;
+    BOOL emit_type;
     char (*covered)[64];
     int n_covered;
 } af_accum_t;
 
-static void af_add(af_accum_t *ac, const char *name, UWORD sz, UWORD type, UBYTE kind) {
+static void af_add(af_accum_t *ac, const char *name, UWORD sz, UWORD type, UBYTE style, UBYTE tflags) {
+    if (!ac->items || !name || !name[0]) return;
     /* Deduplicate by (name, sz) */
-    if (ac->out) {
-        for (int i = 0; i < ac->count; i++) {
-            if (ac->out[i].af_Attr.ta_YSize == sz && wb_stricmp(ac->out[i].af_Name, name) == 0) return;
-        }
+    for (int i = 0; i < ac->count; i++) {
+        if (ac->items[i].ysize == sz && wb_stricmp(ac->items[i].name, name) == 0) return;
     }
-    ac->total_found++;
-    if (ac->out && ac->count < ac->max_e) {
-        struct AvailFonts *af = &ac->out[ac->count++];
-        wb_memset(af, 0, sizeof(*af));
-        af->af_Type = type;
-        wb_strncpy(af->af_Name, name, sizeof(af->af_Name) - 1);
-        af->af_Attr.ta_Name = af->af_Name;
-        af->af_Attr.ta_YSize = sz;
-        af->af_FontKind = kind;
-    }
+    if (ac->count >= ac->max_e) return;
+    af_tmp_t *it = &ac->items[ac->count++];
+    wb_strncpy(it->name, name, sizeof(it->name) - 1);
+    it->name[sizeof(it->name) - 1] = 0;
+    it->ysize = sz;
+    it->type = ac->emit_type ? type : (UWORD)(type & ~(AFF_BITMAP | AFF_OTAG));
+    it->style = style;
+    it->tflags = tflags;
 }
 
-static void af_scan_outline_dir(af_accum_t *ac, const char *sub, UBYTE kind, const char *e1, const char *e2, const char *e3) {
-    char dirp[256]; join_path(dirp, sizeof(dirp), g_fonts_dir, sub);
+static void af_scan_outline_dir(af_accum_t *ac, const char *fonts_dir, const char *sub,
+                                const char *e1, const char *e2, const char *e3) {
+    char dirp[256]; join_path(dirp, sizeof(dirp), fonts_dir, sub);
     wb_dirent_t *ents = (wb_dirent_t *)wb_malloc(64 * sizeof(wb_dirent_t));
     if (!ents) return;
     int cnt = wb_dir_list(dirp, ents, 64);
@@ -2042,32 +2157,35 @@ static void af_scan_outline_dir(af_accum_t *ac, const char *sub, UBYTE kind, con
                     if (wb_stricmp(ac->covered[k], nm) == 0) { is_cov = TRUE; break; }
                 }
             }
-            if (!is_cov) af_add(ac, nm, 14, AFF_DISK | AFF_OTAG | AFF_SCALED, kind);
+            if (!is_cov) af_add(ac, nm, 14, (UWORD)(AFF_DISK | AFF_OTAG | AFF_SCALED), 0, FPF_DISKFONT);
         }
     }
     wb_free(ents);
 }
 
 LONG AvailFonts(APTR buffer, LONG bufBytes, ULONG flags) {
-    if (!buffer || bufBytes < (LONG)sizeof(struct AvailFontsHeader))
-        return (LONG)(sizeof(struct AvailFontsHeader) + 32 * sizeof(struct AvailFonts));
-    struct AvailFontsHeader *hdr = (struct AvailFontsHeader *)buffer;
-    int max_e = (bufBytes - (LONG)sizeof(UWORD)) / (LONG)sizeof(struct AvailFonts);
-    if (max_e < 0) max_e = 0;
-    char (*covered)[64] = (char (*)[64])wb_zalloc(64U * 64U);
-    af_accum_t ac = { hdr->afh_Entries, max_e, 0, 0, covered, 0 };
-
     if (flags == 0) flags = AFF_MEMORY | AFF_DISK | AFF_BITMAP | AFF_OTAG | AFF_SCALED;
-    BOOL want_mem = (flags & AFF_MEMORY) != 0;
+    BOOL want_mem  = (flags & AFF_MEMORY) != 0;
     BOOL want_disk = (flags & AFF_DISK) != 0;
-    BOOL want_bmp = ((flags & (AFF_BITMAP | AFF_OTAG)) == 0) || ((flags & AFF_BITMAP) != 0);
+    BOOL want_bmp  = ((flags & (AFF_BITMAP | AFF_OTAG)) == 0) || ((flags & AFF_BITMAP) != 0);
     BOOL want_otag = ((flags & (AFF_BITMAP | AFF_OTAG)) == 0) || ((flags & AFF_OTAG) != 0);
+    BOOL tagged    = (flags & AFF_TAGGED) != 0;
+    BOOL emit_type = (flags & AFF_TYPE) != 0;
+
+    af_tmp_t *items = (af_tmp_t *)wb_zalloc(AF_MAX_ENTRIES * sizeof(af_tmp_t));
+    char (*covered)[64] = (char (*)[64])wb_zalloc(64U * 64U);
+    if (!items) {
+        if (covered) wb_free(covered);
+        if (buffer && bufBytes >= 2) *(UWORD *)buffer = 0;
+        return 0;
+    }
+    af_accum_t ac = { items, AF_MAX_ENTRIES, 0, emit_type, covered, 0 };
 
     /* 1. Resident memory fonts (AddFont + built-in Topaz) */
     if (want_mem) {
         if (want_bmp) {
-            af_add(&ac, "topaz.font", 8, AFF_MEMORY | AFF_BITMAP, FONTKIND_BITMAP);
-            af_add(&ac, "topaz.font", 9, AFF_MEMORY | AFF_BITMAP, FONTKIND_BITMAP);
+            af_add(&ac, "topaz.font", 8, (UWORD)(AFF_MEMORY | AFF_BITMAP), 0, FPF_ROMFONT);
+            af_add(&ac, "topaz.font", 9, (UWORD)(AFF_MEMORY | AFF_BITMAP), 0, FPF_ROMFONT);
         }
         int rc = font_resident_list_count();
         for (int i = 0; i < rc; i++) {
@@ -2076,78 +2194,154 @@ LONG AvailFonts(APTR buffer, LONG bufBytes, ULONG flags) {
             BOOL is_bm = (rf->tf_FontKind == FONTKIND_BITMAP || rf->tf_FontKind == FONTKIND_BDF_PSF);
             if ((is_bm && want_bmp) || (!is_bm && want_otag)) {
                 af_add(&ac, rf->tf_FontName, rf->tf_YSize,
-                       (UWORD)(AFF_MEMORY | (is_bm ? AFF_BITMAP : (AFF_OTAG | AFF_SCALED))), rf->tf_FontKind);
+                       (UWORD)(AFF_MEMORY | (is_bm ? AFF_BITMAP : (AFF_OTAG | AFF_SCALED))),
+                       rf->tf_Style, rf->tf_Flags);
             }
         }
     }
 
-    /* 2. Dynamic disk scan of g_fonts_dir */
-    int disk_before = ac.total_found;
+    /* 2. Dynamic disk scan across all FONTS: assign directories */
+    int disk_before = ac.count;
     if (want_disk) {
+        char dirs[4][192];
+        int ndirs = diskfont_get_search_dirs(dirs);
         wb_dirent_t *ents = (wb_dirent_t *)wb_malloc(128 * sizeof(wb_dirent_t));
-        if (ents) {
-            int cnt = wb_dir_list(g_fonts_dir, ents, 128);
-            for (int i = 0; i < cnt; i++) {
-                const char *nm = ents[i].name;
-                if (ents[i].is_dir) continue;
-                if (want_bmp && has_ext(nm, ".font")) {
-                    char fp[256]; join_path(fp, sizeof(fp), g_fonts_dir, nm);
-                    UBYTE *fb = NULL; ULONG fl = 0;
-                    if (wb_file_read_all(fp, &fb, &fl) == 0 && fl >= 4) {
-                        UWORD fid = wb_be16(fb), nent = wb_be16(fb + 2);
-                        if (fid == FCH_ID || fid == TFCH_ID || fid == OFCH_ID) {
-                            for (UWORD j = 0; j < nent && 4U + (ULONG)(j + 1) * 260U <= fl; j++) {
-                                UWORD sz = wb_be16(fb + 4U + (ULONG)j * 260U + 256U);
-                                af_add(&ac, nm, sz ? sz : 8, AFF_DISK | AFF_BITMAP, FONTKIND_BITMAP);
+        for (int d = 0; d < ndirs; d++) {
+            const char *fdir = dirs[d];
+            if (ents) {
+                int cnt = wb_dir_list(fdir, ents, 128);
+                for (int i = 0; i < cnt; i++) {
+                    const char *nm = ents[i].name;
+                    if (ents[i].is_dir) continue;
+                    if (want_bmp && has_ext(nm, ".font")) {
+                        char fp[256]; join_path(fp, sizeof(fp), fdir, nm);
+                        UBYTE *fb = NULL; ULONG fl = 0;
+                        if (wb_file_read_all(fp, &fb, &fl) == 0 && fl >= 4) {
+                            UWORD fid = wb_be16(fb), nent = wb_be16(fb + 2);
+                            if (fid == FCH_ID || fid == TFCH_ID || fid == OFCH_ID) {
+                                for (UWORD j = 0; j < nent && 4U + (ULONG)(j + 1) * 260U <= fl; j++) {
+                                    const UBYTE *fe = fb + 4U + (ULONG)j * 260U;
+                                    UWORD sz = wb_be16(fe + 256U);
+                                    UBYTE st = fe[258];
+                                    UBYTE tf = fe[259];
+                                    af_add(&ac, nm, sz ? sz : 8, (UWORD)(AFF_DISK | AFF_BITMAP), st, tf);
+                                }
                             }
+                            wb_free(fb);
                         }
-                        wb_free(fb);
+                    } else if (want_otag && has_ext(nm, ".otag")) {
+                        char fp[256]; join_path(fp, sizeof(fp), fdir, nm);
+                        char eng[32] = "", fam[48] = "", ref[128] = "";
+                        UBYTE *ob = NULL; ULONG ol = 0;
+                        if (wb_file_read_all(fp, &ob, &ol) == 0) {
+                            otag_parse(ob, ol, eng, sizeof(eng), fam, sizeof(fam), ref, sizeof(ref));
+                            wb_free(ob);
+                        }
+                        if (ac.covered && ref[0] && ac.n_covered < 64) {
+                            wb_strncpy(ac.covered[ac.n_covered], path_base(ref), 63);
+                            ac.covered[ac.n_covered][63] = 0;
+                            ac.n_covered++;
+                        }
+                        af_add(&ac, nm, 16, (UWORD)(AFF_DISK | AFF_OTAG | AFF_SCALED), 0, FPF_DISKFONT);
+                    } else if (want_otag && (has_ext(nm, ".ttf") || has_ext(nm, ".ttc") || has_ext(nm, ".woff"))) {
+                        af_add(&ac, nm, 14, (UWORD)(AFF_DISK | AFF_OTAG | AFF_SCALED), 0, FPF_DISKFONT);
+                    } else if (want_otag && has_ext(nm, ".otf")) {
+                        af_add(&ac, nm, 15, (UWORD)(AFF_DISK | AFF_OTAG | AFF_SCALED), 0, FPF_DISKFONT);
+                    } else if (want_bmp && (has_ext(nm, ".bdf") || has_ext(nm, ".psf"))) {
+                        af_add(&ac, nm, 12, (UWORD)(AFF_DISK | AFF_BITMAP), 0, FPF_DISKFONT);
                     }
-                } else if (want_otag && has_ext(nm, ".otag")) {
-                    char fp[256]; join_path(fp, sizeof(fp), g_fonts_dir, nm);
-                    char eng[32] = "", fam[48] = "", ref[128] = "";
-                    UBYTE *ob = NULL; ULONG ol = 0;
-                    if (wb_file_read_all(fp, &ob, &ol) == 0) {
-                        otag_parse(ob, ol, eng, sizeof(eng), fam, sizeof(fam), ref, sizeof(ref));
-                        wb_free(ob);
-                    }
-                    if (ac.covered && ref[0] && ac.n_covered < 64) {
-                        wb_strncpy(ac.covered[ac.n_covered], path_base(ref), 63);
-                        ac.covered[ac.n_covered][63] = 0;
-                        ac.n_covered++;
-                    }
-                    UBYTE fk = FONTKIND_INTELLIFONT;
-                    if (wb_stricmp(eng, "truetype") == 0 || has_ext(ref, ".ttf") || has_ext(ref, ".ttc") || has_ext(ref, ".woff"))
-                        fk = FONTKIND_TRUETYPE;
-                    else if (wb_stricmp(eng, "opentype") == 0 || has_ext(ref, ".otf"))
-                        fk = FONTKIND_OPENTYPE;
-                    af_add(&ac, nm, 16, AFF_DISK | AFF_OTAG | AFF_SCALED, fk);
-                } else if (want_otag && (has_ext(nm, ".ttf") || has_ext(nm, ".ttc") || has_ext(nm, ".woff"))) {
-                    af_add(&ac, nm, 14, AFF_DISK | AFF_OTAG | AFF_SCALED, FONTKIND_TRUETYPE);
-                } else if (want_otag && has_ext(nm, ".otf")) {
-                    af_add(&ac, nm, 15, AFF_DISK | AFF_OTAG | AFF_SCALED, FONTKIND_OPENTYPE);
-                } else if (want_bmp && (has_ext(nm, ".bdf") || has_ext(nm, ".psf"))) {
-                    af_add(&ac, nm, 12, AFF_DISK | AFF_BITMAP, FONTKIND_BDF_PSF);
                 }
             }
-            wb_free(ents);
+            if (want_otag) {
+                af_scan_outline_dir(&ac, fdir, "_TrueType", ".ttf", ".ttc", ".woff");
+                af_scan_outline_dir(&ac, fdir, "_OpenType", ".otf", ".woff", NULL);
+                af_scan_outline_dir(&ac, fdir, "_Bullet",   ".type", NULL, NULL);
+            }
         }
-        if (want_otag) {
-            af_scan_outline_dir(&ac, "_TrueType", FONTKIND_TRUETYPE, ".ttf", ".ttc", ".woff");
-            af_scan_outline_dir(&ac, "_OpenType", FONTKIND_OPENTYPE, ".otf", ".woff", NULL);
-            af_scan_outline_dir(&ac, "_Bullet",   FONTKIND_INTELLIFONT, ".type", NULL, NULL);
-        }
+        if (ents) wb_free(ents);
     }
     /* Fallback to Topaz 8/9 if nothing found (e.g., unit test without asset dir) */
-    if (want_disk && ac.total_found == disk_before && ac.total_found == 0 && want_bmp) {
-        af_add(&ac, "topaz.font", 8, AFF_DISK | AFF_BITMAP, FONTKIND_BITMAP);
-        af_add(&ac, "topaz.font", 9, AFF_DISK | AFF_BITMAP, FONTKIND_BITMAP);
+    if (want_disk && ac.count == disk_before && ac.count == 0 && want_bmp) {
+        af_add(&ac, "topaz.font", 8, (UWORD)(AFF_DISK | AFF_BITMAP), 0, FPF_ROMFONT);
+        af_add(&ac, "topaz.font", 9, (UWORD)(AFF_DISK | AFF_BITMAP), 0, FPF_ROMFONT);
     }
 
+    size_t hdr_sz = tagged
+        ? offsetof(struct TAvailFontsHeader, tafh_Entries)
+        : offsetof(struct AvailFontsHeader, afh_Entries);
+    size_t ent_sz = tagged ? sizeof(struct TAvailFonts) : sizeof(struct AvailFonts);
+
+    /* Compute exact total required buffer size with deduplicated tail strings */
+    size_t uniq_str_bytes = 0;
+    for (int i = 0; i < ac.count; i++) {
+        BOOL dup_name = FALSE;
+        for (int j = 0; j < i; j++) {
+            if (wb_stricmp(items[j].name, items[i].name) == 0) { dup_name = TRUE; break; }
+        }
+        if (!dup_name) uniq_str_bytes += wb_strlen(items[i].name) + 1U;
+    }
+    size_t total_needed = hdr_sz + (size_t)ac.count * ent_sz + uniq_str_bytes;
+
+    if (!buffer || bufBytes < (LONG)hdr_sz) {
+        if (buffer && bufBytes >= 2) *(UWORD *)buffer = 0;
+        if (covered) wb_free(covered);
+        wb_free(items);
+        return (LONG)total_needed;
+    }
+
+    UBYTE *base = (UBYTE *)buffer;
+    size_t str_top = (size_t)bufBytes;
+    int written = 0;
+
+    for (int i = 0; i < ac.count; i++) {
+        STRPTR sptr = NULL;
+        for (int j = 0; j < written; j++) {
+            if (wb_stricmp(items[j].name, items[i].name) == 0) {
+                if (tagged) {
+                    struct TAvailFonts *prev = (struct TAvailFonts *)(base + hdr_sz);
+                    sptr = prev[j].taf_Attr.tta_Name;
+                } else {
+                    struct AvailFonts *prev = (struct AvailFonts *)(base + hdr_sz);
+                    sptr = prev[j].af_Attr.ta_Name;
+                }
+                break;
+            }
+        }
+        size_t need_str = sptr ? 0U : (wb_strlen(items[i].name) + 1U);
+        size_t next_end = hdr_sz + (size_t)(written + 1) * ent_sz;
+        if (next_end > str_top || (str_top - next_end) < need_str) break;
+        if (!sptr) {
+            str_top -= need_str;
+            wb_memcpy(base + str_top, items[i].name, need_str);
+            sptr = (STRPTR)(base + str_top);
+        }
+        if (tagged) {
+            struct TAvailFonts *dst = (struct TAvailFonts *)(base + hdr_sz);
+            dst[written].taf_Type = items[i].type;
+            dst[written].taf_Attr.tta_Name = sptr;
+            dst[written].taf_Attr.tta_YSize = items[i].ysize;
+            dst[written].taf_Attr.tta_Style = items[i].style;
+            dst[written].taf_Attr.tta_Flags = items[i].tflags;
+            dst[written].taf_Attr.tta_Tags = NULL;
+        } else {
+            struct AvailFonts *dst = (struct AvailFonts *)(base + hdr_sz);
+            dst[written].af_Type = items[i].type;
+            dst[written].af_Attr.ta_Name = sptr;
+            dst[written].af_Attr.ta_YSize = items[i].ysize;
+            dst[written].af_Attr.ta_Style = items[i].style;
+            dst[written].af_Attr.ta_Flags = items[i].tflags;
+        }
+        written++;
+    }
+
+    *(UWORD *)buffer = (UWORD)written;
+    int total_found = ac.count;
     if (covered) wb_free(covered);
-    hdr->afh_NumEntries = (UWORD)ac.count;
-    if (ac.total_found > max_e) {
-        return (LONG)((ac.total_found - max_e) * (int)sizeof(struct AvailFonts));
+    wb_free(items);
+
+    if (written < total_found || (size_t)bufBytes < total_needed) {
+        LONG deficit = (LONG)total_needed - bufBytes;
+        return (deficit > 0) ? deficit : 1;
     }
     return 0;
 }

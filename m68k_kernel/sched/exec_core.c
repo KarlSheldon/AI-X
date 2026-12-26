@@ -76,6 +76,9 @@ extern void lvo_bsd_gethostid(void);
 
 /* Phase 4 trampolines (kickstart/libs/lvo_trampolines.S) */
 extern void lvo2_exec_findres(void), lvo2_exec_initres(void), lvo2_exec_noop(void);
+extern void lvo2_exec_forbid(void), lvo2_exec_permit(void);
+extern void k68_task_switch_asm(uint32_t *save_sp, uint32_t new_sp);
+extern void k68_task_trampoline(void);
 extern void lvo2_exec_insert(void), lvo2_exec_addhead(void), lvo2_exec_addtail(void);
 extern void lvo2_exec_remove(void), lvo2_exec_remhead(void), lvo2_exec_remtail(void);
 extern void lvo2_exec_enqueue(void), lvo2_exec_findname(void);
@@ -579,11 +582,288 @@ struct Node *exec_find_name(struct List *l, const char *name) {
     return NULL;
 }
 
+/* ==================== Cooperative Exec Task Scheduler ==================== */
+#define EXEC_MAX_TASKS 32
+enum {
+    SCHED_UNUSED  = 0,
+    SCHED_READY   = 1,
+    SCHED_RUNNING = 2,
+    SCHED_WAITING = 3,
+    SCHED_ZOMBIE  = 4
+};
+
+typedef struct exec_sched_slot {
+    struct Task    *task;
+    uint32_t        sp;
+    uint8_t        *owned_stk;
+    uint32_t        owned_stk_sz;
+    uint32_t       *owned_segarr;
+    BPTR            unload_seg;
+    uint8_t         state;
+    uint8_t         is_root;
+    BYTE            saved_tdnest;
+    ULONG           wait_mask;
+    struct MsgPort *wait_port;
+    char            cwd[192];
+    LONG            ioerr;
+    char            argbuf[128];
+} exec_sched_slot_t;
+
+static exec_sched_slot_t g_sched[EXEC_MAX_TASKS];
+static int g_cur_slot = 0;
+static int g_sched_inited = 0;
+
+static void exec_sched_ensure_root(void) {
+    if (g_sched_inited) return;
+    k68_memset(g_sched, 0, sizeof(g_sched));
+    g_sched[0].task = &g_root_proc.pr_Task;
+    g_sched[0].state = SCHED_RUNNING;
+    g_sched[0].is_root = 1;
+    g_sched[0].saved_tdnest = -1;
+    g_cur_slot = 0;
+    g_sched_inited = 1;
+}
+
+static void exec_sched_reap_zombies(int cur_idx) {
+    for (int i = 1; i < EXEC_MAX_TASKS; i++) {
+        if (i == cur_idx || g_sched[i].state != SCHED_ZOMBIE) continue;
+        exec_sched_slot_t *s = &g_sched[i];
+        if (s->task && s->task->tc_Node.ln_Succ && s->task->tc_Node.ln_Pred) {
+            exec_remove(&s->task->tc_Node);
+        }
+        if (s->owned_stk && s->owned_stk_sz) {
+            exec_free_mem(s->owned_stk, s->owned_stk_sz);
+        }
+        if (s->owned_segarr) {
+            exec_free_mem(s->owned_segarr, 16U);
+        }
+        if (s->unload_seg) {
+            dos_UnLoadSeg(s->unload_seg);
+        }
+        k68_memset(s, 0, sizeof(*s));
+    }
+}
+
+static void exec_sched_wake_check(void) {
+    for (int i = 0; i < EXEC_MAX_TASKS; i++) {
+        exec_sched_slot_t *s = &g_sched[i];
+        if (s->state != SCHED_WAITING || !s->task) continue;
+        if (s->wait_mask && (s->task->tc_SigRecvd & s->wait_mask)) {
+            s->state = SCHED_READY;
+        } else if (s->wait_port &&
+                   s->wait_port->mp_MsgList.lh_Head &&
+                   s->wait_port->mp_MsgList.lh_Head->ln_Succ) {
+            s->state = SCHED_READY;
+        }
+    }
+}
+
+static int exec_sched_pick_next(int cur_idx) {
+    exec_sched_wake_check();
+    int best = -1;
+    int best_pri = -129;
+    for (int step = 1; step < EXEC_MAX_TASKS; step++) {
+        int i = (cur_idx + step) % EXEC_MAX_TASKS;
+        if (g_sched[i].state != SCHED_READY || !g_sched[i].task) continue;
+        int pri = (int)g_sched[i].task->tc_Node.ln_Pri;
+        if (best < 0 || pri > best_pri) {
+            best = i;
+            best_pri = pri;
+        }
+    }
+    return best;
+}
+
+static void exec_sched_switch_to(int next_idx) {
+    if (next_idx < 0 || next_idx >= EXEC_MAX_TASKS || next_idx == g_cur_slot) return;
+    int old = g_cur_slot;
+    g_sched[old].saved_tdnest = g_sysbase->TDNestCnt;
+    dos_task_ctx_save(g_sched[old].cwd, sizeof(g_sched[old].cwd), &g_sched[old].ioerr);
+    g_cur_slot = next_idx;
+    g_sched[next_idx].state = SCHED_RUNNING;
+    g_sysbase->ThisTask = g_sched[next_idx].task;
+    g_sysbase->TDNestCnt = g_sched[next_idx].saved_tdnest;
+    dos_task_ctx_restore(g_sched[next_idx].cwd, g_sched[next_idx].ioerr);
+    k68_task_switch_asm(&g_sched[old].sp, g_sched[next_idx].sp);
+    exec_sched_reap_zombies(g_cur_slot);
+}
+
+int exec_has_other_tasks(void) {
+    exec_sched_ensure_root();
+    for (int i = 0; i < EXEC_MAX_TASKS; i++) {
+        if (i == g_cur_slot) continue;
+        if (g_sched[i].state == SCHED_READY || g_sched[i].state == SCHED_WAITING) return 1;
+    }
+    return 0;
+}
+
+int exec_is_root_task(void) {
+    exec_sched_ensure_root();
+    return (g_cur_slot == 0 || g_sched[g_cur_slot].is_root) ? 1 : 0;
+}
+
+int exec_yield(void) {
+    exec_sched_ensure_root();
+    if (!g_sysbase || g_sysbase->TDNestCnt >= 0) return 0;
+    int next = exec_sched_pick_next(g_cur_slot);
+    if (next < 0) return 0;
+    g_sched[g_cur_slot].state = SCHED_READY;
+    exec_sched_switch_to(next);
+    return 1;
+}
+
+void exec_forbid(void) {
+    exec_sched_ensure_root();
+    if (g_sysbase) g_sysbase->TDNestCnt++;
+}
+
+void exec_permit(void) {
+    exec_sched_ensure_root();
+    if (g_sysbase && g_sysbase->TDNestCnt >= 0) {
+        g_sysbase->TDNestCnt--;
+        if (g_sysbase->TDNestCnt < 0) {
+            exec_sched_wake_check();
+            int cur_pri = g_sched[g_cur_slot].task ? (int)g_sched[g_cur_slot].task->tc_Node.ln_Pri : 0;
+            int best = -1;
+            int best_pri = cur_pri;
+            for (int step = 1; step < EXEC_MAX_TASKS; step++) {
+                int i = (g_cur_slot + step) % EXEC_MAX_TASKS;
+                if (g_sched[i].state != SCHED_READY || !g_sched[i].task) continue;
+                int pri = (int)g_sched[i].task->tc_Node.ln_Pri;
+                if (pri > best_pri) {
+                    best = i;
+                    best_pri = pri;
+                }
+            }
+            if (best >= 0) {
+                g_sched[g_cur_slot].state = SCHED_READY;
+                exec_sched_switch_to(best);
+            }
+        }
+    }
+}
+
+int exec_sched_spawn_process(struct Process *child, void *entry_pc,
+                             uint8_t *stk, uint32_t ssz, uint32_t *segarr,
+                             const char *arg_ptr, uint32_t arg_len,
+                             BPTR unload_seg) {
+    if (!child || !entry_pc || !stk || ssz < 1024U) return -1;
+    exec_sched_ensure_root();
+    exec_sched_reap_zombies(g_cur_slot);
+    int idx = -1;
+    for (int i = 1; i < EXEC_MAX_TASKS; i++) {
+        if (g_sched[i].state == SCHED_UNUSED) { idx = i; break; }
+    }
+    if (idx < 0) return -1;
+    exec_sched_slot_t *s = &g_sched[idx];
+    k68_memset(s, 0, sizeof(*s));
+    s->task = &child->pr_Task;
+    s->owned_stk = stk;
+    s->owned_stk_sz = ssz;
+    s->owned_segarr = segarr;
+    s->unload_seg = unload_seg;
+    s->state = SCHED_READY;
+    s->is_root = 0;
+    s->saved_tdnest = -1;
+    dos_task_ctx_save(s->cwd, sizeof(s->cwd), &s->ioerr);
+    s->ioerr = 0;
+
+    uint32_t al = arg_len;
+    if (arg_ptr && al > 0) {
+        if (al > sizeof(s->argbuf) - 1U) al = (uint32_t)(sizeof(s->argbuf) - 1U);
+        k68_memcpy(s->argbuf, arg_ptr, al);
+        s->argbuf[al] = '\0';
+    } else {
+        s->argbuf[0] = '\n';
+        s->argbuf[1] = '\0';
+        al = 1U;
+    }
+
+    uint32_t *sp = (uint32_t *)(stk + ssz - 16U);
+    sp -= 12;
+    sp[0]  = al;                                          /* d2: arg_len */
+    sp[1]  = (ssz > 256U) ? (ssz - 256U) : ssz;           /* d3: usable stack size */
+    sp[2]  = 0;                                           /* d4 */
+    sp[3]  = 0;                                           /* d5 */
+    sp[4]  = 0;                                           /* d6 */
+    sp[5]  = 0;                                           /* d7 */
+    sp[6]  = (uint32_t)(uintptr_t)entry_pc;               /* a2: entry PC */
+    sp[7]  = 0;                                           /* a3 */
+    sp[8]  = (uint32_t)(uintptr_t)s->argbuf;              /* a4: arg_ptr */
+    sp[9]  = 0;                                           /* a5 */
+    sp[10] = (uint32_t)(uintptr_t)g_sysbase;              /* a6: SysBase */
+    sp[11] = (uint32_t)(uintptr_t)k68_task_trampoline;    /* rts target */
+    s->sp = (uint32_t)(uintptr_t)sp;
+
+    exec_enqueue_node(&g_sysbase->TaskReady, &child->pr_Task.tc_Node);
+    return 0;
+}
+
+extern void intuition_poll_input(void);
+extern void intuition_process_tick(void);
+extern BOOL intuition_has_userport_windows(void);
+
+void exec_delay_ms(uint32_t ms) {
+    exec_sched_ensure_root();
+    uint32_t start = pv_r32(KPV_RTC_BASE + 0x08);
+    BYTE saved_td = g_sysbase ? g_sysbase->TDNestCnt : -1;
+    for (;;) {
+        uint32_t elapsed = pv_r32(KPV_RTC_BASE + 0x08) - start;
+        if (elapsed >= ms) break;
+        int next = exec_sched_pick_next(g_cur_slot);
+        if (next >= 0) {
+            g_sched[g_cur_slot].state = SCHED_READY;
+            if (g_sysbase) g_sysbase->TDNestCnt = -1;
+            exec_sched_switch_to(next);
+            if (g_sysbase) g_sysbase->TDNestCnt = saved_td;
+        } else {
+            if (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows()) {
+                intuition_poll_input();
+                intuition_process_tick();
+                mui_tick_all();
+            }
+            net_poll();
+        }
+    }
+}
+
+void exec_task_finish(LONG rc) {
+    (void)rc;
+    exec_sched_ensure_root();
+    if (g_sched[g_cur_slot].is_root) return;
+    g_sched[g_cur_slot].state = SCHED_ZOMBIE;
+    for (;;) {
+        int next = exec_sched_pick_next(g_cur_slot);
+        if (next >= 0) {
+            exec_sched_switch_to(next);
+        }
+        intuition_poll_input();
+        intuition_process_tick();
+        mui_tick_all();
+        net_poll();
+        if (exec_sched_pick_next(g_cur_slot) < 0 && g_sched[0].state == SCHED_WAITING) {
+            exec_sched_switch_to(0);
+        }
+    }
+}
+
 /* ==================== Tasks, Signals & Semaphores ==================== */
 struct Task *exec_find_task(const char *name) {
+    exec_sched_ensure_root();
     if (!name) return g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
+    if (g_sysbase->ThisTask && g_sysbase->ThisTask->tc_Node.ln_Name &&
+        k68_stricmp(name, g_sysbase->ThisTask->tc_Node.ln_Name) == 0) {
+        return g_sysbase->ThisTask;
+    }
     if (g_root_proc.pr_Task.tc_Node.ln_Name && k68_stricmp(name, g_root_proc.pr_Task.tc_Node.ln_Name) == 0)
         return &g_root_proc.pr_Task;
+    for (int i = 0; i < EXEC_MAX_TASKS; i++) {
+        if (g_sched[i].state == SCHED_UNUSED || g_sched[i].state == SCHED_ZOMBIE || !g_sched[i].task) continue;
+        if (g_sched[i].task->tc_Node.ln_Name &&
+            k68_stricmp(name, g_sched[i].task->tc_Node.ln_Name) == 0) {
+            return g_sched[i].task;
+        }
+    }
     return (struct Task *)exec_find_name(&g_sysbase->TaskReady, name);
 }
 
@@ -597,8 +877,20 @@ APTR exec_add_task(struct Task *task, APTR initPC, APTR finalPC) {
 }
 
 void exec_rem_task(struct Task *task) {
-    if (!task || task == &g_root_proc.pr_Task) return;
-    exec_remove(&task->tc_Node);
+    exec_sched_ensure_root();
+    if (!task || task == g_sysbase->ThisTask) {
+        if (!exec_is_root_task()) exec_task_finish(0);
+        return;
+    }
+    if (task == &g_root_proc.pr_Task) return;
+    if (task->tc_Node.ln_Succ && task->tc_Node.ln_Pred) exec_remove(&task->tc_Node);
+    for (int i = 1; i < EXEC_MAX_TASKS; i++) {
+        if (g_sched[i].task == task && g_sched[i].state != SCHED_UNUSED) {
+            g_sched[i].state = SCHED_ZOMBIE;
+            exec_sched_reap_zombies(g_cur_slot);
+            break;
+        }
+    }
 }
 
 BYTE exec_set_task_pri(struct Task *t, LONG pri) {
@@ -615,11 +907,8 @@ ULONG exec_set_signal(ULONG newSigs, ULONG sigMask) {
     return old;
 }
 
-extern void intuition_poll_input(void);
-extern void intuition_process_tick(void);
-extern BOOL intuition_has_userport_windows(void);
-
 ULONG exec_wait_sig(ULONG sigSet) {
+    exec_sched_ensure_root();
     struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     if (sigSet == 0) return 0;
     ULONG got = t->tc_SigRecvd & sigSet;
@@ -627,10 +916,32 @@ ULONG exec_wait_sig(ULONG sigSet) {
         t->tc_SigRecvd &= ~got;
         return got;
     }
-    if (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows()) {
-        extern void gfx_present(void);
-        gfx_present();
+    int has_ui = (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows());
+    if (has_ui || exec_has_other_tasks()) {
+        if (has_ui) {
+            extern void gfx_present(void);
+            gfx_present();
+        }
+        BYTE saved_td = g_sysbase->TDNestCnt;
         for (;;) {
+            g_sched[g_cur_slot].state = SCHED_WAITING;
+            g_sched[g_cur_slot].wait_mask = sigSet;
+            g_sched[g_cur_slot].wait_port = NULL;
+            int next = exec_sched_pick_next(g_cur_slot);
+            if (next >= 0) {
+                g_sysbase->TDNestCnt = -1;
+                exec_sched_switch_to(next);
+                g_sysbase->TDNestCnt = saved_td;
+            }
+            g_sched[g_cur_slot].state = SCHED_RUNNING;
+            g_sched[g_cur_slot].wait_mask = 0;
+
+            got = t->tc_SigRecvd & sigSet;
+            if (got) {
+                t->tc_SigRecvd &= ~got;
+                return got;
+            }
+
             extern int kcon_serial_try_getc(void);
             int ch = kcon_try_getc();
             if (ch < 0) ch = kcon_serial_try_getc();
@@ -645,18 +956,35 @@ ULONG exec_wait_sig(ULONG sigSet) {
             intuition_process_tick();
             mui_tick_all();
             net_poll();
+
             got = t->tc_SigRecvd & sigSet;
             if (got) {
                 t->tc_SigRecvd &= ~got;
                 return got;
             }
+            has_ui = (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows());
+            if (!has_ui && !exec_has_other_tasks()) return 0;
         }
     }
     return 0;
 }
 
 void exec_signal_task(struct Task *t, ULONG sigSet) {
-    if (t) t->tc_SigRecvd |= sigSet;
+    if (!t) return;
+    t->tc_SigRecvd |= sigSet;
+    if (!g_sched_inited) return;
+    int woke_higher = 0;
+    struct Task *cur = g_sysbase ? g_sysbase->ThisTask : NULL;
+    for (int i = 0; i < EXEC_MAX_TASKS; i++) {
+        exec_sched_slot_t *s = &g_sched[i];
+        if (s->task == t && s->state == SCHED_WAITING && (s->wait_mask & sigSet)) {
+            s->state = SCHED_READY;
+            if (cur && (int)t->tc_Node.ln_Pri > (int)cur->tc_Node.ln_Pri) woke_higher = 1;
+        }
+    }
+    if (woke_higher && g_sysbase && g_sysbase->TDNestCnt < 0 && g_sysbase->IDNestCnt < 0) {
+        (void)exec_yield();
+    }
 }
 
 LONG exec_alloc_signal(LONG sigNum) {
@@ -1051,7 +1379,11 @@ void exec_delete_port(struct MsgPort *mp) {
     exec_free_mem(mp, sizeof(struct MsgPort));
 }
 void exec_delete_msgport(struct MsgPort *mp) { exec_delete_port(mp); }
-void exec_add_port(struct MsgPort *mp) { if (mp) exec_enqueue_node(&g_sysbase->PortList, &mp->mp_Node); }
+void exec_add_port(struct MsgPort *mp) {
+    if (!mp) return;
+    exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
+    exec_enqueue_node(&g_sysbase->PortList, &mp->mp_Node);
+}
 void exec_rem_port(struct MsgPort *mp) { if (mp) exec_remove(&mp->mp_Node); }
 struct MsgPort *exec_find_port(const char *name) { return (struct MsgPort *)exec_find_name(&g_sysbase->PortList, name); }
 
@@ -1059,8 +1391,18 @@ void exec_put_msg(struct MsgPort *mp, struct Message *msg) {
     if (!mp || !msg) return;
     extern int dos_try_dispatch_packet(struct MsgPort *mp, struct Message *msg);
     if (dos_try_dispatch_packet(mp, msg)) return;
+    if (!mp->mp_MsgList.lh_Head || !mp->mp_MsgList.lh_TailPred) {
+        exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
+    }
     exec_add_tail(&mp->mp_MsgList, &msg->mn_Node);
     if (arexx_try_dispatch_port_msg(mp, msg)) return;
+    if (g_sched_inited) {
+        for (int i = 0; i < EXEC_MAX_TASKS; i++) {
+            if (g_sched[i].state == SCHED_WAITING && g_sched[i].wait_port == mp) {
+                g_sched[i].state = SCHED_READY;
+            }
+        }
+    }
     if (mp->mp_Flags == 0 && mp->mp_SigTask && mp->mp_SigBit < 32) {
         exec_signal_task((struct Task *)mp->mp_SigTask, 1UL << mp->mp_SigBit);
     }
@@ -1074,19 +1416,40 @@ struct Message *exec_get_msg(struct MsgPort *mp) {
 }
 struct Message *exec_wait_port(struct MsgPort *mp) {
     if (!mp) return NULL;
-    if (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail &&
+    exec_sched_ensure_root();
+    if (!mp->mp_MsgList.lh_Head || !mp->mp_MsgList.lh_TailPred) {
+        exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
+    }
+    if ((!mp->mp_MsgList.lh_Head || !mp->mp_MsgList.lh_Head->ln_Succ) &&
         (mui_has_active_apps() || intuition_has_userport_windows() || reaction_has_active_windows())) {
         extern void gfx_present(void);
         gfx_present();
     }
-    while (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail) {
+    BYTE saved_td = g_sysbase->TDNestCnt;
+    while (!mp->mp_MsgList.lh_Head || !mp->mp_MsgList.lh_Head->ln_Succ) {
+        g_sched[g_cur_slot].state = SCHED_WAITING;
+        g_sched[g_cur_slot].wait_port = mp;
+        g_sched[g_cur_slot].wait_mask = (mp->mp_Flags == 0 && mp->mp_SigBit < 32) ? (1UL << mp->mp_SigBit) : 0U;
+        int next = exec_sched_pick_next(g_cur_slot);
+        if (next >= 0) {
+            g_sysbase->TDNestCnt = -1;
+            exec_sched_switch_to(next);
+            g_sysbase->TDNestCnt = saved_td;
+        }
+        g_sched[g_cur_slot].state = SCHED_RUNNING;
+        g_sched[g_cur_slot].wait_port = NULL;
+        g_sched[g_cur_slot].wait_mask = 0U;
+        if (mp->mp_MsgList.lh_Head && mp->mp_MsgList.lh_Head->ln_Succ) {
+            break;
+        }
+
         extern int kcon_serial_try_getc(void);
         int ch = kcon_try_getc();
         if (ch < 0) ch = kcon_serial_try_getc();
         if (ch == 0x03) { /* Ctrl-C closes matching window or breaks WaitPort safely */
             extern void intuition_close_port_window(struct MsgPort *mp);
             intuition_close_port_window(mp);
-            if (mp->mp_MsgList.lh_Head != (struct Node *)&mp->mp_MsgList.lh_Tail) {
+            if (mp->mp_MsgList.lh_Head && mp->mp_MsgList.lh_Head->ln_Succ) {
                 break;
             }
             struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
@@ -1454,7 +1817,8 @@ struct TextFont;
 
 void exec_sync_lib_bases(struct Window *act_win, struct Screen *act_scr,
                          struct Screen *first_scr, WORD mx, WORD my,
-                         ULONG sec, ULONG usec, struct TextFont *def_font) {
+                         ULONG sec, ULONG usec, struct TextFont *def_font,
+                         WORD scr_w, WORD scr_h) {
     if (g_int_base_ptr) {
         fs_wr32be(g_int_base_ptr + 52, (uint32_t)(uintptr_t)act_win);
         fs_wr32be(g_int_base_ptr + 56, (uint32_t)(uintptr_t)act_scr);
@@ -1464,8 +1828,18 @@ void exec_sync_lib_bases(struct Window *act_win, struct Screen *act_scr,
         fs_wr32be(g_int_base_ptr + 72, sec);
         fs_wr32be(g_int_base_ptr + 76, usec);
     }
-    if (g_gfx_base_ptr && def_font) {
-        fs_wr32be(g_gfx_base_ptr + 154, (uint32_t)(uintptr_t)def_font);
+    if (g_gfx_base_ptr) {
+        if (def_font) fs_wr32be(g_gfx_base_ptr + 154, (uint32_t)(uintptr_t)def_font);
+        uint16_t gw = (scr_w > 0) ? (uint16_t)scr_w : 1024U;
+        uint16_t gh = (scr_h > 0) ? (uint16_t)scr_h : 768U;
+        uint16_t nrows = (gh >= 512U) ? (uint16_t)(gh / 2U) : gh;
+        fs_wr16be(g_gfx_base_ptr + 206, 0x0004U); /* DisplayFlags: PAL */
+        fs_wr16be(g_gfx_base_ptr + 212, gh);      /* MaxDisplayRow */
+        fs_wr16be(g_gfx_base_ptr + 214, gw);      /* MaxDisplayColumn */
+        fs_wr16be(g_gfx_base_ptr + 216, nrows);   /* NormalDisplayRows (interlaced = 2*nrows) */
+        fs_wr16be(g_gfx_base_ptr + 218, gw);      /* NormalDisplayColumns */
+        fs_wr16be(g_gfx_base_ptr + 220, 1142U);   /* NormalDPMX (dots/meter, standard PAL) */
+        fs_wr16be(g_gfx_base_ptr + 222, 1200U);   /* NormalDPMY (dots/meter, standard PAL) */
     }
 }
 
@@ -1620,8 +1994,8 @@ static const lvo_ent_t g_exec_lvos[] = {
     { 78,  (APTR)lvo2_exec_initstruct },{ 84,  (APTR)lvo2_exec_makelib },
     { 90,  (APTR)lvo2_exec_makefuncs }, { 96,  (APTR)lvo2_exec_findres },
     { 102, (APTR)lvo2_exec_initres },   { 120, (APTR)lvo2_exec_noop },
-    { 126, (APTR)lvo2_exec_noop },      { 132, (APTR)lvo2_exec_noop },
-    { 138, (APTR)lvo2_exec_noop },      { 186, (APTR)lvo2_exec_allocate },
+    { 126, (APTR)lvo2_exec_noop },      { 132, (APTR)lvo2_exec_forbid },
+    { 138, (APTR)lvo2_exec_permit },    { 186, (APTR)lvo2_exec_allocate },
     { 192, (APTR)lvo2_exec_deallocate },{ 198, (APTR)lvo_exec_allocmem },
     { 204, (APTR)lvo2_exec_allocabs },  { 210, (APTR)lvo_exec_freemem },
     { 216, (APTR)lvo_exec_availmem },   { 222, (APTR)lvo2_exec_allocentry },
@@ -1729,6 +2103,8 @@ void exec_init(void) {
     g_sysbase->VBlankFrequency = 50;
     g_sysbase->PowerSupplyFrequency = 50;
     g_sysbase->ex_EClockFrequency = 709379U;
+    g_sysbase->TDNestCnt = -1;
+    g_sysbase->IDNestCnt = -1;
 
     exec_new_list(&g_sysbase->MemList, 0);
     exec_new_list(&g_sysbase->ResourceList, NT_RESOURCE);
@@ -2708,14 +3084,19 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
             }
         }
     }
-    if (!n) return NULL;
-    struct Library *lib = (struct Library *)n;
-    if (ver > 0 && lib->lib_Version < ver) return NULL;
-    if (lib->lib_Flags & LIBF_DISK_HUNK) {
-        return (struct Library *)k68_call_lib_lvo(lib, -6, ver, 0, NULL);
+    struct Library *res = NULL;
+    if (n) {
+        struct Library *lib = (struct Library *)n;
+        if (ver == 0 || lib->lib_Version >= ver) {
+            if (lib->lib_Flags & LIBF_DISK_HUNK) {
+                res = (struct Library *)k68_call_lib_lvo(lib, -6, ver, 0, NULL);
+            } else {
+                lib->lib_OpenCnt++;
+                res = lib;
+            }
+        }
     }
-    lib->lib_OpenCnt++;
-    return lib;
+    return res;
 }
 
 struct Library *exec_old_open_library(const char *name) {

@@ -1328,6 +1328,7 @@ struct TextFont *font_open_sfnt_buf(UBYTE *buf, ULONG len, const char *name, UWO
     const char *base = name ? name : (is_cff ? "opentype.otf" : "truetype.ttf");
     for (const char *p = base; *p; p++) if (*p == '/' || *p == ':' || *p == '\\') base = p + 1;
     wb_strncpy(tf->tf_FontName, base, sizeof(tf->tf_FontName) - 1);
+    tf->tf_Message.mn_Node.ln_Name = tf->tf_FontName;
     if (d->name_tbl.len >= 6) {
         sfnt_read_name_str(buf + d->name_tbl.off, d->name_tbl.len, 1, tf->tf_FamilyName, sizeof(tf->tf_FamilyName));
         sfnt_read_name_str(buf + d->name_tbl.off, d->name_tbl.len, 2, tf->tf_StyleName, sizeof(tf->tf_StyleName));

@@ -491,7 +491,7 @@ static void fo_update_preview(fo_modal_t *fm) {
     if (!fm->afh || fm->sel < 0 || fm->sel >= fm->n_names) return;
     struct AvailFonts *af = &fm->afh->afh_Entries[fm->map[fm->sel]];
     struct TextAttr ta;
-    ta.ta_Name = af->af_Name;
+    ta.ta_Name = af->af_Attr.ta_Name;
     ta.ta_YSize = fm->sz;
     ta.ta_Style = fo_cur_style(fm);
     ta.ta_Flags = 0;
@@ -549,11 +549,13 @@ static void fo_event(struct Window *w, struct IntuiMessage *m) {
         if (g->GadgetID == 1) {
             if (fm->afh && fm->sel >= 0 && fm->sel < fm->n_names) {
                 struct AvailFonts *af = &fm->afh->afh_Entries[fm->map[fm->sel]];
-                wb_strncpy(fm->fo->fo_Name, af->af_Name, sizeof(fm->fo->fo_Name) - 1);
+                const char *fn = af->af_Attr.ta_Name ? af->af_Attr.ta_Name : "";
+                wb_strncpy(fm->fo->fo_Name, fn, sizeof(fm->fo->fo_Name) - 1);
                 fm->fo->fo_Attr.ta_Name = fm->fo->fo_Name;
                 fm->fo->fo_Attr.ta_YSize = fm->sz;
                 fm->fo->fo_Attr.ta_Style = fo_cur_style(fm);
-                fm->fo->fo_FontKind = af->af_FontKind;
+                fm->fo->fo_FontKind = fm->preview_tf ? fm->preview_tf->tf_FontKind
+                                    : ((af->af_Type & AFF_OTAG) ? FONTKIND_INTELLIFONT : FONTKIND_BITMAP);
             }
             fm->done = TRUE; fm->ok = TRUE;
         } else if (g->GadgetID == 2) { fm->done = TRUE; fm->ok = FALSE; }
@@ -735,24 +737,25 @@ BOOL AslRequest(APTR req, const struct TagItem *tags) {
         fm->italic = (fm->fo->fo_Attr.ta_Style & FSF_ITALIC) != 0;
         fm->under = (fm->fo->fo_Attr.ta_Style & FSF_UNDERLINED) != 0;
 
-        LONG af_cap = (LONG)(sizeof(struct AvailFontsHeader) + 96 * sizeof(struct AvailFonts));
+        LONG af_cap = 4096;
         fm->afh = (struct AvailFontsHeader *)wb_zalloc((size_t)af_cap);
         if (fm->afh) {
-            LONG deficit = AvailFonts(fm->afh, af_cap, AFF_DISK | AFF_MEMORY);
+            LONG deficit = AvailFonts(fm->afh, af_cap, AFF_DISK | AFF_MEMORY | AFF_TYPE);
             if (deficit > 0) {
-                LONG new_cap = af_cap + deficit + (LONG)sizeof(struct AvailFonts);
+                LONG new_cap = af_cap + deficit + 64;
                 struct AvailFontsHeader *bigger = (struct AvailFontsHeader *)wb_zalloc((size_t)new_cap);
                 if (bigger) {
                     wb_free(fm->afh);
                     fm->afh = bigger;
                     af_cap = new_cap;
-                    (void)AvailFonts(fm->afh, af_cap, AFF_DISK | AFF_MEMORY);
+                    (void)AvailFonts(fm->afh, af_cap, AFF_DISK | AFF_MEMORY | AFF_TYPE);
                 }
             }
             int nf = (int)fm->afh->afh_NumEntries;
             fm->n_names = 0;
             for (int i = 0; i < nf && fm->n_names < 95; i++) {
-                const char *nm = fm->afh->afh_Entries[i].af_Name;
+                const char *nm = fm->afh->afh_Entries[i].af_Attr.ta_Name;
+                if (!nm) continue;
                 BOOL dup = FALSE;
                 for (int j = 0; j < fm->n_names; j++) {
                     if (wb_stricmp(fm->names[j], nm) == 0) { dup = TRUE; break; }

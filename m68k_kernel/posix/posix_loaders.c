@@ -9284,11 +9284,13 @@ int elf32_m68k_exec(const char *path, int argc, char **argv) {
 #define HUNK_DEBUG        0x03F1U
 #define HUNK_END          0x03F2U
 #define HUNK_HEADER       0x03F3U
+#define HUNK_OVERLAY      0x03F5U
+#define HUNK_BREAK        0x03F6U
 #define HUNK_DREL32       0x03F7U
 #define HUNK_DREL16       0x03F8U
 #define HUNK_RELOC32SHORT 0x03FCU
 #define HUNK_RELRELOC32   0x03FDU
-#define HUNK_MAX_COUNT    64U
+#define HUNK_MAX_COUNT    256U
 #define HUNK_MAX_BYTES    (8U * 1024U * 1024U)
 
 static const char *hunk_basename(const char *path) {
@@ -9315,45 +9317,41 @@ static void hunk_parent_dir(const char *path, char *out, size_t out_sz) {
     out[len] = '\0';
 }
 
-static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_out,
-                           uint32_t *seg_sz_out, uint32_t *nhunks_out) {
-    fs_stat_t st;
-    if (!path || vfs_stat(path, &st) != 0 || (st.mode & FS_MODE_IFDIR) ||
-        st.size < 16 || st.size > HUNK_MAX_BYTES) {
-        return -1;
+static uint8_t *hunk_resolve_target(uint32_t target, uint32_t first_h, uint32_t nhunks,
+                                    uint8_t **segs_out, const uint32_t *ovl_hunk_table) {
+    if (target >= first_h && (target - first_h) < nhunks) {
+        return segs_out[target - first_h];
     }
-    uint32_t alloc_sz = (uint32_t)st.size;
-    int used_exec_buf = 0;
-    uint8_t *buf = NULL;
-    if (alloc_sz > 512U * 1024U) {
-        buf = (uint8_t *)exec_alloc_mem(alloc_sz, MEMF_PUBLIC);
-        used_exec_buf = 1;
-    } else {
-        buf = (uint8_t *)k68_malloc(alloc_sz);
+    if (ovl_hunk_table && target < 1024U) {
+        BPTR tb = (BPTR)fs_rd32be((const uint8_t *)ovl_hunk_table + target * 4U);
+        if (tb) return ((uint8_t *)BADDR(tb)) + 4U;
     }
-    if (!buf) return -1;
-    uint32_t sz = 0;
-    int rrc = vfs_read_all(path, buf, alloc_sz, &sz);
-    if (rrc != 0 || sz < 16 || fs_rd32be(buf) != HUNK_HEADER) {
-        if (used_exec_buf) exec_free_mem(buf, alloc_sz);
-        else k68_free(buf);
+    return NULL;
+}
+
+static int hunk_parse_buf_at(const char *path, const uint8_t *buf, uint32_t sz,
+                             uint32_t start_off, uint32_t *ovl_hunk_table,
+                             uint8_t **raw_out, uint8_t **segs_out,
+                             uint32_t *seg_sz_out, uint32_t *nhunks_out,
+                             uint32_t *first_h_out) {
+    if (!buf || start_off + 16U > sz || fs_rd32be(buf + start_off) != HUNK_HEADER) {
         return -1;
     }
 
-    uint32_t off = 4;
+    uint32_t off = start_off + 4U;
     while (off + 4U <= sz) {
         uint32_t nl = fs_rd32be(buf + off); off += 4;
         if (nl == 0) break;
-        if (off + nl * 4U > sz) goto fail_buf;
+        if (off + nl * 4U > sz) return -1;
         off += nl * 4U;
     }
-    if (off + 12U > sz) goto fail_buf;
+    if (off + 12U > sz) return -1;
     off += 4; /* tbl_sz */
     uint32_t first_h = fs_rd32be(buf + off); off += 4;
     uint32_t last_h  = fs_rd32be(buf + off); off += 4;
-    if (last_h < first_h) goto fail_buf;
+    if (last_h < first_h) return -1;
     uint32_t nhunks = last_h - first_h + 1U;
-    if (nhunks == 0 || nhunks > HUNK_MAX_COUNT) goto fail_buf;
+    if (nhunks == 0 || nhunks > HUNK_MAX_COUNT) return -1;
 
     for (uint32_t i = 0; i < nhunks; i++) {
         if (off + 4U > sz) goto fail_segs;
@@ -9401,11 +9399,11 @@ static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_o
                 if (cnt == 0) break;
                 if (off + 4U > sz) break;
                 uint32_t target = fs_rd32be(buf + off); off += 4;
-                int tidx = (target >= first_h && (target - first_h) < nhunks) ? (int)(target - first_h) : -1;
+                uint8_t *tseg = hunk_resolve_target(target, first_h, nhunks, segs_out, ovl_hunk_table);
                 for (uint32_t r = 0; r < cnt && off + 4U <= sz; r++) {
                     uint32_t roff = fs_rd32be(buf + off); off += 4;
-                    if (cur < 0 || cur >= (int)nhunks || tidx < 0) continue;
-                    uint32_t tbase = (uint32_t)(uintptr_t)segs_out[tidx];
+                    if (cur < 0 || cur >= (int)nhunks || !tseg) continue;
+                    uint32_t tbase = (uint32_t)(uintptr_t)tseg;
                     uint32_t caddr = (uint32_t)(uintptr_t)(segs_out[cur] + roff);
                     if (htype == HUNK_RELOC32 && roff + 4U <= seg_sz_out[cur]) {
                         fs_wr32be(segs_out[cur] + roff, fs_rd32be(segs_out[cur] + roff) + tbase);
@@ -9426,11 +9424,11 @@ static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_o
                 if (cnt == 0) break;
                 if (off + 2U > sz) break;
                 uint16_t target = fs_rd16be(buf + off); off += 2;
-                int tidx = (target >= first_h && (target - first_h) < nhunks) ? (int)(target - first_h) : -1;
+                uint8_t *tseg = hunk_resolve_target(target, first_h, nhunks, segs_out, ovl_hunk_table);
                 for (uint16_t r = 0; r < cnt && off + 2U <= sz; r++) {
                     uint16_t roff = fs_rd16be(buf + off); off += 2;
-                    if (cur < 0 || cur >= (int)nhunks || tidx < 0) continue;
-                    uint32_t tbase = (uint32_t)(uintptr_t)segs_out[tidx];
+                    if (cur < 0 || cur >= (int)nhunks || !tseg) continue;
+                    uint32_t tbase = (uint32_t)(uintptr_t)tseg;
                     if ((htype == HUNK_RELOC32SHORT || htype == HUNK_DREL32) && (uint32_t)roff + 4U <= seg_sz_out[cur]) {
                         fs_wr32be(segs_out[cur] + roff, fs_rd32be(segs_out[cur] + roff) + tbase);
                     } else if (htype == HUNK_DREL16 && (uint32_t)roff + 2U <= seg_sz_out[cur]) {
@@ -9477,21 +9475,62 @@ static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_o
             }
         } else if (htype == HUNK_END) {
             if (cur + 1 >= (int)nhunks) break;
+        } else if (htype == HUNK_BREAK) {
+            break;
         } else {
             break;
         }
     }
 
-    if (used_exec_buf) exec_free_mem(buf, alloc_sz);
-    else k68_free(buf);
-    if (!raw_out[0]) return -1;
-    /* AmigaDOS HUNK_OVERLAY (0x3F5): store open BPTR FileHandle at seg0+8 (replacing 'SFX!' etc.) */
-    if (segs_out[0] && seg_sz_out[0] >= 16U && fs_rd32be(segs_out[0] + 4U) == 0x0000ABCDU) {
+    if (!raw_out[0]) goto fail_segs;
+
+    if (ovl_hunk_table) {
+        for (uint32_t i = 0; i < nhunks; i++) {
+            BPTR sb = (BPTR)(((uintptr_t)(raw_out[i] + 4U)) >> 2);
+            fs_wr32be((uint8_t *)ovl_hunk_table + (first_h + i) * 4U, (uint32_t)sb);
+        }
+    } else if (off + 8U <= sz && (fs_rd32be(buf + off) & 0x3FFFFFFFU) == HUNK_OVERLAY) {
+        uint32_t tbl_longs = fs_rd32be(buf + off + 4U);
+        uint32_t tbl_words = tbl_longs + 1U;
+        if (tbl_longs <= 16384U && off + 8U + tbl_words * 4U <= sz) {
+            uint32_t ovl_sz = (tbl_words + 1U) * 4U;
+            uint8_t *ovl_alloc = (uint8_t *)exec_alloc_mem(ovl_sz, MEMF_PUBLIC | MEMF_CLEAR);
+            uint32_t ht_slots = (nhunks + 32U > 256U) ? (nhunks + 32U) : 256U;
+            uint32_t ht_sz = (ht_slots + 1U) * 4U;
+            uint8_t *ht_alloc = (uint8_t *)exec_alloc_mem(ht_sz, MEMF_PUBLIC | MEMF_CLEAR);
+            if (ovl_alloc && ht_alloc) {
+                fs_wr32be(ovl_alloc, ovl_sz);
+                k68_memcpy(ovl_alloc + 4U, buf + off + 8U, tbl_words * 4U);
+                BPTR ovl_table_bptr = (BPTR)(((uintptr_t)(ovl_alloc + 4U)) >> 2);
+
+                fs_wr32be(ht_alloc, ht_sz);
+                for (uint32_t i = 0; i < nhunks; i++) {
+                    BPTR sb = (BPTR)(((uintptr_t)(raw_out[i] + 4U)) >> 2);
+                    fs_wr32be(ht_alloc + 4U + i * 4U, (uint32_t)sb);
+                }
+                BPTR hunk_table_bptr = (BPTR)(((uintptr_t)(ht_alloc + 4U)) >> 2);
+
+                if (segs_out[0] && seg_sz_out[0] >= 24U && fs_rd32be(segs_out[0] + 4U) == 0x0000ABCDU) {
+                    extern BPTR dos_Open(const char *name, LONG accessMode);
+                    BPTR ovl_fh = dos_Open(path, 1005 /* MODE_OLDFILE */);
+                    fs_wr32be(segs_out[0] + 8U,  (uint32_t)ovl_fh);
+                    fs_wr32be(segs_out[0] + 12U, (uint32_t)ovl_table_bptr);
+                    fs_wr32be(segs_out[0] + 16U, (uint32_t)hunk_table_bptr);
+                    fs_wr32be(segs_out[0] + 20U, 0U);
+                }
+            } else {
+                if (ovl_alloc) exec_free_mem(ovl_alloc, ovl_sz);
+                if (ht_alloc) exec_free_mem(ht_alloc, ht_sz);
+            }
+        }
+    } else if (segs_out[0] && seg_sz_out[0] >= 16U && fs_rd32be(segs_out[0] + 4U) == 0x0000ABCDU) {
         extern BPTR dos_Open(const char *name, LONG accessMode);
         BPTR ovl_fh = dos_Open(path, 1005 /* MODE_OLDFILE */);
         if (ovl_fh) fs_wr32be(segs_out[0] + 8U, (uint32_t)ovl_fh);
     }
+
     *nhunks_out = nhunks;
+    if (first_h_out) *first_h_out = first_h;
     k68_pflusha_asm();
     return 0;
 
@@ -9503,22 +9542,71 @@ fail_segs:
             segs_out[j] = NULL;
         }
     }
-fail_buf:
-    if (used_exec_buf) exec_free_mem(buf, alloc_sz);
-    else k68_free(buf);
     return -1;
 }
 
-BPTR hunk_load_seglist(const char *path) {
-    uint8_t *raws[HUNK_MAX_COUNT];
-    uint8_t *segs[HUNK_MAX_COUNT];
-    uint32_t seg_sz[HUNK_MAX_COUNT];
+static int hunk_parse_file_at(const char *path, uint32_t start_off, uint32_t *ovl_hunk_table,
+                              uint8_t **raw_out, uint8_t **segs_out,
+                              uint32_t *seg_sz_out, uint32_t *nhunks_out) {
+    fs_stat_t st;
+    if (!path || vfs_stat(path, &st) != 0 || (st.mode & FS_MODE_IFDIR) ||
+        st.size < 16 || st.size > HUNK_MAX_BYTES) {
+        return -1;
+    }
+    uint32_t alloc_sz = (uint32_t)st.size;
+    int used_exec_buf = 0;
+    uint8_t *buf = NULL;
+    if (alloc_sz > 512U * 1024U) {
+        buf = (uint8_t *)exec_alloc_mem(alloc_sz, MEMF_PUBLIC);
+        used_exec_buf = 1;
+    } else {
+        buf = (uint8_t *)k68_malloc(alloc_sz);
+    }
+    if (!buf) return -1;
+    uint32_t sz = 0;
+    int rrc = vfs_read_all(path, buf, alloc_sz, &sz);
+    int rc = -1;
+    if (rrc == 0 && sz >= start_off + 16U) {
+        rc = hunk_parse_buf_at(path, buf, sz, start_off, ovl_hunk_table,
+                               raw_out, segs_out, seg_sz_out, nhunks_out, NULL);
+    }
+    if (used_exec_buf) exec_free_mem(buf, alloc_sz);
+    else k68_free(buf);
+    return rc;
+}
+
+static int hunk_parse_file(const char *path, uint8_t **raw_out, uint8_t **segs_out,
+                           uint32_t *seg_sz_out, uint32_t *nhunks_out) {
+    return hunk_parse_file_at(path, 0U, NULL, raw_out, segs_out, seg_sz_out, nhunks_out);
+}
+
+BPTR hunk_load_seglist_at(const char *path, uint32_t start_off, BPTR hunk_table_bptr) {
+    uint8_t **raws = (uint8_t **)k68_malloc(HUNK_MAX_COUNT * sizeof(uint8_t *));
+    uint8_t **segs = (uint8_t **)k68_malloc(HUNK_MAX_COUNT * sizeof(uint8_t *));
+    uint32_t *seg_sz = (uint32_t *)k68_malloc(HUNK_MAX_COUNT * sizeof(uint32_t));
+    if (!raws || !segs || !seg_sz) {
+        if (raws) k68_free(raws);
+        if (segs) k68_free(segs);
+        if (seg_sz) k68_free(seg_sz);
+        return 0;
+    }
+    k68_memset(raws, 0, HUNK_MAX_COUNT * sizeof(uint8_t *));
+    k68_memset(segs, 0, HUNK_MAX_COUNT * sizeof(uint8_t *));
+    k68_memset(seg_sz, 0, HUNK_MAX_COUNT * sizeof(uint32_t));
     uint32_t nhunks = 0;
-    k68_memset(raws, 0, sizeof(raws));
-    k68_memset(segs, 0, sizeof(segs));
-    k68_memset(seg_sz, 0, sizeof(seg_sz));
-    if (hunk_parse_file(path, raws, segs, seg_sz, &nhunks) != 0 || !raws[0]) return 0;
-    return (BPTR)(((uintptr_t)(raws[0] + 4U)) >> 2);
+    uint32_t *ht = hunk_table_bptr ? (uint32_t *)BADDR(hunk_table_bptr) : NULL;
+    BPTR res = 0;
+    if (hunk_parse_file_at(path, start_off, ht, raws, segs, seg_sz, &nhunks) == 0 && raws[0]) {
+        res = (BPTR)(((uintptr_t)(raws[0] + 4U)) >> 2);
+    }
+    k68_free(raws);
+    k68_free(segs);
+    k68_free(seg_sz);
+    return res;
+}
+
+BPTR hunk_load_seglist(const char *path) {
+    return hunk_load_seglist_at(path, 0U, 0);
 }
 
 void hunk_free_seglist(BPTR seg) {
@@ -9539,6 +9627,10 @@ void hunk_free_seglist(BPTR seg) {
         seg = next;
     }
 }
+
+BPTR     g_last_hunk_seg = 0;
+uint32_t g_last_hunk_stk = 0;
+uint32_t g_last_hunk_stk_sz = 0;
 
 int hunk_amiga_exec(const char *path, const char *args) {
     BPTR seg = hunk_load_seglist(path);
@@ -9578,9 +9670,17 @@ int hunk_amiga_exec(const char *path, const char *args) {
         proc->pr_StackSize = 65536U;
     }
 
+    g_last_hunk_seg = seg;
+    g_last_hunk_stk = (uint32_t)(uintptr_t)stk;
+    g_last_hunk_stk_sz = stk ? 65536U : 0U;
+
     void *entry = (void *)((uint8_t *)BADDR(seg) + 4U);
     void *stop = stk ? (void *)(stk + 65536U - 16U) : NULL;
     int rc = k68_exec_hunk_entry_ex(entry, argbuf, arglen, stop, (void *)g_sysbase);
+
+    g_last_hunk_seg = 0;
+    g_last_hunk_stk = 0;
+    g_last_hunk_stk_sz = 0;
 
     if (proc && stk) {
         proc->pr_Task.tc_SPLower = old_spl;
@@ -9693,15 +9793,22 @@ int hunk_amiga_exec_wb(const char *path, const char *arg_path_opt) {
 extern void *k68_call_lib_init(void *fn, uint32_t d0_arg, void *a0_arg, void *a6_base);
 
 static struct Library *hunk_load_resident(const char *path, UBYTE expected_type) {
-    uint8_t *raws[HUNK_MAX_COUNT];
-    uint8_t *segs[HUNK_MAX_COUNT];
-    uint32_t seg_sz[HUNK_MAX_COUNT];
-    uint32_t nhunks = 0;
-    k68_memset(raws, 0, sizeof(raws));
-    k68_memset(segs, 0, sizeof(segs));
-    k68_memset(seg_sz, 0, sizeof(seg_sz));
-    if (hunk_parse_file(path, raws, segs, seg_sz, &nhunks) != 0 || !segs[0] || seg_sz[0] < 26U) {
+    uint8_t **raws = (uint8_t **)k68_malloc(HUNK_MAX_COUNT * sizeof(uint8_t *));
+    uint8_t **segs = (uint8_t **)k68_malloc(HUNK_MAX_COUNT * sizeof(uint8_t *));
+    uint32_t *seg_sz = (uint32_t *)k68_malloc(HUNK_MAX_COUNT * sizeof(uint32_t));
+    if (!raws || !segs || !seg_sz) {
+        if (raws) k68_free(raws);
+        if (segs) k68_free(segs);
+        if (seg_sz) k68_free(seg_sz);
         return NULL;
+    }
+    k68_memset(raws, 0, HUNK_MAX_COUNT * sizeof(uint8_t *));
+    k68_memset(segs, 0, HUNK_MAX_COUNT * sizeof(uint8_t *));
+    k68_memset(seg_sz, 0, HUNK_MAX_COUNT * sizeof(uint32_t));
+    uint32_t nhunks = 0;
+    struct Library *lib = NULL;
+    if (hunk_parse_file(path, raws, segs, seg_sz, &nhunks) != 0 || !segs[0] || seg_sz[0] < 26U) {
+        goto out;
     }
 
     struct Resident *rt = NULL;
@@ -9720,12 +9827,11 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
     }
     if (!rt) {
         for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
-        return NULL;
+        goto out;
     }
 
     void *seglist_bptr = (void *)(uintptr_t)MKBADDR(raws[0] + 4U);
     k68_pflusha_asm();
-    struct Library *lib = NULL;
     if ((rt->rt_Flags & RTF_AUTOINIT) && rt->rt_Init) {
         uint32_t *ai = (uint32_t *)rt->rt_Init;
         uint32_t pos_sz = ai[0];
@@ -9754,7 +9860,7 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz, MEMF_PUBLIC | MEMF_CLEAR);
         if (!raw) {
             for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
-            return NULL;
+            goto out;
         }
         lib = (struct Library *)(raw + neg_sz);
         for (uint32_t k = 0; k < nfn; k++) {
@@ -9799,6 +9905,10 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
             }
         }
     }
+out:
+    k68_free(raws);
+    k68_free(segs);
+    k68_free(seg_sz);
     return lib;
 }
 

@@ -56,15 +56,6 @@ void InitRequester(APTR req) {
     if (req) wb_memset(req, 0, 112);
 }
 
-BOOL Request(APTR req, struct Window *w) {
-    (void)req; (void)w;
-    return TRUE;
-}
-
-void EndRequest(APTR req, struct Window *w) {
-    (void)req; (void)w;
-}
-
 BOOL DisplayAlert(ULONG alertNumber, const char *string, UWORD height) {
     (void)alertNumber; (void)height;
     DisplayBeep(NULL);

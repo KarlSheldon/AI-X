@@ -60,4 +60,8 @@ struct BitMap *AllocBitMap(ULONG sizex, ULONG sizey, ULONG depth, ULONG flags, s
 void FreeBitMap(struct BitMap *bm);
 void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height);
 
+/* OCS/ECS $00DFF000 software Blitter engine (host-testable) */
+int  gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base);
+void gfx_flush_hw_blitter(void);
+
 #endif

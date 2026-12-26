@@ -44,9 +44,12 @@
 #define IDCMP_MOUSEMOVE      0x00000010U
 #define IDCMP_GADGETDOWN     0x00000020U
 #define IDCMP_GADGETUP       0x00000040U
+#define IDCMP_REQSET         0x00000080U
 #define IDCMP_MENUPICK       0x00000100U
 #define IDCMP_CLOSEWINDOW    0x00000200U
 #define IDCMP_RAWKEY         0x00000400U
+#define IDCMP_REQVERIFY      0x00000800U
+#define IDCMP_REQCLEAR       0x00001000U
 #define IDCMP_ACTIVEWINDOW   0x00040000U
 #define IDCMP_INACTIVEWINDOW 0x00080000U
 #define IDCMP_INTUITICKS     0x00400000U
@@ -106,6 +109,7 @@
 
 #define GACT_RELVERIFY  0x0001U
 #define GACT_IMMEDIATE  0x0002U
+#define GACT_ENDGADGET  0x0004U
 #define GACT_TOGGLESELECT 0x0100U
 #define GACT_LONGINT      0x0800U
 
@@ -113,6 +117,7 @@
 #define GTYP_PROPGADGET   0x0003U
 #define GTYP_STRGADGET    0x0004U
 #define GTYP_CUSTOMGADGET 0x0005U
+#define GTYP_REQGADGET    0x1000U
 #define GTYP_SYSGADGET  0x8000U
 #define GTYP_SIZING     0x0010U
 #define GTYP_WDRAGGING  0x0020U
@@ -120,6 +125,14 @@
 #define GTYP_CLOSE      0x0080U
 #define GTYP_WZOOM      0x0090U
 #define GTYP_WICONIFY   0x00A0U
+
+/* Requester Flags (NDK 3.2) */
+#define POINTREL         0x0001U
+#define PREDRAWN         0x0002U
+#define NOISYREQ         0x0004U
+#define SIMPLEREQ        0x0010U
+#define USEREQIMAGE      0x0020U
+#define NOREQBACKFILL    0x0040U
 
 /* Window Tag IDs */
 #define WA_Dummy         (TAG_USER + 0x63000U)
@@ -492,6 +505,28 @@ void UnlockPubScreen(const char *name, struct Screen *scr);
 APTR GetScreenDrawInfo(struct Screen *scr);
 void FreeScreenDrawInfo(struct Screen *scr, APTR dri);
 ULONG SetGadgetAttrsA(struct Gadget *gad, struct Window *win, APTR req, const struct TagItem *tags);
+
+struct Requester {
+    struct Requester *OlderRequest; /*   0 */
+    WORD  LeftEdge, TopEdge;        /*   4,   6 */
+    WORD  Width, Height;            /*   8,  10 */
+    WORD  RelLeft, RelTop;          /*  12,  14 */
+    struct Gadget    *ReqGadget;    /*  16 */
+    struct Border    *ReqBorder;    /*  20 */
+    struct IntuiText *ReqText;      /*  24 */
+    UWORD Flags;                    /*  28 */
+    UBYTE BackFill;                 /*  30 */
+    UBYTE KludgeFill00;             /*  31 */
+    struct Layer     *ReqLayer;     /*  32 */
+    UBYTE ReqPad1[32];              /*  36..67 */
+    struct BitMap    *ImageBMap;    /*  68 */
+    struct Window    *RWindow;      /*  72 */
+    struct Image     *ReqImage;     /*  76 */
+    UBYTE ReqPad2[32];              /*  80..111 */
+};
+
+BOOL Request(struct Requester *req, struct Window *win);
+void EndRequest(struct Requester *req, struct Window *win);
 
 UWORD AddGadget(struct Window *win, struct Gadget *gad, ULONG pos);
 UWORD RemoveGadget(struct Window *win, struct Gadget *gad);

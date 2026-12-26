@@ -1,5 +1,6 @@
 #ifndef LIBRARIES_DISKFONT_H
 #define LIBRARIES_DISKFONT_H
+#include <stddef.h>
 #include "exec/types.h"
 #include "graphics/text.h"
 
@@ -59,12 +60,14 @@
 
 #define OFF_OPEN           0x0001U
 
-#define AFF_MEMORY   0x01U
-#define AFF_DISK     0x02U
-#define AFF_SCALED   0x04U
-#define AFF_BITMAP   0x08U
-#define AFF_OTAG     0x10U
-#define AFF_TAGGED   0x20U
+#define AFF_MEMORY   0x0001U
+#define AFF_DISK     0x0002U
+#define AFF_SCALED   0x0004U
+#define AFF_BITMAP   0x0008U
+#define AFF_OTAG     0x0010U
+#define AFF_CHARSET  0x0020U
+#define AFF_TYPE     0x0040U
+#define AFF_TAGGED   0x10000UL
 
 struct FontContents {
     char  fc_FileName[256];
@@ -81,14 +84,31 @@ struct FontContentsHeader {
 struct AvailFonts {
     UWORD af_Type;
     struct TextAttr af_Attr;
-    char  af_Name[64];
-    UBYTE af_FontKind; /* FONTKIND_* */
+};
+
+struct TAvailFonts {
+    UWORD taf_Type;
+    struct TTextAttr taf_Attr;
 };
 
 struct AvailFontsHeader {
     UWORD afh_NumEntries;
     struct AvailFonts afh_Entries[1];
 };
+
+struct TAvailFontsHeader {
+    UWORD tafh_NumEntries;
+    struct TAvailFonts tafh_Entries[1];
+};
+
+#ifdef __m68k__
+_Static_assert(sizeof(struct TextAttr) == 8, "TextAttr must be 8 bytes on m68k");
+_Static_assert(sizeof(struct TTextAttr) == 12, "TTextAttr must be 12 bytes on m68k");
+_Static_assert(sizeof(struct AvailFonts) == 10, "AvailFonts must be 10 bytes on m68k");
+_Static_assert(sizeof(struct TAvailFonts) == 14, "TAvailFonts must be 14 bytes on m68k");
+_Static_assert(offsetof(struct AvailFontsHeader, afh_Entries) == 2, "AvailFontsHeader entries offset must be 2 on m68k");
+_Static_assert(offsetof(struct TAvailFontsHeader, tafh_Entries) == 2, "TAvailFontsHeader entries offset must be 2 on m68k");
+#endif
 
 struct GlyphMap {
     UWORD  glm_BMModulo;

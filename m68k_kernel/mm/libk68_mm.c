@@ -205,6 +205,7 @@ void k68_heap_init(void) {
     g_kh = (khdr_t *)K68_KHEAP_BASE;
     g_kh->sz = K68_KHEAP_SZ - sizeof(khdr_t);
     g_kh->free = 1; g_kh->magic = KHEAP_MAGIC; g_kh->next = NULL;
+    k68_memset((void *)(uintptr_t)K68_CUSTOM_CHIP_BASE, 0, 4096U);
 }
 void *k68_malloc(size_t n) {
     if (!n) n = 8;
@@ -763,17 +764,67 @@ int copy_str_from_user(uint32_t urp, char *dst, uint32_t uva, size_t max) {
     return (int)(max - 1);
 }
 
+extern BPTR     g_last_hunk_seg;
+extern uint32_t g_last_hunk_stk;
+extern uint32_t g_last_hunk_stk_sz;
+
+static inline int fault_addr_readable(uint32_t a, uint32_t len) {
+    if (a >= 0x00e00000U && a <= 0x00fffff0U && len <= 0x01000000U - a) return 1;
+    if (a >= 0xd0000000U && a <= 0xd0fffff0U && len <= 0xd1000000U - a) return 1;
+    return 0;
+}
+
 int mmu68_handle_access_fault(uint32_t fa, uint32_t fslw, uint32_t pc, const uint32_t *regs) {
     if ((fslw & (1U << 11)) && mmu68_resolve_cow(g_urp, fa) == 0) {
         return 0;
     }
     kcon_printf("\n[68060 MMU FAULT] fa=0x%08x fslw=0x%08x pc=0x%08x\n", fa, fslw, pc);
     if (regs) {
-        kcon_printf("[FAULT-REGS] d0=%08x d1=%08x d2=%08x d3=%08x a0=%08x a1=%08x a5=%08x a6=%08x sp=%08x\n",
-                    regs[0], regs[1], regs[2], regs[3], regs[8], regs[9], regs[13], regs[14],
+        kcon_printf("[FAULT-REGS] d0=%08x d1=%08x d2=%08x d3=%08x a0=%08x a1=%08x a2=%08x a3=%08x a4=%08x a5=%08x a6=%08x sp=%08x\n",
+                    regs[0], regs[1], regs[2], regs[3], regs[8], regs[9],
+                    regs[10], regs[11], regs[12], regs[13], regs[14],
                     (uint32_t)(uintptr_t)&regs[19]);
         kcon_printf("[FAULT-STK] ");
         for (int i = 19; i < 39; i++) kcon_printf("%08x ", regs[i]);
+        kcon_printf("\n");
+        uint32_t a6 = regs[14];
+        if (fault_addr_readable(a6, 20U)) {
+            uint32_t lnp = *(const uint32_t *)(uintptr_t)(a6 + 10U);
+            if (fault_addr_readable(lnp, 32U)) {
+                char lname[48];
+                const char *s = (const char *)(uintptr_t)lnp;
+                int k = 0;
+                while (k < 47 && fault_addr_readable(lnp + (uint32_t)k, 1U) && s[k] != '\0') {
+                    char c = s[k];
+                    lname[k++] = (c >= 32 && c < 127) ? c : '?';
+                }
+                lname[k] = '\0';
+                kcon_printf("[FAULT-A6] lib='%s' (0x%08x)\n", lname, a6);
+            }
+        }
+    }
+    if ((pc & 1U) == 0 && fault_addr_readable(pc - 8U, 16U)) {
+        const uint16_t *w = (const uint16_t *)(uintptr_t)(pc - 8U);
+        kcon_printf("[FAULT-CODE] @pc-8: %04x %04x %04x %04x | @pc: %04x %04x %04x %04x\n",
+                    w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+    }
+    if (g_last_hunk_seg != 0) {
+        kcon_printf("[FAULT-HUNK] stk=0x%08x..0x%08x", g_last_hunk_stk, g_last_hunk_stk + g_last_hunk_stk_sz);
+        BPTR s = g_last_hunk_seg;
+        for (int hi = 0; hi < 256 && s != 0; hi++) {
+            uint32_t np = (uint32_t)s << 2;
+            if (!fault_addr_readable(np - 4U, 12U)) break;
+            uint32_t total = *(const uint32_t *)(uintptr_t)(np - 4U);
+            uint32_t next_b = *(const uint32_t *)(uintptr_t)np;
+            uint32_t body = np + 4U;
+            if (hi == 0 || hi == 77) {
+                kcon_printf(" h%d=0x%08x(sz=0x%x)", hi, body, total);
+            }
+            if (total >= 8U && pc >= body && pc < (np - 4U) + total) {
+                kcon_printf(" pc_hunk=%d off=0x%x(base=0x%08x sz=0x%x)", hi, pc - body, body, total);
+            }
+            s = (BPTR)next_b;
+        }
         kcon_printf("\n");
     }
     return -1;

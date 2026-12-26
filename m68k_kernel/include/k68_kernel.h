@@ -40,8 +40,9 @@ static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t
 #define K68_USER_STACK_INIT  (256U * 1024U)
 #define K68_USER_STACK_MAX   (8U * 1024U * 1024U)
 
-#define K68_KHEAP_BASE       0x00300000U  /* 11 MiB kernel heap ($00300000..$00DFFFFF) */
-#define K68_KHEAP_SZ         (11U * 1024U * 1024U)
+#define K68_KHEAP_BASE       0x00300000U  /* 11 MiB - 4 KiB kernel heap ($00300000..$00DFEFFF) */
+#define K68_KHEAP_SZ         (11U * 1024U * 1024U - 4096U)
+#define K68_CUSTOM_CHIP_BASE 0x00DFF000U  /* 4 KiB OCS/ECS custom chip register page ($00DFF000..$00DFFFFF) */
 
 static inline void *k68_phys_to_kva(uint32_t pa) {
     if (pa >= 0x80000000U) return (void *)(uintptr_t)pa;
@@ -502,10 +503,24 @@ int  cmd_psi(const char *args);
 struct Library *hunk_load_library(const char *path);
 struct Device  *hunk_load_device(const char *path);
 BPTR            hunk_load_seglist(const char *path);
+BPTR            hunk_load_seglist_at(const char *path, uint32_t start_off, BPTR hunk_table_bptr);
 void            hunk_free_seglist(BPTR seg);
 int             hunk_amiga_exec_wb(const char *path, const char *arg_path_opt);
 struct Process *exec_root_process(void);
 void            exec_expunge_unused_libs(void);
+void            exec_forbid(void);
+void            exec_permit(void);
+int             exec_yield(void);
+void            exec_delay_ms(uint32_t ms);
+int             exec_has_other_tasks(void);
+int             exec_is_root_task(void);
+void            exec_task_finish(LONG rc);
+int             exec_sched_spawn_process(struct Process *child, void *entry_pc,
+                                         uint8_t *stk, uint32_t ssz, uint32_t *segarr,
+                                         const char *arg_ptr, uint32_t arg_len,
+                                         BPTR unload_seg);
+void            dos_task_ctx_save(char *cwd_out, size_t cap, LONG *ioerr_out);
+void            dos_task_ctx_restore(const char *cwd_in, LONG ioerr_in);
 BPTR            dos_Input(void);
 BPTR            dos_Output(void);
 BPTR            dos_Lock(const char *name, LONG type);
