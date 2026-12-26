@@ -15,5 +15,7 @@ WORD MapRawKey(UWORD rawkey, UWORD qual, char *buffer, LONG length, const struct
 LONG MapANSI(const char *str, LONG count, char *buffer, LONG length, const struct KeyMap *km);
 const struct KeyMap *keymap_load_by_name(const char *name);
 const char *keymap_current_name(void);
+BOOL keymap_load_amkm_mem(const UBYTE *buf, ULONG len, struct KeyMap *km, UBYTE dead_out[8][2]);
+void keymap_reset_dead(void);
 
 #endif

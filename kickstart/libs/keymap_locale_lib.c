@@ -32,6 +32,8 @@ static const struct KeyMap g_keymap_usa = {
 };
 
 static struct KeyMap g_dyn_km;
+static UBYTE g_dyn_dead[8][2];
+static UBYTE g_dead_accent = 0; /* 1=acute 2=grave 3=circ 4=tilde 5=diaeresis */
 static char g_dyn_km_name[24] = "usa1";
 static const struct KeyMap *g_default_km = &g_keymap_usa;
 
@@ -44,53 +46,157 @@ void SetKeyMapDefault(const struct KeyMap *km) {
 }
 
 const char *keymap_current_name(void) { return g_dyn_km_name; }
+void keymap_reset_dead(void) { g_dead_accent = 0; }
+
+BOOL keymap_load_amkm_mem(const UBYTE *buf, ULONG len, struct KeyMap *km, UBYTE dead_out[8][2]) {
+    if (!buf || len < 276U || !km) return FALSE;
+    if (wb_memcmp(buf, "AMKM", 4) != 0) return FALSE;
+    wb_memset(km, 0, sizeof(*km));
+    wb_memcpy((void *)km->km_Unshifted, buf + 20U, 80U);
+    wb_memcpy((void *)km->km_Shifted,   buf + 100U, 80U);
+    wb_memcpy((void *)km->km_Alt,       buf + 180U, 80U);
+    if (dead_out) wb_memcpy(dead_out, buf + 260U, 16U);
+    return TRUE;
+}
+
+static char km_compose_dead(UBYTE acc, char ch) {
+    if (ch == ' ') {
+        if (acc == 1) return '\'';
+        if (acc == 2) return '`';
+        if (acc == 3) return '^';
+        if (acc == 4) return '~';
+        if (acc == 5) return '"';
+    }
+    switch (acc) {
+        case 1: /* acute */
+            switch (ch) {
+                case 'a': return (char)0xE1; case 'A': return (char)0xC1;
+                case 'e': return (char)0xE9; case 'E': return (char)0xC9;
+                case 'i': return (char)0xED; case 'I': return (char)0xCD;
+                case 'o': return (char)0xF3; case 'O': return (char)0xD3;
+                case 'u': return (char)0xFA; case 'U': return (char)0xDA;
+                case 'y': return (char)0xFD; case 'Y': return (char)0xDD;
+                default: return 0;
+            }
+        case 2: /* grave */
+            switch (ch) {
+                case 'a': return (char)0xE0; case 'A': return (char)0xC0;
+                case 'e': return (char)0xE8; case 'E': return (char)0xC8;
+                case 'i': return (char)0xEC; case 'I': return (char)0xCC;
+                case 'o': return (char)0xF2; case 'O': return (char)0xD2;
+                case 'u': return (char)0xF9; case 'U': return (char)0xD9;
+                default: return 0;
+            }
+        case 3: /* circumflex */
+            switch (ch) {
+                case 'a': return (char)0xE2; case 'A': return (char)0xC2;
+                case 'e': return (char)0xEA; case 'E': return (char)0xCA;
+                case 'i': return (char)0xEE; case 'I': return (char)0xCE;
+                case 'o': return (char)0xF4; case 'O': return (char)0xD4;
+                case 'u': return (char)0xFB; case 'U': return (char)0xDB;
+                default: return 0;
+            }
+        case 4: /* tilde */
+            switch (ch) {
+                case 'a': return (char)0xE3; case 'A': return (char)0xC3;
+                case 'n': return (char)0xF1; case 'N': return (char)0xD1;
+                case 'o': return (char)0xF5; case 'O': return (char)0xD5;
+                default: return 0;
+            }
+        case 5: /* diaeresis / umlaut */
+            switch (ch) {
+                case 'a': return (char)0xE4; case 'A': return (char)0xC4;
+                case 'e': return (char)0xEB; case 'E': return (char)0xCB;
+                case 'i': return (char)0xEF; case 'I': return (char)0xCF;
+                case 'o': return (char)0xF6; case 'O': return (char)0xD6;
+                case 'u': return (char)0xFC; case 'U': return (char)0xDC;
+                case 'y': return (char)0xFF;
+                default: return 0;
+            }
+        default: return 0;
+    }
+}
 
 const struct KeyMap *keymap_load_by_name(const char *name) {
     if (!name || !name[0]) return g_default_km;
     /* Strip KEYMAPS: or DEVS:Keymaps/ prefix */
     const char *base = name;
     for (const char *p = name; *p; p++) if (*p == ':' || *p == '/') base = p + 1;
-    wb_memcpy(&g_dyn_km, &g_keymap_usa, sizeof(g_dyn_km));
-    wb_strncpy(g_dyn_km_name, base, sizeof(g_dyn_km_name) - 1);
-    g_dyn_km_name[sizeof(g_dyn_km_name) - 1] = '\0';
-    g_dyn_km.km_Name = g_dyn_km_name;
 
-    /* Apply authentic clean-room national layout overrides */
-    if (wb_stricmp(base, "gb") == 0) {
-        ((char *)g_dyn_km.km_Shifted)[0x03] = (char)0xA3; /* £ */
-        ((char *)g_dyn_km.km_Shifted)[0x2A] = '@';
-        ((char *)g_dyn_km.km_Shifted)[0x02] = '"';
-    } else if (wb_stricmp(base, "d") == 0 || wb_stricmp(base, "ch1") == 0 || wb_stricmp(base, "ch2") == 0) {
-        /* German/Swiss QWERTZ */
-        ((char *)g_dyn_km.km_Unshifted)[0x15] = 'z'; ((char *)g_dyn_km.km_Shifted)[0x15] = 'Z';
-        ((char *)g_dyn_km.km_Unshifted)[0x31] = 'y'; ((char *)g_dyn_km.km_Shifted)[0x31] = 'Y';
-        ((char *)g_dyn_km.km_Unshifted)[0x0C] = (char)0xDF; /* ß */
-    } else if (wb_stricmp(base, "f") == 0 || wb_stricmp(base, "be") == 0) {
-        /* French/Belgian AZERTY */
-        ((char *)g_dyn_km.km_Unshifted)[0x10] = 'a'; ((char *)g_dyn_km.km_Shifted)[0x10] = 'A';
-        ((char *)g_dyn_km.km_Unshifted)[0x11] = 'z'; ((char *)g_dyn_km.km_Shifted)[0x11] = 'Z';
-        ((char *)g_dyn_km.km_Unshifted)[0x20] = 'q'; ((char *)g_dyn_km.km_Shifted)[0x20] = 'Q';
-        ((char *)g_dyn_km.km_Unshifted)[0x31] = 'w'; ((char *)g_dyn_km.km_Shifted)[0x31] = 'W';
-        ((char *)g_dyn_km.km_Unshifted)[0x29] = 'm'; ((char *)g_dyn_km.km_Shifted)[0x29] = 'M';
-    } else if (wb_stricmp(base, "s") == 0 || wb_stricmp(base, "dk") == 0 || wb_stricmp(base, "n") == 0) {
-        /* Nordic */
-        ((char *)g_dyn_km.km_Unshifted)[0x1A] = (char)0xE5; /* å */
-        ((char *)g_dyn_km.km_Shifted)[0x1A]   = (char)0xC5;
-    } else if (wb_stricmp(base, "i") == 0 || wb_stricmp(base, "e") == 0) {
-        ((char *)g_dyn_km.km_Shifted)[0x02] = '"';
-    } else if (wb_stricmp(base, "usa2") == 0) {
-        /* Dvorak-style marker check */
-        ((char *)g_dyn_km.km_Unshifted)[0x10] = '\'';
-        ((char *)g_dyn_km.km_Unshifted)[0x11] = ',';
-        ((char *)g_dyn_km.km_Unshifted)[0x12] = '.';
+    g_dead_accent = 0;
+    wb_memset(g_dyn_dead, 0, sizeof(g_dyn_dead));
+
+    /* Try loading binary AMKM from KEYMAPS:, SYS:Devs/Keymaps/, SYS:Storage/Keymaps/ */
+    const char *dirs[3] = { "KEYMAPS:", "SYS:Devs/Keymaps/", "SYS:Storage/Keymaps/" };
+    BOOL loaded = FALSE;
+    for (int i = 0; i < 3; i++) {
+        char kp[96];
+        wb_snprintf(kp, sizeof(kp), "%s%s", dirs[i], base);
+        UBYTE *buf = NULL; ULONG len = 0;
+        if (wb_file_read_all(kp, &buf, &len) == 0 && buf) {
+            if (keymap_load_amkm_mem(buf, len, &g_dyn_km, g_dyn_dead)) {
+                char nm[16];
+                wb_memcpy(nm, buf + 4, 15);
+                nm[15] = '\0';
+                wb_strncpy(g_dyn_km_name, nm[0] ? nm : base, sizeof(g_dyn_km_name) - 1);
+                g_dyn_km_name[sizeof(g_dyn_km_name) - 1] = '\0';
+                g_dyn_km.km_Name = g_dyn_km_name;
+                loaded = TRUE;
+            }
+            wb_free(buf);
+            if (loaded) break;
+        }
     }
 
-    /* Check KEYMAPS:<base> on disk if present */
-    char kp[96];
-    wb_snprintf(kp, sizeof(kp), "KEYMAPS:%s", base);
-    UBYTE *buf = NULL; ULONG len = 0;
-    if (wb_file_read_all(kp, &buf, &len) == 0 && buf) {
-        wb_free(buf);
+    if (!loaded) {
+        wb_memcpy(&g_dyn_km, &g_keymap_usa, sizeof(g_dyn_km));
+        wb_strncpy(g_dyn_km_name, base, sizeof(g_dyn_km_name) - 1);
+        g_dyn_km_name[sizeof(g_dyn_km_name) - 1] = '\0';
+        g_dyn_km.km_Name = g_dyn_km_name;
+        /* Common AltGr symbols for built-in fallback */
+        ((char *)g_dyn_km.km_Alt)[0x02] = '@';
+        ((char *)g_dyn_km.km_Alt)[0x03] = (char)0xA3;
+        ((char *)g_dyn_km.km_Alt)[0x12] = (char)0xA4;
+        ((char *)g_dyn_km.km_Alt)[0x36] = (char)0xF1;
+        g_dyn_dead[0][0] = 0x00; g_dyn_dead[0][1] = 2; /* ` grave */
+
+        /* Apply authentic clean-room national layout overrides */
+        if (wb_stricmp(base, "gb") == 0) {
+            ((char *)g_dyn_km.km_Shifted)[0x03] = (char)0xA3; /* £ */
+            ((char *)g_dyn_km.km_Shifted)[0x2A] = '@';
+            ((char *)g_dyn_km.km_Shifted)[0x02] = '"';
+        } else if (wb_stricmp(base, "d") == 0 || wb_stricmp(base, "ch1") == 0 || wb_stricmp(base, "ch2") == 0) {
+            ((char *)g_dyn_km.km_Unshifted)[0x15] = 'z'; ((char *)g_dyn_km.km_Shifted)[0x15] = 'Z';
+            ((char *)g_dyn_km.km_Unshifted)[0x31] = 'y'; ((char *)g_dyn_km.km_Shifted)[0x31] = 'Y';
+            ((char *)g_dyn_km.km_Unshifted)[0x0C] = (char)0xDF; /* ß */
+            ((char *)g_dyn_km.km_Alt)[0x10] = '@';
+            ((char *)g_dyn_km.km_Alt)[0x07] = '{';
+            ((char *)g_dyn_km.km_Alt)[0x08] = '[';
+            ((char *)g_dyn_km.km_Alt)[0x09] = ']';
+            ((char *)g_dyn_km.km_Alt)[0x0A] = '}';
+            g_dyn_dead[0][0] = 0x00; g_dyn_dead[0][1] = 3; /* ^ circumflex */
+            g_dyn_dead[1][0] = 0x0D; g_dyn_dead[1][1] = 1; /* ' acute */
+        } else if (wb_stricmp(base, "f") == 0 || wb_stricmp(base, "be") == 0) {
+            ((char *)g_dyn_km.km_Unshifted)[0x10] = 'a'; ((char *)g_dyn_km.km_Shifted)[0x10] = 'A';
+            ((char *)g_dyn_km.km_Unshifted)[0x11] = 'z'; ((char *)g_dyn_km.km_Shifted)[0x11] = 'Z';
+            ((char *)g_dyn_km.km_Unshifted)[0x20] = 'q'; ((char *)g_dyn_km.km_Shifted)[0x20] = 'Q';
+            ((char *)g_dyn_km.km_Unshifted)[0x31] = 'w'; ((char *)g_dyn_km.km_Shifted)[0x31] = 'W';
+            ((char *)g_dyn_km.km_Unshifted)[0x29] = 'm'; ((char *)g_dyn_km.km_Shifted)[0x29] = 'M';
+            ((char *)g_dyn_km.km_Unshifted)[0x02] = (char)0xE9;
+            g_dyn_dead[0][0] = 0x1A; g_dyn_dead[0][1] = 3; /* ^ */
+            g_dyn_dead[1][0] = 0x1B; g_dyn_dead[1][1] = 5; /* ¨ */
+            g_dyn_dead[2][0] = 0x0D; g_dyn_dead[2][1] = 2; /* ` */
+        } else if (wb_stricmp(base, "s") == 0 || wb_stricmp(base, "dk") == 0 || wb_stricmp(base, "n") == 0) {
+            ((char *)g_dyn_km.km_Unshifted)[0x1A] = (char)0xE5; /* å */
+            ((char *)g_dyn_km.km_Shifted)[0x1A]   = (char)0xC5;
+        } else if (wb_stricmp(base, "i") == 0 || wb_stricmp(base, "e") == 0) {
+            ((char *)g_dyn_km.km_Shifted)[0x02] = '"';
+            if (wb_stricmp(base, "e") == 0) ((char *)g_dyn_km.km_Unshifted)[0x29] = (char)0xF1;
+        } else if (wb_stricmp(base, "usa2") == 0) {
+            ((char *)g_dyn_km.km_Unshifted)[0x10] = '\'';
+            ((char *)g_dyn_km.km_Unshifted)[0x11] = ',';
+            ((char *)g_dyn_km.km_Unshifted)[0x12] = '.';
+        }
     }
     g_default_km = &g_dyn_km;
     return g_default_km;
@@ -101,24 +207,72 @@ WORD MapRawKey(UWORD rawkey, UWORD qual, char *buffer, LONG length, const struct
     if (!km) km = g_default_km;
     if (rawkey & 0x80U) return 0; /* key up */
     rawkey &= 0x7FU;
-    /* Arrow keys & function keys -> Amiga CSI sequences */
+    BOOL shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+    BOOL ctrl  = (qual & IEQUALIFIER_CONTROL) != 0;
+    BOOL alt   = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
+    BOOL caps  = (qual & IEQUALIFIER_CAPSLOCK) != 0;
+
+    /* Arrow keys, F1-F10, Help & nav keys -> Amiga CSI sequences */
     const char *seq = NULL;
+    char fseq[8];
     if (rawkey == 0x4C) seq = "\x9B""A";
     else if (rawkey == 0x4D) seq = "\x9B""B";
     else if (rawkey == 0x4E) seq = "\x9B""C";
     else if (rawkey == 0x4F) seq = "\x9B""D";
+    else if (rawkey == 0x5F) seq = "\x9B""?~";   /* Help */
+    else if (rawkey == 0x47) seq = "\x9B""40~";  /* Insert */
+    else if (rawkey == 0x48) seq = "\x9B""6~";   /* PageUp */
+    else if (rawkey == 0x49) seq = "\x9B""5~";   /* PageDown */
+    else if (rawkey == 0x70) seq = "\x9B""H";    /* Home */
+    else if (rawkey == 0x71) seq = "\x9B""F";    /* End */
+    else if (rawkey >= 0x50U && rawkey <= 0x59U) {
+        int fn = (int)(rawkey - 0x50U) + (shift ? 10 : 0);
+        wb_snprintf(fseq, sizeof(fseq), "\x9B%d~", fn);
+        seq = fseq;
+    }
     if (seq) {
+        g_dead_accent = 0;
         WORD n = 0;
         while (seq[n] && n < length) { buffer[n] = seq[n]; n++; }
         return n;
     }
-    BOOL shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
-    BOOL ctrl  = (qual & IEQUALIFIER_CONTROL) != 0;
-    BOOL caps  = (qual & IEQUALIFIER_CAPSLOCK) != 0;
-    char ch = shift ? km->km_Shifted[rawkey] : km->km_Unshifted[rawkey];
+
+    /* Dead-key trigger (only on active dynamic keymap, unmodified or shifted? plain/no-ctrl/no-alt) */
+    if (!ctrl && !alt && !shift && km == &g_dyn_km && g_dead_accent == 0) {
+        for (int i = 0; i < 8; i++) {
+            if (g_dyn_dead[i][1] != 0 && g_dyn_dead[i][0] == (UBYTE)rawkey) {
+                g_dead_accent = g_dyn_dead[i][1];
+                return 0;
+            }
+        }
+    }
+
+    char ch = 0;
+    if (alt && km->km_Alt[rawkey] != 0) {
+        ch = km->km_Alt[rawkey];
+    } else {
+        ch = shift ? km->km_Shifted[rawkey] : km->km_Unshifted[rawkey];
+    }
     if (caps && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
     if (ctrl && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) ch = (char)(ch & 0x1F);
     if (!ch) return 0;
+
+    if (g_dead_accent != 0 && !ctrl && !alt) {
+        UBYTE acc = g_dead_accent;
+        g_dead_accent = 0;
+        char comp = km_compose_dead(acc, ch);
+        if (comp) {
+            buffer[0] = comp;
+            return 1;
+        }
+        /* Non-composable: emit accent char + base char if room */
+        char ac = (acc == 1) ? '\'' : (acc == 2) ? '`' : (acc == 3) ? '^' : (acc == 4) ? '~' : '"';
+        if (length >= 2) {
+            buffer[0] = ac;
+            buffer[1] = ch;
+            return 2;
+        }
+    }
     buffer[0] = ch;
     return 1;
 }
@@ -143,7 +297,55 @@ LONG MapANSI(const char *str, LONG count, char *buffer, LONG length, const struc
 static char g_default_locale_name[32] = "english_USA";
 
 void locale_set_default(const char *name) {
-    if (name && name[0]) wb_strncpy(g_default_locale_name, name, sizeof(g_default_locale_name) - 1);
+    if (name && name[0]) {
+        wb_strncpy(g_default_locale_name, name, sizeof(g_default_locale_name) - 1);
+        g_default_locale_name[sizeof(g_default_locale_name) - 1] = '\0';
+    }
+}
+
+const char *locale_current_name(void) { return g_default_locale_name; }
+
+static ULONG be32_loc(const UBYTE *p) {
+    return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
+}
+
+BOOL loc_parse_country_mem(const UBYTE *buf, ULONG len, struct Locale *loc) {
+    if (!buf || len < 20U || !loc) return FALSE;
+    if (wb_memcmp(buf, "FORM", 4) != 0 || wb_memcmp(buf + 8, "CTRY", 4) != 0) return FALSE;
+    ULONG pos = 12U;
+    while (pos + 8U <= len) {
+        ULONG cid = be32_loc(buf + pos);
+        ULONG csz = be32_loc(buf + pos + 4U);
+        pos += 8U;
+        if (pos + csz > len) break;
+        if (cid == 0x43545259U && csz >= 64U) { /* 'CTRY' */
+            const char *pay = (const char *)(buf + pos);
+            wb_strncpy(loc->loc_LanguageName, pay + 0, 15);
+            loc->loc_LanguageName[15] = '\0';
+            wb_strncpy(loc->loc_DecimalPoint, pay + 16, 3);
+            loc->loc_DecimalPoint[3] = '\0';
+            wb_strncpy(loc->loc_GroupSeparator, pay + 20, 3);
+            loc->loc_GroupSeparator[3] = '\0';
+            wb_strncpy(loc->loc_DateFormat, pay + 24, 15);
+            loc->loc_DateFormat[15] = '\0';
+            wb_strncpy(loc->loc_TimeFormat, pay + 40, 15);
+            loc->loc_TimeFormat[15] = '\0';
+            return TRUE;
+        }
+        pos += csz + (csz & 1U);
+    }
+    return FALSE;
+}
+
+static void loc_lower_copy(char *dst, const char *src, size_t max_len) {
+    size_t i = 0;
+    while (src[i] && i + 1 < max_len) {
+        char c = src[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        dst[i] = c;
+        i++;
+    }
+    dst[i] = '\0';
 }
 
 struct Locale *OpenLocale(const char *name) {
@@ -156,18 +358,51 @@ struct Locale *OpenLocale(const char *name) {
     wb_strcpy(loc->loc_GroupSeparator, ",");
     wb_strcpy(loc->loc_DateFormat, "%Y-%m-%d");
     wb_strcpy(loc->loc_TimeFormat, "%H:%M:%S");
-    if (wb_strstr(nm, "UK") || wb_strstr(nm, "GB")) {
-        wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
-    } else if (wb_strstr(nm, "deutsch") || wb_strstr(nm, "german")) {
-        wb_strcpy(loc->loc_LanguageName, "deutsch");
-        wb_strcpy(loc->loc_DecimalPoint, ",");
-        wb_strcpy(loc->loc_GroupSeparator, ".");
-        wb_strcpy(loc->loc_DateFormat, "%d.%m.%Y");
-    } else if (wb_strstr(nm, "francais") || wb_strstr(nm, "french")) {
-        wb_strcpy(loc->loc_LanguageName, "francais");
-        wb_strcpy(loc->loc_DecimalPoint, ",");
-        wb_strcpy(loc->loc_GroupSeparator, " ");
-        wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+
+    /* Extract country suffix after '_' if present (e.g. deutsch_germany -> germany) */
+    const char *ctry = nm;
+    for (const char *p = nm; *p; p++) if (*p == '_') ctry = p + 1;
+    char ctry_lo[32];
+    loc_lower_copy(ctry_lo, ctry, sizeof(ctry_lo));
+
+    /* Probe disk FORM CTRY files */
+    const char *dirs[2] = { "LOCALE:Countries/", "SYS:Locale/Countries/" };
+    BOOL loaded = FALSE;
+    for (int i = 0; i < 2; i++) {
+        char cp[96];
+        wb_snprintf(cp, sizeof(cp), "%s%s.country", dirs[i], ctry_lo);
+        UBYTE *buf = NULL; ULONG len = 0;
+        if (wb_file_read_all(cp, &buf, &len) == 0 && buf) {
+            if (loc_parse_country_mem(buf, len, loc)) loaded = TRUE;
+            wb_free(buf);
+            if (loaded) break;
+        }
+    }
+
+    if (!loaded) {
+        if (wb_strstr(nm, "UK") || wb_strstr(nm, "GB") || wb_strstr(ctry_lo, "uk")) {
+            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+        } else if (wb_strstr(nm, "deutsch") || wb_strstr(nm, "german") || wb_strstr(ctry_lo, "germany")) {
+            wb_strcpy(loc->loc_LanguageName, "deutsch");
+            wb_strcpy(loc->loc_DecimalPoint, ",");
+            wb_strcpy(loc->loc_GroupSeparator, ".");
+            wb_strcpy(loc->loc_DateFormat, "%d.%m.%Y");
+        } else if (wb_strstr(nm, "francais") || wb_strstr(nm, "french") || wb_strstr(ctry_lo, "france")) {
+            wb_strcpy(loc->loc_LanguageName, "francais");
+            wb_strcpy(loc->loc_DecimalPoint, ",");
+            wb_strcpy(loc->loc_GroupSeparator, " ");
+            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+        } else if (wb_strstr(nm, "espanol") || wb_strstr(nm, "spanish") || wb_strstr(ctry_lo, "spain")) {
+            wb_strcpy(loc->loc_LanguageName, "espanol");
+            wb_strcpy(loc->loc_DecimalPoint, ",");
+            wb_strcpy(loc->loc_GroupSeparator, ".");
+            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+        } else if (wb_strstr(nm, "italiano") || wb_strstr(nm, "italian") || wb_strstr(ctry_lo, "italy")) {
+            wb_strcpy(loc->loc_LanguageName, "italiano");
+            wb_strcpy(loc->loc_DecimalPoint, ",");
+            wb_strcpy(loc->loc_GroupSeparator, ".");
+            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+        }
     }
     return loc;
 }
@@ -247,10 +482,50 @@ LONG Loc_StrnCmp(const struct Locale *loc, const char *s1, const char *s2, LONG 
     return 0;
 }
 
+static int loc_lang_index(const struct Locale *loc) {
+    const char *ln = (loc && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
+    if (wb_stricmp(ln, "deutsch") == 0 || wb_stricmp(ln, "german") == 0) return 1;
+    if (wb_stricmp(ln, "francais") == 0 || wb_stricmp(ln, "french") == 0) return 2;
+    if (wb_stricmp(ln, "espanol") == 0 || wb_stricmp(ln, "spanish") == 0) return 3;
+    if (wb_stricmp(ln, "italiano") == 0 || wb_stricmp(ln, "italian") == 0) return 4;
+    return 0;
+}
+
+static const char *const k_loc_days[5][7] = {
+    { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" },
+    { "Sonntag","Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag" },
+    { "Dimanche","Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi" },
+    { "Domingo","Lunes","Martes","Mi\xE9rcoles","Jueves","Viernes","S\xE1" "bado" },
+    { "Domenica","Luned\xEC","Marted\xEC","Mercoled\xEC","Gioved\xEC","Venerd\xEC","Sabato" },
+};
+static const char *const k_loc_dshort[5][7] = {
+    { "Sun","Mon","Tue","Wed","Thu","Fri","Sat" },
+    { "So","Mo","Di","Mi","Do","Fr","Sa" },
+    { "Dim","Lun","Mar","Mer","Jeu","Ven","Sam" },
+    { "Dom","Lun","Mar","Mi\xE9","Jue","Vie","S\xE1" "b" },
+    { "Dom","Lun","Mar","Mer","Gio","Ven","Sab" },
+};
+static const char *const k_loc_months[5][12] = {
+    { "January","February","March","April","May","June","July","August","September","October","November","December" },
+    { "Januar","Februar","M\xE4rz","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember" },
+    { "Janvier","F\xE9vrier","Mars","Avril","Mai","Juin","Juillet","Ao\xFBt","Septembre","Octobre","Novembre","D\xE9" "cembre" },
+    { "Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre" },
+    { "Gennaio","Febbraio","Marzo","Aprile","Maggio","Giugno","Luglio","Agosto","Settembre","Ottobre","Novembre","Dicembre" },
+};
+static const char *const k_loc_mshort[5][12] = {
+    { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" },
+    { "Jan","Feb","M\xE4r","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez" },
+    { "Jan","F\xE9v","Mar","Avr","Mai","Jun","Jul","Ao\xFB","Sep","Oct","Nov","D\xE9" "c" },
+    { "Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic" },
+    { "Gen","Feb","Mar","Apr","Mag","Giu","Lug","Ago","Set","Ott","Nov","Dic" },
+};
+
 STRPTR GetLocaleStr(const struct Locale *loc, ULONG strNum) {
-    (void)loc;
-    static const char *const days[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
-    if (strNum >= 1 && strNum <= 7) return (STRPTR)days[strNum - 1];
+    int li = loc_lang_index(loc);
+    if (strNum >= 1 && strNum <= 7)   return (STRPTR)k_loc_days[li][strNum - 1];
+    if (strNum >= 8 && strNum <= 14)  return (STRPTR)k_loc_dshort[li][strNum - 8];
+    if (strNum >= 15 && strNum <= 26) return (STRPTR)k_loc_months[li][strNum - 15];
+    if (strNum >= 27 && strNum <= 38) return (STRPTR)k_loc_mshort[li][strNum - 27];
     return (STRPTR)"";
 }
 
@@ -279,17 +554,13 @@ WORD MapRawKey_lvo(APTR ie_p, char *buffer, LONG length, const struct KeyMap *km
 }
 
 void FormatDate(const struct Locale *loc, const char *fmt, const ULONG *ds, APTR putCharFunc) {
-    (void)loc;
     if (!fmt || !ds) return;
+    int li = loc_lang_index(loc);
     ULONG days = ds[0], mins = ds[1], ticks = ds[2];
     ULONG secs = days * 86400U + mins * 60U + ticks / 50U;
     struct ClockData cd;
     extern void Amiga2Date(ULONG seconds, struct ClockData *r);
     Amiga2Date(secs, &cd);
-    static const char *const dnames[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
-    static const char *const dshort[7] = { "Sun","Mon","Tue","Wed","Thu","Fri","Sat" };
-    static const char *const mnames[12] = { "January","February","March","April","May","June","July","August","September","October","November","December" };
-    static const char *const mshort[12] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
     char out[128];
     int o = 0;
     for (const char *p = fmt; *p && o < 120; p++) {
@@ -304,10 +575,10 @@ void FormatDate(const struct Locale *loc, const char *fmt, const ULONG *ds, APTR
             case 'H': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.hour); break;
             case 'M': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.min); break;
             case 'S': wb_snprintf(tmp, sizeof(tmp), "%02u", (unsigned)cd.sec); break;
-            case 'A': wb_strcpy(tmp, dnames[cd.wday % 7U]); break;
-            case 'a': wb_strcpy(tmp, dshort[cd.wday % 7U]); break;
-            case 'B': wb_strcpy(tmp, mnames[(cd.month >= 1 && cd.month <= 12) ? (cd.month - 1) : 0]); break;
-            case 'b': wb_strcpy(tmp, mshort[(cd.month >= 1 && cd.month <= 12) ? (cd.month - 1) : 0]); break;
+            case 'A': wb_strcpy(tmp, k_loc_days[li][cd.wday % 7U]); break;
+            case 'a': wb_strcpy(tmp, k_loc_dshort[li][cd.wday % 7U]); break;
+            case 'B': wb_strcpy(tmp, k_loc_months[li][(cd.month >= 1 && cd.month <= 12) ? (cd.month - 1) : 0]); break;
+            case 'b': wb_strcpy(tmp, k_loc_mshort[li][(cd.month >= 1 && cd.month <= 12) ? (cd.month - 1) : 0]); break;
             case 'p': wb_strcpy(tmp, cd.hour < 12 ? "AM" : "PM"); break;
             default: tmp[0] = *p; tmp[1] = '\0'; break;
         }

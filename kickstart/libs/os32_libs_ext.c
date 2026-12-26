@@ -270,10 +270,95 @@ extern LONG Util_VSNPrintf(STRPTR buf, ULONG bufsize, CONST_STRPTR fmt, CONST_AP
 
 extern ULONG CallHookPkt(struct Hook *hook, APTR object, APTR paramPacket);
 
+static void lfs_putc(char *out, int cap, int *pos, char c) {
+    if (*pos < cap - 1) out[*pos] = c;
+    (*pos)++;
+}
+
+static void lfs_putu(char *out, int cap, int *pos, ULONG v, ULONG base, int upper) {
+    static const char dlo[] = "0123456789abcdef";
+    static const char dup[] = "0123456789ABCDEF";
+    const char *dg = upper ? dup : dlo;
+    char tmp[16];
+    int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v && n < 15) { tmp[n++] = dg[v % base]; v /= base; }
+    while (n > 0) lfs_putc(out, cap, pos, tmp[--n]);
+}
+
+static int lfs_format_positional(char *out, int cap, CONST_STRPTR fmt, CONST_APTR dataStream) {
+    uintptr_t args[16];
+    int n_args = 0;
+    for (int i = 0; i < 16; i++) args[i] = 0;
+    if (dataStream) {
+        const UBYTE *p = (const UBYTE *)dataStream;
+        for (int i = 0; i < 16; i++) {
+#ifdef __m68k__
+            args[i] = ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
+            p += 4;
+#else
+            uintptr_t v = 0;
+            wb_memcpy(&v, p, sizeof(uintptr_t));
+            args[i] = v;
+            p += sizeof(uintptr_t);
+#endif
+        }
+        n_args = 16;
+    }
+    int pos = 0, seq = 0;
+    for (const char *s = fmt; *s && pos < cap - 1; ) {
+        if (*s != '%') { lfs_putc(out, cap, &pos, *s++); continue; }
+        s++;
+        if (*s == '%') { lfs_putc(out, cap, &pos, '%'); s++; continue; }
+        int idx = -1;
+        if (*s >= '1' && *s <= '9') {
+            int num = 0;
+            const char *q = s;
+            while (*q >= '0' && *q <= '9') { num = num * 10 + (*q - '0'); q++; }
+            if (*q == '$') { idx = num - 1; s = q + 1; }
+        }
+        int is_long = 0;
+        if (*s == 'l') { is_long = 1; s++; }
+        (void)is_long;
+        char spec = *s ? *s++ : '\0';
+        if (!spec) break;
+        if (idx < 0) idx = seq++;
+        uintptr_t val = (idx >= 0 && idx < n_args) ? args[idx] : 0;
+        if (spec == 's') {
+            const char *str = val ? (const char *)val : "";
+            while (*str) lfs_putc(out, cap, &pos, *str++);
+        } else if (spec == 'c') {
+            lfs_putc(out, cap, &pos, (char)(val & 0xFFU));
+        } else if (spec == 'd') {
+            LONG lv = (LONG)val;
+            if (lv < 0) { lfs_putc(out, cap, &pos, '-'); lfs_putu(out, cap, &pos, (ULONG)(-lv), 10, 0); }
+            else { lfs_putu(out, cap, &pos, (ULONG)lv, 10, 0); }
+        } else if (spec == 'u') {
+            lfs_putu(out, cap, &pos, (ULONG)val, 10, 0);
+        } else if (spec == 'x' || spec == 'X') {
+            lfs_putu(out, cap, &pos, (ULONG)val, 16, spec == 'X');
+        } else {
+            lfs_putc(out, cap, &pos, spec);
+        }
+    }
+    if (pos >= cap) pos = cap - 1;
+    out[pos] = '\0';
+    return pos;
+}
+
 APTR Loc_FormatString(APTR locale, CONST_STRPTR fmtTemplate, CONST_APTR dataStream, APTR putCharFunc) {
     if (!fmtTemplate || !putCharFunc) return (APTR)dataStream;
     char out[256];
-    LONG n = Util_VSNPrintf(out, sizeof(out), fmtTemplate, dataStream);
+    int has_pos = 0;
+    for (const char *s = fmtTemplate; *s; s++) {
+        if (*s == '%' && s[1] >= '1' && s[1] <= '9') {
+            const char *q = s + 1;
+            while (*q >= '0' && *q <= '9') q++;
+            if (*q == '$') { has_pos = 1; break; }
+        }
+    }
+    LONG n = has_pos ? (LONG)lfs_format_positional(out, (int)sizeof(out), fmtTemplate, dataStream)
+                     : Util_VSNPrintf(out, sizeof(out), fmtTemplate, dataStream);
     if (n < 0) n = 0;
     if (n >= (LONG)sizeof(out)) n = (LONG)sizeof(out) - 1;
     out[n] = '\0';

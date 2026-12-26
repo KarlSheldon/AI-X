@@ -413,3 +413,18 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - `usbhid.device` (`NSDEVTYPE_INPUT`), `lpr.device` (`NSDEVTYPE_PRINTER` → `prn_write_job()`), `nullmodem.device` (2-unit loopback ring buffers), `telser.device` (Hayes AT `ATI`/`ATZ`/`ATDT <host>[:<port>]` over `bsd_socket()`).
 - **SANA-II v2 Upgrade (`amiganet.device`):**
   - `DeviceLevel=2`, live statistics via `net_get_info()`, `S2_SANA2HOOK` (`0xC004`), and `S2_GETEXTENDEDGLOBALSTATS` (`0xC005`).
+
+## Wave 4: International Locales, 30 `FORM CTRY` Countries & 26+ Binary `AMKM` Keymaps
+
+- **Binary `AMKM` Disk-Loaded Keymaps (`image/build_wb_assets.py`, `kickstart/libs/keymap_locale_lib.c`):**
+  - 276-byte binary format: `"AMKM"` magic (4 B) + `name[16]` + `Unshifted[80]` + `Shifted[80]` + `Alt[80]` + `dead[8][2]` (16 B; accents `1=acute, 2=grave, 3=circ, 4=tilde, 5=diaeresis`).
+  - Emitted to `SYS:Devs/Keymaps/` (13) and `SYS:Storage/Keymaps/` (23) covering 26+ layouts (`usa1`, `usa2`, `usa0`, `gb`, `d`, `f`, `i`, `e`, `s`, `dk`, `n`, `fi`, `ch1`, `ch2`, `cdn`, `be`, `nl`, `pt`, `po`, `pl`, `cz`, `hu`, `is`, `si`, `tr`, `gr`, `ru`).
+  - `keymap_load_by_name()` probes `KEYMAPS:`, `SYS:Devs/Keymaps/`, and `SYS:Storage/Keymaps/` (with built-in fallback for host tests); `keymap_load_amkm_mem()` parses from memory; `keymap_reset_dead()` resets accent state.
+  - `MapRawKey()` supports Alt/AltGr layer (`km_Alt[]`), dead-key ISO-8859-1 accent composition, F1–F10 / Shift+F1–F10 (`\x9B0~`..`\x9B19~`), Help (`\x9B?~`), Insert (`\x9B40~`), PageUp (`\x9B6~`), PageDown (`\x9B5~`), Home (`\x9BH`), End (`\x9BF`).
+- **30 `FORM CTRY` Country Files & Localized `locale.library` (`kickstart/libs/keymap_locale_lib.c`, `os32_libs_ext.c`):**
+  - 30 structured IFF `FORM CTRY` files (84 B each: 12 B FORM header + 8 B `CTRY` chunk header + 64 B payload: `lang[16]`, `dec[4]`, `grp[4]`, `datefmt[16]`, `timefmt[16]`, `curr[8]`).
+  - `OpenLocale()` loads `FORM CTRY` from `LOCALE:Countries/` or `SYS:Locale/Countries/` via `loc_parse_country_mem()`.
+  - `GetLocaleStr()` (1..38: full/abbreviated weekdays & months) and `FormatDate()` (`%A/%a/%B/%b`) localized for English, Deutsch, Français, Español, and Italiano.
+  - `Loc_FormatString()` adds positional specifier support (`%1$s`, `%2$ld`, `%1$lu`, `%2$lx`, `%1$c`).
+- **`PREFS` ARexx Port (`arexx/engine/arexx_ports.c`):**
+  - Added `KEYMAP [<name>]` and `LOCALE [<name>]` live switching verbs.

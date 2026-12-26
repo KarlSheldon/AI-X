@@ -1108,16 +1108,176 @@ def main():
     with open(os.path.join(sys_dir, "Devs", "system-configuration"), "wb") as f:
         f.write(b"SYSCONF47\x00")
 
+    def build_amkm_keymap(name):
+        # 276 bytes: "AMKM" (4) + name[16] + Unshifted[80] + Shifted[80] + Alt[80] + dead[8][2] (16)
+        unsh = bytearray([
+            # 0x00..0x0F
+            ord('`'), ord('1'), ord('2'), ord('3'), ord('4'), ord('5'), ord('6'), ord('7'),
+            ord('8'), ord('9'), ord('0'), ord('-'), ord('='), ord('\\'), 0, ord('0'),
+            # 0x10..0x1F
+            ord('q'), ord('w'), ord('e'), ord('r'), ord('t'), ord('y'), ord('u'), ord('i'),
+            ord('o'), ord('p'), ord('['), ord(']'), 0, ord('1'), ord('2'), ord('3'),
+            # 0x20..0x2F
+            ord('a'), ord('s'), ord('d'), ord('f'), ord('g'), ord('h'), ord('j'), ord('k'),
+            ord('l'), ord(';'), ord('\''), 0, 0, ord('4'), ord('5'), ord('6'),
+            # 0x30..0x3F
+            ord('<'), ord('z'), ord('x'), ord('c'), ord('v'), ord('b'), ord('n'), ord('m'),
+            ord(','), ord('.'), ord('/'), 0, ord('.'), ord('7'), ord('8'), ord('9'),
+            # 0x40..0x4F
+            ord(' '), 8, 9, 10, 10, 0x1B, 0x7F, 0, 0, 0, ord('-'), 0, 0, 0, 0, 0,
+        ])
+        shft = bytearray([
+            # 0x00..0x0F
+            ord('~'), ord('!'), ord('@'), ord('#'), ord('$'), ord('%'), ord('^'), ord('&'),
+            ord('*'), ord('('), ord(')'), ord('_'), ord('+'), ord('|'), 0, ord('0'),
+            # 0x10..0x1F
+            ord('Q'), ord('W'), ord('E'), ord('R'), ord('T'), ord('Y'), ord('U'), ord('I'),
+            ord('O'), ord('P'), ord('{'), ord('}'), 0, ord('1'), ord('2'), ord('3'),
+            # 0x20..0x2F
+            ord('A'), ord('S'), ord('D'), ord('F'), ord('G'), ord('H'), ord('J'), ord('K'),
+            ord('L'), ord(':'), ord('"'), 0, 0, ord('4'), ord('5'), ord('6'),
+            # 0x30..0x3F
+            ord('>'), ord('Z'), ord('X'), ord('C'), ord('V'), ord('B'), ord('N'), ord('M'),
+            ord('<'), ord('>'), ord('?'), 0, ord('.'), ord('7'), ord('8'), ord('9'),
+            # 0x40..0x4F
+            ord(' '), 8, 9, 10, 10, 0x1B, 0x7F, 0, 0, 0, ord('-'), 0, 0, 0, 0, 0,
+        ])
+        alt = bytearray(unsh)
+        # Common AltGr accents/symbols (ISO-8859-1)
+        alt[0x02] = ord('@'); alt[0x03] = 0xA3; alt[0x04] = 0xA4; alt[0x05] = 0xA5
+        alt[0x12] = 0xA4; alt[0x13] = 0xAE; alt[0x20] = 0xE6; alt[0x22] = 0xF0
+        alt[0x33] = 0xE7; alt[0x36] = 0xF1; alt[0x37] = 0xB5; alt[0x18] = 0xF8
+        # dead[8][2]: {rawkey, accent} where 1=acute 2=grave 3=circ 4=tilde 5=diaeresis
+        dead = []
+
+        k = name.lower()
+        if k == "gb":
+            shft[0x02] = ord('"'); shft[0x03] = 0xA3; shft[0x2A] = ord('@')
+            shft[0x0D] = ord('~'); unsh[0x0D] = ord('#'); alt[0x04] = 0xA4
+            dead = [(0x00, 2)]
+        elif k in ("d", "ch1", "ch2"):
+            # QWERTZ
+            unsh[0x15], shft[0x15] = ord('z'), ord('Z')
+            unsh[0x31], shft[0x31] = ord('y'), ord('Y')
+            unsh[0x0C] = 0xDF; shft[0x0C] = ord('?')
+            shft[0x02] = ord('"'); shft[0x03] = 0xA7
+            unsh[0x1A], shft[0x1A] = 0xFC, 0xDC  # ü/Ü
+            unsh[0x29], shft[0x29] = 0xF6, 0xD6  # ö/Ö
+            unsh[0x2A], shft[0x2A] = 0xE4, 0xC4  # ä/Ä
+            alt[0x10] = ord('@'); alt[0x12] = 0xA4; alt[0x07] = ord('{')
+            alt[0x08] = ord('['); alt[0x09] = ord(']'); alt[0x0A] = ord('}')
+            alt[0x0C] = ord('\\'); alt[0x1B] = ord('~'); alt[0x30] = ord('|')
+            dead = [(0x00, 3), (0x0D, 1)]
+        elif k in ("f", "be", "cdn"):
+            # AZERTY (f/be) or Canadian French (cdn)
+            if k in ("f", "be"):
+                unsh[0x10], shft[0x10] = ord('a'), ord('A')
+                unsh[0x11], shft[0x11] = ord('z'), ord('Z')
+                unsh[0x20], shft[0x20] = ord('q'), ord('Q')
+                unsh[0x31], shft[0x31] = ord('w'), ord('W')
+                unsh[0x29], shft[0x29] = ord('m'), ord('M')
+                unsh[0x02] = 0xE9; shft[0x02] = ord('2')  # é
+                unsh[0x07] = 0xE8; shft[0x07] = ord('7')  # è
+                unsh[0x09] = 0xE7; shft[0x09] = ord('9')  # ç
+                unsh[0x0A] = 0xE0; shft[0x0A] = ord('0')  # à
+                alt[0x02] = ord('~'); alt[0x03] = ord('#'); alt[0x04] = ord('{')
+                alt[0x05] = ord('['); alt[0x06] = ord('|'); alt[0x07] = ord('`')
+                alt[0x08] = ord('\\'); alt[0x09] = ord('^'); alt[0x0A] = ord('@')
+                alt[0x0B] = ord(']'); alt[0x0C] = ord('}')
+            dead = [(0x1A, 3), (0x1B, 5), (0x0D, 2)]
+        elif k in ("s", "dk", "n", "fi", "is"):
+            unsh[0x1A], shft[0x1A] = 0xE5, 0xC5  # å/Å
+            if k in ("dk", "n"):
+                unsh[0x29], shft[0x29] = 0xE6, 0xC6  # æ/Æ
+                unsh[0x2A], shft[0x2A] = 0xF8, 0xD8  # ø/Ø
+            else:
+                unsh[0x29], shft[0x29] = 0xF6, 0xD6  # ö/Ö
+                unsh[0x2A], shft[0x2A] = 0xE4, 0xC4  # ä/Ä
+            if k == "is":
+                unsh[0x0B], shft[0x0B] = 0xFE, 0xDE  # þ/Þ
+                unsh[0x1B], shft[0x1B] = 0xF0, 0xD0  # ð/Ð
+            alt[0x02] = ord('@'); alt[0x03] = 0xA3; alt[0x04] = ord('$')
+            alt[0x07] = ord('{'); alt[0x08] = ord('['); alt[0x09] = ord(']'); alt[0x0A] = ord('}')
+            dead = [(0x0D, 1), (0x1B, 5)]
+        elif k in ("i", "e", "pt", "po"):
+            shft[0x02] = ord('"')
+            if k == "e":
+                unsh[0x29], shft[0x29] = 0xF1, 0xD1  # ñ/Ñ
+                shft[0x03] = 0xB7; unsh[0x0C] = 0xA1; shft[0x0C] = 0xBF
+                alt[0x02] = ord('@'); alt[0x03] = ord('#'); alt[0x04] = ord('~')
+                alt[0x1A] = ord('['); alt[0x1B] = ord(']')
+            elif k in ("pt", "po"):
+                unsh[0x29], shft[0x29] = 0xE7, 0xC7  # ç/Ç
+                unsh[0x1B] = ord('~')
+            else:
+                unsh[0x1A] = 0xE8; unsh[0x29] = 0xF2; unsh[0x2A] = 0xE0
+            dead = [(0x0D, 1), (0x1A, 2), (0x1B, 4)]
+        elif k == "usa2":
+            # Dvorak layout
+            dv_u = "'\",.pyfgcrl/=\\0123aoeuidhtns-456;qjkxbmwvz"
+            for idx, ch in enumerate(dv_u[:14]):
+                if idx < 14: unsh[0x10 + idx] = ord(ch)
+            unsh[0x10], shft[0x10] = ord('\''), ord('"')
+            unsh[0x11], shft[0x11] = ord(','), ord('<')
+            unsh[0x12], shft[0x12] = ord('.'), ord('>')
+            unsh[0x13], shft[0x13] = ord('p'), ord('P')
+            unsh[0x14], shft[0x14] = ord('y'), ord('Y')
+            unsh[0x15], shft[0x15] = ord('f'), ord('F')
+            unsh[0x16], shft[0x16] = ord('g'), ord('G')
+            unsh[0x17], shft[0x17] = ord('c'), ord('C')
+            unsh[0x18], shft[0x18] = ord('r'), ord('R')
+            unsh[0x19], shft[0x19] = ord('l'), ord('L')
+            dead = [(0x00, 2)]
+        elif k == "nl":
+            shft[0x02] = ord('"'); alt[0x12] = 0xA4
+            dead = [(0x00, 2), (0x0D, 1), (0x1A, 5), (0x1B, 4)]
+        elif k in ("pl", "cz", "hu", "si"):
+            if k in ("cz", "hu", "si"):
+                unsh[0x15], shft[0x15] = ord('z'), ord('Z')
+                unsh[0x31], shft[0x31] = ord('y'), ord('Y')
+            if k == "pl":
+                alt[0x20] = 0xB1; alt[0x33] = 0xE6; alt[0x12] = 0xEA
+                alt[0x28] = 0xB3; alt[0x36] = 0xF1; alt[0x18] = 0xF3
+                alt[0x21] = 0xB6; alt[0x32] = 0xBC; alt[0x31] = 0xBF
+            dead = [(0x0D, 1), (0x1A, 5)]
+        elif k == "tr":
+            unsh[0x1A], shft[0x1A] = 0xF0, 0xD0
+            unsh[0x1B], shft[0x1B] = 0xFC, 0xDC
+            unsh[0x29], shft[0x29] = 0xFE, 0xDE
+            unsh[0x2A], shft[0x2A] = 0xFD, 0xDD
+            alt[0x10] = ord('@'); alt[0x12] = 0xA4
+            dead = [(0x00, 3)]
+        elif k == "gr":
+            # Greek (keep ASCII Latin primary, AltGr toggles high-bit Latin-7 hints)
+            alt[0x10] = 0xB1; alt[0x12] = 0xE5; alt[0x18] = 0xDF
+            dead = [(0x0D, 1)]
+        elif k == "ru":
+            # Russian phonetic AltGr layer
+            alt[0x10] = 0xD9; alt[0x12] = 0xD3; alt[0x20] = 0xC0
+            dead = [(0x00, 2)]
+        else:
+            # usa1, usa0
+            dead = [(0x00, 2)]
+
+        nm_b = name.encode("ascii", errors="ignore")[:15].ljust(16, b"\x00")
+        dead_b = bytearray(16)
+        for idx, (rk, acc) in enumerate(dead[:8]):
+            dead_b[idx * 2] = rk & 0x7F
+            dead_b[idx * 2 + 1] = acc & 0xFF
+        out = b"AMKM" + nm_b + bytes(unsh) + bytes(shft) + bytes(alt) + bytes(dead_b)
+        assert len(out) == 276
+        return out
+
     for km in ["usa1", "usa2", "gb", "d", "f", "i", "e", "s", "dk", "n", "ch1", "ch2", "cdn"]:
         kp = os.path.join(sys_dir, "Devs", "Keymaps", km)
-        with open(kp, "w") as f:
-            f.write(f"$VER: {km} 40.4 (25.12.2026) AmigaOS68k Keymap\nKEYMAP={km}\n")
+        with open(kp, "wb") as f:
+            f.write(build_amkm_keymap(km))
         with open(kp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (130, 100, 175)))
     for km in ["be", "ch1", "ch2", "cz", "dk", "e", "f", "fi", "gb", "gr", "hu", "i", "is", "n", "nl", "pl", "po", "pt", "ru", "s", "si", "tr", "usa0"]:
         kp = os.path.join(sys_dir, "Storage", "Keymaps", km)
-        with open(kp, "w") as f:
-            f.write(f"$VER: {km} 40.4 (25.12.2026) AmigaOS68k Keymap\nKEYMAP={km}\n")
+        with open(kp, "wb") as f:
+            f.write(build_amkm_keymap(km))
         with open(kp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (130, 100, 175)))
 
@@ -1156,17 +1316,55 @@ def main():
         with open(pp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (135, 145, 160)))
 
-    # 5d. Locale (27 Countries, 15 Languages, 60 IFF FORM CTLG Catalogs, 9 Guides + per-command .help)
-    countries = [
-        "australia", "austria", "belgium", "brazil", "canada", "czech_republic",
-        "denmark", "finland", "france", "germany", "greece", "hungary",
-        "iceland", "ireland", "italy", "japan", "netherlands", "new_zealand",
-        "norway", "poland", "portugal", "russia", "slovenia", "spain",
-        "sweden", "switzerland", "turkey", "united_kingdom", "usa",
+    # 5d. Locale (30 FORM CTRY Countries, 15 Languages, 60 IFF FORM CTLG Catalogs, 9 Guides + per-command .help)
+    def build_ctry_iff(lang, dec, grp, datefmt, timefmt, curr):
+        payload = (
+            lang.encode("ascii", errors="ignore")[:15].ljust(16, b"\x00")
+            + dec.encode("latin1", errors="replace")[:3].ljust(4, b"\x00")
+            + grp.encode("latin1", errors="replace")[:3].ljust(4, b"\x00")
+            + datefmt.encode("ascii", errors="ignore")[:15].ljust(16, b"\x00")
+            + timefmt.encode("ascii", errors="ignore")[:15].ljust(16, b"\x00")
+            + curr.encode("latin1", errors="replace")[:7].ljust(8, b"\x00")
+        )
+        assert len(payload) == 64
+        body = b"CTRY" + wbe32(len(payload)) + payload
+        return b"FORM" + wbe32(4 + len(body)) + b"CTRY" + body
+
+    country_defs = [
+        ("argentina",      "espanol",    ",", ".", "%d/%m/%Y", "%H:%M:%S", "ARS"),
+        ("australia",      "english",    ".", ",", "%d/%m/%Y", "%H:%M:%S", "AUD"),
+        ("austria",        "deutsch",    ",", ".", "%d.%m.%Y", "%H:%M:%S", "EUR"),
+        ("belgium",        "francais",   ",", ".", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("brazil",         "portugues",  ",", ".", "%d/%m/%Y", "%H:%M:%S", "BRL"),
+        ("canada",         "english",    ".", ",", "%Y-%m-%d", "%H:%M:%S", "CAD"),
+        ("czech_republic", "czech",      ",", " ", "%d.%m.%Y", "%H:%M:%S", "CZK"),
+        ("denmark",        "dansk",      ",", ".", "%d-%m-%Y", "%H:%M:%S", "DKK"),
+        ("finland",        "suomi",      ",", " ", "%d.%m.%Y", "%H:%M:%S", "EUR"),
+        ("france",         "francais",   ",", " ", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("germany",        "deutsch",    ",", ".", "%d.%m.%Y", "%H:%M:%S", "EUR"),
+        ("greece",         "greek",      ",", ".", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("hungary",        "magyar",     ",", " ", "%Y.%m.%d", "%H:%M:%S", "HUF"),
+        ("iceland",        "english",    ",", ".", "%d.%m.%Y", "%H:%M:%S", "ISK"),
+        ("ireland",        "english",    ".", ",", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("italy",          "italiano",   ",", ".", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("japan",          "english",    ".", ",", "%Y/%m/%d", "%H:%M:%S", "JPY"),
+        ("netherlands",    "nederlands", ",", ".", "%d-%m-%Y", "%H:%M:%S", "EUR"),
+        ("new_zealand",    "english",    ".", ",", "%d/%m/%Y", "%H:%M:%S", "NZD"),
+        ("norway",         "norsk",      ",", " ", "%d.%m.%Y", "%H:%M:%S", "NOK"),
+        ("poland",         "polski",     ",", " ", "%d.%m.%Y", "%H:%M:%S", "PLN"),
+        ("portugal",       "portugues",  ",", ".", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("russia",         "english",    ",", " ", "%d.%m.%Y", "%H:%M:%S", "RUB"),
+        ("slovenia",       "english",    ",", ".", "%d.%m.%Y", "%H:%M:%S", "EUR"),
+        ("spain",          "espanol",    ",", ".", "%d/%m/%Y", "%H:%M:%S", "EUR"),
+        ("sweden",         "svenska",    ",", " ", "%Y-%m-%d", "%H:%M:%S", "SEK"),
+        ("switzerland",    "deutsch",    ".", "'", "%d.%m.%Y", "%H:%M:%S", "CHF"),
+        ("turkey",         "english",    ",", ".", "%d.%m.%Y", "%H:%M:%S", "TRY"),
+        ("united_kingdom", "english",    ".", ",", "%d/%m/%Y", "%H:%M:%S", "GBP"),
+        ("usa",            "english",    ".", ",", "%Y-%m-%d", "%H:%M:%S", "USD"),
     ]
-    for ctry in countries:
-        with open(os.path.join(sys_dir, "Locale", "Countries", f"{ctry}.country"), "w") as f:
-            f.write(f"$VER: {ctry}.country 47.1 (25.12.2026)\nCOUNTRY={ctry}\n")
+    for ctry, clang, cdec, cgrp, cdate, ctime, ccurr in country_defs:
+        with open(os.path.join(sys_dir, "Locale", "Countries", f"{ctry}.country"), "wb") as f:
+            f.write(build_ctry_iff(clang, cdec, cgrp, cdate, ctime, ccurr))
     languages = [
         "english", "deutsch", "francais", "espanol", "italiano",
         "svenska", "nederlands", "polski", "dansk", "norsk",

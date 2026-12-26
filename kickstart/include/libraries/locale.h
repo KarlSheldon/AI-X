@@ -14,6 +14,9 @@ struct Locale {
 struct Locale *OpenLocale(const char *name);
 void CloseLocale(struct Locale *loc);
 void locale_set_default(const char *name);
+const char *locale_current_name(void);
+BOOL loc_parse_country_mem(const UBYTE *buf, ULONG len, struct Locale *loc);
+STRPTR GetLocaleStr(const struct Locale *loc, ULONG strNum);
 BOOL Loc_IsAlNum(UBYTE c);
 BOOL Loc_IsAlpha(UBYTE c);
 BOOL Loc_IsDigit(UBYTE c);

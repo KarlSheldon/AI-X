@@ -10,6 +10,8 @@
 #include "workbench_apps.h"
 #include "intuition/intuition.h"
 #include "libraries/commodities.h"
+#include "libraries/keymap.h"
+#include "libraries/locale.h"
 #include "datatypes/datatypes.h"
 #include "devices/narrator_synth.h"
 #include "devices/midi_api.h"
@@ -254,6 +256,41 @@ static int port_prefs(const char *pn, const char *cmd, int wr, char *res, size_t
         k68_snprintf(res, rsz, "OK %s", path);
         return 0;
     }
+    if (k68_stricmp(verb, "KEYMAP") == 0) {
+        extern const struct KeyMap *keymap_load_by_name(const char *name);
+        extern const char *keymap_current_name(void);
+        if (!rest[0]) {
+            k68_snprintf(res, rsz, "%s", keymap_current_name());
+            return 0;
+        }
+        const struct KeyMap *km = keymap_load_by_name(rest);
+        if (km) {
+            k68_snprintf(res, rsz, "OK KEYMAP=%s", keymap_current_name());
+            return 0;
+        }
+        k68_snprintf(res, rsz, "ERR keymap not found: %s", rest);
+        return 10;
+    }
+    if (k68_stricmp(verb, "LOCALE") == 0) {
+        extern void locale_set_default(const char *name);
+        extern const char *locale_current_name(void);
+        extern struct Locale *OpenLocale(const char *name);
+        extern void CloseLocale(struct Locale *loc);
+        if (!rest[0]) {
+            k68_snprintf(res, rsz, "%s", locale_current_name());
+            return 0;
+        }
+        locale_set_default(rest);
+        struct Locale *loc = OpenLocale(rest);
+        if (loc) {
+            k68_snprintf(res, rsz, "OK LOCALE=%s LANG=%s DATE=%s",
+                         loc->loc_LocaleName, loc->loc_LanguageName, loc->loc_DateFormat);
+            CloseLocale(loc);
+            return 0;
+        }
+        k68_snprintf(res, rsz, "OK LOCALE=%s", locale_current_name());
+        return 0;
+    }
     if (k68_stricmp(verb, "APPLY") == 0) {
         wb_desktop_apply_prefs();
         if (wb_desktop_is_running()) intuition_redraw_all();
@@ -261,7 +298,7 @@ static int port_prefs(const char *pn, const char *cmd, int wr, char *res, size_t
         return 0;
     }
     if (k68_stricmp(verb, "HELP") == 0) {
-        k68_strcpy(res, "STATUS LIST THEME PALETTE PATTERN OPEN APPLY HELP");
+        k68_strcpy(res, "STATUS LIST THEME PALETTE PATTERN KEYMAP LOCALE OPEN APPLY HELP");
         return 0;
     }
     k68_snprintf(res, rsz, "ERR unknown PREFS command: %s", verb);

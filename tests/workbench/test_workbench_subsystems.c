@@ -176,6 +176,14 @@ static int g_passed = 0;
     g_passed++; \
 } while (0)
 
+struct w4_fmt_ctx { char buf[64]; int pos; };
+static ULONG w4_hook_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)obj;
+    struct w4_fmt_ctx *c = (struct w4_fmt_ctx *)h->h_Data;
+    if (c && c->pos < (int)sizeof(c->buf) - 1) c->buf[c->pos++] = (char)(uintptr_t)msg;
+    return 0;
+}
+
 static ULONG test_hook_fn(struct Hook *h, APTR obj, APTR msg) {
     (void)h; (void)obj;
     return *(ULONG *)msg + 10U;
@@ -4425,6 +4433,108 @@ int main(int argc, char **argv) {
               "mmu.library: GetPropertiesA returns stored props");
         CHECK(MMU_GetPropertiesA(NULL, (APTR)(uintptr_t)0x00101800U, NULL) == 0x00000041U,
               "mmu.library: GetPropertiesA covers full range");
+    }
+
+    /* Wave 4: AMKM keymaps, AltGr, dead keys, F1-F10/Help/nav CSI, FORM CTRY,
+     * localized GetLocaleStr/FormatDate (EN/DE/FR/ES/IT), positional FormatString */
+    {
+        extern const struct KeyMap *keymap_load_by_name(const char *name);
+        extern void keymap_reset_dead(void);
+        extern BOOL keymap_load_amkm_mem(const UBYTE *buf, ULONG len, struct KeyMap *km, UBYTE dead_out[8][2]);
+        extern BOOL loc_parse_country_mem(const UBYTE *buf, ULONG len, struct Locale *loc);
+        extern void FormatDate(CONST_APTR loc, const char *fmt, const ULONG *ds, APTR hook);
+        extern APTR Loc_FormatString(APTR locale, CONST_STRPTR fmtTemplate, CONST_APTR dataStream, APTR putCharFunc);
+
+        /* Synthetic AMKM parse */
+        UBYTE amkm[276];
+        memset(amkm, 0, sizeof(amkm));
+        memcpy(amkm, "AMKM", 4);
+        memcpy(amkm + 4, "tst", 3);
+        amkm[20 + 0x10] = 'x';
+        amkm[100 + 0x10] = 'X';
+        amkm[180 + 0x10] = '@';
+        amkm[260 + 0] = 0x00; amkm[260 + 1] = 3; /* circumflex */
+        struct KeyMap tkm; UBYTE tdead[8][2];
+        CHECK(keymap_load_amkm_mem(amkm, sizeof(amkm), &tkm, tdead) == TRUE &&
+              tkm.km_Unshifted[0x10] == 'x' && tkm.km_Alt[0x10] == '@' &&
+              tdead[0][0] == 0x00 && tdead[0][1] == 3,
+              "W4 keymap_load_amkm_mem parses 276B AMKM");
+
+        /* AltGr + dead key composition via built-in fallback for German ("d") */
+        const struct KeyMap *km_d = keymap_load_by_name("d");
+        char kbuf[16];
+        WORD kn = MapRawKey(0x10, IEQUALIFIER_RALT, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 1 && kbuf[0] == '@', "W4 German AltGr+Q -> '@'");
+        /* Dead key circumflex (0x00) + 'e' (0x12) -> ê (0xEA) */
+        keymap_reset_dead();
+        kn = MapRawKey(0x00, 0, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 0, "W4 dead key circumflex buffers accent");
+        kn = MapRawKey(0x12, 0, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 1 && (UBYTE)kbuf[0] == 0xEA, "W4 dead key circumflex + e -> 0xEA");
+
+        /* F1, shifted F1 (F11), Help, Insert, Home, End, PgUp, PgDn CSI sequences */
+        kn = MapRawKey(0x50, 0, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 3 && memcmp(kbuf, "\x9B""0~", 3) == 0, "W4 F1 CSI");
+        kn = MapRawKey(0x50, IEQUALIFIER_LSHIFT, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 4 && memcmp(kbuf, "\x9B""10~", 4) == 0, "W4 Shift+F1 CSI");
+        kn = MapRawKey(0x5F, 0, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 3 && memcmp(kbuf, "\x9B""?~", 3) == 0, "W4 Help CSI");
+        kn = MapRawKey(0x47, 0, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 4 && memcmp(kbuf, "\x9B""40~", 4) == 0, "W4 Insert CSI");
+        kn = MapRawKey(0x70, 0, kbuf, sizeof(kbuf), km_d);
+        CHECK(kn == 2 && memcmp(kbuf, "\x9B""H", 2) == 0, "W4 Home CSI");
+
+        /* FORM CTRY parsing (12B FORM hdr + 8B chunk hdr + 64B payload = 84B) */
+        UBYTE cbuf[84];
+        memset(cbuf, 0, sizeof(cbuf));
+        memcpy(cbuf, "FORM", 4); wb_wbe32(cbuf + 4, 76);
+        memcpy(cbuf + 8, "CTRY", 4); memcpy(cbuf + 12, "CTRY", 4);
+        wb_wbe32(cbuf + 16, 64);
+        strcpy((char *)(cbuf + 20 + 0),  "deutsch");
+        strcpy((char *)(cbuf + 20 + 16), ",");
+        strcpy((char *)(cbuf + 20 + 20), ".");
+        strcpy((char *)(cbuf + 20 + 24), "%d.%m.%Y");
+        strcpy((char *)(cbuf + 20 + 40), "%H:%M:%S");
+        strcpy((char *)(cbuf + 20 + 56), "EUR");
+        struct Locale cloc; memset(&cloc, 0, sizeof(cloc));
+        CHECK(loc_parse_country_mem(cbuf, sizeof(cbuf), &cloc) == TRUE &&
+              strcmp(cloc.loc_LanguageName, "deutsch") == 0 &&
+              strcmp(cloc.loc_DecimalPoint, ",") == 0 &&
+              strcmp(cloc.loc_DateFormat, "%d.%m.%Y") == 0,
+              "W4 loc_parse_country_mem parses FORM CTRY");
+
+        /* Localized GetLocaleStr & FormatDate (DE/FR/ES/IT) */
+        struct Locale lde, lfr, les, lit;
+        memset(&lde, 0, sizeof(lde)); strcpy(lde.loc_LanguageName, "deutsch");
+        memset(&lfr, 0, sizeof(lfr)); strcpy(lfr.loc_LanguageName, "francais");
+        memset(&les, 0, sizeof(les)); strcpy(les.loc_LanguageName, "espanol");
+        memset(&lit, 0, sizeof(lit)); strcpy(lit.loc_LanguageName, "italiano");
+        CHECK(strcmp(GetLocaleStr(&lde, 2), "Montag") == 0 &&
+              strcmp(GetLocaleStr(&lde, 15), "Januar") == 0 &&
+              strcmp(GetLocaleStr(&lfr, 2), "Lundi") == 0 &&
+              strcmp(GetLocaleStr(&lfr, 16), "F\xE9vrier") == 0 &&
+              strcmp(GetLocaleStr(&les, 1), "Domingo") == 0 &&
+              strcmp(GetLocaleStr(&lit, 15), "Gennaio") == 0,
+              "W4 GetLocaleStr DE/FR/ES/IT days & months");
+
+        ULONG ds_w4[3] = { 0U, 0U, 0U }; /* 1978-01-01 Sunday */
+        char dbuf[64];
+        memset(dbuf, 0, sizeof(dbuf));
+        FormatDate(&lde, "%A %d. %B %Y", ds_w4, dbuf);
+        CHECK(strcmp(dbuf, "Sonntag 01. Januar 1978") == 0, "W4 FormatDate Deutsch");
+        memset(dbuf, 0, sizeof(dbuf));
+        FormatDate(&lfr, "%A %d %B %Y", ds_w4, dbuf);
+        CHECK(strcmp(dbuf, "Dimanche 01 Janvier 1978") == 0, "W4 FormatDate Francais");
+
+        /* Positional FormatString (%2$s %1$ld) */
+        struct w4_fmt_ctx fctx;
+        memset(&fctx, 0, sizeof(fctx));
+        struct Hook fhk; memset(&fhk, 0, sizeof(fhk));
+        fhk.h_Entry = (ULONG (*)(struct Hook *, APTR, APTR))w4_hook_cb;
+        fhk.h_Data = &fctx;
+        uintptr_t fargs[2] = { 42U, (uintptr_t)"World" };
+        Loc_FormatString(NULL, "Hi %2$s #%1$ld!", fargs, &fhk);
+        CHECK(strcmp(fctx.buf, "Hi World #42!") == 0, "W4 positional Loc_FormatString");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
