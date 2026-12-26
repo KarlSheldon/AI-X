@@ -76,9 +76,15 @@ static BOOL g_custom_ptr_en = FALSE;
 static ULONG g_custom_ptr[256];
 static LONG g_custom_hot_x = 0, g_custom_hot_y = 0;
 static int  g_mouse_speed = 1;
+static int  g_mouse_accel_thresh = 0;
+static int  g_mouse_accel_mult = 1;
+static BOOL g_button_swap = FALSE;
 static int  g_dblclick_ms = 650;
 static UWORD g_cur_key_qual = 0;
 static BOOL g_clicktofront_active = FALSE;
+static UWORD g_ctf_qual_mask = 0;
+static BOOL g_ctf_single_click = FALSE;
+static BOOL g_ctf_shift_back = TRUE;
 static ULONG g_last_lmb_ms = 0, g_last_activity_ms = 0;
 static LONG g_last_lmb_x = -1, g_last_lmb_y = -1;
 static ULONG g_rmb_down_ms = 0;
@@ -92,6 +98,7 @@ static UWORD g_dri_pens[12] = { 0, 1, 2, 3, 2, 1, 3, 0, 2, 1, 2, 1 };
 /* Callbacks registered by Workbench desktop */
 static void (*g_desktop_redraw_cb)(struct Screen *scr, struct RastPort *rp) = NULL;
 static void (*g_blanker_cb)(struct Screen *scr, struct RastPort *rp, BOOL active) = NULL;
+static void (*g_win_snap_cb)(struct Window *win, UWORD qual) = NULL;
 static void (*g_desktop_click_cb)(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) = NULL;
 static void (*g_desktop_drag_move_cb)(LONG mx, LONG my) = NULL;
 static void (*g_desktop_drag_up_cb)(LONG mx, LONG my) = NULL;
@@ -155,16 +162,70 @@ static UWORD hid_mod_to_amiga_qual(UBYTE mod) {
 
 /* BOOPSI class registry & dispatcher live in kickstart/libs/boopsi_core.c */
 
+static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual);
+static void handle_key_event(UWORD rawkey, UBYTE ascii, UWORD amiga_qual, BOOL is_up);
+
+static void cx_ievent_injector_cb(const struct InputEvent *ie) {
+    if (!ie) return;
+    if (ie->ie_Class == IECLASS_RAWKEY) {
+        UBYTE asc = 0;
+        char buf[4];
+        if (MapRawKey(ie->ie_Code & 0x7FU, ie->ie_Qualifier, buf, 1, AskKeyMapDefault()) > 0) asc = (UBYTE)buf[0];
+        handle_key_event(ie->ie_Code & 0x7FU, asc, ie->ie_Qualifier, (ie->ie_Code & 0x80U) != 0);
+    } else if (ie->ie_Class == IECLASS_RAWMOUSE) {
+        BOOL nl = g_lmb, nr = g_rmb;
+        if (ie->ie_Code == SELECTDOWN) nl = TRUE;
+        else if (ie->ie_Code == SELECTUP) nl = FALSE;
+        else if (ie->ie_Code == MENUDOWN) nr = TRUE;
+        else if (ie->ie_Code == MENUUP) nr = FALSE;
+        if (ie->ie_X || ie->ie_Y) {
+            struct Screen *scr = active_screen();
+            if (scr) {
+                LONG nx = g_mx + (LONG)ie->ie_X;
+                LONG ny = g_my + (LONG)ie->ie_Y;
+                if (nx < 0) nx = 0;
+                if (ny < 0) ny = 0;
+                if (nx >= scr->Width) nx = scr->Width - 1;
+                if (ny >= scr->Height) ny = scr->Height - 1;
+                g_mx = nx; g_my = ny;
+            }
+        }
+        if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie->ie_Qualifier);
+    }
+}
+
 /* ==================== Init & Callbacks ==================== */
 void intuition_init(void) {
     gfx_init_compositor();
     if (!g_default_font) g_default_font = font_builtin_topaz(8);
     intuition_register_base_classes();
+    cx_set_ievent_injector(cx_ievent_injector_cb);
     g_last_activity_ms = wb_millis();
 }
 
 void intuition_set_desktop_redraw(void (*fn)(struct Screen *, struct RastPort *)) { g_desktop_redraw_cb = fn; }
 void intuition_set_blanker_hook(void (*fn)(struct Screen *, struct RastPort *, BOOL)) { g_blanker_cb = fn; }
+void intuition_set_win_snap_hook(void (*fn)(struct Window *, UWORD)) { g_win_snap_cb = fn; }
+int intuition_get_window_list(struct Window **out, int max) {
+    int n = 0;
+    struct Screen *scr = active_screen();
+    if (!scr || !out || max <= 0) return 0;
+    for (struct Window *w = scr->FirstWindow; w && n < max; w = w->NextWindow) {
+        if (w->Flags & WFLG_BACKDROP) continue;
+        out[n++] = w;
+    }
+    return n;
+}
+void intuition_set_mouse_accel(int thresh, int mult) {
+    g_mouse_accel_thresh = (thresh < 0) ? 0 : thresh;
+    g_mouse_accel_mult = (mult < 1) ? 1 : ((mult > 4) ? 4 : mult);
+}
+void intuition_set_button_swap(BOOL swap) { g_button_swap = swap; }
+void intuition_set_clicktofront_opts(UWORD qual_mask, BOOL single_click, BOOL send_to_back_shift) {
+    g_ctf_qual_mask = qual_mask;
+    g_ctf_single_click = single_click;
+    g_ctf_shift_back = send_to_back_shift;
+}
 void intuition_set_menu_active_query(void (*cb)(LONG, LONG, UWORD, BOOL, UWORD)) { g_desktop_click_cb = cb; }
 void intuition_set_desktop_drag(void (*mv)(LONG, LONG), void (*up)(LONG, LONG)) {
     g_desktop_drag_move_cb = mv; g_desktop_drag_up_cb = up;
@@ -2475,8 +2536,15 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
         }
         if (hit) {
             BOOL was_active = (hit == g_active_win);
-            BOOL bring_front = !g_clicktofront_active || dbl || (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT));
-            if (!was_active) set_active_win_internal(hit, bring_front);
+            BOOL ctf_qual_ok = (g_ctf_qual_mask == 0) || ((qual & g_ctf_qual_mask) != 0);
+            BOOL bring_front = !g_clicktofront_active ||
+                               ((dbl || g_ctf_single_click) && ctf_qual_ok) ||
+                               (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT));
+            if (g_clicktofront_active && g_ctf_shift_back && dbl &&
+                (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) &&
+                !(hit->Flags & WFLG_BACKDROP)) {
+                WindowToBack(hit);
+            } else if (!was_active) set_active_win_internal(hit, bring_front);
             else if (bring_front && !(hit->Flags & WFLG_BACKDROP) && dbl) WindowToFront(hit);
             LONG lx = g_mx - hit->LeftEdge, ly = g_my - hit->TopEdge;
             LONG th = hit->BorderTop ? hit->BorderTop : 20;
@@ -2694,6 +2762,7 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
                 LONG ny = g_drag_orig_y + (g_my - g_drag_oy);
                 MoveWindow(g_drag_win, nx - g_drag_win->LeftEdge, ny - g_drag_win->TopEdge);
             }
+            if (g_win_snap_cb) g_win_snap_cb(g_drag_win, qual);
             intuition_post_msg(g_drag_win, IDCMP_CHANGEWINDOW, 0, qual, NULL);
             intuition_redraw_all();
         } else if (g_drag_mode == DRAG_WIN_SIZE && g_drag_win) {
@@ -2851,20 +2920,28 @@ void intuition_poll_input(void) {
         if (type == 3) { /* MOUSE_MOVE */
             WORD dx = (WORD)(mxy & 0xFFFFU);
             WORD dy = (WORD)(mxy >> 16);
+            UBYTE eff_btns = g_button_swap ? (UBYTE)(((btns & 1U) << 1) | ((btns & 2U) >> 1) | (btns & ~3U)) : (UBYTE)btns;
             struct InputEvent ie; wb_memset(&ie, 0, sizeof(ie));
             ie.ie_Class = IECLASS_RAWMOUSE;
             ie.ie_X = dx; ie.ie_Y = dy;
-            ie.ie_Code = (btns & 1) ? SELECTDOWN : ((btns & 2) ? MENUDOWN : 0);
+            ie.ie_Code = (eff_btns & 1) ? SELECTDOWN : ((eff_btns & 2) ? MENUDOWN : 0);
             ie.ie_Qualifier = (UWORD)(g_cur_key_qual |
-                                      ((btns & 1) ? IEQUALIFIER_LEFTBUTTON : 0) |
-                                      ((btns & 2) ? IEQUALIFIER_RBUTTON : 0));
+                                      ((eff_btns & 1) ? IEQUALIFIER_LEFTBUTTON : 0) |
+                                      ((eff_btns & 2) ? IEQUALIFIER_RBUTTON : 0));
             ie.ie_TimeMs = wb_millis();
             if (!cx_process_input(&ie)) {
                 dx = ie.ie_X; dy = ie.ie_Y;
                 if (dx || dy) {
                     intuition_reset_idle();
-                    LONG nx = g_mx + (LONG)dx * g_mouse_speed;
-                    LONG ny = g_my + (LONG)dy * g_mouse_speed;
+                    LONG adx = (dx < 0) ? -dx : dx;
+                    LONG ady = (dy < 0) ? -dy : dy;
+                    LONG mul = g_mouse_speed;
+                    if (g_mouse_accel_thresh > 0 && g_mouse_accel_mult > 1 &&
+                        (adx >= g_mouse_accel_thresh || ady >= g_mouse_accel_thresh)) {
+                        mul *= g_mouse_accel_mult;
+                    }
+                    LONG nx = g_mx + (LONG)dx * mul;
+                    LONG ny = g_my + (LONG)dy * mul;
                     if (nx < 0) nx = 0;
                     if (ny < 0) ny = 0;
                     if (nx >= scr->Width) nx = scr->Width - 1;
@@ -2872,7 +2949,7 @@ void intuition_poll_input(void) {
                     g_mx = nx; g_my = ny;
                     moved = TRUE;
                 }
-                BOOL nl = (btns & 1U) != 0, nr = (btns & 2U) != 0;
+                BOOL nl = (eff_btns & 1U) != 0, nr = (eff_btns & 2U) != 0;
                 if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
             }
         } else if (type == 5) { /* MOUSE_ABS (USB Tablet seamless pointer) */
@@ -2898,13 +2975,14 @@ void intuition_poll_input(void) {
             if (ny < 0) ny = 0;
             if (nx >= scr->Width) nx = scr->Width - 1;
             if (ny >= scr->Height) ny = scr->Height - 1;
+            UBYTE eff_btns = g_button_swap ? (UBYTE)(((btns & 1U) << 1) | ((btns & 2U) >> 1) | (btns & ~3U)) : (UBYTE)btns;
             struct InputEvent ie; wb_memset(&ie, 0, sizeof(ie));
             ie.ie_Class = IECLASS_RAWMOUSE;
             ie.ie_X = (WORD)(nx - g_mx); ie.ie_Y = (WORD)(ny - g_my);
-            ie.ie_Code = (btns & 1) ? SELECTDOWN : ((btns & 2) ? MENUDOWN : 0);
+            ie.ie_Code = (eff_btns & 1) ? SELECTDOWN : ((eff_btns & 2) ? MENUDOWN : 0);
             ie.ie_Qualifier = (UWORD)(g_cur_key_qual |
-                                      ((btns & 1) ? IEQUALIFIER_LEFTBUTTON : 0) |
-                                      ((btns & 2) ? IEQUALIFIER_RBUTTON : 0));
+                                      ((eff_btns & 1) ? IEQUALIFIER_LEFTBUTTON : 0) |
+                                      ((eff_btns & 2) ? IEQUALIFIER_RBUTTON : 0));
             ie.ie_TimeMs = wb_millis();
             if (!cx_process_input(&ie)) {
                 if (nx != g_mx || ny != g_my) {
@@ -2912,7 +2990,7 @@ void intuition_poll_input(void) {
                     g_mx = nx; g_my = ny;
                     moved = TRUE;
                 }
-                BOOL nl = (btns & 1U) != 0, nr = (btns & 2U) != 0;
+                BOOL nl = (eff_btns & 1U) != 0, nr = (eff_btns & 2U) != 0;
                 if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
             }
         } else if (type == 1 || type == 2) { /* KEY_DOWN / KEY_UP */

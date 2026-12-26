@@ -431,6 +431,7 @@ extern void lvo2_asl_abort(void), lvo2_asl_activate(void);
 extern void lvo2_cx_objerr(void), lvo2_cx_clrobjerr(void), lvo2_cx_setpri(void), lvo2_cx_enq(void), lvo2_cx_ins(void);
 extern void lvo2_cx_setxlate(void), lvo2_cx_msgtype(void), lvo2_cx_msgdata(void), lvo2_cx_msgid(void);
 extern void lvo2_cx_divert(void), lvo2_cx_route(void), lvo2_cx_disposemsg(void), lvo2_cx_invkeymap(void), lvo2_cx_addievents(void);
+extern void lvo2_cx_copybrokers(void), lvo2_cx_freebrokers(void), lvo2_cx_brokercmd(void);
 extern void lvo2_dt_asynclayout(void), lvo2_dt_getmethods(void), lvo2_dt_gettrigmeth(void), lvo2_dt_print(void);
 extern void lvo2_dt_getstr(void), lvo2_dt_findmeth(void), lvo2_dt_findtrig(void), lvo2_dt_copymeth(void);
 extern void lvo2_dt_copytrig(void), lvo2_dt_freemeth(void), lvo2_dt_trigflags(void), lvo2_dt_save(void), lvo2_dt_startdrag(void);
@@ -2652,6 +2653,8 @@ static const lvo_ent_t g_cx_lvos[] = {
     { 150, (APTR)lvo2_cx_msgid },    { 156, (APTR)lvo2_cx_divert },
     { 162, (APTR)lvo2_cx_route },    { 168, (APTR)lvo2_cx_disposemsg },
     { 174, (APTR)lvo2_cx_invkeymap },{ 180, (APTR)lvo2_cx_addievents },
+    { 186, (APTR)lvo2_cx_copybrokers },{ 192, (APTR)lvo2_cx_freebrokers },
+    { 198, (APTR)lvo2_cx_brokercmd },
 };
 
 static const lvo_ent_t g_loc_lvos[] = {
@@ -3165,7 +3168,7 @@ void kickstart_register_all_modules(void) {
     exec_register_library("workbench.library",         47, 10, "workbench 47.10 (OS3.2)",NULL, 240);
     exec_register_library("gadtools.library",          47, 2,  "gadtools 47.2 (OS3.2)",  NULL, 240);
     exec_register_library("asl.library",               47, 2,  "asl 47.2 (OS3.2)",       NULL, 120);
-    exec_register_library("commodities.library",       47, 1,  "commodities 47.1 (OS3.2)",NULL, 240);
+    exec_register_library("commodities.library",       47, 2,  "commodities 47.2 (OS3.2)",NULL, 240);
     exec_register_library("datatypes.library",         47, 3,  "datatypes 47.3 (58 types: Web/Office/SQLite/Media/Archive/PDF)", NULL, 300);
     exec_register_library("amigaguide.library",        47, 1,  "amigaguide 47.1 (OS3.2)",NULL, 240);
     exec_register_library("bullet.library",            47, 1,  "bullet 47.1 (OS3.2 Intellifont)", NULL, 120);

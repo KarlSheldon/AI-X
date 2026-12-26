@@ -331,6 +331,7 @@ if(BUILD_M68K_OS)
         workbench/utilities/wb_utilities.c
         workbench/utilities/wb_tools.c
         workbench/utilities/wb_commodities.c
+        workbench/utilities/wb_commodities_ext.c
         workbench/utilities/wb_scanner.c
         workbench/prefs/wb_prefs.c
         filesystems/partition/part_engine.c

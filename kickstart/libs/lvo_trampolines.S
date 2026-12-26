@@ -1790,6 +1790,9 @@ LVO2 lvo2_cx_route,          RouteCxMsg,             %a0, %a1
 LVO1 lvo2_cx_disposemsg,     DisposeCxMsg,           %a0
 LVO3 lvo2_cx_invkeymap,      InvertKeyMap,           %d0, %a0, %a1
 LVO1 lvo2_cx_addievents,     AddIEvents,             %a0
+LVO1 lvo2_cx_copybrokers,    CopyBrokerList,         %a0
+LVO1 lvo2_cx_freebrokers,    FreeBrokerList,         %a0
+LVO2 lvo2_cx_brokercmd,      BrokerCommand,          %a0, %d0
 
 /* datatypes + dtclass */
 LVO2 lvo2_dt_asynclayout,    DoAsyncLayout,          %a0, %a1

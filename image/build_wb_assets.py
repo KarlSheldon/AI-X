@@ -1258,8 +1258,11 @@ def main():
         "Commodities.guide": (
             "@database Commodities.guide\n"
             "@node MAIN \"Workbench Commodities\"\n"
-            "Exchange manages active brokers: AutoPoint, ClickToFront, Blanker, MouseBlanker,\n"
-            "NoCapsLock, FKey, CrossDOS, DefIcons, and IHelp (Ctrl+Alt+H).\n"
+            "Exchange manages all 16 brokers (commodities.library v47.2):\n"
+            "Standard: AutoPoint, ClickToFront, Blanker (Ctrl+Alt+B), MouseBlanker,\n"
+            "NoCapsLock, FKey (Ctrl+Alt+F), CrossDOS, DefIcons, IHelp (Ctrl+Alt+H).\n"
+            "Aminet-inspired: EdgeSnap (Ctrl+Alt+S/Arrows), WinSwitcher (Alt+Tab),\n"
+            "ClipHistory (Ctrl+Alt+V), ToolsMenu (Ctrl+Alt+T), TitleClock, MouseAccel.\n"
             "@endnode\n"
         ),
         "DiskDoctor.guide": (
@@ -1388,7 +1391,7 @@ def main():
         ("expansion.library", "47.1"), ("dtclass.library", "47.3"), ("resource.library", "47.1"),
         ("icon.library", "47.4"), ("diskfont.library", "47.3"), ("bullet.library", "47.1"),
         ("datatypes.library", "47.3"), ("asl.library", "47.2"), ("gadtools.library", "47.2"),
-        ("commodities.library", "47.1"), ("amigaguide.library", "47.1"), ("locale.library", "47.2"),
+        ("commodities.library", "47.2"), ("amigaguide.library", "47.1"), ("locale.library", "47.2"),
         ("keymap.library", "47.1"), ("iffparse.library", "47.1"), ("rexxsyslib.library", "47.1"),
         ("rexxsupport.library", "34.2"), ("rexxmathlib.library", "1.31"),
         ("mathffp.library", "47.1"), ("mathtrans.library", "47.1"),
@@ -2680,6 +2683,8 @@ def main():
             ("Blanker",(50,60,120)), ("MouseBlanker",(80,90,120)), ("NoCapsLock",(180,90,80)),
             ("FKey",(200,140,40)), ("CrossDOS",(70,150,110)), ("DefIcons",(145,120,190)),
             ("IHelp",(65,140,210)),
+            ("EdgeSnap",(75,150,195)), ("WinSwitcher",(105,125,205)), ("ClipHistory",(175,130,65)),
+            ("ToolsMenu",(135,105,185)), ("TitleClock",(70,155,145)), ("MouseAccel",(180,105,90)),
         ],
         "Prefs": [
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
@@ -2698,7 +2703,15 @@ def main():
         ("Utilities", "MultiView"): ["WINDOW=YES", "CLIPUNIT=0"],
         ("Utilities", "More"): ["WINDOW=YES"],
         ("Utilities", "AmigaGuide"): ["PUBSCREEN=Workbench"],
-        ("Tools/Commodities", "IHelp"): ["CX_POPUP=YES", "CX_POPKEY=ctrl alt h"],
+        ("Tools/Commodities", "IHelp"): ["CX_POPUP=YES", "CX_POPKEY=ctrl alt h", "CX_PRIORITY=0"],
+        ("Tools/Commodities", "Blanker"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt b", "CX_PRIORITY=0"],
+        ("Tools/Commodities", "FKey"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt f", "CX_PRIORITY=0"],
+        ("Tools/Commodities", "EdgeSnap"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt s", "CX_PRIORITY=2"],
+        ("Tools/Commodities", "WinSwitcher"): ["CX_POPUP=NO", "CX_POPKEY=lalt tab", "CX_PRIORITY=2"],
+        ("Tools/Commodities", "ClipHistory"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt v", "CX_PRIORITY=1"],
+        ("Tools/Commodities", "ToolsMenu"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt t", "CX_PRIORITY=1"],
+        ("Tools/Commodities", "TitleClock"): ["CX_POPUP=NO", "CX_PRIORITY=0"],
+        ("Tools/Commodities", "MouseAccel"): ["CX_POPUP=NO", "CX_PRIORITY=0"],
     }
     for sub, items in apps.items():
         os.makedirs(os.path.join(sys_dir, sub), exist_ok=True)
@@ -2768,6 +2781,12 @@ def main():
         ("CrossDOS",     (70,150,110), -6),
         ("DefIcons",     (145,120,190),-7),
         ("IHelp",        (65,140,210), -8),
+        ("EdgeSnap",     (75,150,195), -9),
+        ("WinSwitcher",  (105,125,205),-10),
+        ("ClipHistory",  (175,130,65), -11),
+        ("ToolsMenu",    (135,105,185),-12),
+        ("TitleClock",   (70,155,145), -13),
+        ("MouseAccel",   (180,105,90), -14),
     ]
     for nm, col, pri in wbstartup_items:
         p = os.path.join(sys_dir, "WBStartup", nm)

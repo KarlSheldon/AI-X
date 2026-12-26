@@ -74,8 +74,14 @@
 #define IEQUALIFIER_RALT      0x0020U
 #define IEQUALIFIER_LCOMMAND  0x0040U
 #define IEQUALIFIER_RCOMMAND  0x0080U
-#define IEQUALIFIER_LEFTBUTTON 0x4000U
+#define IEQUALIFIER_NUMERICPAD 0x0100U
+#define IEQUALIFIER_REPEAT    0x0200U
+#define IEQUALIFIER_INTERRUPT 0x0400U
+#define IEQUALIFIER_MULTIBROADCAST 0x0800U
+#define IEQUALIFIER_MIDBUTTON 0x1000U
 #define IEQUALIFIER_RBUTTON   0x2000U
+#define IEQUALIFIER_LEFTBUTTON 0x4000U
+#define IEQUALIFIER_RELATIVEMOUSE 0x8000U
 
 /* Menu Macros */
 #define MENUNULL   0xFFFFU
@@ -597,6 +603,11 @@ void intuition_inject_mouse_pos(LONG x, LONG y);
 void intuition_get_mouse_pos(LONG *x, LONG *y);
 void intuition_set_desktop_redraw(void (*fn)(struct Screen *scr, struct RastPort *rp));
 void intuition_set_blanker_hook(void (*fn)(struct Screen *scr, struct RastPort *rp, BOOL active));
+void intuition_set_win_snap_hook(void (*fn)(struct Window *win, UWORD qual));
+int  intuition_get_window_list(struct Window **out, int max);
+void intuition_set_mouse_accel(int thresh, int mult);
+void intuition_set_button_swap(BOOL swap);
+void intuition_set_clicktofront_opts(UWORD qual_mask, BOOL single_click, BOOL send_to_back_shift);
 void intuition_post_msg(struct Window *win, ULONG cls, UWORD code, UWORD qual, APTR iaddr);
 struct IntuiMessage *intuition_get_imsg(struct MsgPort *mp);
 void intuition_reply_imsg(struct IntuiMessage *msg);

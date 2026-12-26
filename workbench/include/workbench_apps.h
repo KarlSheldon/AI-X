@@ -64,12 +64,25 @@ void wb_app_diskimage(void);
 
 /* Commodities (SYS:Tools/Commodities/) */
 void wb_commodities_register_defaults(void);
+void wb_commodities_ext_register(void);
+BOOL wb_cx_is_active(const char *name);
+BOOL wb_blanker_should_blank(ULONG idle_ms);
+void wb_cx_set_broker_opts(const char *name, LONG pri, const char *popkey);
 void wb_app_exchange(void);
 void wb_app_blanker_prefs(void);
 void wb_app_fkey_prefs(void);
 void wb_app_crossdos_prefs(void);
 void wb_app_deficons_prefs(void);
 void wb_app_ihelp(void);
+void wb_app_clicktofront_prefs(void);
+void wb_app_autopoint_prefs(void);
+void wb_titleclock_format(char *buf, int cap);
+void wb_app_edgesnap_prefs(void);
+void wb_app_winswitcher(void);
+void wb_app_cliphistory(void);
+void wb_app_toolsmenu(void);
+void wb_app_titleclock_prefs(void);
+void wb_app_mouseaccel_prefs(void);
 
 /* Prefs (SYS:Prefs/) */
 void wb_prefs_apply_all(void);

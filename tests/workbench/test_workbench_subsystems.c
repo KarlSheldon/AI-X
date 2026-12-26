@@ -216,6 +216,43 @@ static ULONG test_ahi_sound_cb(struct Hook *h, APTR obj, APTR msg) {
     return 0;
 }
 
+static int   g_cxt_custom_hits = 0;
+static ULONG g_cxt_last_type = 0;
+static LONG  g_cxt_last_id = 0;
+static int   g_cxt_sig_hits = 0;
+static ULONG g_cxt_sig_mask = 0;
+static int   g_cxt_inj_hits = 0;
+static UWORD g_cxt_inj_codes[8];
+static LONG  g_cxt_last_cmd = 0;
+static int   g_cxt_dispose_mode = 0;
+static struct CxObj *g_cxt_route_target = NULL;
+static struct CxObj *g_cxt_divert_head = NULL;
+static struct CxObj *g_cxt_divert_ret = NULL;
+
+static void cxt_custom_cb(struct CxMsg *cxm, struct CxObj *co) {
+    (void)co;
+    g_cxt_custom_hits++;
+    g_cxt_last_type = CxMsgType(cxm);
+    g_cxt_last_id = CxMsgID(cxm);
+    if (CxMsgData(cxm) && g_cxt_dispose_mode == 1) DisposeCxMsg(cxm);
+    else if (g_cxt_route_target) RouteCxMsg(cxm, g_cxt_route_target);
+    else if (g_cxt_divert_head) DivertCxMsg(cxm, g_cxt_divert_head, g_cxt_divert_ret);
+}
+static void cxt_custom2_cb(struct CxMsg *cxm, struct CxObj *co) {
+    (void)cxm; (void)co;
+    g_cxt_custom_hits += 100;
+}
+static void cxt_sig_hook(APTR task, ULONG mask) {
+    (void)task;
+    g_cxt_sig_hits++;
+    g_cxt_sig_mask = mask;
+}
+static void cxt_inj_hook(const struct InputEvent *ie) {
+    if (ie && g_cxt_inj_hits < 8) g_cxt_inj_codes[g_cxt_inj_hits] = ie->ie_Code;
+    g_cxt_inj_hits++;
+}
+static void cxt_cmd_cb(LONG cmd) { g_cxt_last_cmd = cmd; }
+
 int main(int argc, char **argv) {
     const char *assets_dir = (argc > 1) ? argv[1] : NULL;
     const char *dump_dir = NULL;
@@ -706,7 +743,7 @@ int main(int argc, char **argv) {
     CHECK(br && cerr == 0 && cx_broker_count() == 1, "CxBroker register");
     CHECK(ParseIX("rawkey lshift f1", &ix) == 0 && ix.ix_Code == 0x50, "ParseIX lshift f1");
     struct InputEvent ie; memset(&ie, 0, sizeof(ie));
-    ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = 0x50; ie.ie_Qualifier = 0x02;
+    ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = 0x50; ie.ie_Qualifier = IEQUALIFIER_LSHIFT;
     CHECK(cx_match_ix(&ix, &ie) == TRUE, "cx_match_ix");
     DeleteCxObjAll(br);
 
@@ -3871,6 +3908,228 @@ int main(int argc, char **argv) {
         #undef DT_W16LE
         #undef DT_W32LE
         #undef DT_EXPECT
+    }
+
+    /* ==================== Commodities v47.2 (All 28 NDK 3.2R4 Functions) ==================== */
+    {
+        commodities_init();
+        LONG err = 0;
+        struct NewBroker nb_bad = { 4, 0, "BadVer", "Bad", "Old ver", 0, 0, 0, 0, NULL, 0 };
+        CHECK(CxBroker(&nb_bad, &err) == NULL && err == CBERR_VERSION, "CxBroker rejects nb_Version != NB_VERSION");
+
+        struct MsgPort mp_a; memset(&mp_a, 0, sizeof(mp_a));
+        struct MsgPort mp_send; memset(&mp_send, 0, sizeof(mp_send));
+        struct NewBroker nb1 = { NB_VERSION, 0, "CxTestA", "CxTestA v47", "Primary test broker", NBU_UNIQUE | NBU_NOTIFY, COF_SHOW_HIDE, 5, 0, &mp_a, 0 };
+        struct CxObj *b1 = CxBroker(&nb1, &err);
+        CHECK(b1 != NULL && err == CBERR_OK, "CxBroker creates CxTestA");
+        CHECK(b1->cx_Active == FALSE, "CxBroker starts inactive per RKRM");
+        CHECK(CxObjType(b1) == CX_BROKER, "CxObjType CX_BROKER");
+        CHECK(ActivateCxObj(b1, 1) == 0 && b1->cx_Active == TRUE, "ActivateCxObj returns prior state 0 and enables");
+        CHECK(ActivateCxObj(b1, 0) == 1 && b1->cx_Active == FALSE, "ActivateCxObj returns prior state 1 and disables");
+        ActivateCxObj(b1, 1);
+
+        /* NBU_UNIQUE | NBU_NOTIFY sends CXCMD_UNIQUE to existing broker port */
+        struct NewBroker nb_dup = { NB_VERSION, 0, "CxTestA", "Dup", "Dup", NBU_UNIQUE | NBU_NOTIFY, 0, 0, 0, NULL, 0 };
+        CHECK(CxBroker(&nb_dup, &err) == NULL && err == CBERR_DUP, "CxBroker NBU_UNIQUE returns CBERR_DUP");
+        CHECK(mp_a.mp_MsgList.lh_Head != NULL, "CxBroker NBU_NOTIFY posts CXCMD_UNIQUE message");
+        if (mp_a.mp_MsgList.lh_Head) {
+            struct CxMsg *um = (struct CxMsg *)mp_a.mp_MsgList.lh_Head;
+            CHECK(CxMsgType(um) == CXM_COMMAND && CxMsgID(um) == CXCMD_UNIQUE, "CXCMD_UNIQUE message fields");
+            mp_a.mp_MsgList.lh_Head = NULL;
+            mp_a.mp_MsgList.lh_TailPred = NULL;
+            if (um->cxm_HeapAlloc) free(um);
+        }
+
+        /* Priority ordering among brokers */
+        struct NewBroker nb2 = { NB_VERSION, 0, "CxTestHi", "CxTestHi v47", "High pri", 0, 0, 20, 0, NULL, 0 };
+        struct CxObj *b2 = CxBroker(&nb2, &err);
+        CHECK(b2 != NULL && cx_broker_get(0) == b2, "CxBroker orders highest priority first");
+        CHECK(SetCxObjPri(b1, 30) == 5 && cx_broker_get(0) == b1, "SetCxObjPri reorders brokers");
+        SetCxObjPri(b1, 5);
+        ActivateCxObj(b2, 1);
+
+        /* All 9 CreateCxObj types + invalid */
+        struct CxObj *o_flt = CreateCxObj(CX_FILTER, (IPTR)"ctrl alt f1", 0);
+        struct CxObj *o_typ = CreateCxObj(CX_TYPEFILTER, (IPTR)(1U << IECLASS_RAWKEY), 0);
+        struct CxObj *o_snd = CreateCxObj(CX_SEND, (IPTR)&mp_send, 77);
+        struct CxObj *o_sig = CreateCxObj(CX_SIGNAL, (IPTR)(APTR)0x1234U, 12);
+        struct CxObj *o_xl  = CreateCxObj(CX_TRANSLATE, 0, 0);
+        struct CxObj *o_dbg = CreateCxObj(CX_DEBUG, 42, 0);
+        struct CxObj *o_cst = CreateCxObj(CX_CUSTOM, (IPTR)cxt_custom_cb, 99);
+        struct CxObj *o_zr  = CreateCxObj(CX_ZERO, 0, 0);
+        struct CxObj *o_inv = CreateCxObj(99, 0, 0);
+        CHECK(o_flt && CxObjType(o_flt) == CX_FILTER, "CreateCxObj CX_FILTER");
+        CHECK(o_typ && CxObjType(o_typ) == CX_TYPEFILTER, "CreateCxObj CX_TYPEFILTER");
+        CHECK(o_snd && CxObjType(o_snd) == CX_SEND, "CreateCxObj CX_SEND");
+        CHECK(o_sig && CxObjType(o_sig) == CX_SIGNAL, "CreateCxObj CX_SIGNAL");
+        CHECK(o_xl  && CxObjType(o_xl)  == CX_TRANSLATE, "CreateCxObj CX_TRANSLATE");
+        CHECK(o_dbg && CxObjType(o_dbg) == CX_DEBUG, "CreateCxObj CX_DEBUG");
+        CHECK(o_cst && CxObjType(o_cst) == CX_CUSTOM, "CreateCxObj CX_CUSTOM");
+        CHECK(o_zr  && CxObjType(o_zr)  == CX_ZERO, "CreateCxObj CX_ZERO");
+        CHECK(o_inv == NULL, "CreateCxObj invalid returns NULL");
+
+        /* CxObjError / ClearCxObjError */
+        CHECK((CxObjError(NULL) & COERR_ISNULL) != 0, "CxObjError(NULL) sets COERR_ISNULL");
+        AttachCxObj(o_flt, NULL);
+        CHECK((CxObjError(o_flt) & COERR_NULLATTACH) != 0, "AttachCxObj(NULL) sets COERR_NULLATTACH");
+        ClearCxObjError(o_flt);
+        CHECK(CxObjError(o_flt) == 0, "ClearCxObjError clears flags");
+        SetFilter(o_flt, "bogus_invalid_token_xyz");
+        CHECK((CxObjError(o_flt) & COERR_BADFILTER) != 0, "SetFilter invalid sets COERR_BADFILTER");
+        ClearCxObjError(o_flt);
+        SetFilter(o_flt, "rawkey ctrl alt f1");
+        CHECK(CxObjError(o_flt) == 0, "SetFilter valid clears error");
+
+        /* Tree ops: EnqueueCxObj / InsertCxObj / RemoveCxObj */
+        struct CxObj *c_lo = CreateCxObj(CX_DEBUG, 1, 0);
+        struct CxObj *c_hi = CreateCxObj(CX_DEBUG, 2, 0);
+        struct CxObj *c_mid = CreateCxObj(CX_DEBUG, 3, 0);
+        SetCxObjPri(c_lo, 1); SetCxObjPri(c_hi, 10); SetCxObjPri(c_mid, 5);
+        EnqueueCxObj(o_flt, c_lo);
+        EnqueueCxObj(o_flt, c_hi);
+        InsertCxObj(o_flt, c_mid, c_hi);
+        CHECK(o_flt->cx_Children == c_hi && c_hi->cx_Next == c_mid && c_mid->cx_Next == c_lo, "EnqueueCxObj/InsertCxObj order");
+        RemoveCxObj(c_mid);
+        CHECK(c_hi->cx_Next == c_lo, "RemoveCxObj unlinks");
+        DeleteCxObj(c_mid); DeleteCxObj(c_hi); DeleteCxObj(c_lo);
+
+        /* ParseIX / MatchIX grammar: synonyms, negations, upstroke, keys, invalid */
+        struct IX ix;
+        struct InputEvent ev; memset(&ev, 0, sizeof(ev));
+        CHECK(ParseIX("shift f2", &ix) == 0, "ParseIX shift f2");
+        ev.ie_Class = IECLASS_RAWKEY; ev.ie_Code = 0x51; ev.ie_Qualifier = IEQUALIFIER_LSHIFT;
+        CHECK(MatchIX(&ev, &ix) == TRUE, "MatchIX shift synonym matches LSHIFT");
+        ev.ie_Qualifier = IEQUALIFIER_RSHIFT;
+        CHECK(MatchIX(&ev, &ix) == TRUE, "MatchIX shift synonym matches RSHIFT");
+        CHECK(ParseIX("alt tab", &ix) == 0, "ParseIX alt tab");
+        ev.ie_Code = 0x42; ev.ie_Qualifier = IEQUALIFIER_RALT;
+        CHECK(MatchIX(&ev, &ix) == TRUE, "MatchIX alt synonym matches RALT");
+        CHECK(ParseIX("rawkey -lshift a", &ix) == 0, "ParseIX negation -lshift a");
+        ev.ie_Code = 0x20; ev.ie_Qualifier = IEQUALIFIER_LSHIFT;
+        CHECK(MatchIX(&ev, &ix) == FALSE, "MatchIX negation rejects LSHIFT");
+        ev.ie_Qualifier = 0;
+        CHECK(MatchIX(&ev, &ix) == TRUE, "MatchIX negation allows no shift");
+        CHECK(ParseIX("rawkey upstroke esc", &ix) == 0, "ParseIX upstroke esc");
+        ev.ie_Code = 0x45 | 0x80; ev.ie_Qualifier = 0;
+        CHECK(MatchIX(&ev, &ix) == TRUE, "MatchIX upstroke matches key release");
+        CHECK(ParseIX("rawmouse leftbutton", &ix) == 0, "ParseIX rawmouse leftbutton");
+        CHECK(ParseIX("nonexistent_garbage", &ix) < 0, "ParseIX invalid returns negative");
+        CHECK(ParseIX("rawkey ctrl alt left", &ix) == 0 && ix.ix_Code == 0x4F, "ParseIX ctrl alt left");
+        CHECK(ParseIX("rawkey ctrl alt right", &ix) == 0 && ix.ix_Code == 0x4E, "ParseIX ctrl alt right");
+        CHECK(ParseIX("rawkey ctrl alt up", &ix) == 0 && ix.ix_Code == 0x4C, "ParseIX ctrl alt up");
+        CHECK(ParseIX("rawkey ctrl alt down", &ix) == 0 && ix.ix_Code == 0x4D, "ParseIX ctrl alt down");
+
+        /* SetFilterIX + CX_SEND + CX_SIGNAL + CX_CUSTOM + DisposeCxMsg / RouteCxMsg / DivertCxMsg */
+        struct IX ix_f1;
+        CHECK(ParseIX("rawkey ctrl alt f1", &ix_f1) == 0, "ParseIX ctrl alt f1");
+        SetFilterIX(o_flt, &ix_f1);
+        g_cxt_custom_hits = 0; g_cxt_sig_hits = 0; g_cxt_sig_mask = 0; g_cxt_dispose_mode = 0;
+        g_cxt_route_target = NULL; g_cxt_divert_head = NULL; g_cxt_divert_ret = NULL;
+        cx_set_signal_hook(cxt_sig_hook);
+        AttachCxObj(o_flt, o_snd);
+        AttachCxObj(o_flt, o_sig);
+        AttachCxObj(o_flt, o_cst);
+        AttachCxObj(b1, o_flt);
+
+        memset(&ev, 0, sizeof(ev));
+        ev.ie_Class = IECLASS_RAWKEY; ev.ie_Code = 0x50; ev.ie_Qualifier = IEQUALIFIER_CONTROL | IEQUALIFIER_LALT;
+        BOOL cons = cx_process_input(&ev);
+        CHECK(cons == FALSE && g_cxt_custom_hits == 1 && g_cxt_last_type == CXM_IEVENT && g_cxt_last_id == 99, "CX_CUSTOM receives CxMsg");
+        CHECK(g_cxt_sig_hits == 1 && g_cxt_sig_mask == (1UL << 12), "CX_SIGNAL fires signal hook");
+        CHECK(mp_send.mp_MsgList.lh_Head != NULL, "CX_SEND posts CxMsg to MsgPort");
+        if (mp_send.mp_MsgList.lh_Head) {
+            struct CxMsg *sm = (struct CxMsg *)mp_send.mp_MsgList.lh_Head;
+            CHECK(CxMsgType(sm) == CXM_IEVENT && CxMsgID(sm) == 77, "CX_SEND message type and ID");
+            mp_send.mp_MsgList.lh_Head = NULL;
+            mp_send.mp_MsgList.lh_TailPred = NULL;
+            if (sm->cxm_HeapAlloc) free(sm);
+        }
+
+        /* DisposeCxMsg consumes event */
+        g_cxt_dispose_mode = 1;
+        cons = cx_process_input(&ev);
+        CHECK(cons == TRUE, "DisposeCxMsg consumes event");
+        g_cxt_dispose_mode = 0;
+
+        /* RouteCxMsg / DivertCxMsg redirect to target custom object */
+        struct CxObj *o_cst2 = CreateCxObj(CX_CUSTOM, (IPTR)cxt_custom2_cb, 100);
+        g_cxt_custom_hits = 0;
+        g_cxt_route_target = o_cst2;
+        cx_process_input(&ev);
+        CHECK(g_cxt_custom_hits == 101, "RouteCxMsg invokes target");
+        g_cxt_route_target = NULL;
+
+        g_cxt_custom_hits = 0;
+        g_cxt_divert_head = o_cst2;
+        g_cxt_divert_ret = NULL;
+        cx_process_input(&ev);
+        CHECK(g_cxt_custom_hits == 101, "DivertCxMsg diverts to headObj");
+        g_cxt_divert_head = NULL;
+        DeleteCxObjAll(o_cst2);
+
+        /* SetTranslate kills event when NULL and substitutes when non-NULL */
+        struct CxObj *xl_flt = CxFilter("rawkey f9");
+        AttachCxObj(xl_flt, o_xl);
+        SetTranslate(o_xl, NULL);
+        AttachCxObj(b1, xl_flt);
+        memset(&ev, 0, sizeof(ev));
+        ev.ie_Class = IECLASS_RAWKEY; ev.ie_Code = 0x58;
+        CHECK(cx_process_input(&ev) == TRUE, "SetTranslate(NULL) consumes event");
+        struct InputEvent repl; memset(&repl, 0, sizeof(repl));
+        repl.ie_Class = IECLASS_RAWKEY; repl.ie_Code = 0x20;
+        SetTranslate(o_xl, &repl);
+        CHECK(cx_process_input(&ev) == FALSE && ev.ie_Code == 0x20, "SetTranslate substitutes event");
+
+        /* Delete unused test objects */
+        DeleteCxObjAll(o_typ);
+        DeleteCxObjAll(o_dbg);
+        DeleteCxObjAll(o_zr);
+
+        /* InvertKeyMap (USA + GB) & AddIEvents */
+        const struct KeyMap *km_usa = keymap_load_by_name("usa");
+        const struct KeyMap *km_gb = keymap_load_by_name("gb");
+        struct InputEvent kev;
+        CHECK(InvertKeyMap('a', &kev, km_usa) == TRUE && kev.ie_Class == IECLASS_RAWKEY, "InvertKeyMap USA 'a'");
+        CHECK(InvertKeyMap('A', &kev, km_usa) == TRUE && (kev.ie_Qualifier & IEQUALIFIER_LSHIFT) != 0, "InvertKeyMap USA 'A'");
+        CHECK(InvertKeyMap('1', &kev, km_usa) == TRUE, "InvertKeyMap USA '1'");
+        CHECK(InvertKeyMap('!', &kev, km_usa) == TRUE && (kev.ie_Qualifier & IEQUALIFIER_LSHIFT) != 0, "InvertKeyMap USA '!'");
+        CHECK(InvertKeyMap('\r', &kev, km_usa) == TRUE && kev.ie_Code == 0x44, "InvertKeyMap USA CR");
+        if (km_gb) CHECK(InvertKeyMap('a', &kev, km_gb) == TRUE, "InvertKeyMap GB 'a'");
+
+        g_cxt_inj_hits = 0;
+        cx_set_ievent_injector(cxt_inj_hook);
+        struct InputEvent c1, c2; memset(&c1, 0, sizeof(c1)); memset(&c2, 0, sizeof(c2));
+        c1.ie_Class = IECLASS_RAWKEY; c1.ie_Code = 0x20; c1.ie_NextEvent = &c2;
+        c2.ie_Class = IECLASS_RAWKEY; c2.ie_Code = 0x21; c2.ie_NextEvent = NULL;
+        AddIEvents(&c1);
+        CHECK(g_cxt_inj_hits == 2 && g_cxt_inj_codes[0] == 0x20 && g_cxt_inj_codes[1] == 0x21, "AddIEvents injects chain in order");
+        cx_set_ievent_injector(NULL);
+        cx_set_signal_hook(NULL);
+
+        /* CopyBrokerList / FreeBrokerList / BrokerCommand */
+        struct List blist; memset(&blist, 0, sizeof(blist));
+        LONG bcnt = CopyBrokerList(&blist);
+        CHECK(bcnt >= 2 && blist.lh_Head != NULL, "CopyBrokerList returns active brokers");
+        BOOL found_a = FALSE;
+        for (struct Node *nd = blist.lh_Head; nd && nd->ln_Succ; nd = nd->ln_Succ) {
+            struct BrokerCopy *bc = (struct BrokerCopy *)nd;
+            if (strcmp(bc->bc_Name, "CxTestA") == 0) {
+                found_a = TRUE;
+                CHECK((bc->bc_Flags & (COF_ACTIVE | COF_SHOW_HIDE)) == (COF_ACTIVE | COF_SHOW_HIDE), "BrokerCopy flags match");
+            }
+        }
+        CHECK(found_a, "CopyBrokerList contains CxTestA");
+        FreeBrokerList(&blist);
+        CHECK(blist.lh_Head == (struct Node *)&blist.lh_Tail, "FreeBrokerList empties list");
+
+        b1->cx_OnCommand = cxt_cmd_cb;
+        g_cxt_last_cmd = 0;
+        CHECK(BrokerCommand("CxTestA", CXCMD_DISABLE) == CBERR_OK && b1->cx_Active == FALSE, "BrokerCommand CXCMD_DISABLE");
+        CHECK(BrokerCommand("CxTestA", CXCMD_ENABLE) == CBERR_OK && b1->cx_Active == TRUE, "BrokerCommand CXCMD_ENABLE");
+        CHECK(BrokerCommand("CxTestA", CXCMD_APPEAR) == CBERR_OK && g_cxt_last_cmd == CXCMD_APPEAR, "BrokerCommand CXCMD_APPEAR");
+        CHECK(BrokerCommand("CxTestA", CXCMD_DISAPPEAR) == CBERR_OK && g_cxt_last_cmd == CXCMD_DISAPPEAR, "BrokerCommand CXCMD_DISAPPEAR");
+        CHECK(BrokerCommand("CxTestA", CXCMD_KILL) == CBERR_OK && g_cxt_last_cmd == CXCMD_KILL, "BrokerCommand CXCMD_KILL");
+        DeleteCxObjAll(b2);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

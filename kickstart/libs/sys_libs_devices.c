@@ -21,6 +21,11 @@
 static uint8_t *g_clip_buf[CLIP_MAX_UNITS];
 static ULONG    g_clip_len[CLIP_MAX_UNITS];
 static LONG     g_clip_id[CLIP_MAX_UNITS];
+static void   (*g_clip_hook)(int unit, const void *data, ULONG len) = NULL;
+
+void sys_clip_set_hook(void (*fn)(int unit, const void *data, ULONG len)) {
+    g_clip_hook = fn;
+}
 
 static void clip_ensure(int unit) {
     if (unit < 0 || unit >= CLIP_MAX_UNITS) return;
@@ -38,6 +43,7 @@ ULONG sys_clip_write(int unit, ULONG offset, const void *data, ULONG len) {
     k68_memcpy(g_clip_buf[unit] + offset, data, n);
     if (offset + n > g_clip_len[unit]) g_clip_len[unit] = offset + n;
     g_clip_id[unit]++;
+    if (g_clip_hook && n > 0) g_clip_hook(unit, data, n);
     return n;
 }
 

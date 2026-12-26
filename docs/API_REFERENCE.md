@@ -16,7 +16,7 @@ All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-
 | `icon.library` v44+ | Classic planar + OS 3.5+ GlowIcons (`FORM ICON` ARGB), ToolTypes, DefIcons |
 | `diskfont.library` / `bullet.library` | 4 font engines: Amiga Bitmap (`.font`/DFH), Compugraphic Intellifont (`CGI2`), TrueType (`.ttf`/`.ttc`), OpenType CFF / WOFF 1.0 |
 | `gadtools.library` / `asl.library` | Classic gadgets, menus, file/font/screenmode requesters |
-| `commodities.library` | `CxBroker`, `ParseIX`, hotkey matching, Exchange integration |
+| `commodities.library` v47.2 | All 28 NDK 3.2R4 LVOs (`-30..-204` incl. `-186/-192/-198`), full RKRM `ParseIX`/`MatchIX`, `CxMsg` routing, `InvertKeyMap`/`AddIEvents`, 16 WB + Aminet-inspired commodities |
 | `amigaguide.library` | Hypertext `.guide` parsing, node linking, retrace history |
 | `locale.library` / `keymap.library` | IFF `FORM CTLG` `.catalog` loading (`OpenCatalogA`, `GetCatalogStr`), keyboard maps |
 | `iffparse.library` | EA IFF-85 streaming parser & writer (`FORM`, `PREF`, `PRNT`, `CTLG`, `ILBM`, `8SVX`) |
@@ -97,6 +97,7 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 - `vesa.h` — VESA (`0x5001xxxx`), RTG (`0x5000xxxx`), PAL/NTSC/Multiscan/A2024 ModeIDs
 - `highmem.h` — `PV_HMEM` (`0xFF00C000`), `highmem.library` v1.0 bank switching, 64-bit extents, Exec Fast RAM, and `RAD:` RAM drive API
 - `posix_bridge.h` — `SYS_AMIGA_LVO` (`499`) opcodes (`0..26`, including `gdrive_ipc.h` `16..23`, `amiga_mem_query` `24`, `amiga_dt_decode_text` `25`, and `amiga_wb_print_window`/`amiga_wb_print_file` `26`)
+- `commodities_ext.h` — `struct BrokerCopy`, `COF_ACTIVE`, `CXCMD_LIST_CHG`, and `__amiga_lvo_call()` m68k wrappers for `CopyBrokerList` (`-186`), `FreeBrokerList` (`-192`), `BrokerCommand` (`-198`)
 
 See `docs/WEB_BROWSER_AND_SCRIPTING.md` for `AmigaWeb`, the 13 upstream C web/scripting library ports (`mbedTLS`, `Brotli`, `nghttp2`, `libcurl`, `Lexbor`, `libpng`, `libjpeg-turbo`, `libwebp`, `FreeType 2`, `QuickJS-NG`, `Wasm3`, `Lua 5.4`, `NanoSVG`), the 13 Web Format DataTypes, and `DownloadsPrefs`.
 
@@ -275,3 +276,22 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
 - **Verification:** `test_workbench_subsystems` (**829 / 829** checks passing across all 113 DataTypes + D64/T64/PAK/DEB/CPIO extraction), `audit_wb_disk.py` (**120** `.datatype` files), `test_msvc_compat.sh` PASS, ROM `.extrom = 906,598 B` / `.text = 384,662 B`, live MC68060 MultiView verified with **0 `[68060 MMU FAULT]`** (`dt_cross_platform.png`).
 - **MMU Fault Diagnostics (`m68k_kernel/mm/libk68_mm.c`):** Permanent register, stack, `A6` library name, `@pc` code words, and hunk offset dump on `[68060 MMU FAULT]`.
 
+## Commodities v47.2 (`commodities.library` — All 28 NDK 3.2R4 LVOs) & 16 Workbench Commodities
+
+- **Kernel Library (`kickstart/libs/commodities_lib.c`, `kickstart/include/libraries/commodities.h`, `kickstart/libs/lvo_trampolines.S`, `m68k_kernel/sched/exec_core.c`):**
+  - Implements **all 28** NDK 3.2R4 LVOs (`-30` through `-204`): `CreateCxObj`, `CxBroker`, `ActivateCxObj`, `DeleteCxObj`, `DeleteCxObjAll`, `CxObjType`, `CxObjError`, `ClearCxObjError`, `SetCxObjPri`, `AttachCxObj`, `EnqueueCxObj`, `InsertCxObj`, `RemoveCxObj`, `SetTranslate`, `SetFilter`, `SetFilterIX`, `ParseIX`, `CxMsgType`, `CxMsgData`, `CxMsgID`, `DivertCxMsg`, `RouteCxMsg`, `DisposeCxMsg`, `InvertKeyMap`, `AddIEvents`, `CopyBrokerList` (`-186`), `FreeBrokerList` (`-192`), `BrokerCommand` (`-198`), and `MatchIX` (`-204`).
+  - Exact 22-byte m68k `struct InputEvent` (with `ie_TimeMicro`) and `struct BrokerCopy` ABIs, exact `IEQUALIFIER_*` flags (including `NUMERICPAD`, `REPEAT`, `INTERRUPT`, `MULTIBROADCAST`, `MIDBUTTON`, `RELATIVEMOUSE`), priority-sorted broker registry (`MAX_BROKERS = 48`), `CxBroker()` starting inactive per RKRM (`NBU_UNIQUE`/`NBU_NOTIFY` posting `CXCMD_UNIQUE`), full RKRM `ParseIX`/`MatchIX` grammar (synonyms, negations, upstroke, keys, mouse buttons), live `CxMsg` routing/diversion/disposition, `InvertKeyMap` via `AskKeyMapDefault()`, and live `AddIEvents()` injection into Intuition (`cx_ievent_injector_cb`).
+  - NDK extension header [`ndk/include_ext/amigaos68k/commodities_ext.h`](file:///home/antigravity/AmigaDev/ndk/include_ext/amigaos68k/commodities_ext.h) exposes `CopyBrokerList` (`-186`), `FreeBrokerList` (`-192`), and `BrokerCommand` (`-198`) via `__amiga_lvo_call()` (preserving GCC 13 m68k `%fp`/`%a6`).
+  - Removed obsolete duplicate stubs from `os32_libs_ext.c`; wired `mui_core.c` to call `ActivateCxObj()` after `CxBroker()`; added `sys_clip_set_hook()` in `sys_libs_devices.c` for Unit-0 clipboard capture; added `intuition_set_win_snap_hook()`, `intuition_get_window_list()`, `intuition_set_mouse_accel()`, `intuition_set_button_swap()`, and `intuition_set_clicktofront_opts()` in `intuition_lib.c`.
+- **Upgraded Standard Workbench Commodities (`workbench/utilities/wb_commodities.c`, 10 total):**
+  - `Exchange` v47.2 (priority, `UI: Yes/No`, `PopKey`, active/total count, Show/Hide ghosting when `!cx_HasInterface`, `Enable`/`Disable`/`Remove`/`Enable All`/`Disable All`/`Refresh` via `BrokerCommand()`).
+  - `AutoPoint` (Prefs UI), `ClickToFront` (configurable qualifier, single/double click, Shift+dbl-click send-to-back), `Blanker` (4 modes: Starfield+Boing, Matrix Rain, Plasma Waves, Black DPMS; safe default off/300s), `MouseBlanker`, `NoCapsLock`, `FKey` (12 configurable Run/Cycle/Text bindings persisted to `ENVARC:FKey.prefs` using `InvertKeyMap`+`AddIEvents`), `CrossDOS`, `DefIcons`, `IHelp` (live `CX_FILTER` popkey `ctrl alt h`, updated guide for all 16 commodities).
+- **6 New Clean-Room Aminet-Inspired Commodities (`workbench/utilities/wb_commodities_ext.c`):**
+  - `EdgeSnap` (`ctrl alt s` + `ctrl alt left/right/up/down`): edge-drag snapping & quarter/half tiling (Shift bypass, margin slider 4..48 px, test snap buttons).
+  - `WinSwitcher` (`lalt tab` / `ctrl alt w`): lists all non-backdrop windows with `[Icon]` status, geometry, Switch/Unicon/Iconify/Close/Refresh.
+  - `ClipHistory` (`ctrl alt v`): 16-slot Unit-0 clipboard ring buffer via `sys_clip_set_hook()` with Copy to Clip0, Type/Paste (`InvertKeyMap`+`AddIEvents`), and Clear.
+  - `ToolsMenu` (`ctrl alt t`): 12-item custom quick-launch menu persisted to `ENVARC:ToolsMenu.cfg`.
+  - `TitleClock`: configurable Workbench titlebar formatter (`wb_titleclock_format()` — date, seconds, 12h/24h, free Exec/POSIX memory).
+  - `MouseAccel`: neutral-default (`thresh=0`, `1x`, normal buttons) acceleration threshold/multiplier and left/right button swap.
+- **Desktop & Asset Integration:** `workbench_desktop.c` registers all 16 commodities, parses `CX_PRIORITY=` and `CX_POPKEY=` in `wb_run_wbstartup()`, dispatches all 16 UIs, and invokes `wb_titleclock_format()` in the screen bar; `build_wb_assets.py` ships all 16 items + ToolTypes + GlowIcons in `SYS:Tools/Commodities/` and `SYS:WBStartup/` and bumps `commodities.library` to `47.2`.
+- **Verification:** `test_workbench_subsystems` (**898 / 898** checks passing, +69 new Commodities v47.2 tests across all 28 functions), `ctest` (**5 / 5**), permanent live MC68060 QEMU test `scripts/test_commodities_qemu.sh` (cross-compiled NDK 3.2R4 Hunk binary testing all LVOs incl. `-186/-192/-198`, `InvertKeyMap('A')+AddIEvents()` typing live into AmigaShell, all 16 commodities verified in `SYS:Tools/Commodities/`, `MMU faults=0`, screenshots `commodities_exchange_v47.png` & `commodities_aminet_suite.png`).

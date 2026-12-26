@@ -53,57 +53,7 @@ LONG RemoveAmigaGuideHostA(APTR hh, const struct TagItem *attrs) {
 
 /* ==================== asl.library (2 remaining LVOs) ==================== */
 
-/* ==================== commodities.library (14 remaining LVOs) ==================== */
-#define CX_MAX_EXT 64
-typedef struct cx_ext_obj {
-    APTR  co;
-    LONG  err;
-    BYTE  pri;
-    APTR  translate;
-} cx_ext_obj_t;
-static cx_ext_obj_t g_cx_ext[CX_MAX_EXT];
-
-static cx_ext_obj_t *cx_find_ext(APTR co, int create) {
-    if (!co) return NULL;
-    for (int i = 0; i < CX_MAX_EXT; i++) {
-        if (g_cx_ext[i].co == co) return &g_cx_ext[i];
-    }
-    if (create) {
-        for (int i = 0; i < CX_MAX_EXT; i++) {
-            if (!g_cx_ext[i].co) {
-                g_cx_ext[i].co = co;
-                g_cx_ext[i].err = 0;
-                g_cx_ext[i].pri = 0;
-                g_cx_ext[i].translate = NULL;
-                return &g_cx_ext[i];
-            }
-        }
-    }
-    return NULL;
-}
-
-void SetTranslate(APTR translator, APTR events) {
-    cx_ext_obj_t *e = cx_find_ext(translator, 1);
-    if (e) e->translate = events;
-}
-ULONG CxMsgType(APTR cxm) {
-    return cxm ? ((const ULONG *)cxm)[0] : 0U;
-}
-APTR CxMsgData(APTR cxm) {
-    return cxm ? (APTR)(uintptr_t)((const ULONG *)cxm)[1] : NULL;
-}
-LONG CxMsgID(APTR cxm) {
-    return cxm ? (LONG)((const ULONG *)cxm)[2] : 0L;
-}
-void DivertCxMsg(APTR cxm, APTR headObj, APTR returnObj) { (void)cxm; (void)headObj; (void)returnObj; }
-void RouteCxMsg(APTR cxm, APTR co) { (void)cxm; (void)co; }
-void DisposeCxMsg(APTR cxm) { (void)cxm; }
-BOOL InvertKeyMap(ULONG ansiCode, APTR event, APTR km) {
-    (void)ansiCode; (void)km;
-    if (event) wb_memset(event, 0, 22);
-    return event != NULL;
-}
-void AddIEvents(APTR events) { (void)events; }
+/* commodities.library v47.2 (all 28 LVOs) lives in kickstart/libs/commodities_lib.c */
 
 /* ==================== datatypes.library (13 remaining LVOs) + dtclass ==================== */
 static const ULONG g_dt_default_methods[] = { 0x00000101U /* OM_NEW */, 0x00000102U /* OM_DISPOSE */, 0x00000103U /* OM_SET */, 0x00000104U /* OM_GET */, 0 };

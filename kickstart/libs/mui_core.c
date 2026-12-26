@@ -1292,6 +1292,7 @@ static IPTR app_dispatch(struct IClass *cl, APTR obj, Msg msg) {
             nb.nb_Flags = 0;
             LONG err = 0;
             ad->broker = CxBroker(&nb, &err);
+            if (ad->broker) ActivateCxObj((struct CxObj *)ad->broker, 1);
         }
 #endif
         return (IPTR)o;

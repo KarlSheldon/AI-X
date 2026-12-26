@@ -423,8 +423,12 @@ static void update_bar_info_force(BOOL force) {
     if (wb_strcmp(mshort, "RTG_GOP") == 0) wb_strcpy(mshort, "RTG");
     char info[96];
     if (g_wb_prefs.show_clock_in_bar && mw >= 600) {
-        wb_snprintf(info, sizeof(info), "[%s %ux%u]  E:%uM P:%uM  %02u:%02u",
-                    mshort, (unsigned)mw, (unsigned)mh, (unsigned)exec_mb, (unsigned)posix_mb, cd.hour, cd.min);
+        if (wb_cx_is_active("TitleClock")) {
+            wb_titleclock_format(info, (int)sizeof(info));
+        } else {
+            wb_snprintf(info, sizeof(info), "[%s %ux%u]  E:%uM P:%uM  %02u:%02u",
+                        mshort, (unsigned)mw, (unsigned)mh, (unsigned)exec_mb, (unsigned)posix_mb, cd.hour, cd.min);
+        }
     } else if (mw >= 600) {
         wb_snprintf(info, sizeof(info), "[%s %ux%u]  E:%uM P:%uM",
                     mshort, (unsigned)mw, (unsigned)mh, (unsigned)exec_mb, (unsigned)posix_mb);
@@ -810,11 +814,19 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "HDBackup") == 0) { wb_app_hdbackup(); return; }
     if (wb_stricmp(base, "DiskImage") == 0) { wb_app_diskimage(); return; }
     if (wb_stricmp(base, "Exchange") == 0) { wb_app_exchange(); return; }
+    if (wb_stricmp(base, "AutoPoint") == 0) { wb_app_autopoint_prefs(); return; }
+    if (wb_stricmp(base, "ClickToFront") == 0) { wb_app_clicktofront_prefs(); return; }
     if (wb_stricmp(base, "Blanker") == 0) { wb_app_blanker_prefs(); return; }
     if (wb_stricmp(base, "FKey") == 0) { wb_app_fkey_prefs(); return; }
     if (wb_stricmp(base, "CrossDOS") == 0) { wb_app_crossdos_prefs(); return; }
     if (wb_stricmp(base, "DefIcons") == 0) { wb_app_deficons_prefs(); return; }
     if (wb_stricmp(base, "IHelp") == 0) { wb_app_ihelp(); return; }
+    if (wb_stricmp(base, "EdgeSnap") == 0) { wb_app_edgesnap_prefs(); return; }
+    if (wb_stricmp(base, "WinSwitcher") == 0) { wb_app_winswitcher(); return; }
+    if (wb_stricmp(base, "ClipHistory") == 0) { wb_app_cliphistory(); return; }
+    if (wb_stricmp(base, "ToolsMenu") == 0) { wb_app_toolsmenu(); return; }
+    if (wb_stricmp(base, "TitleClock") == 0) { wb_app_titleclock_prefs(); return; }
+    if (wb_stricmp(base, "MouseAccel") == 0) { wb_app_mouseaccel_prefs(); return; }
     if (wb_stricmp(base, "Font") == 0) { wb_app_prefs_font(); return; }
     if (wb_stricmp(base, "Palette") == 0) { wb_app_prefs_palette(); return; }
     if (wb_stricmp(base, "ScreenMode") == 0) { wb_app_prefs_screenmode(); return; }
@@ -1015,7 +1027,20 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "FastMemFirst") == 0) { wb_app_fastmemfirst(); return; }
     if (wb_stricmp(app_name, "HDBackup") == 0) { wb_app_hdbackup(); return; }
     if (wb_stricmp(app_name, "DiskImage") == 0) { wb_app_diskimage(); return; }
+    if (wb_stricmp(app_name, "Exchange") == 0) { wb_app_exchange(); return; }
+    if (wb_stricmp(app_name, "AutoPoint") == 0) { wb_app_autopoint_prefs(); return; }
+    if (wb_stricmp(app_name, "ClickToFront") == 0) { wb_app_clicktofront_prefs(); return; }
+    if (wb_stricmp(app_name, "Blanker") == 0) { wb_app_blanker_prefs(); return; }
+    if (wb_stricmp(app_name, "FKey") == 0) { wb_app_fkey_prefs(); return; }
+    if (wb_stricmp(app_name, "CrossDOS") == 0) { wb_app_crossdos_prefs(); return; }
+    if (wb_stricmp(app_name, "DefIcons") == 0) { wb_app_deficons_prefs(); return; }
     if (wb_stricmp(app_name, "IHelp") == 0) { wb_app_ihelp(); return; }
+    if (wb_stricmp(app_name, "EdgeSnap") == 0) { wb_app_edgesnap_prefs(); return; }
+    if (wb_stricmp(app_name, "WinSwitcher") == 0) { wb_app_winswitcher(); return; }
+    if (wb_stricmp(app_name, "ClipHistory") == 0) { wb_app_cliphistory(); return; }
+    if (wb_stricmp(app_name, "ToolsMenu") == 0) { wb_app_toolsmenu(); return; }
+    if (wb_stricmp(app_name, "TitleClock") == 0) { wb_app_titleclock_prefs(); return; }
+    if (wb_stricmp(app_name, "MouseAccel") == 0) { wb_app_mouseaccel_prefs(); return; }
     wb_desktop_open_file(app_name);
 }
 
@@ -1618,6 +1643,9 @@ typedef struct wbs_entry {
     char name[48];
     int  pri;
     BOOL popup;
+    BOOL has_cx_pri;
+    int  cx_pri;
+    char popkey[48];
 } wbs_entry_t;
 
 static void wb_run_wbstartup(void) {
@@ -1641,13 +1669,22 @@ static void wb_run_wbstartup(void) {
         wb_strncpy(e->name, ents[i].name, 47);
         e->pri = 0;
         e->popup = FALSE;
+        e->has_cx_pri = FALSE;
+        e->cx_pri = 0;
+        e->popkey[0] = '\0';
         struct DiskObject *dob = GetDiskObject(fp);
         if (dob) {
             for (int k = 0; k < dob->do_ToolTypeCount; k++) {
                 const char *tt = dob->do_ToolTypes ? dob->do_ToolTypes[k] : NULL;
                 if (!tt) continue;
                 if (wb_strnicmp(tt, "STARTPRI=", 9) == 0) e->pri = wb_atoi(tt + 9);
-                else if (wb_strnicmp(tt, "CX_POPUP=", 9) == 0) {
+                else if (wb_strnicmp(tt, "CX_PRIORITY=", 12) == 0) {
+                    e->has_cx_pri = TRUE;
+                    e->cx_pri = wb_atoi(tt + 12);
+                } else if (wb_strnicmp(tt, "CX_POPKEY=", 10) == 0) {
+                    wb_strncpy(e->popkey, tt + 10, sizeof(e->popkey) - 1);
+                    e->popkey[sizeof(e->popkey) - 1] = '\0';
+                } else if (wb_strnicmp(tt, "CX_POPUP=", 9) == 0) {
                     if (wb_stricmp(tt + 9, "YES") == 0 || wb_stricmp(tt + 9, "TRUE") == 0) e->popup = TRUE;
                 }
             }
@@ -1670,6 +1707,10 @@ static void wb_run_wbstartup(void) {
             extern int hunk_amiga_exec_wb(const char *path, const char *arg_path_opt);
             (void)hunk_amiga_exec_wb(fp, NULL);
         } else {
+            if (items[i].has_cx_pri || items[i].popkey[0]) {
+                wb_cx_set_broker_opts(items[i].name, items[i].has_cx_pri ? items[i].cx_pri : 999,
+                                      items[i].popkey[0] ? items[i].popkey : NULL);
+            }
             cx_broker_command(items[i].name, CXCMD_ENABLE);
             if (items[i].popup) cx_broker_command(items[i].name, CXCMD_APPEAR);
         }
@@ -1705,6 +1746,7 @@ int wb_desktop_run(void) {
     intuition_register_iconified_appicon(on_win_iconified, on_win_uniconified);
 
     wb_commodities_register_defaults();
+    wb_commodities_ext_register();
     wb_run_wbstartup();
     populate_desktop_icons();
     wb_shell_open();
