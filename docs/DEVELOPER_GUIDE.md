@@ -177,4 +177,8 @@ Say "Amiga Workbench 3.2 ready"           # speaks via Intel HDA DMA @ 16 kHz
 Say                                       # opens GUI with Pitch/Speed/Male-Female/ARPAbet readout
 WBRun SYS:Tools/ReActionDemo              # stays open interactively (Close / Esc / Ctrl-C to exit)
 SYS:Tools/ReActionDemo --selftest --hold 3
+
+# Audit 100% NDK 3.2R4 public LVO coverage, neg_sz tables, and register ABI signatures
+python3 scripts/audit_ndk32_lvos.py --fd-dir /path/to/NDK3.2R4/FD
+python3 scripts/test_amiga_libs_qemu.sh   # runs live m68k Hunk LVO checks (incl. OS 3.2 blocks 12a..12h)
 ```

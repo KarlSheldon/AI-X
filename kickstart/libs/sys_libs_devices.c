@@ -229,6 +229,63 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         return 0;
     }
 
+    if (k68_stricmp(devName, "trackfile.device") == 0) {
+        static ULONG g_tf_motor[8];
+        static ULONG g_tf_chgnum[8];
+        int unit = (int)(uintptr_t)ior->io_Unit;
+        if (unit < 0 || unit >= 8) unit = 0;
+        switch (ior->io_Command) {
+            case CMD_READ:
+                if (io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
+                    ULONG n = io->io_Length;
+                    if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
+                    k68_memcpy(io->io_Data, g_ramdrive_buf + io->io_Offset, n);
+                    io->io_Actual = n;
+                } else { io->io_Actual = 0; }
+                return 0;
+            case CMD_WRITE:
+            case 11U /* TD_FORMAT */:
+                if (io->io_Data && io->io_Offset < sizeof(g_ramdrive_buf)) {
+                    ULONG n = io->io_Length;
+                    if (io->io_Offset + n > sizeof(g_ramdrive_buf)) n = sizeof(g_ramdrive_buf) - io->io_Offset;
+                    k68_memcpy(g_ramdrive_buf + io->io_Offset, io->io_Data, n);
+                    io->io_Actual = n;
+                } else { io->io_Actual = 0; }
+                return 0;
+            case 9U /* TD_MOTOR */:
+                io->io_Actual = g_tf_motor[unit];
+                g_tf_motor[unit] = io->io_Length ? 1U : 0U;
+                return 0;
+            case 13U /* TD_CHANGENUM */:
+                io->io_Actual = g_tf_chgnum[unit];
+                return 0;
+            case 14U /* TD_CHANGESTATE */:
+                io->io_Actual = 0U; /* disk present if inserted */
+                return 0;
+            case 15U /* TD_PROTSTATUS */:
+                io->io_Actual = 0U; /* writable */
+                return 0;
+            case TD_GETGEOMETRY:
+                if (io->io_Data) {
+                    uint8_t *g = (uint8_t *)io->io_Data;
+                    k68_memset(g, 0, 32);
+                    fs_wr32be(g + 0, 512U);   /* dg_SectorSize */
+                    fs_wr32be(g + 4, 1760U);  /* dg_TotalSectors (880 KiB DD ADF) */
+                    fs_wr32be(g + 8, 80U);    /* dg_Cylinders */
+                    fs_wr32be(g + 12, 22U);   /* dg_CylSectors */
+                    fs_wr32be(g + 16, 2U);    /* dg_Heads */
+                    fs_wr32be(g + 20, 11U);   /* dg_TrackSectors */
+                    io->io_Actual = 32;
+                }
+                return 0;
+            case CMD_UPDATE:
+            case CMD_CLEAR:
+            default:
+                io->io_Actual = 0;
+                return 0;
+        }
+    }
+
     if (k68_stricmp(devName, "scsi.device") == 0 ||
         k68_stricmp(devName, "pcblk.device") == 0 ||
         k68_stricmp(devName, "trackdisk.device") == 0) {
@@ -844,7 +901,7 @@ extern struct IClass *PAGE_GetClass(void);
 static const struct {
     const char *name;
     UWORD       neg_sz;
-} g_rx_lib_defs[26] = {
+} g_rx_lib_defs[39] = {
     { "window.class",                60 },
     { "requester.class",             60 },
     { "gadgets/layout.gadget",       84 },
@@ -871,6 +928,19 @@ static const struct {
     { "gadgets/texteditor.gadget",   60 },
     { "images/glyph.image",          60 },
     { "arexx.class",                 60 },
+    { "gadgets/page.gadget",         48 },
+    { "gadgets/datebrowser.gadget",  60 },
+    { "gadgets/virtual.gadget",      54 },
+    { "images/drawlist.image",       48 },
+    { "gadgets/getcolor.gadget",     48 },
+    { "gadgets/palette.gadget",      48 },
+    { "gadgets/sketchboard.gadget",  48 },
+    { "gadgets/colorwheel.gadget",   48 },
+    { "gadgets/gradientslider.gadget",48 },
+    { "gadgets/tapedeck.gadget",     48 },
+    { "gadgets/tabs.gadget",         48 },
+    { "gadgets/listview.gadget",     48 },
+    { "images/led.image",            48 },
 };
 
 void sys_libs_register_all(void) {
@@ -900,12 +970,11 @@ void sys_libs_register_all(void) {
         intuition_register_base_classes();
     }
 #endif
-    /* Pre-register all 26 OS 3.2 ReAction/BOOPSI class libraries with exact LVO jump table sizes */
-    for (int i = 0; i < 26; i++) {
+    /* Pre-register all 39 OS 3.2 ReAction/BOOPSI class libraries with exact LVO jump table sizes */
+    for (int i = 0; i < 39; i++) {
         exec_register_library(g_rx_lib_defs[i].name, 47, 10, g_rx_lib_defs[i].name, NULL, g_rx_lib_defs[i].neg_sz);
         (void)reaction_get_class(i);
     }
-    (void)PAGE_GetClass();
 #ifdef PFS3_FREESTANDING
     mui_init();
 #endif

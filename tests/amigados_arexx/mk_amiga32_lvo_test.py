@@ -1138,6 +1138,283 @@ _start:
     movea.l %a5, %a6
     jsr     -414(%a6)               /* CloseLibrary(GfxBase) */
 
+    /* ==================== 12. OS 3.2 v47 Complete LVO Verification ==================== */
+    /* 12a. utility.library v47: Strncpy, Strncat, VSNPrintf, UDivMod64, SDivMod64 */
+    movea.l %a5, %a6
+    lea     s_util_lib, %a1
+    moveq   #47, %d0
+    jsr     -552(%a6)               /* OpenLibrary("utility.library", 47) */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xC0
+1:  movea.l %d0, %a6
+    lea     s_os32_a, %a0
+    lea     256(%sp), %a1
+    moveq   #32, %d0
+    jsr     -438(%a6)               /* Strncpy(a1=dst, a0=src, d0=32) */
+    lea     s_os32_b, %a0
+    lea     256(%sp), %a1
+    moveq   #32, %d0
+    jsr     -444(%a6)               /* Strncat(a1=dst, a0=src, d0=32) */
+    lea     256(%sp), %a0
+    lea     s_os32_ab, %a1
+    jsr     -162(%a6)               /* Stricmp */
+    tst.l   %d0
+    beq.s   1f
+    FAIL    0xC1
+1:  lea     288(%sp), %a0           /* buf */
+    moveq   #32, %d0                /* bufsize */
+    lea     s_vsn_fmt, %a1          /* fmt: "Q=%ld" */
+    lea     s_vsn_arg, %a2          /* data: LONG 77 */
+    jsr     -312(%a6)               /* VSNPrintf(a0, d0, a1, a2) */
+    cmp.l   #4, %d0
+    beq.s   1f
+    FAIL    0xC2
+1:  lea     288(%sp), %a0
+    lea     s_vsn_exp, %a1
+    jsr     -162(%a6)
+    tst.l   %d0
+    beq.s   1f
+    FAIL    0xC3
+1:  moveq   #1, %d1                 /* hi = 1 */
+    moveq   #5, %d0                 /* lo = 5 -> 0x1_0000_0005 */
+    move.l  #0x10000, %d2           /* div = 0x10000 */
+    jsr     -456(%a6)               /* UDivMod64 -> Q=0x10000 (d0), R=5 (d1) */
+    cmp.l   #0x10000, %d0
+    bne.s   2f
+    cmp.l   #5, %d1
+    beq.s   1f
+2:  FAIL    0xC4
+1:  moveq   #-1, %d1                /* hi = -1 */
+    move.l  #-25, %d0               /* lo = -25 -> -25 */
+    moveq   #4, %d2                 /* div = 4 */
+    jsr     -450(%a6)               /* SDivMod64 -> Q=-6 (d0), R=-1 (d1) */
+    cmp.l   #-6, %d0
+    bne.s   2f
+    cmp.l   #-1, %d1
+    beq.s   1f
+2:  FAIL    0xC5
+1:  movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)               /* CloseLibrary(UtilityBase) */
+
+    /* 12b. exec.library: GetCC(-528), CachePreDMA(-762), Supervisor(-30) */
+    movea.l %a5, %a6
+    jsr     -528(%a6)               /* GetCC */
+    lea     256(%sp), %a0
+    suba.l  %a1, %a1
+    moveq   #0, %d0
+    jsr     -762(%a6)               /* CachePreDMA(addr, NULL, 0) -> addr */
+    lea     256(%sp), %a0
+    cmp.l   %a0, %d0
+    beq.s   1f
+    FAIL    0xC6
+1:  move.l  %a5, -(%sp)
+    lea     .Lsup_fn, %a5
+    jsr     -30(%a6)                /* Supervisor(a5=.Lsup_fn) -> 42 */
+    movea.l (%sp)+, %a5
+    cmp.l   #42, %d0
+    beq.s   1f
+    FAIL    0xC7
+
+    /* 12c. graphics.library v47: GetBitMapAttr(-960, a0/d1), ScalerDiv(-684) */
+1:  movea.l %a5, %a6
+    lea     s_gfx_lib, %a1
+    moveq   #47, %d0
+    jsr     -552(%a6)
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xC8
+1:  movea.l %d0, %a6
+    moveq   #16, %d0
+    moveq   #12, %d1
+    moveq   #8, %d2
+    moveq   #0, %d3
+    suba.l  %a0, %a0
+    jsr     -918(%a6)               /* AllocBitMap(16, 12, 8, 0, NULL) */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xC9
+1:  movea.l %d0, %a2
+    movea.l %a2, %a0
+    moveq   #8, %d1                 /* BMA_WIDTH in D1 per NDK 3.2R4! */
+    jsr     -960(%a6)               /* GetBitMapAttr(bm, BMA_WIDTH) */
+    cmp.l   #16, %d0
+    beq.s   1f
+    FAIL    0xCA
+1:  movea.l %a2, %a0
+    jsr     -924(%a6)               /* FreeBitMap */
+    moveq   #100, %d0
+    moveq   #3, %d1
+    moveq   #2, %d2
+    jsr     -684(%a6)               /* ScalerDiv(100, 3, 2) -> 150 */
+    cmp.l   #150, %d0
+    beq.s   1f
+    FAIL    0xCB
+1:  movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)               /* CloseLibrary(GfxBase) */
+
+    /* 12d. intuition.library v47: IntuitionControlA(-1212), LockPubScreenList/Unlock */
+    movea.l %a5, %a6
+    lea     s_int_lib, %a1
+    moveq   #47, %d0
+    jsr     -552(%a6)
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xCC
+1:  movea.l %d0, %a6
+    suba.l  %a0, %a0
+    lea     s_tag_done, %a1
+    jsr     -1212(%a6)              /* IntuitionControlA(NULL, TAG_DONE) */
+    jsr     -522(%a6)               /* LockPubScreenList */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xCD
+1:  jsr     -528(%a6)               /* UnlockPubScreenList */
+    movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)               /* CloseLibrary(IntuitionBase) */
+
+    /* 12e. dos.library v47: AddSegment(-774)/FindSegment(-780)/RemSegment(-786)/ScanStackToken(-1158) */
+    movea.l %a4, %a6
+    lea     s_segname, %a0
+    move.l  %a0, %d1
+    moveq   #1, %d2                 /* dummy non-zero seg */
+    moveq   #0, %d3
+    jsr     -774(%a6)               /* AddSegment */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xCE
+1:  lea     s_segname, %a0
+    move.l  %a0, %d1
+    moveq   #0, %d2
+    moveq   #0, %d3
+    jsr     -780(%a6)               /* FindSegment */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xCF
+1:  move.l  %d0, %d1
+    jsr     -786(%a6)               /* RemSegment */
+    moveq   #0, %d1
+    move.l  #8192, %d2
+    jsr     -1158(%a6)              /* ScanStackToken(0, 8192) -> 8192 */
+    cmp.l   #8192, %d0
+    beq.s   1f
+    FAIL    0xD0
+
+    /* 12f. New OS 3.2 ReAction classes: datebrowser + virtual/drawlist/getcolor/palette/sketchboard */
+1:  movea.l %a5, %a6
+    lea     s_rx_datebrowser, %a1
+    moveq   #47, %d0
+    jsr     -552(%a6)
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xD1
+1:  movea.l %d0, %a6
+    jsr     -30(%a6)                /* DATEBROWSER_GetClass */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xD2
+1:  move.l  #2024, %d0
+    jsr     -48(%a6)                /* JulianLeapYear(2024) == 1 */
+    cmp.l   #1, %d0
+    beq.s   1f
+    FAIL    0xD3
+1:  move.l  #1900, %d0
+    jsr     -48(%a6)                /* JulianLeapYear(1900) == 0 */
+    tst.l   %d0
+    beq.s   1f
+    FAIL    0xD4
+1:  moveq   #26, %d0
+    moveq   #12, %d1
+    move.l  #2026, %d2
+    jsr     -36(%a6)                /* JulianWeekDay(26, 12, 2026) == 6 */
+    cmp.l   #6, %d0
+    beq.s   1f
+    FAIL    0xD5
+1:  movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
+
+    lea     s_rx_new_tbl, %a2
+.Lrx_new_loop:
+    move.l  (%a2)+, %d0
+    beq.s   .Lrx_new_done
+    movea.l %d0, %a1
+    moveq   #47, %d0
+    movea.l %a5, %a6
+    jsr     -552(%a6)
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xD6
+1:  movea.l %d0, %a6
+    jsr     -30(%a6)                /* *_GetClass */
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xD7
+1:  movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
+    bra.s   .Lrx_new_loop
+.Lrx_new_done:
+
+    /* 12g. trackfile.device: OpenDevice + TFExamineFileSize(-84) */
+    movea.l %a5, %a6
+    lea     320(%sp), %a1           /* IORequest scratch */
+    move.l  %a1, %a2
+    moveq   #63, %d0
+1:  clr.b   (%a2)+
+    dbra    %d0, 1b
+    lea     s_trackfile, %a0
+    moveq   #0, %d0
+    moveq   #0, %d1
+    jsr     -444(%a6)               /* OpenDevice("trackfile.device", 0, ior, 0) */
+    tst.l   %d0
+    beq.s   1f
+    FAIL    0xD8
+1:  movea.l 340(%sp), %a6           /* io_Device */
+    move.l  #901120, %d0
+    jsr     -84(%a6)                /* TFExamineFileSize(901120) -> 1 (DD ADF) */
+    cmp.l   #1, %d0
+    beq.s   1f
+    FAIL    0xD9
+1:  lea     320(%sp), %a1
+    movea.l %a5, %a6
+    jsr     -450(%a6)               /* CloseDevice */
+
+    /* 12h. 680x0.library (CPUType==6) & mmu.library (GetPageSize==4096) */
+    lea     s_680x0_lib, %a1
+    moveq   #0, %d0
+    movea.l %a5, %a6
+    jsr     -552(%a6)
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xDA
+1:  movea.l %d0, %a6
+    jsr     -30(%a6)                /* CPUType() == 6 */
+    cmp.l   #6, %d0
+    beq.s   1f
+    FAIL    0xDB
+1:  movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
+
+    lea     s_mmu_lib, %a1
+    moveq   #0, %d0
+    jsr     -552(%a6)
+    tst.l   %d0
+    bne.s   1f
+    FAIL    0xDC
+1:  movea.l %d0, %a6
+    suba.l  %a0, %a0
+    jsr     -48(%a6)                /* GetPageSize(NULL) == 4096 */
+    cmp.l   #4096, %d0
+    beq.s   1f
+    FAIL    0xDD
+1:  movea.l %a6, %a1
+    movea.l %a5, %a6
+    jsr     -414(%a6)
     /* ==================== PASS ==================== */
     movea.l %a4, %a6
     lea     s_pass, %a0
@@ -1188,6 +1465,10 @@ _start:
 .Lmy_noop:
     move.l  #0x1357, %d0
     rts
+
+.Lsup_fn:
+    moveq   #42, %d0
+    rte
 
     .even
 s_dos_lib:   .asciz "dos.library"
@@ -1259,6 +1540,27 @@ s_res_tbl:
 
 s_rx_tbl:
     .long s_rx_win, s_rx_req, s_rx_lay, s_rx_btn, s_rx_lb, s_rx_bev, 0
+
+s_os32_a:         .asciz "Amiga"
+s_os32_b:         .asciz "OS3.2"
+s_os32_ab:        .asciz "AmigaOS3.2"
+s_vsn_fmt:        .asciz "Q=%ld"
+s_vsn_exp:        .asciz "Q=77"
+    .even
+s_vsn_arg:        .long 77
+s_segname:        .asciz "OS32TESTSEG"
+s_rx_datebrowser: .asciz "gadgets/datebrowser.gadget"
+s_rx_virtual:     .asciz "gadgets/virtual.gadget"
+s_rx_drawlist:    .asciz "images/drawlist.image"
+s_rx_getcolor:    .asciz "gadgets/getcolor.gadget"
+s_rx_palette:     .asciz "gadgets/palette.gadget"
+s_rx_sketchboard: .asciz "gadgets/sketchboard.gadget"
+s_trackfile:      .asciz "trackfile.device"
+s_680x0_lib:      .asciz "680x0.library"
+s_mmu_lib:        .asciz "mmu.library"
+    .even
+s_rx_new_tbl:
+    .long s_rx_virtual, s_rx_drawlist, s_rx_getcolor, s_rx_palette, s_rx_sketchboard, 0
 """
 
 def wbe32(v):

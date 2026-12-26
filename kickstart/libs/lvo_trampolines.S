@@ -377,14 +377,14 @@ lvo2_util_udivmod32:
 /* 1. mathffp.library */
 LVO1 lvo2_ffp_fix,    ffp_SPFix,   %d0
 LVO1 lvo2_ffp_flt,    ffp_SPFlt,   %d0
-LVO2 lvo2_ffp_cmp,    ffp_SPCmp,   %d0, %d1
-LVO1 lvo2_ffp_tst,    ffp_SPTst,   %d0
+LVO2 lvo2_ffp_cmp,    ffp_SPCmp,   %d1, %d0
+LVO1 lvo2_ffp_tst,    ffp_SPTst,   %d1
 LVO1 lvo2_ffp_abs,    ffp_SPAbs,   %d0
 LVO1 lvo2_ffp_neg,    ffp_SPNeg,   %d0
-LVO2 lvo2_ffp_add,    ffp_SPAdd,   %d0, %d1
-LVO2 lvo2_ffp_sub,    ffp_SPSub,   %d0, %d1
-LVO2 lvo2_ffp_mul,    ffp_SPMul,   %d0, %d1
-LVO2 lvo2_ffp_div,    ffp_SPDiv,   %d0, %d1
+LVO2 lvo2_ffp_add,    ffp_SPAdd,   %d1, %d0
+LVO2 lvo2_ffp_sub,    ffp_SPSub,   %d1, %d0
+LVO2 lvo2_ffp_mul,    ffp_SPMul,   %d1, %d0
+LVO2 lvo2_ffp_div,    ffp_SPDiv,   %d1, %d0
 LVO1 lvo2_ffp_floor,  ffp_SPFloor, %d0
 LVO1 lvo2_ffp_ceil,   ffp_SPCeil,  %d0
 
@@ -476,7 +476,7 @@ LVO2 lvo2_idt_log10,  idt_IEEEDPLog10,  %d0, %d1
 /* ==================== graphics / layers / intuition / gadtools / asl ==================== */
 LVO5 lvo2_gfx_allocbm,   AllocBitMap,       %d0, %d1, %d2, %d3, %a0
 LVO1 lvo2_gfx_freebm,    FreeBitMap,        %a0
-LVO2 lvo2_gfx_getbmattr, GetBitMapAttr,     %a0, %d0
+LVO2 lvo2_gfx_getbmattr, GetBitMapAttr,     %a0, %d1
 LVO4 lvo2_gfx_initbm,    InitBitMap,        %a0, %d0, %d1, %d2
 LVO1 lvo2_gfx_getcm,     GetColorMap,       %d0
 LVO1 lvo2_gfx_freecm,    FreeColorMap,      %a0
@@ -646,7 +646,7 @@ LVO2 lvo2_exp_setcb,     exp_SetCurrentBinding, %a0, %d0
 LVO1 lvo2_ll_readjoy,    ll_ReadJoyPort,    %d0
 LVO0 lvo2_ll_getlang,    ll_GetLanguageSelection
 LVO0 lvo2_ll_getkey,     ll_GetKey
-LVO2 lvo2_ll_querykeys,  ll_QueryKeys,      %a0, %d0
+LVO2 lvo2_ll_querykeys,  ll_QueryKeys,      %a0, %d1
 LVO1 lvo2_ll_elapsed,    ll_ElapsedTime,    %a0
 LVO1 lvo2_ll_sysctrl,    ll_SystemControlA, %a1
 LVO3 lvo2_nv_getcopy,    nv_GetCopyNV,      %a0, %a1, %d1
@@ -697,7 +697,7 @@ LVO1 lvo2_dsk_readid,    disk_ReadUnitID,    %d0
 LVO1 lvo2_crd_own,       card_OwnCard,       %a1
 LVO2 lvo2_crd_rel,       card_ReleaseCard,   %a1, %d0
 LVO0 lvo2_crd_map,       card_GetCardMap
-LVO1 lvo2_crd_xip,       card_IfAmigaXIP,    %a1
+LVO1 lvo2_crd_xip,       card_IfAmigaXIP,    %a2
 LVO6 lvo2_bsd_waitsel,   bsd_wait_select,    %d0, %a0, %a1, %a2, %a3, %d1
 LVO3 lvo2_bsd_setsigs,   bsd_set_socket_signals, %d0, %d1, %d2
 LVO0 lvo2_bsd_dtablesz,  bsd_getdtablesize
@@ -1452,5 +1452,457 @@ LVO3 lvo2_icon_addfl,        AddFreeList,            %a0, %a1, %a2
 LVO2 lvo2_icon_bumprev,      BumpRevision,           %a0, %a1
 LVO2 lvo2_icon_gettag,       GetIconTagList,         %a0, %a1
 LVO3 lvo2_icon_puttag,       PutIconTagList,         %a0, %a1, %a2
+
+/* ==================== OS 3.2 Complete utility.library LVOs ==================== */
+LVO4 lvo2_util_vsnprintf,    Util_VSNPrintf,         %a0, %d0, %a1, %a2
+LVO3 lvo2_util_strncpy,      Util_Strncpy,           %a1, %a0, %d0
+LVO3 lvo2_util_strncat,      Util_Strncat,           %a1, %a0, %d0
+
+.global lvo2_util_sdivmod64
+lvo2_util_sdivmod64:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    subq.l  #4, %sp
+    move.l  %sp, -(%sp)
+    move.l  %d2, -(%sp)
+    move.l  %d0, -(%sp)
+    move.l  %d1, -(%sp)
+    jsr     Util_SDivMod64
+    lea     16(%sp), %sp
+    move.l  (%sp)+, %d1
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo2_util_udivmod64
+lvo2_util_udivmod64:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    subq.l  #4, %sp
+    move.l  %sp, -(%sp)
+    move.l  %d2, -(%sp)
+    move.l  %d0, -(%sp)
+    move.l  %d1, -(%sp)
+    jsr     Util_UDivMod64
+    lea     16(%sp), %sp
+    move.l  (%sp)+, %d1
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+/* ==================== OS 3.2 Complete exec.library LVOs ==================== */
+.global lvo2_exec_supervisor
+lvo2_exec_supervisor:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    clr.w   -(%sp)              /* format 0 + vector offset 0 */
+    pea     .Lsup_ret(%pc)      /* return PC */
+    move.w  %sr, -(%sp)         /* current SR (supervisor) */
+    jmp     (%a5)
+.Lsup_ret:
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
+
+.global lvo2_exec_setsr
+lvo2_exec_setsr:
+    move.l  %d2, -(%sp)
+    move.w  %sr, %d2            /* old SR */
+    move.l  %d2, -(%sp)
+    and.w   %d1, %d0            /* newSR & mask */
+    not.w   %d1                 /* ~mask */
+    and.w   %d1, %d2            /* oldSR & ~mask */
+    or.w    %d0, %d2            /* merged */
+    ori.w   #0x2000, %d2        /* keep supervisor mode in clean-room ROM kernel */
+    move.w  %d2, %sr
+    move.l  (%sp)+, %d0         /* return old SR */
+    andi.l  #0xFFFF, %d0
+    move.l  (%sp)+, %d2
+    rts
+
+.global lvo2_exec_getcc
+lvo2_exec_getcc:
+    move.w  %sr, %d0
+    andi.l  #0x001F, %d0
+    rts
+
+LVO2 lvo2_exec_initcode,     exec_init_code,         %d0, %d1
+LVO1 lvo2_exec_alert,        exec_alert,             %d7
+LVO1 lvo2_exec_debug,        exec_debug,             %d0
+LVO0 lvo2_exec_superstate,   exec_super_state
+LVO1 lvo2_exec_userstate,    exec_user_state,        %d0
+LVO2 lvo2_exec_setintvec,    exec_set_int_vector,    %d0, %a1
+LVO2 lvo2_exec_addintsrv,    exec_add_int_server,    %d0, %a1
+LVO2 lvo2_exec_remintsrv,    exec_rem_int_server,    %d0, %a1
+LVO1 lvo2_exec_cause,        exec_cause,             %a1
+LVO2 lvo2_exec_setexcept,    exec_set_except,        %d0, %d1
+LVO1 lvo2_exec_alloctrap,    exec_alloc_trap,        %d0
+LVO1 lvo2_exec_freetrap,     exec_free_trap,         %d0
+LVO2 lvo2_exec_procure,      exec_procure,           %a0, %a1
+LVO2 lvo2_exec_vacate,       exec_vacate,            %a0, %a1
+LVO0 lvo2_exec_sumkick,      exec_sum_kick_data
+LVO5 lvo2_exec_addmemlist,   exec_add_mem_list,      %d0, %d1, %d2, %a0, %a1
+LVO0 lvo2_exec_coldreboot,   exec_cold_reboot
+LVO3 lvo2_exec_cachepre,     exec_cache_pre_dma,     %a0, %a1, %d0
+LVO3 lvo2_exec_cachepost,    exec_cache_post_dma,    %a0, %a1, %d0
+LVO1 lvo2_exec_addmemh,      exec_add_mem_handler,   %a1
+LVO1 lvo2_exec_remmemh,      exec_rem_mem_handler,   %a1
+LVO1 lvo2_exec_obtqvec,      exec_obtain_quick_vector,%a0
+
+/* ==================== OS 3.2 Complete dos.library LVOs ==================== */
+LVO7 lvo2_dos_dopkt,         dos_DoPkt,              %d1, %d2, %d3, %d4, %d5, %d6, %d7
+LVO3 lvo2_dos_sendpkt,       dos_SendPkt,            %d1, %d2, %d3
+LVO0 lvo2_dos_waitpkt,       dos_WaitPkt
+LVO3 lvo2_dos_replypkt,      dos_ReplyPkt,           %d1, %d2, %d3
+LVO2 lvo2_dos_abortpkt,      dos_AbortPkt,           %d1, %d2
+LVO5 lvo2_dos_lockrec,       dos_LockRecord,         %d1, %d2, %d3, %d4, %d5
+LVO2 lvo2_dos_lockrecs,      dos_LockRecords,        %d1, %d2
+LVO3 lvo2_dos_unlockrec,     dos_UnLockRecord,       %d1, %d2, %d3
+LVO1 lvo2_dos_unlockrecs,    dos_UnLockRecords,      %d1
+LVO1 lvo2_dos_remdose,       dos_RemDosEntry,        %d1
+LVO1 lvo2_dos_adddose,       dos_AddDosEntry,        %d1
+LVO3 lvo2_dos_format,        dos_Format,             %d1, %d2, %d3
+LVO4 lvo2_dos_intloadseg,    dos_InternalLoadSeg,    %d0, %a0, %a1, %a2
+LVO2 lvo2_dos_intunloadseg,  dos_InternalUnLoadSeg,  %d1, %a1
+LVO3 lvo2_dos_addseg,        dos_AddSegment,         %d1, %d2, %d3
+LVO3 lvo2_dos_findseg,       dos_FindSegment,        %d1, %d2, %d3
+LVO1 lvo2_dos_remseg,        dos_RemSegment,         %d1
+LVO1 lvo2_dos_cliinitnew,    dos_CliInitNewcli,      %a0
+LVO1 lvo2_dos_cliinitrun,    dos_CliInitRun,         %a0
+LVO1 lvo2_dos_volreqhook,    dos_VolumeRequestHook,  %d1
+LVO2 lvo2_dos_doshellmeth,   dos_DoShellMethodTagList,%d0, %a0
+LVO2 lvo2_dos_scanstack,     dos_ScanStackToken,     %d1, %d2
+
+/* ==================== OS 3.2 Complete graphics.library LVOs ==================== */
+LVO2  lvo2_gfx_addbob,       AddBob,                 %a0, %a1
+LVO2  lvo2_gfx_addvsprite,   AddVSprite,             %a0, %a1
+LVO1  lvo2_gfx_docollision,  DoCollision,            %a1
+LVO2  lvo2_gfx_drawglist,    DrawGList,              %a1, %a0
+LVO3  lvo2_gfx_initgels,     InitGels,               %a0, %a1, %a2
+LVO1  lvo2_gfx_initmasks,    InitMasks,              %a0
+LVO3  lvo2_gfx_remibob,      RemIBob,                %a0, %a1, %a2
+LVO1  lvo2_gfx_remvsprite,   RemVSprite,             %a0
+LVO3  lvo2_gfx_setcoll,      SetCollision,           %d0, %a0, %a1
+LVO1  lvo2_gfx_sortglist,    SortGList,              %a1
+LVO3  lvo2_gfx_addanimob,    AddAnimOb,              %a0, %a1, %a2
+LVO2  lvo2_gfx_animate,      Animate,                %a0, %a1
+LVO3  lvo2_gfx_getgbuff,     GetGBuffers,            %a0, %a1, %d0
+LVO1  lvo2_gfx_initgmasks,   InitGMasks,             %a0
+LVO5  lvo2_gfx_areaell,      AreaEllipse,            %a1, %d0, %d1, %d2, %d3
+LVO1  lvo2_gfx_initvport,    InitVPort,              %a0
+LVO1  lvo2_gfx_mrgcop,       MrgCop,                 %a1
+LVO2  lvo2_gfx_makevport,    MakeVPort,              %a0, %a1
+LVO1  lvo2_gfx_loadview,     LoadView,               %a1
+LVO1  lvo2_gfx_qblit,        QBlit,                  %a1
+LVO1  lvo2_gfx_qbsblit,      QBSBlit,                %a1
+LVO4  lvo2_gfx_flood,        Flood,                  %a1, %d2, %d0, %d1
+LVO1  lvo2_gfx_initview,     InitView,               %a1
+LVO1  lvo2_gfx_cbump,        CBump,                  %a1
+LVO3  lvo2_gfx_cmove,        CMove,                  %a1, %d0, %d1
+LVO3  lvo2_gfx_cwait,        CWait,                  %a1, %d0, %d1
+LVO0  lvo2_gfx_vbeampos,     VBeamPos
+LVO2  lvo2_gfx_getsprite,    GetSprite,              %a0, %d0
+LVO1  lvo2_gfx_freesprite,   FreeSprite,             %d0
+LVO3  lvo2_gfx_chgsprite,    ChangeSprite,           %a0, %a1, %a2
+LVO4  lvo2_gfx_movsprite,    MoveSprite,             %a0, %a1, %d0, %d1
+LVO1  lvo2_gfx_syncsbm,      SyncSBitMap,            %a0
+LVO1  lvo2_gfx_copysbm,      CopySBitMap,            %a0
+LVO3  lvo2_gfx_inittmpras,   InitTmpRas,             %a0, %a1, %d0
+LVO2  lvo2_gfx_askfont,      AskFont,                %a1, %a0
+LVO1  lvo2_gfx_freevpcl,     FreeVPortCopLists,      %a0
+LVO1  lvo2_gfx_freecopl,     FreeCopList,            %a0
+LVO2  lvo2_gfx_xorrectrgn,   XorRectRegion,          %a0, %a1
+LVO1  lvo2_gfx_freecprl,     FreeCprList,            %a0
+LVO1  lvo2_gfx_scrollvp,     ScrollVPort,            %a0
+LVO2  lvo2_gfx_ucopinit,     UCopperListInit,        %a0, %d0
+LVO3  lvo2_gfx_freegbuff,    FreeGBuffers,           %a0, %a1, %d0
+LVO2  lvo2_gfx_orrgnrgn,     OrRegionRegion,         %a0, %a1
+LVO2  lvo2_gfx_xorrgnrgn,    XorRegionRegion,        %a0, %a1
+LVO2  lvo2_gfx_andrgnrgn,    AndRegionRegion,        %a0, %a1
+LVO10 lvo2_gfx_bltmaskrp,    BltMaskBitMapRastPort,  %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6, %a2
+LVO1  lvo2_gfx_attlocklrom,  AttemptLockLayerRom,    %a5
+LVO1  lvo2_gfx_gfxnew,       GfxNew,                 %d0
+LVO1  lvo2_gfx_gfxfree,      GfxFree,                %a0
+LVO2  lvo2_gfx_gfxassoc,     GfxAssociate,           %a0, %a1
+LVO1  lvo2_gfx_bmscale,      BitMapScale,            %a0
+LVO3  lvo2_gfx_scalerdiv,    ScalerDiv,              %d0, %d1, %d2
+LVO1  lvo2_gfx_gfxlookup,    GfxLookUp,              %a0
+LVO2  lvo2_gfx_vidctrl,      VideoControl,           %a0, %a1
+LVO3  lvo2_gfx_weightam,     WeighTAMatch,           %a0, %a1, %a2
+LVO2  lvo2_gfx_calcivg,      CalcIVG,                %a0, %a1
+LVO2  lvo2_gfx_attpalex,     AttachPalExtra,         %a0, %a1
+LVO1  lvo2_gfx_setchiprev,   SetChipRev,             %d0
+LVO2  lvo2_gfx_getextspr,    GetExtSpriteA,          %a2, %a1
+LVO3  lvo2_gfx_coercemode,   CoerceMode,             %a0, %d0, %d1
+LVO3  lvo2_gfx_chgvpbm,      ChangeVPBitMap,         %a0, %a1, %a2
+LVO1  lvo2_gfx_allocdbuf,    AllocDBufInfo,          %a0
+LVO1  lvo2_gfx_freedbuf,     FreeDBufInfo,           %a1
+LVO2  lvo2_gfx_setolpen,     SetOutlinePen,          %a0, %d0
+LVO2  lvo2_gfx_setwritemsk,  SetWriteMask,           %a0, %d0
+LVO2  lvo2_gfx_setmaxpen,    SetMaxPen,              %a0, %d0
+LVO5  lvo2_gfx_setrgb32cm,   SetRGB32CM,             %a0, %d0, %d1, %d2, %d3
+LVO7  lvo2_gfx_scrollrpbf,   ScrollRasterBF,         %a1, %d0, %d1, %d2, %d3, %d4, %d5
+LVO5  lvo2_gfx_findcolor,    FindColor,              %a3, %d1, %d2, %d3, %d4
+LVO2  lvo2_gfx_allocsprdata, AllocSpriteDataA,       %a2, %a1
+LVO4  lvo2_gfx_chgextspr,    ChangeExtSpriteA,       %a0, %a1, %a2, %a3
+LVO1  lvo2_gfx_freesprdata,  FreeSpriteData,         %a2
+LVO2  lvo2_gfx_setrpattrs,   SetRPAttrsA,            %a0, %a1
+LVO2  lvo2_gfx_getrpattrs,   GetRPAttrsA,            %a0, %a1
+
+/* ==================== OS 3.2 Complete layers.library LVOs ==================== */
+LVO1 lvo2_lay_init,          InitLayers,             %a0
+LVO2 lvo2_lay_swapbits,      SwapBitsRastPortClipRect,%a0, %a1
+LVO1 lvo2_lay_fatten,        FattenLayerInfo,        %a0
+LVO1 lvo2_lay_thin,          ThinLayerInfo,          %a0
+LVO2 lvo2_lay_moveinfront,   MoveLayerInFrontOf,     %a0, %a1
+LVO9 lvo2_lay_cruphook,      CreateUpfrontHookLayer, %a0, %a1, %d0, %d1, %d2, %d3, %d4, %a3, %a2
+LVO9 lvo2_lay_crbhhook,      CreateBehindHookLayer,  %a0, %a1, %d0, %d1, %d2, %d3, %d4, %a3, %a2
+LVO2 lvo2_lay_insthook,      InstallLayerHook,       %a0, %a1
+LVO2 lvo2_lay_instlihook,    InstallLayerInfoHook,   %a0, %a1
+LVO3 lvo2_lay_sortcr,        SortLayerCR,            %a0, %d0, %d1
+LVO3 lvo2_lay_dohookcr,      DoHookClipRects,        %a0, %a1, %a2
+LVO1 lvo2_lay_occluded,      LayerOccluded,          %a0
+LVO1 lvo2_lay_hide,          HideLayer,              %a0
+LVO2 lvo2_lay_show,          ShowLayer,              %a0, %a1
+LVO2 lvo2_lay_setbounds,     SetLayerInfoBounds,     %a0, %a1
+
+/* ==================== OS 3.2 Complete intuition.library LVOs ==================== */
+LVO0 lvo2_int_openint,       OpenIntuition
+LVO1 lvo2_int_intuition,     Intuition_Feed,         %a0
+LVO1 lvo2_int_clrdmreq,      ClearDMRequest,         %a0
+LVO3 lvo2_int_dispalert,     DisplayAlert,           %d0, %a0, %d1
+LVO2 lvo2_int_endreq,        EndRequest,             %a0, %a1
+LVO2 lvo2_int_getdefprefs,   GetDefPrefs,            %a0, %d0
+LVO2 lvo2_int_getprefs,      GetPrefs,               %a0, %d0
+LVO1 lvo2_int_initreq,       InitRequester,          %a0
+LVO3 lvo2_int_movescr,       MoveScreen,             %a0, %d0, %d1
+LVO2 lvo2_int_request,       Request,                %a0, %a1
+LVO2 lvo2_int_setdmreq,      SetDMRequest,           %a0, %a1
+LVO3 lvo2_int_setprefs,      SetPrefs,               %a0, %d0, %d1
+LVO7 lvo2_int_buildsysreq,   BuildSysRequest,        %a0, %a1, %a2, %a3, %d0, %d1, %d2
+LVO1 lvo2_int_freesysreq,    FreeSysRequest,         %a0
+LVO1 lvo2_int_makescr,       MakeScreen,             %a0
+LVO0 lvo2_int_remakedisp,    RemakeDisplay
+LVO0 lvo2_int_rethinkdisp,   RethinkDisplay
+LVO1 lvo2_int_alohawb,       AlohaWorkbench,         %a0
+LVO3 lvo2_int_queryoscan,    QueryOverscan,          %a0, %a1, %d0
+LVO2 lvo2_int_movwinfront,   MoveWindowInFrontOf,    %a0, %a1
+LVO1 lvo2_int_setedithook,   SetEditHook,            %a0
+LVO2 lvo2_int_setmouseq,     SetMouseQueue,          %a0, %d0
+LVO0 lvo2_int_lockpublist,   LockPubScreenList
+LVO0 lvo2_int_unlkpublist,   UnlockPubScreenList
+LVO2 lvo2_int_nextpubscr,    NextPubScreen,          %a0, %a1
+LVO1 lvo2_int_setdefpub,     SetDefaultPubScreen,    %a0
+LVO1 lvo2_int_setpubmodes,   SetPubScreenModes,      %d0
+LVO2 lvo2_int_pubscrstat,    PubScreenStatus,        %a0, %d0
+LVO1 lvo2_int_obtgirp,       ObtainGIRPort,          %a0
+LVO1 lvo2_int_relgirp,       ReleaseGIRPort,         %a0
+LVO3 lvo2_int_gadmouse,      GadgetMouse,            %a0, %a1, %a2
+LVO2 lvo2_int_ptinimage,     PointInImage,           %d0, %a0
+LVO4 lvo2_int_eraseimage,    EraseImage,             %a0, %a1, %d0, %d1
+LVO3 lvo2_int_allocscrbuf,   AllocScreenBuffer,      %a0, %a1, %d0
+LVO2 lvo2_int_freescrbuf,    FreeScreenBuffer,       %a0, %a1
+LVO2 lvo2_int_chgscrbuf,     ChangeScreenBuffer,     %a0, %a1
+LVO3 lvo2_int_scrdepth,      ScreenDepth,            %a0, %d0, %a1
+LVO6 lvo2_int_scrpos,        ScreenPosition,         %a0, %d0, %d1, %d2, %d3, %d4
+LVO7 lvo2_int_scrollwinr,    ScrollWindowRaster,     %a1, %d0, %d1, %d2, %d3, %d4, %d5
+LVO2 lvo2_int_lendmenus,     LendMenus,              %a0, %a1
+LVO4 lvo2_int_timedalert,    TimedDisplayAlert,      %d0, %a0, %d1, %a1
+LVO2 lvo2_int_helpctrl,      HelpControl,            %a0, %d0
+LVO2 lvo2_int_showwin,       ShowWindow_v46,         %a0, %a1
+LVO1 lvo2_int_hidewin,       HideWindow,             %a0
+LVO2 lvo2_int_intctrl,       IntuitionControlA,      %a0, %a1
+
+/* ==================== Remaining OS 3.2 Libraries / Devices / Resources ==================== */
+/* amigaguide */
+LVO3 lvo2_ag_setctx,         SetAmigaGuideContextA,  %a0, %d0, %d1
+LVO2 lvo2_ag_sendctx,        SendAmigaGuideContextA, %a0, %d0
+LVO2 lvo2_ag_setattrs,       SetAmigaGuideAttrsA,    %a0, %a1
+LVO3 lvo2_ag_getattr,        GetAmigaGuideAttr,      %d0, %a0, %a1
+LVO2 lvo2_ag_loadxref,       LoadXRef,               %a0, %a1
+LVO0 lvo2_ag_expungexref,    ExpungeXRef
+LVO3 lvo2_ag_addhost,        AddAmigaGuideHostA,     %a0, %d0, %a1
+LVO2 lvo2_ag_remhost,        RemoveAmigaGuideHostA,  %a0, %a1
+
+/* asl */
+LVO1 lvo2_asl_abort,         AbortAslRequest,        %a0
+LVO1 lvo2_asl_activate,      ActivateAslRequest,     %a0
+
+/* commodities */
+LVO1 lvo2_cx_objerr,         CxObjError,             %a0
+LVO1 lvo2_cx_clrobjerr,      ClearCxObjError,        %a0
+LVO2 lvo2_cx_setpri,         SetCxObjPri,            %a0, %d0
+LVO2 lvo2_cx_enq,            EnqueueCxObj,           %a0, %a1
+LVO3 lvo2_cx_ins,            InsertCxObj,            %a0, %a1, %a2
+LVO2 lvo2_cx_setxlate,       SetTranslate,           %a0, %a1
+LVO1 lvo2_cx_msgtype,        CxMsgType,              %a0
+LVO1 lvo2_cx_msgdata,        CxMsgData,              %a0
+LVO1 lvo2_cx_msgid,          CxMsgID,                %a0
+LVO3 lvo2_cx_divert,         DivertCxMsg,            %a0, %a1, %a2
+LVO2 lvo2_cx_route,          RouteCxMsg,             %a0, %a1
+LVO1 lvo2_cx_disposemsg,     DisposeCxMsg,           %a0
+LVO3 lvo2_cx_invkeymap,      InvertKeyMap,           %d0, %a0, %a1
+LVO1 lvo2_cx_addievents,     AddIEvents,             %a0
+
+/* datatypes + dtclass */
+LVO2 lvo2_dt_asynclayout,    DoAsyncLayout,          %a0, %a1
+LVO1 lvo2_dt_getmethods,     GetDTMethods,           %a0
+LVO1 lvo2_dt_gettrigmeth,    GetDTTriggerMethods,    %a0
+LVO4 lvo2_dt_print,          PrintDTObjectA,         %a0, %a1, %a2, %a3
+LVO1 lvo2_dt_getstr,         GetDTString,            %d0
+LVO2 lvo2_dt_findmeth,       FindMethod,             %a0, %a1
+LVO3 lvo2_dt_findtrig,       FindTriggerMethod,      %a0, %a1, %d0
+LVO3 lvo2_dt_copymeth,       CopyDTMethods,          %a0, %a1, %a2
+LVO3 lvo2_dt_copytrig,       CopyDTTriggerMethods,   %a0, %a1, %a2
+LVO1 lvo2_dt_freemeth,       FreeDTMethods,          %a0
+LVO1 lvo2_dt_trigflags,      GetDTTriggerMethodDataFlags,%d0
+LVO7 lvo2_dt_save,           SaveDTObjectA,          %a0, %a1, %a2, %a3, %d0, %d1, %a4
+LVO1 lvo2_dt_startdrag,      StartDragSelect,        %a0
+LVO0 lvo2_dtc_obtain,        DTClass_ObtainEngine
+
+/* diskfont + gadtools */
+LVO3 lvo2_df_writehdr,       WriteDiskFontHeaderA,   %a0, %a1, %a2
+LVO3 lvo2_gt_setdesfont,     SetDesignFontA,         %a0, %a1, %a2
+LVO2 lvo2_gt_scalegad,       ScaleGadgetRectA,       %a0, %a1
+
+/* icon */
+LVO3 lvo2_icon_freealloc,    Icon_FreeAlloc,         %a0, %a1, %a2
+LVO2 lvo2_icon_freefree,     Icon_FreeFree,          %a0, %a1
+LVO7 lvo2_icon_drawstate,    DrawIconStateA,         %a0, %a1, %a2, %d0, %d1, %d2, %a3
+LVO5 lvo2_icon_getrect,      GetIconRectangleA,      %a0, %a1, %a2, %a3, %a4
+LVO3 lvo2_icon_layout,       LayoutIconA,            %a0, %a1, %a2
+LVO1 lvo2_icon_chselcol,     ChangeToSelectedIconColor,%a0
+LVO3 lvo2_icon_bumprevlen,   BumpRevisionLength,     %a0, %a1, %d0
+
+/* iffparse */
+LVO6 lvo2_iff_entryh,        EntryHandler,           %a0, %d0, %d1, %d2, %a1, %a2
+LVO6 lvo2_iff_exith,         ExitHandler,            %a0, %d0, %d1, %d2, %a1, %a2
+LVO3 lvo2_iff_stoponexit,    StopOnExit,             %a0, %d0, %d1
+LVO1 lvo2_iff_findpropctx,   FindPropContext,        %a0
+LVO4 lvo2_iff_alloclocal,    AllocLocalItem,         %d0, %d1, %d2, %d3
+LVO1 lvo2_iff_localdata,     LocalItemData,          %a0
+LVO2 lvo2_iff_setpurge,      SetLocalItemPurge,      %a0, %a1
+LVO1 lvo2_iff_freelocal,     FreeLocalItem,          %a0
+LVO4 lvo2_iff_findlocal,     FindLocalItem,          %a0, %d0, %d1, %d2
+LVO3 lvo2_iff_storelocal,    StoreLocalItem,         %a0, %a1, %d0
+LVO3 lvo2_iff_storeinctx,    StoreItemInContext,     %a0, %a1, %a2
+
+/* locale */
+LVO4 lvo2_loc_fmtstr,        Loc_FormatString,       %a0, %a1, %a2, %a3
+LVO4 lvo2_loc_parsedate,     Loc_ParseDate,          %a0, %a1, %a2, %a3
+LVO5 lvo2_loc_strconv,       Loc_StrConvert,         %a0, %a1, %a2, %d0, %d1
+
+/* workbench */
+LVO4 lvo2_wb_adddz,          AddAppWindowDropZoneA,  %a0, %d0, %d1, %a1
+LVO2 lvo2_wb_remdz,          RemoveAppWindowDropZone,%a0, %a1
+LVO3 lvo2_wb_chgsel,         ChangeWorkbenchSelectionA,%a0, %a1, %a2
+LVO2 lvo2_wb_makevis,        MakeWorkbenchObjectVisibleA,%a0, %a1
+LVO4 lvo2_wb_whichobj,       WhichWorkbenchObjectA,  %a0, %d0, %d1, %a1
+
+/* rexxsyslib v45/v47 */
+LVO1 lvo2_rxs_crhost,        CreateRexxHostPort,     %a0
+LVO1 lvo2_rxs_delhost,       DeleteRexxHostPort,     %a0
+LVO3 lvo2_rxs_getvar,        GetRexxVarFromMsg,      %a0, %a2, %a1
+LVO3 lvo2_rxs_setvar,        SetRexxVarFromMsg,      %a0, %a2, %a1
+LVO5 lvo2_rxs_launch,        LaunchRexxScript,       %a0, %a1, %a2, %d1, %d2
+LVO1 lvo2_rxs_freemsg,       FreeRexxMsg_v45,        %a0
+LVO4 lvo2_rxs_getbuf,        GetRexxBufferFromMsg,   %a0, %a2, %a1, %d0
+
+/* expansion */
+LVO4 lvo2_exp_addboot,       exp_AddBootNode,        %d0, %d1, %a0, %a1
+LVO1 lvo2_exp_allocbm,       exp_AllocBoardMem,      %d0
+LVO2 lvo2_exp_allocexp,      exp_AllocExpansionMem,  %d0, %d1
+LVO2 lvo2_exp_cfgboard,      exp_ConfigBoard,        %a0, %a1
+LVO1 lvo2_exp_cfgchain,      exp_ConfigChain,        %a0
+LVO2 lvo2_exp_freebm,        exp_FreeBoardMem,       %d0, %d1
+LVO2 lvo2_exp_freeexp,       exp_FreeExpansionMem,   %d0, %d1
+LVO2 lvo2_exp_rdbyte,        exp_ReadExpansionByte,  %a0, %d0
+LVO2 lvo2_exp_rdrom,         exp_ReadExpansionRom,   %a0, %a1
+LVO1 lvo2_exp_remcd,         exp_RemConfigDev,       %a0
+LVO3 lvo2_exp_wrbyte,        exp_WriteExpansionByte, %a0, %d0, %d1
+LVO0 lvo2_exp_obtbind,       exp_ObtainConfigBinding
+LVO0 lvo2_exp_relbind,       exp_ReleaseConfigBinding
+
+/* lowlevel */
+LVO2 lvo2_ll_addkbint,       ll_AddKBInt,            %a0, %a1
+LVO1 lvo2_ll_remkbint,       ll_RemKBInt,            %a1
+LVO2 lvo2_ll_addtmrint,      ll_AddTimerInt,         %a0, %a1
+LVO1 lvo2_ll_remtmrint,      ll_RemTimerInt,         %a1
+LVO1 lvo2_ll_stoptmrint,     ll_StopTimerInt,        %a1
+LVO3 lvo2_ll_strttmrint,     ll_StartTimerInt,       %a1, %d0, %d1
+LVO2 lvo2_ll_addvbint,       ll_AddVBlankInt,        %a0, %a1
+LVO1 lvo2_ll_remvbint,       ll_RemVBlankInt,        %a1
+LVO2 lvo2_ll_setjoyattrs,    ll_SetJoyPortAttrsA,    %d0, %a1
+
+/* nonvolatile + realtime + console + ramdrive */
+LVO2 lvo2_nv_getlist,        nv_GetNVList,           %a0, %d1
+LVO4 lvo2_nv_setprot,        nv_SetNVProtection,     %a0, %a1, %d2, %d1
+LVO3 lvo2_rt_extsync,        rt_ExternalSync,        %a0, %d0, %d1
+LVO2 lvo2_con_cdinh,         con_CDInputHandler,     %a0, %a1
+LVO0 lvo2_rd_killrad0,       ramdrive_KillRAD0
+LVO1 lvo2_rd_killrad,        ramdrive_KillRAD,       %d0
+
+/* card.resource */
+LVO1 lvo2_crd_begacc,        card_BeginCardAccess,   %a1
+LVO1 lvo2_crd_endacc,        card_EndCardAccess,     %a1
+LVO0 lvo2_crd_rdstat,        card_ReadCardStatus
+LVO2 lvo2_crd_rstrem,        card_CardResetRemove,   %a1, %d0
+LVO2 lvo2_crd_miscctrl,      card_CardMiscControl,   %a1, %d1
+LVO2 lvo2_crd_accspeed,      card_CardAccessSpeed,   %a1, %d0
+LVO2 lvo2_crd_progv,         card_CardProgramVoltage,%a1, %d0
+LVO1 lvo2_crd_rstcard,       card_CardResetCard,     %a1
+LVO4 lvo2_crd_copytuple,     card_CopyTuple,         %a1, %a0, %d1, %d0
+LVO2 lvo2_crd_devtuple,      card_DeviceTuple,       %a0, %a1
+LVO0 lvo2_crd_forcechg,      card_CardForceChange
+LVO0 lvo2_crd_chgcnt,        card_CardChangeCount
+LVO0 lvo2_crd_iface,         card_CardInterface
+
+/* trackfile.device v2.4 */
+LVO2 lvo2_tf_start,          TFStartUnitTagList,     %d0, %a0
+LVO2 lvo2_tf_stop,           TFStopUnitTagList,      %d0, %a0
+LVO2 lvo2_tf_insert,         TFInsertMediaTagList,   %d0, %a0
+LVO2 lvo2_tf_eject,          TFEjectMediaTagList,    %d0, %a0
+LVO1 lvo2_tf_getdata,        TFGetUnitData,          %d0
+LVO1 lvo2_tf_freedata,       TFFreeUnitData,         %a0
+LVO2 lvo2_tf_chgunit,        TFChangeUnitTagList,    %d0, %a0
+LVO1 lvo2_tf_examsize,       TFExamineFileSize,      %d0
+
+/* Additional ReAction & BOOPSI Classes */
+LVO0 lvo2_rx_datebrowser,    rx_get_datebrowser
+LVO3 lvo2_db_weekday,        JulianWeekDay,          %d0, %d1, %d2
+LVO2 lvo2_db_monthdays,      JulianMonthDays,        %d0, %d1
+LVO1 lvo2_db_leapyear,       JulianLeapYear,         %d0
+LVO0 lvo2_rx_virtual,        rx_get_virtual
+LVO4 lvo2_vt_refresh,        RefreshVirtualGadget,   %a0, %a1, %a2, %a3
+LVO5 lvo2_vt_rethink,        RethinkVirtualSize,     %a0, %a1, %a2, %a3, %d0
+LVO0 lvo2_rx_drawlist,       rx_get_drawlist
+LVO0 lvo2_rx_getcolor,       rx_get_getcolor
+LVO0 lvo2_rx_palette,        rx_get_palette
+LVO0 lvo2_rx_sketchboard,    rx_get_sketchboard
+LVO0 lvo2_rx_page,           PAGE_GetClass
+LVO0 lvo2_rx_colorwheel,     rx_get_colorwheel
+LVO0 lvo2_rx_gradslider,     rx_get_gradientslider
+LVO0 lvo2_rx_tapedeck,       rx_get_tapedeck
+LVO0 lvo2_rx_tabs,           rx_get_tabs
+LVO0 lvo2_rx_listview,       rx_get_listview
+LVO0 lvo2_rx_led,            rx_get_led
+
+/* MuManual 680x0 / 68040 / 68060 / mmu.library */
+LVO0 lvo2_cpu_cputype,       MC680x0_CPUType
+LVO0 lvo2_cpu_fputype,       MC680x0_FPUType
+LVO0 lvo2_cpu_mmutype,       MC680x0_MMUType
+LVO2 lvo2_cpu_setfpue,       MC680x0_SetFPUExceptions,%d0, %d1
+LVO2 lvo2_cpu_fpuctrl,       MC68060_FPUControl,     %d0, %d1
+LVO3 lvo2_mmu_allocaligned,  MMU_AllocAligned,       %d0, %d1, %a0
+LVO1 lvo2_mmu_getmap,        MMU_GetMapping,         %a0
+LVO2 lvo2_mmu_relmap,        MMU_ReleaseMapping,     %a0, %a1
+LVO1 lvo2_mmu_getpgsz,       MMU_GetPageSize,        %a0
+LVO0 lvo2_mmu_gettype,       MMU_GetMMUType
+LVO1 lvo2_mmu_lockctx,       MMU_LockContext,        %a0
+LVO1 lvo2_mmu_unlkctx,       MMU_UnlockContext,      %a0
+LVO6 lvo2_mmu_setprops,      MMU_SetPropertiesA,     %a0, %d1, %d2, %a1, %d0, %a2
+LVO3 lvo2_mmu_getprops,      MMU_GetPropertiesA,     %a0, %a1, %a2
+LVO1 lvo2_mmu_rebuild,       MMU_RebuildTree,        %a0
+LVO1 lvo2_mmu_crctx,         MMU_CreateContextA,     %a0
+LVO1 lvo2_mmu_delctx,        MMU_DeleteContext,      %a0
+LVO2 lvo2_mmu_allocline,     MMU_AllocLineVec,       %d0, %d1
+LVO2 lvo2_mmu_physloc,       MMU_PhysicalPageLocation,%a0, %a1
+LVO1 lvo2_mmu_superctx,      MMU_SuperContext,       %a0
+LVO0 lvo2_mmu_defctx,        MMU_DefaultContext
+LVO1 lvo2_mmu_curctx,        MMU_CurrentContext,     %a1
 
 .section .note.GNU-stack,"",@progbits

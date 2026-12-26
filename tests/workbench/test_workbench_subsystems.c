@@ -7,6 +7,7 @@
 #include "utility/date.h"
 #include "utility/hooks.h"
 #include "libraries/iffparse.h"
+#include "libraries/gadtools.h"
 #include "workbench/workbench.h"
 #include "libraries/diskfont.h"
 #include "graphics/gfx.h"
@@ -899,12 +900,12 @@ int main(int argc, char **argv) {
         /* 12a. mathffp + mathtrans */
         uint32_t f2 = ffp_SPFlt(2), f3 = ffp_SPFlt(3), f_neg = ffp_SPNeg(f3);
         CHECK(ffp_SPFix(ffp_SPAdd(f2, f3)) == 5, "mathffp SPAdd");
-        CHECK(ffp_SPFix(ffp_SPSub(f3, f2)) == 1, "mathffp SPSub");
+        CHECK(ffp_SPFix(ffp_SPSub(f2, f3)) == 1, "mathffp SPSub(fnum1,fnum2)=fnum2-fnum1");
         CHECK(ffp_SPFix(ffp_SPMul(f2, f3)) == 6, "mathffp SPMul");
-        CHECK(ffp_SPFix(ffp_SPDiv(ffp_SPFlt(12), f3)) == 4, "mathffp SPDiv");
+        CHECK(ffp_SPFix(ffp_SPDiv(f3, ffp_SPFlt(12))) == 4, "mathffp SPDiv(fnum1,fnum2)=fnum2/fnum1");
         CHECK(ffp_SPCmp(f2, f3) == -1 && ffp_SPCmp(f3, f2) == 1 && ffp_SPCmp(f2, f2) == 0, "mathffp SPCmp");
         CHECK(ffp_SPTst(f_neg) == -1 && ffp_SPTst(ffp_SPAbs(f_neg)) == 1 && ffp_SPTst(ffp_SPFlt(0)) == 0, "mathffp SPTst/SPAbs");
-        uint32_t f_half = ffp_SPDiv(ffp_SPFlt(7), f2); /* 3.5 */
+        uint32_t f_half = ffp_SPDiv(f2, ffp_SPFlt(7)); /* 7 / 2 = 3.5 */
         CHECK(ffp_SPFix(ffp_SPFloor(f_half)) == 3 && ffp_SPFix(ffp_SPCeil(f_half)) == 4, "mathffp Floor/Ceil");
         CHECK(NEAR(tbits_f32(mt_SPTieee(f_half)), 3.5f, 1e-4) &&
               ffp_SPFix(mt_SPFieee(tf32_bits(9.0f))) == 9, "mathtrans Tieee/Fieee");
@@ -3050,6 +3051,164 @@ int main(int argc, char **argv) {
             }
             free(pcm);
         }
+    }
+
+    /* 26. AmigaOS 3.2 (NDK 3.2R4) Extended Library Functions */
+    {
+        extern LONG   Util_VSNPrintf(STRPTR buf, ULONG bufsize, CONST_STRPTR fmt, CONST_APTR data);
+        extern STRPTR Util_Strncpy(STRPTR dst, CONST_STRPTR src, ULONG size);
+        extern STRPTR Util_Strncat(STRPTR dst, CONST_STRPTR src, ULONG size);
+        extern ULONG  Util_UDivMod64(ULONG hi, ULONG lo, ULONG divisor, ULONG *rem_out);
+        extern LONG   Util_SDivMod64(LONG hi, ULONG lo, LONG divisor, LONG *rem_out);
+        extern LONG   JulianLeapYear(LONG year);
+        extern UWORD  JulianMonthDays(UWORD month, LONG year);
+        extern UWORD  JulianWeekDay(UWORD day, UWORD month, LONG year);
+        extern struct IClass *rx_get_datebrowser(void);
+        extern struct IClass *rx_get_virtual(void);
+        extern struct IClass *rx_get_drawlist(void);
+        extern struct IClass *rx_get_getcolor(void);
+        extern struct IClass *rx_get_palette(void);
+        extern struct IClass *rx_get_sketchboard(void);
+        extern struct IClass *rx_get_colorwheel(void);
+        extern struct IClass *rx_get_gradientslider(void);
+        extern struct IClass *rx_get_tapedeck(void);
+        extern struct IClass *rx_get_tabs(void);
+        extern struct IClass *rx_get_listview(void);
+        extern struct IClass *rx_get_led(void);
+        extern UWORD  ScalerDiv(UWORD factor, UWORD num, UWORD den);
+        extern WORD   WeighTAMatch(const struct TextAttr *req, const struct TextAttr *target, const struct TagItem *tags);
+        extern LONG   FindColor(const struct ColorMap *cm, ULONG r, ULONG g, ULONG b, LONG maxcolor);
+        extern void   BitMapScale(APTR bitScaleArgs);
+        extern void   SetRPAttrsA(struct RastPort *rp, const struct TagItem *tags);
+        extern void   GetRPAttrsA(const struct RastPort *rp, const struct TagItem *tags);
+        extern APTR   GfxNew(ULONG gfxNodeType);
+        extern void   GfxAssociate(APTR assoc, APTR node);
+        extern APTR   GfxLookUp(APTR assoc);
+        extern void   GfxFree(APTR node);
+        extern STRPTR BumpRevisionLength(STRPTR newname, CONST_STRPTR oldname, ULONG maxLength);
+        extern void   ScaleGadgetRectA(struct NewGadget *ng, const struct TagItem *tags);
+        extern const char *GetDTString(ULONG id);
+        extern ULONG *FindMethod(const ULONG *methods, ULONG searchmethodid);
+        extern ULONG *CopyDTMethods(const ULONG *methods, const ULONG *include, const ULONG *exclude);
+        extern void   FreeDTMethods(APTR methods);
+        extern ULONG  Loc_StrConvert(APTR locale, CONST_STRPTR str, APTR buf, ULONG sz, ULONG type);
+        extern LONG   TFExamineFileSize(ULONG file_size);
+        extern ULONG  MC680x0_CPUType(void);
+        extern ULONG  MC680x0_FPUType(void);
+        extern ULONG  MC680x0_MMUType(void);
+        extern ULONG  MMU_GetPageSize(APTR ctx);
+        extern UBYTE  MMU_GetMMUType(void);
+
+        /* utility.library v47 */
+        char sbuf[16];
+        STRPTR endp = Util_Strncpy(sbuf, "AmigaOS", sizeof(sbuf));
+        CHECK(strcmp(sbuf, "AmigaOS") == 0 && endp == sbuf + 7, "Util_Strncpy copies and returns NUL ptr");
+        endp = Util_Strncat(sbuf, " 3.2!", sizeof(sbuf));
+        CHECK(strcmp(sbuf, "AmigaOS 3.2!") == 0 && endp == sbuf + 12, "Util_Strncat appends and returns NUL ptr");
+        char truncb[6];
+        Util_Strncpy(truncb, "123456789", sizeof(truncb));
+        CHECK(strcmp(truncb, "12345") == 0, "Util_Strncpy truncates cleanly");
+
+        uint8_t ds[8] = { 0, 0, 0, 42, 0x00, 0x2A, 0, 0 }; /* long 42, word 42 */
+        char vbuf[32];
+        LONG vn = Util_VSNPrintf(vbuf, sizeof(vbuf), "v=%ld,%d", ds);
+        CHECK(vn == 7 && strcmp(vbuf, "v=42,42") == 0, "Util_VSNPrintf formats big-endian data stream");
+        char vclip[5];
+        LONG vc = Util_VSNPrintf(vclip, sizeof(vclip), "v=%ld,%d", ds);
+        CHECK(vc == 7 && strcmp(vclip, "v=42") == 0, "Util_VSNPrintf clips safely and returns full len");
+
+        ULONG ur = 0;
+        ULONG uq = Util_UDivMod64(1U, 5U, 0x10000U, &ur);
+        CHECK(uq == 0x10000U && ur == 5U, "Util_UDivMod64 handles 64-bit dividend > 2^32");
+        LONG sr = 0;
+        LONG sq = Util_SDivMod64(-1, (ULONG)-25, 4, &sr);
+        CHECK(sq == -6 && sr == -1, "Util_SDivMod64 handles negative dividend");
+        sq = Util_SDivMod64(0, 25U, -4, &sr);
+        CHECK(sq == -6 && sr == 1, "Util_SDivMod64 handles negative divisor");
+
+        /* datebrowser.gadget + 12 new ReAction/BOOPSI classes */
+        CHECK(JulianLeapYear(2000) == 1 && JulianLeapYear(1900) == 0 && JulianLeapYear(2024) == 1 && JulianLeapYear(2026) == 0,
+              "JulianLeapYear handles 4/100/400 rule");
+        CHECK(JulianMonthDays(2, 2024) == 29 && JulianMonthDays(2, 2026) == 28 && JulianMonthDays(12, 2026) == 31,
+              "JulianMonthDays returns correct month lengths");
+        CHECK(JulianWeekDay(26, 12, 2026) == 6, "JulianWeekDay(2026-12-26) == Saturday(6)");
+        CHECK(rx_get_datebrowser() && rx_get_virtual() && rx_get_drawlist() &&
+              rx_get_getcolor() && rx_get_palette() && rx_get_sketchboard() &&
+              rx_get_colorwheel() && rx_get_gradientslider() && rx_get_tapedeck() &&
+              rx_get_tabs() && rx_get_listview() && rx_get_led(),
+              "All 12 new OS 3.2 ReAction/BOOPSI classes registered");
+
+        /* graphics.library extended */
+        CHECK(ScalerDiv(100, 3, 2) == 150 && ScalerDiv(100, 1, 0) == 0, "ScalerDiv scales & guards div0");
+        struct TextAttr ta1 = { (STRPTR)"topaz.font", 8, 0, 0 };
+        struct TextAttr ta2 = { (STRPTR)"topaz.font", 8, 0, 0 };
+        struct TextAttr ta3 = { (STRPTR)"topaz.font", 16, 1, 0 };
+        CHECK(WeighTAMatch(&ta1, &ta2, NULL) > WeighTAMatch(&ta1, &ta3, NULL), "WeighTAMatch scores exact match higher");
+        struct ColorMap *cm = GetColorMap(4);
+        CHECK(cm != NULL, "GetColorMap(4) alloc");
+        if (cm) {
+            cm->ColorTable[0] = 0xFF000000U;
+            cm->ColorTable[1] = 0xFFFF0000U;
+            cm->ColorTable[2] = 0xFF00FF00U;
+            cm->ColorTable[3] = 0xFF0000FFU;
+            CHECK(FindColor(cm, 0xFE000000U, 0x05000000U, 0x02000000U, 3) == 1, "FindColor matches nearest red pen");
+            FreeColorMap(cm);
+        }
+        struct BitMap *sbm = AllocBitMap(4, 4, 32, BMF_CLEAR, NULL);
+        struct BitMap *dbm = AllocBitMap(8, 8, 32, BMF_CLEAR, NULL);
+        if (sbm && dbm) {
+            sbm->bm_ARGB[0] = 0xFF112233U;
+            struct {
+                UWORD sx, sy, sw, sh, xsf, ysf;
+                UWORD dx, dy, dw, dh, xdf, ydf;
+                struct BitMap *s, *d;
+                ULONG fl; UWORD xdda, ydda; LONG r1, r2;
+            } bsa;
+            memset(&bsa, 0, sizeof(bsa));
+            bsa.sw = 4; bsa.sh = 4; bsa.xsf = 1; bsa.ysf = 1;
+            bsa.dw = 8; bsa.dh = 8; bsa.xdf = 2; bsa.ydf = 2;
+            bsa.s = sbm; bsa.d = dbm;
+            BitMapScale(&bsa);
+            CHECK(dbm->bm_ARGB[0] == 0xFF112233U && dbm->bm_ARGB[9] == 0xFF112233U, "BitMapScale 2x nearest-neighbor");
+            struct RastPort rp;
+            memset(&rp, 0, sizeof(rp));
+            rp.BitMap = sbm;
+            struct TagItem stags[] = { { 0x80000001U, 3 }, { 0x80000002U, 1 }, { TAG_DONE, 0 } };
+            SetRPAttrsA(&rp, stags);
+            ULONG g_ap = 0, g_bp = 0;
+            struct TagItem gtags[] = { { 0x80000001U, (IPTR)&g_ap }, { 0x80000002U, (IPTR)&g_bp }, { TAG_DONE, 0 } };
+            GetRPAttrsA(&rp, gtags);
+            CHECK(g_ap == 3 && g_bp == 1, "SetRPAttrsA / GetRPAttrsA round-trip");
+            FreeBitMap(sbm); FreeBitMap(dbm);
+        }
+        APTR gn = GfxNew(7);
+        int key_obj = 123;
+        GfxAssociate(&key_obj, gn);
+        CHECK(gn != NULL && GfxLookUp(&key_obj) == gn, "GfxNew / GfxAssociate / GfxLookUp");
+        GfxFree(gn);
+        CHECK(GfxLookUp(&key_obj) == NULL, "GfxFree clears association");
+
+        /* icon / gadtools / datatypes / locale / trackfile / 680x0 / mmu */
+        char rn[32];
+        BumpRevisionLength(rn, "Disk", sizeof(rn));
+        CHECK(strcmp(rn, "Copy_of_Disk") == 0, "BumpRevisionLength prefixes Copy_of_");
+        struct NewGadget ng;
+        memset(&ng, 0, sizeof(ng));
+        ng.ng_Width = -5; ng.ng_Height = 20;
+        ScaleGadgetRectA(&ng, NULL);
+        CHECK(ng.ng_Width == 0 && ng.ng_Height == 20, "ScaleGadgetRectA clamps negative width");
+        CHECK(strcmp(GetDTString(2000), "Unknown file type") == 0, "GetDTString returns error string");
+        static const ULONG dtm[] = { 0x101U, 0x102U, 0x103U, 0 };
+        CHECK(FindMethod(dtm, 0x102U) == &dtm[1], "FindMethod locates method ID");
+        ULONG *dmc = CopyDTMethods(dtm, NULL, NULL);
+        CHECK(dmc != NULL && dmc[2] == 0x103U && dmc[3] == 0, "CopyDTMethods clones method array");
+        FreeDTMethods(dmc);
+        char lcb[16];
+        CHECK(Loc_StrConvert(NULL, "AmIgA", lcb, sizeof(lcb), 0) == 5 && strcmp(lcb, "amiga") == 0, "Loc_StrConvert lowercases");
+        CHECK(TFExamineFileSize(901120U) == 1 && TFExamineFileSize(1802240U) == 2 && TFExamineFileSize(123) == 0,
+              "TFExamineFileSize recognizes DD/HD ADF");
+        CHECK(MC680x0_CPUType() == 6 && MC680x0_FPUType() == 6 && MC680x0_MMUType() == 6, "680x0.library reports MC68060");
+        CHECK(MMU_GetPageSize(NULL) == 4096U && MMU_GetMMUType() == 6U, "mmu.library reports 4KiB 68060 MMU");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

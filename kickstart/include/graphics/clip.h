@@ -39,6 +39,7 @@ struct Layer {
     struct Region *ClipRegion;
     struct Layer_Info *LayerInfo;
     BOOL   Locked;
+    struct Hook *BackFill;
 };
 
 struct Layer_Info {
@@ -48,6 +49,7 @@ struct Layer_Info {
     LONG   Flags;
     WORD   ScreenW;
     WORD   ScreenH;
+    struct Hook *BlankHook;
 };
 
 #endif

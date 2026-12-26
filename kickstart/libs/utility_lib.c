@@ -376,3 +376,206 @@ ULONG UnpackStructureTags(CONST_APTR pack, const ULONG *packTable, struct TagIte
     return count;
 }
 
+/* ==================== AmigaOS 3.2 (v47) utility.library Additions ==================== */
+
+static void vsnp_putc(STRPTR buf, ULONG bufsize, LONG *pos, char ch) {
+    if (buf && bufsize > 0 && (ULONG)(*pos) + 1U < bufsize) {
+        buf[*pos] = ch;
+    }
+    (*pos)++;
+}
+
+static ULONG vsnp_rd32(const UBYTE **ds) {
+    const UBYTE *p = *ds;
+    ULONG v = ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
+    *ds = p + 4;
+    return v;
+}
+
+static UWORD vsnp_rd16(const UBYTE **ds) {
+    const UBYTE *p = *ds;
+    UWORD v = (UWORD)(((UWORD)p[0] << 8) | (UWORD)p[1]);
+    *ds = p + 2;
+    return v;
+}
+
+/* VSNPrintf (-312, a0/d0/a1/a2): RawDoFmt/printf-style formatter returning unclipped length */
+LONG Util_VSNPrintf(STRPTR buf, ULONG bufsize, CONST_STRPTR fmt, CONST_APTR data) {
+    LONG pos = 0;
+    const UBYTE *ds = (const UBYTE *)data;
+    if (!fmt) {
+        if (buf && bufsize > 0) buf[0] = '\0';
+        return 0;
+    }
+    for (const char *p = fmt; *p; ) {
+        if (*p != '%') { vsnp_putc(buf, bufsize, &pos, *p++); continue; }
+        p++;
+        if (*p == '%') { vsnp_putc(buf, bufsize, &pos, '%'); p++; continue; }
+        int left_align = 0, width = 0, prec = -1, is_long = 0;
+        char pad = ' ';
+        if (*p == '-') { left_align = 1; p++; }
+        if (*p == '0' && !left_align) { pad = '0'; p++; }
+        while (*p >= '0' && *p <= '9') { width = width * 10 + (*p - '0'); p++; }
+        if (*p == '.') {
+            p++;
+            prec = 0;
+            while (*p >= '0' && *p <= '9') { prec = prec * 10 + (*p - '0'); p++; }
+        }
+        if (*p == 'l') { is_long = 1; p++; }
+        char spec = *p ? *p++ : '\0';
+        if (!spec) break;
+
+        if (spec == 's' || spec == 'b') {
+            const char *s = "";
+            int slen = 0;
+            if (spec == 'b') {
+                ULONG bp = ds ? vsnp_rd32(&ds) : 0;
+                if (bp) {
+                    const UBYTE *b = (const UBYTE *)((uintptr_t)bp << 2);
+                    slen = (int)b[0];
+                    s = (const char *)(b + 1);
+                }
+            } else {
+                ULONG sp = ds ? vsnp_rd32(&ds) : 0;
+                s = sp ? (const char *)(uintptr_t)sp : "";
+                while (s[slen]) slen++;
+            }
+            if (prec >= 0 && prec < slen) slen = prec;
+            if (!left_align) {
+                for (int i = slen; i < width; i++) vsnp_putc(buf, bufsize, &pos, ' ');
+            }
+            for (int i = 0; i < slen; i++) vsnp_putc(buf, bufsize, &pos, s[i]);
+            if (left_align) {
+                for (int i = slen; i < width; i++) vsnp_putc(buf, bufsize, &pos, ' ');
+            }
+        } else if (spec == 'c') {
+            ULONG cv = 0;
+            if (ds) cv = is_long ? vsnp_rd32(&ds) : (ULONG)vsnp_rd16(&ds);
+            vsnp_putc(buf, bufsize, &pos, (char)(cv & 0xFFU));
+        } else if (spec == 'd' || spec == 'u' || spec == 'x' || spec == 'X') {
+            ULONG val = 0;
+            int neg = 0;
+            if (ds) {
+                if (is_long) val = vsnp_rd32(&ds);
+                else {
+                    UWORD w = vsnp_rd16(&ds);
+                    val = (spec == 'd') ? (ULONG)(LONG)(WORD)w : (ULONG)w;
+                }
+            }
+            if (spec == 'd' && (LONG)val < 0) {
+                neg = 1;
+                val = 0U - val;
+            }
+            char tmp[32];
+            int tl = 0;
+            if (val == 0) {
+                tmp[tl++] = '0';
+            } else {
+                ULONG base = (spec == 'x' || spec == 'X') ? 16U : 10U;
+                const char *digs = (spec == 'X') ? "0123456789ABCDEF" : "0123456789abcdef";
+                while (val > 0 && tl < 28) {
+                    tmp[tl++] = digs[val % base];
+                    val /= base;
+                }
+            }
+            /* Reverse digits */
+            for (int i = 0, j = tl - 1; i < j; i++, j--) {
+                char t = tmp[i]; tmp[i] = tmp[j]; tmp[j] = t;
+            }
+            int zeros = (prec > tl) ? (prec - tl) : 0;
+            int total = tl + zeros + neg;
+            if (!left_align && pad == ' ') {
+                for (int i = total; i < width; i++) vsnp_putc(buf, bufsize, &pos, ' ');
+            }
+            if (neg) vsnp_putc(buf, bufsize, &pos, '-');
+            if (!left_align && pad == '0') {
+                for (int i = total; i < width; i++) vsnp_putc(buf, bufsize, &pos, '0');
+            }
+            for (int i = 0; i < zeros; i++) vsnp_putc(buf, bufsize, &pos, '0');
+            for (int i = 0; i < tl; i++) vsnp_putc(buf, bufsize, &pos, tmp[i]);
+            if (left_align) {
+                for (int i = total; i < width; i++) vsnp_putc(buf, bufsize, &pos, ' ');
+            }
+        }
+    }
+    if (buf && bufsize > 0) {
+        ULONG idx = ((ULONG)pos < bufsize) ? (ULONG)pos : (bufsize - 1U);
+        buf[idx] = '\0';
+    }
+    return pos;
+}
+
+/* Strncpy (-438, a1/a0/d0): returns pointer to terminating NUL (or dst if size==0) */
+STRPTR Util_Strncpy(STRPTR dst, CONST_STRPTR src, ULONG size) {
+    if (!dst || size == 0) return dst;
+    ULONG i = 0;
+    if (src) {
+        while (i + 1U < size && src[i] != '\0') {
+            dst[i] = src[i];
+            i++;
+        }
+    }
+    dst[i] = '\0';
+    return dst + i;
+}
+
+/* Strncat (-444, a1/a0/d0): returns pointer to terminating NUL (or dst if size==0) */
+STRPTR Util_Strncat(STRPTR dst, CONST_STRPTR src, ULONG size) {
+    if (!dst || size == 0) return dst;
+    ULONG i = 0;
+    while (i + 1U < size && dst[i] != '\0') i++;
+    if (src) {
+        while (i + 1U < size && *src != '\0') {
+            dst[i++] = *src++;
+        }
+    }
+    dst[i] = '\0';
+    return dst + i;
+}
+
+/* UDivMod64 (-456, d1/d0/d2 -> D0=quotient, D1=remainder): pure 32-bit restoring shift-subtract */
+ULONG Util_UDivMod64(ULONG hi, ULONG lo, ULONG divisor, ULONG *rem_out) {
+    if (divisor == 0) {
+        if (rem_out) *rem_out = 0;
+        return 0;
+    }
+    /* Compute 64-bit (hi:lo) / divisor using 64 restoring steps, keeping low 32 bits of quotient */
+    ULONG r = 0;
+    ULONG r_carry = 0;
+    ULONG q = 0;
+    for (int i = 63; i >= 0; i--) {
+        ULONG bit = (i >= 32) ? ((hi >> (i - 32)) & 1U) : ((lo >> i) & 1U);
+        r_carry = (r >> 31) & 1U;
+        r = (r << 1) | bit;
+        q = q << 1;
+        if (r_carry || r >= divisor) {
+            r -= divisor;
+            q |= 1U;
+        }
+    }
+    if (rem_out) *rem_out = r;
+    return q;
+}
+
+/* SDivMod64 (-450, d1/d0/d2 -> D0=quotient, D1=remainder) */
+LONG Util_SDivMod64(LONG hi, ULONG lo, LONG divisor, LONG *rem_out) {
+    if (divisor == 0) {
+        if (rem_out) *rem_out = 0;
+        return 0;
+    }
+    int neg_num = (hi < 0);
+    int neg_den = (divisor < 0);
+    ULONG uhi = (ULONG)hi;
+    ULONG ulo = lo;
+    if (neg_num) {
+        ulo = 0U - ulo;
+        uhi = (0U - uhi) - (ulo != 0U ? 1U : 0U);
+    }
+    ULONG udiv = neg_den ? (0U - (ULONG)divisor) : (ULONG)divisor;
+    ULONG urem = 0;
+    ULONG uq = Util_UDivMod64(uhi, ulo, udiv, &urem);
+    LONG sq = (neg_num ^ neg_den) ? (LONG)(0U - uq) : (LONG)uq;
+    LONG sr = neg_num ? (LONG)(0U - urem) : (LONG)urem;
+    if (rem_out) *rem_out = sr;
+    return sq;
+}

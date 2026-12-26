@@ -2262,3 +2262,326 @@ BOOL dos_SetOwner(const char *name, LONG owner_info) {
     return TRUE;
 }
 
+/* ==================== AmigaOS 3.1/3.2 dos.library Remaining Public LVOs ==================== */
+
+LONG dos_DoPkt(APTR port_p, LONG action, LONG arg1, LONG arg2, LONG arg3, LONG arg4, LONG arg5) {
+    struct MsgPort *port = (struct MsgPort *)port_p;
+    if (!port) { dos_set_ioerr(ERR_ACTION_NOT_KNOWN); return 0; }
+    uint8_t sp_mem[128];
+    k68_memset(sp_mem, 0, sizeof(sp_mem));
+    struct Message *msg = (struct Message *)sp_mem;
+    uint8_t *dp = sp_mem + sizeof(struct Message);
+    msg->mn_Node.ln_Type = NT_MESSAGE;
+    msg->mn_Node.ln_Name = (char *)dp;
+    msg->mn_ReplyPort = NULL;
+    msg->mn_Length = (UWORD)sizeof(sp_mem);
+    fs_wr32be(dp + 0,  (uint32_t)(uintptr_t)msg);
+    fs_wr32be(dp + 4,  0U);
+    fs_wr32be(dp + 8,  (uint32_t)action);
+    fs_wr32be(dp + 20, (uint32_t)arg1);
+    fs_wr32be(dp + 24, (uint32_t)arg2);
+    fs_wr32be(dp + 28, (uint32_t)arg3);
+    fs_wr32be(dp + 32, (uint32_t)arg4);
+    fs_wr32be(dp + 36, (uint32_t)arg5);
+    if (!dos_try_dispatch_packet(port, msg)) {
+        /* Fallback: queue on target port and handle action locally if unsupported */
+        fs_wr32be(dp + 12, 0U);
+        fs_wr32be(dp + 16, ERR_ACTION_NOT_KNOWN);
+    }
+    LONG res1 = (LONG)fs_rd32be(dp + 12);
+    LONG res2 = (LONG)fs_rd32be(dp + 16);
+    dos_set_ioerr(res2);
+    return res1;
+}
+
+void dos_SendPkt(APTR dp_p, APTR port_p, APTR replyport_p) {
+    uint8_t *dp = (uint8_t *)dp_p;
+    struct MsgPort *port = (struct MsgPort *)port_p;
+    struct MsgPort *reply = (struct MsgPort *)replyport_p;
+    if (!dp || !port) return;
+    struct Message *msg = (struct Message *)(uintptr_t)fs_rd32be(dp + 0);
+    fs_wr32be(dp + 4, (uint32_t)(uintptr_t)reply);
+    if (msg) {
+        msg->mn_Node.ln_Name = (char *)dp;
+        msg->mn_ReplyPort = reply;
+        if (!dos_try_dispatch_packet(port, msg)) {
+            exec_put_msg(port, msg);
+        }
+    }
+}
+
+APTR dos_WaitPkt(void) {
+    if (!g_sysbase || !g_sysbase->ThisTask) return NULL;
+    struct MsgPort *mp = &((struct Process *)g_sysbase->ThisTask)->pr_MsgPort;
+    struct Message *msg = exec_wait_port(mp);
+    if (msg) {
+        msg = exec_get_msg(mp);
+        if (msg) return (APTR)msg->mn_Node.ln_Name;
+    }
+    return NULL;
+}
+
+void dos_ReplyPkt(APTR dp_p, LONG res1, LONG res2) {
+    uint8_t *dp = (uint8_t *)dp_p;
+    if (!dp) return;
+    struct Message *msg = (struct Message *)(uintptr_t)fs_rd32be(dp + 0);
+    struct MsgPort *reply = (struct MsgPort *)(uintptr_t)fs_rd32be(dp + 4);
+    fs_wr32be(dp + 12, (uint32_t)res1);
+    fs_wr32be(dp + 16, (uint32_t)res2);
+    if (reply && msg) exec_put_msg(reply, msg);
+}
+
+void dos_AbortPkt(APTR port_p, APTR pkt_p) {
+    (void)port_p;
+    (void)pkt_p;
+}
+
+/* 64-slot DOS record locking table */
+#define DOS_MAX_RECLOCKS 64
+typedef struct dos_reclock {
+    int   in_use;
+    BPTR  fh;
+    ULONG offset;
+    ULONG length;
+    ULONG mode; /* 0/1 = REC_EXCLUSIVE/EX_IMMED, 2/3 = REC_SHARED/SH_IMMED */
+} dos_reclock_t;
+static dos_reclock_t g_dos_reclocks[DOS_MAX_RECLOCKS];
+
+static int reclock_overlaps(ULONG off1, ULONG len1, ULONG off2, ULONG len2) {
+    ULONG end1 = off1 + len1;
+    ULONG end2 = off2 + len2;
+    if (len1 == 0 || end1 < off1) end1 = 0xFFFFFFFFU;
+    if (len2 == 0 || end2 < off2) end2 = 0xFFFFFFFFU;
+    return (off1 < end2 && off2 < end1);
+}
+
+BOOL dos_LockRecord(BPTR fh, ULONG offset, ULONG length, ULONG mode, ULONG timeout) {
+    (void)timeout;
+    if (!fh) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
+    int wants_excl = (mode == 0U || mode == 1U);
+    int free_idx = -1;
+    for (int i = 0; i < DOS_MAX_RECLOCKS; i++) {
+        if (!g_dos_reclocks[i].in_use) {
+            if (free_idx < 0) free_idx = i;
+            continue;
+        }
+        if (g_dos_reclocks[i].fh == fh &&
+            reclock_overlaps(g_dos_reclocks[i].offset, g_dos_reclocks[i].length, offset, length)) {
+            int held_excl = (g_dos_reclocks[i].mode == 0U || g_dos_reclocks[i].mode == 1U);
+            if (wants_excl || held_excl) {
+                dos_set_ioerr(220 /* ERROR_LOCK_COLLISION */);
+                return FALSE;
+            }
+        }
+    }
+    if (free_idx < 0) { dos_set_ioerr(ERR_NO_FREE_STORE); return FALSE; }
+    g_dos_reclocks[free_idx].in_use = 1;
+    g_dos_reclocks[free_idx].fh = fh;
+    g_dos_reclocks[free_idx].offset = offset;
+    g_dos_reclocks[free_idx].length = length;
+    g_dos_reclocks[free_idx].mode = mode;
+    return TRUE;
+}
+
+BOOL dos_UnLockRecord(BPTR fh, ULONG offset, ULONG length) {
+    if (!fh) return FALSE;
+    for (int i = 0; i < DOS_MAX_RECLOCKS; i++) {
+        if (g_dos_reclocks[i].in_use && g_dos_reclocks[i].fh == fh &&
+            g_dos_reclocks[i].offset == offset && g_dos_reclocks[i].length == length) {
+            g_dos_reclocks[i].in_use = 0;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+BOOL dos_LockRecords(APTR recArray_p, ULONG timeout) {
+    if (!recArray_p) return FALSE;
+    uint8_t *p = (uint8_t *)recArray_p;
+    int count = 0;
+    while (count < DOS_MAX_RECLOCKS) {
+        BPTR fh = (BPTR)fs_rd32be(p + 0);
+        if (!fh) break;
+        ULONG off = fs_rd32be(p + 4);
+        ULONG len = fs_rd32be(p + 8);
+        ULONG mode = fs_rd32be(p + 12);
+        if (!dos_LockRecord(fh, off, len, mode, timeout)) {
+            /* Roll back already-acquired records */
+            uint8_t *rb = (uint8_t *)recArray_p;
+            for (int j = 0; j < count; j++) {
+                dos_UnLockRecord((BPTR)fs_rd32be(rb + 0), fs_rd32be(rb + 4), fs_rd32be(rb + 8));
+                rb += 20;
+            }
+            return FALSE;
+        }
+        count++;
+        p += 20;
+    }
+    return TRUE;
+}
+
+BOOL dos_UnLockRecords(APTR recArray_p) {
+    if (!recArray_p) return FALSE;
+    uint8_t *p = (uint8_t *)recArray_p;
+    for (int i = 0; i < DOS_MAX_RECLOCKS; i++) {
+        BPTR fh = (BPTR)fs_rd32be(p + 0);
+        if (!fh) break;
+        dos_UnLockRecord(fh, fs_rd32be(p + 4), fs_rd32be(p + 8));
+        p += 20;
+    }
+    return TRUE;
+}
+
+BOOL dos_AddDosEntry(APTR dlist) {
+    return dlist ? TRUE : FALSE;
+}
+
+BOOL dos_RemDosEntry(APTR dlist) {
+    return dlist ? TRUE : FALSE;
+}
+
+BOOL dos_Format(const char *filesystem, const char *volumename, ULONG dostype) {
+    (void)dostype;
+    if (!filesystem || !volumename) { dos_set_ioerr(ERR_INVALID_COMPONENT); return FALSE; }
+    return (k68_stricmp(filesystem, "RAM:") == 0 || k68_stricmp(filesystem, "RAM") == 0);
+}
+
+BPTR dos_InternalLoadSeg(BPTR fh, BPTR table, LONG *funcarray, LONG *stack) {
+    (void)table; (void)funcarray;
+    if (stack) *stack = 16384;
+    if (!fh) return 0;
+    dos_fh_t *f = NULL;
+    if (g_fhs) {
+        dos_fh_t *cand = (dos_fh_t *)BADDR(fh);
+        if (cand >= g_fhs && cand < g_fhs + DOS_MAX_FHS && cand->in_use) f = cand;
+    }
+    if (!f || !f->path[0]) return 0;
+    return dos_LoadSeg(f->path);
+}
+
+BOOL dos_InternalUnLoadSeg(BPTR seglist, APTR freefunc) {
+    (void)freefunc;
+    dos_UnLoadSeg(seglist);
+    return TRUE;
+}
+
+/* Resident Segment List (AddSegment / FindSegment / RemSegment) */
+#define DOS_MAX_RES_SEGS 64
+typedef struct dos_res_seg {
+    /* NDK struct Segment prefix: seg_Next(0), seg_UC(4), seg_Seg(8), seg_Name(12..) */
+    BPTR  seg_Next;
+    LONG  seg_UC;
+    BPTR  seg_Seg;
+    char  seg_Name[68];
+    int   in_use;
+    LONG  system;
+} dos_res_seg_t;
+static dos_res_seg_t g_dos_res_segs[DOS_MAX_RES_SEGS];
+
+BOOL dos_AddSegment(const char *name, BPTR seg, LONG system) {
+    if (!name || !name[0] || !seg) return FALSE;
+    for (int i = 0; i < DOS_MAX_RES_SEGS; i++) {
+        if (!g_dos_res_segs[i].in_use) {
+            k68_memset(&g_dos_res_segs[i], 0, sizeof(g_dos_res_segs[i]));
+            g_dos_res_segs[i].in_use = 1;
+            g_dos_res_segs[i].seg_UC = (system < 0) ? -1 : 0;
+            g_dos_res_segs[i].seg_Seg = seg;
+            g_dos_res_segs[i].system = system;
+            size_t l = k68_strlen(name);
+            if (l > 63) l = 63;
+            g_dos_res_segs[i].seg_Name[0] = (char)l;
+            k68_memcpy(g_dos_res_segs[i].seg_Name + 1, name, l);
+            g_dos_res_segs[i].seg_Name[1 + l] = '\0';
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+APTR dos_FindSegment(const char *name, APTR start, LONG system) {
+    if (!name) return NULL;
+    int begin = 0;
+    if (start) {
+        dos_res_seg_t *s = (dos_res_seg_t *)start;
+        if (s >= g_dos_res_segs && s < g_dos_res_segs + DOS_MAX_RES_SEGS) {
+            begin = (int)(s - g_dos_res_segs) + 1;
+        }
+    }
+    for (int i = begin; i < DOS_MAX_RES_SEGS; i++) {
+        if (!g_dos_res_segs[i].in_use) continue;
+        if (system != 0 && (g_dos_res_segs[i].system < 0) != (system < 0)) continue;
+        if (k68_stricmp(g_dos_res_segs[i].seg_Name + 1, name) == 0) {
+            return &g_dos_res_segs[i];
+        }
+    }
+    return NULL;
+}
+
+BOOL dos_RemSegment(APTR seg_p) {
+    if (!seg_p) return FALSE;
+    dos_res_seg_t *s = (dos_res_seg_t *)seg_p;
+    if (s >= g_dos_res_segs && s < g_dos_res_segs + DOS_MAX_RES_SEGS && s->in_use) {
+        s->in_use = 0;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+APTR dos_CliInitNewcli(APTR dp) {
+    (void)dp;
+    return dos_Cli();
+}
+
+APTR dos_CliInitRun(APTR dp) {
+    (void)dp;
+    return dos_Cli();
+}
+
+static APTR g_dos_volreq_hook = NULL;
+APTR dos_VolumeRequestHook(APTR vol) {
+    APTR prev = g_dos_volreq_hook;
+    if (vol) g_dos_volreq_hook = vol;
+    return prev;
+}
+
+LONG dos_DoShellMethodTagList(ULONG method, const struct TagItem *tags) {
+    (void)method; (void)tags;
+    return 0;
+}
+
+/* ScanStackToken (-1158, d1/d2): OS 3.2 v47 scanner for "$STACK:<bytes>" in hunk seglist */
+LONG dos_ScanStackToken(BPTR seg_b, LONG defaultstack) {
+    LONG best = (defaultstack > 0) ? defaultstack : 4096;
+    if (!seg_b || !g_segs) return best;
+    dos_seg_t *s = NULL;
+    uint32_t raw_addr = (uint32_t)((uintptr_t)seg_b << 2);
+    for (int i = 0; i < DOS_MAX_SEGS; i++) {
+        if (g_segs[i].in_use && ((uint32_t)(uintptr_t)g_segs[i].buf == raw_addr ||
+                                 (uint32_t)(uintptr_t)&g_segs[i] == raw_addr)) {
+            s = &g_segs[i];
+            break;
+        }
+    }
+    const uint8_t *buf = s ? s->buf : (const uint8_t *)(uintptr_t)raw_addr;
+    uint32_t sz = s ? s->size : 0U;
+    if (!buf || sz < 8U) return best;
+    if (sz > 262144U) sz = 262144U;
+    for (uint32_t i = 0; i + 8U < sz; i++) {
+        if (buf[i] == '$' && buf[i+1] == 'S' && buf[i+2] == 'T' &&
+            buf[i+3] == 'A' && buf[i+4] == 'C' && buf[i+5] == 'K' && buf[i+6] == ':') {
+            uint32_t j = i + 7U;
+            while (j < sz && (buf[j] == ' ' || buf[j] == '\t')) j++;
+            LONG val = 0;
+            int got = 0;
+            while (j < sz && buf[j] >= '0' && buf[j] <= '9') {
+                val = val * 10L + (LONG)(buf[j] - '0');
+                got = 1;
+                j++;
+            }
+            if (got && val > best && val <= (16 * 1024 * 1024)) {
+                best = val;
+            }
+        }
+    }
+    return best;
+}

@@ -314,9 +314,9 @@ LONG     ffp_SPTst(uint32_t a)             { float fa = ffp_to_f32(a); return (f
 uint32_t ffp_SPAbs(uint32_t a)             { float fa = ffp_to_f32(a); return f32_to_ffp(fa < 0.0f ? -fa : fa); }
 uint32_t ffp_SPNeg(uint32_t a)             { return f32_to_ffp(-ffp_to_f32(a)); }
 uint32_t ffp_SPAdd(uint32_t a, uint32_t b) { return f32_to_ffp(ffp_to_f32(a) + ffp_to_f32(b)); }
-uint32_t ffp_SPSub(uint32_t a, uint32_t b) { return f32_to_ffp(ffp_to_f32(a) - ffp_to_f32(b)); }
+uint32_t ffp_SPSub(uint32_t fnum1, uint32_t fnum2) { return f32_to_ffp(ffp_to_f32(fnum2) - ffp_to_f32(fnum1)); } /* NDK: D0 - D1 */
 uint32_t ffp_SPMul(uint32_t a, uint32_t b) { return f32_to_ffp(ffp_to_f32(a) * ffp_to_f32(b)); }
-uint32_t ffp_SPDiv(uint32_t a, uint32_t b) { float fb = ffp_to_f32(b); return (fb == 0.0f) ? 0 : f32_to_ffp(ffp_to_f32(a) / fb); }
+uint32_t ffp_SPDiv(uint32_t fnum1, uint32_t fnum2) { float d = ffp_to_f32(fnum1); return (d == 0.0f) ? 0 : f32_to_ffp(ffp_to_f32(fnum2) / d); } /* NDK: D0 / D1 */
 uint32_t ffp_SPFloor(uint32_t a)           { return f32_to_ffp((float)md_floor((double)ffp_to_f32(a))); }
 uint32_t ffp_SPCeil(uint32_t a)            { return f32_to_ffp((float)md_ceil((double)ffp_to_f32(a))); }
 

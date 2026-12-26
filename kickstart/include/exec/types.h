@@ -346,6 +346,12 @@ struct SignalSemaphore {
     WORD                    ss_QueueCount;
 };
 
+struct Interrupt {
+    struct Node is_Node;
+    APTR        is_Data;
+    APTR        is_Code;
+};
+
 struct MemChunk {
     struct MemChunk *mc_Next;
     ULONG            mc_Bytes;

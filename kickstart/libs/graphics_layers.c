@@ -2291,3 +2291,143 @@ void ScrollLayer(LONG dummy, struct Layer *l, LONG dx, LONG dy) {
     ScrollRaster(l->rp, dx, dy, l->bounds.MinX, l->bounds.MinY, l->bounds.MaxX, l->bounds.MaxY);
 }
 
+/* ==================== Remaining NDK 3.2R4 layers.library LVOs ==================== */
+
+void InitLayers(struct Layer_Info *li) {
+    if (!li) return;
+    wb_memset(li, 0, sizeof(*li));
+}
+
+void SwapBitsRastPortClipRect(struct RastPort *rp, APTR cr) {
+    (void)rp; (void)cr;
+}
+
+LONG FattenLayerInfo(struct Layer_Info *li) {
+    (void)li;
+    return TRUE;
+}
+
+void ThinLayerInfo(struct Layer_Info *li) {
+    (void)li;
+}
+
+LONG MoveLayerInFrontOf(struct Layer *layer_to_move, struct Layer *other_layer) {
+    if (!layer_to_move || !layer_to_move->LayerInfo) return FALSE;
+    struct Layer_Info *li = layer_to_move->LayerInfo;
+    if (layer_to_move == other_layer) return TRUE;
+    /* Unlink layer_to_move */
+    struct Layer **pp = &li->top_layer;
+    while (*pp) {
+        if (*pp == layer_to_move) { *pp = layer_to_move->back; break; }
+        pp = &(*pp)->back;
+    }
+    if (!other_layer) {
+        /* Move to back */
+        struct Layer **tail = &li->top_layer;
+        while (*tail) tail = &(*tail)->back;
+        layer_to_move->back = NULL;
+        layer_to_move->front = NULL;
+        *tail = layer_to_move;
+    } else {
+        /* Insert immediately in front of other_layer */
+        pp = &li->top_layer;
+        while (*pp && *pp != other_layer) pp = &(*pp)->back;
+        layer_to_move->back = *pp;
+        *pp = layer_to_move;
+    }
+    Layer_RebuildClipRects(li);
+    return TRUE;
+}
+
+extern ULONG CallHookPkt(struct Hook *hook, APTR object, APTR paramPacket);
+
+struct Layer *CreateUpfrontHookLayer(struct Layer_Info *li, struct BitMap *bm,
+                                     LONG x0, LONG y0, LONG x1, LONG y1,
+                                     LONG flags, struct Hook *hook, struct BitMap *bm2) {
+    struct Layer *l = create_layer_common(li, bm, x0, y0, x1, y1, flags, TRUE);
+    (void)bm2;
+    if (l) l->BackFill = hook;
+    return l;
+}
+
+struct Layer *CreateBehindHookLayer(struct Layer_Info *li, struct BitMap *bm,
+                                    LONG x0, LONG y0, LONG x1, LONG y1,
+                                    LONG flags, struct Hook *hook, struct BitMap *bm2) {
+    struct Layer *l = create_layer_common(li, bm, x0, y0, x1, y1, flags, FALSE);
+    (void)bm2;
+    if (l) l->BackFill = hook;
+    return l;
+}
+
+struct Hook *InstallLayerHook(struct Layer *layer, struct Hook *hook) {
+    if (!layer) return NULL;
+    struct Hook *old = layer->BackFill;
+    layer->BackFill = hook;
+    return old;
+}
+
+struct Hook *InstallLayerInfoHook(struct Layer_Info *li, struct Hook *hook) {
+    if (!li) return NULL;
+    struct Hook *old = (struct Hook *)li->BlankHook;
+    li->BlankHook = hook;
+    return old;
+}
+
+void SortLayerCR(struct Layer *layer, LONG dx, LONG dy) {
+    (void)layer; (void)dx; (void)dy;
+}
+
+void DoHookClipRects(struct Hook *hook, struct RastPort *rp, const struct Rectangle *rect) {
+    if (!hook || !rp) return;
+    struct Rectangle bounds;
+    if (rect) bounds = *rect;
+    else {
+        bounds.MinX = 0; bounds.MinY = 0;
+        bounds.MaxX = rp->BitMap ? (WORD)(rp->BitMap->bm_Width - 1) : 0;
+        bounds.MaxY = rp->BitMap ? (WORD)(rp->BitMap->bm_Height - 1) : 0;
+    }
+    struct {
+        struct Layer *layer;
+        struct Rectangle bounds;
+        LONG offx;
+        LONG offy;
+    } msg;
+    msg.layer = rp->Layer;
+    msg.bounds = bounds;
+    msg.offx = bounds.MinX;
+    msg.offy = bounds.MinY;
+    CallHookPkt(hook, rp, &msg);
+}
+
+BOOL LayerOccluded(const struct Layer *layer) {
+    if (!layer || !layer->LayerInfo) return FALSE;
+    for (struct Layer *f = layer->LayerInfo->top_layer; f && f != layer; f = f->back) {
+        if (f->Flags & LAYERHIDDEN) continue;
+        if (f->bounds.MinX <= layer->bounds.MaxX && f->bounds.MaxX >= layer->bounds.MinX &&
+            f->bounds.MinY <= layer->bounds.MaxY && f->bounds.MaxY >= layer->bounds.MinY) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+BOOL HideLayer(struct Layer *layer) {
+    if (!layer) return FALSE;
+    layer->Flags |= LAYERHIDDEN;
+    if (layer->LayerInfo) Layer_RebuildClipRects(layer->LayerInfo);
+    return TRUE;
+}
+
+BOOL ShowLayer(struct Layer *layer, struct Layer *in_front_of) {
+    if (!layer) return FALSE;
+    layer->Flags &= ~LAYERHIDDEN;
+    if (in_front_of) MoveLayerInFrontOf(layer, in_front_of);
+    else if (layer->LayerInfo) Layer_RebuildClipRects(layer->LayerInfo);
+    return TRUE;
+}
+
+BOOL SetLayerInfoBounds(struct Layer_Info *li, const struct Rectangle *bounds) {
+    (void)li; (void)bounds;
+    return TRUE;
+}
+

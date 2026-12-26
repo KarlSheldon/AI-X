@@ -192,15 +192,25 @@ void m68060_exec_fline(m68060_cpu_t *c, uint16_t op) {
         return;
     }
     if (sub == 4) { /* FSAVE */
-        uint32_t addr = (mode == 4) ? (c->a[reg] -= 12) : fp_mem_ea(c, mode, reg, 12);
-        m68k_write32(c, addr, 0x00000000U); /* NULL frame */
-        m68k_write32(c, addr + 4, 0);
-        m68k_write32(c, addr + 8, 0);
+        uint32_t addr = (mode == 4) ? (c->a[reg] -= 4) : fp_mem_ea(c, mode, reg, 4);
+        m68k_write32(c, addr, 0x00000000U); /* NULL frame (4 bytes) */
         return;
     }
     if (sub == 5) { /* FRESTORE */
-        if (mode == 3) c->a[reg] += 12;
-        else if (mode != 2) (void)fp_mem_ea(c, mode, reg, 12);
+        uint32_t addr = (mode == 2 || mode == 3) ? c->a[reg] : fp_mem_ea(c, mode, reg, 4);
+        uint32_t hdr = m68k_read32(c, addr);
+        uint32_t sz = 4U;
+        if (hdr == 0U) {
+            c->fpcr = 0;
+            c->fpsr = 0;
+            c->fpiar = 0;
+            sz = 4U;
+        } else if (((hdr >> 8) & 0xFFU) == 0x60U || ((hdr >> 8) & 0xFFU) == 0xE0U) {
+            sz = 12U; /* MC68060 IDLE/EXCP state frame */
+        } else {
+            sz = 4U + ((hdr >> 16) & 0xFFU); /* MC68881/68882/68040 state frame */
+        }
+        if (mode == 3) c->a[reg] += sz;
         return;
     }
     if (sub == 1) { /* FScc / FDBcc / FTRAPcc */

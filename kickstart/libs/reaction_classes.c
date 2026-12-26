@@ -122,17 +122,24 @@ enum {
     RXK_CHOOSER, RXK_LISTBROWSER, RXK_INTEGER, RXK_CLICKTAB, RXK_SCROLLER, RXK_SLIDER,
     RXK_BEVEL, RXK_LABEL, RXK_BITMAP, RXK_PENMAP, RXK_FUELGAUGE, RXK_RADIOBUTTON,
     RXK_SPACE, RXK_SPEEDBAR, RXK_GETFILE, RXK_GETFONT, RXK_GETSCREENMODE, RXK_TEXTEDITOR,
-    RXK_GLYPH, RXK_AREXX, RXK_PAGE, RXK_COUNT
+    RXK_GLYPH, RXK_AREXX, RXK_PAGE,
+    RXK_DATEBROWSER, RXK_VIRTUAL, RXK_DRAWLIST, RXK_GETCOLOR, RXK_PALETTE, RXK_SKETCHBOARD,
+    RXK_COLORWHEEL, RXK_GRADIENTSLIDER, RXK_TAPEDECK, RXK_TABS, RXK_LISTVIEW, RXK_LED,
+    RXK_COUNT
 };
 
-static const char *const g_rx_class_names[26] = {
+static const char *const g_rx_class_names[RXK_COUNT] = {
     "window.class", "requester.class", "gadgets/layout.gadget", "gadgets/button.gadget",
     "gadgets/string.gadget", "gadgets/checkbox.gadget", "gadgets/chooser.gadget", "gadgets/listbrowser.gadget",
     "gadgets/integer.gadget", "gadgets/clicktab.gadget", "gadgets/scroller.gadget", "gadgets/slider.gadget",
     "images/bevel.image", "images/label.image", "images/bitmap.image", "images/penmap.image",
     "gadgets/fuelgauge.gadget", "gadgets/radiobutton.gadget", "gadgets/space.gadget", "gadgets/speedbar.gadget",
     "gadgets/getfile.gadget", "gadgets/getfont.gadget", "gadgets/getscreenmode.gadget", "gadgets/texteditor.gadget",
-    "images/glyph.image", "arexx.class"
+    "images/glyph.image", "arexx.class", "gadgets/page.gadget",
+    "gadgets/datebrowser.gadget", "gadgets/virtual.gadget", "images/drawlist.image",
+    "gadgets/getcolor.gadget", "gadgets/palette.gadget", "gadgets/sketchboard.gadget",
+    "gadgets/colorwheel.gadget", "gadgets/gradientslider.gadget", "gadgets/tapedeck.gadget",
+    "gadgets/tabs.gadget", "gadgets/listview.gadget", "images/led.image"
 };
 
 typedef struct rx_node {
@@ -701,9 +708,10 @@ static IPTR rx_dispatch(struct IClass *cl, APTR obj, Msg msg) {
 struct IClass *reaction_get_class(int idx) {
     if (idx < 0 || idx >= RXK_COUNT) return NULL;
     if (!g_rx_classes[idx]) {
-        const char *name = (idx < 26) ? g_rx_class_names[idx] : "gadgets/page.gadget";
+        const char *name = g_rx_class_names[idx];
         const char *super = (idx == RXK_WINDOW || idx == RXK_REQUESTER || idx == RXK_AREXX) ? "rootclass" :
-                            (idx == RXK_BEVEL || idx == RXK_LABEL || idx == RXK_BITMAP || idx == RXK_PENMAP || idx == RXK_GLYPH) ? "imageclass" : "gadgetclass";
+                            (idx == RXK_BEVEL || idx == RXK_LABEL || idx == RXK_BITMAP || idx == RXK_PENMAP ||
+                             idx == RXK_GLYPH || idx == RXK_DRAWLIST || idx == RXK_LED) ? "imageclass" : "gadgetclass";
         g_rx_classes[idx] = MakeClass((ClassID)name, (ClassID)super, NULL, 16, 0);
         if (g_rx_classes[idx]) {
             boopsi_set_dispatcher(g_rx_classes[idx], rx_dispatch);
@@ -855,3 +863,59 @@ void SetSpeedButtonNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_set_
 void GetSpeedButtonNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_get_gen_node(n, t); }
 
 void HighlightSetFormat(APTR obj, ULONG pos, ULONG end, ULONG style) { (void)obj; (void)pos; (void)end; (void)style; }
+
+/* ==================== Additional OS 3.2 / NDK 3.2R4 ReAction & BOOPSI Classes ==================== */
+struct IClass *rx_get_datebrowser(void)    { return reaction_get_class(RXK_DATEBROWSER); }
+struct IClass *rx_get_virtual(void)        { return reaction_get_class(RXK_VIRTUAL); }
+struct IClass *rx_get_drawlist(void)       { return reaction_get_class(RXK_DRAWLIST); }
+struct IClass *rx_get_getcolor(void)       { return reaction_get_class(RXK_GETCOLOR); }
+struct IClass *rx_get_palette(void)        { return reaction_get_class(RXK_PALETTE); }
+struct IClass *rx_get_sketchboard(void)    { return reaction_get_class(RXK_SKETCHBOARD); }
+struct IClass *rx_get_colorwheel(void)     { return reaction_get_class(RXK_COLORWHEEL); }
+struct IClass *rx_get_gradientslider(void) { return reaction_get_class(RXK_GRADIENTSLIDER); }
+struct IClass *rx_get_tapedeck(void)       { return reaction_get_class(RXK_TAPEDECK); }
+struct IClass *rx_get_tabs(void)           { return reaction_get_class(RXK_TABS); }
+struct IClass *rx_get_listview(void)       { return reaction_get_class(RXK_LISTVIEW); }
+struct IClass *rx_get_led(void)            { return reaction_get_class(RXK_LED); }
+
+/* datebrowser.gadget Julian helpers (NDK 3.2R4: -36, -42, -48) */
+LONG JulianLeapYear(LONG year) {
+    if ((year % 400L) == 0L) return 1L;
+    if ((year % 100L) == 0L) return 0L;
+    if ((year % 4L) == 0L)   return 1L;
+    return 0L;
+}
+
+UWORD JulianMonthDays(UWORD month, LONG year) {
+    static const UWORD mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (month < 1U || month > 12U) return 0U;
+    if (month == 2U && JulianLeapYear(year)) return 29U;
+    return mdays[month - 1U];
+}
+
+/* Returns 0=Sunday, 1=Monday, ..., 6=Saturday (Sakamoto's algorithm) */
+UWORD JulianWeekDay(UWORD day, UWORD month, LONG year) {
+    static const WORD t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (month < 1U || month > 12U || day < 1U || day > 31U) return 0U;
+    LONG y = (month < 3U) ? (year - 1L) : year;
+    LONG wd = (y + y / 4L - y / 100L + y / 400L + (LONG)t[month - 1U] + (LONG)day) % 7L;
+    if (wd < 0L) wd += 7L;
+    return (UWORD)wd;
+}
+
+/* virtual.gadget helpers (NDK 3.2R4: -36, -42) */
+void RefreshVirtualGadget(APTR gadget, APTR obj, struct Window *win, APTR req) {
+    (void)gadget; (void)obj; (void)req;
+    if (win) {
+        win->NeedsRedraw = TRUE;
+#ifdef PFS3_FREESTANDING
+        intuition_redraw_window(win);
+#endif
+    }
+}
+
+BOOL RethinkVirtualSize(APTR virt_obj, APTR rootlayout, APTR font, struct Screen *scr, ULONG layoutlimits) {
+    (void)virt_obj; (void)rootlayout; (void)font; (void)scr; (void)layoutlimits;
+    return TRUE;
+}
+

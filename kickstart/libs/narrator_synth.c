@@ -168,15 +168,6 @@ static const ph_def_t g_ph_tab[] = {
 
 #define PH_TAB_LEN (sizeof(g_ph_tab) / sizeof(g_ph_tab[0]))
 
-static const ph_def_t *find_ph(const char *sym) {
-    for (size_t i = 0; i < PH_TAB_LEN; i++) {
-        if (g_ph_tab[i].sym[0] == sym[0] && g_ph_tab[i].sym[1] == sym[1]) {
-            return &g_ph_tab[i];
-        }
-    }
-    return &g_ph_tab[1]; /* SP */
-}
-
 /* ==================== English-to-ARPAbet Translator ==================== */
 static void emit_str(char *out, LONG outlen, LONG *o, const char *s) {
     if (!s) return;
