@@ -956,7 +956,7 @@ static const char *const g_builtin_names[] = {
     "SETKEYBOARD","SETMAP","INSTALL","DISKCHANGE","CHANGETASKPRI","BREAK",
     "MAGTAPE","NEWCLI","NEWSHELL","ED","EDIT","OPEN","WBRUN","FLUSH",
     "GROUP","OWNER","ICONX","LOADMONDRVS","REMRAD","REQUESTCHOICE","REQUESTFILE",
-    "REQUESTSTRING","CPUCHECK","LOADMODULE","LOADRESOURCE","DACONTROL",
+    "REQUESTSTRING","CPUCHECK","SETCPU","LOADMODULE","LOADRESOURCE","DACONTROL",
     "FIND","HELP","DISKCOPY","DISKDOCTOR","NOFASTMEM","FASTMEMFIRST","SHOWCONFIG","MORE","SCREENMODE","REXXMAST",
     "UNZIP","ZIP","7Z","UN7Z","LHA","DTINFO","UNARC",
     "MOUNTIMAGE","UNMOUNT","DISMOUNT","RAR","UNRAR","GZIP","GUNZIP","BZIP2","BUNZIP2","XZ","UNXZ","TAR",
@@ -1062,6 +1062,7 @@ static const struct { const char *cmd; const char *tmpl; } g_cmd_templates[] = {
     { "FLUSH", "" },
     { "MOUNT", "DEVICE/M,FROM/K,QUIET/S" },
     { "DACONTROL", "UNIT/N,INSERT/K,EJECT/S,START/S,STOP/S,WRITEPROTECT/S,INFO/S" },
+    { "SETCPU", "CPU,FPU/K,MMU/K,FPCR/K,MAP/K,CHECK/K,RUN/F,RESET/S,DUMP/S,CACHE/S,NOCACHE/S,INSTCACHE/S,NOINSTCACHE/S,DATACACHE/S,NODATACACHE/S,COPYBACK/S,NOCOPYBACK/S,BRANCHCACHE/S,NOBRANCHCACHE/S,SUPERSCALAR/S,NOSUPERSCALAR/S,JIT/S,NOJIT/S,MOVESR/S,NOMOVESR/S,ADDR24/S,NOADDR24/S,SELFMOD/S,NOSELFMOD/S,ISP/S,NOISP/S,FPSP/S,NOFPSP/S,FASTROM/S,NOFASTROM/S,ENFORCER/S,NOENFORCER/S,QUIET/S" },
     { "FORMAT", "DRIVE/A,NAME/K,FFS/S,PFS3/S,QUICK/S" },
     { NULL, NULL }
 };
@@ -1786,6 +1787,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "WBRUN") == 0)         return dcmd_wbrun(args);
     if (k68_stricmp(cmd, "FLUSH") == 0)         return dcmd_flush(args);
     if (k68_stricmp(cmd, "CPUCHECK") == 0)      return dcmd_cpucheck(args);
+    if (k68_stricmp(cmd, "SETCPU") == 0)        return dcmd_setcpu(args);
     if (k68_stricmp(cmd, "LOADMODULE") == 0)    return dcmd_loadmodule(args);
     if (k68_stricmp(cmd, "LOADRESOURCE") == 0)  return dcmd_loadresource(args);
     if (k68_stricmp(cmd, "DACONTROL") == 0)     return dcmd_dacontrol(args);

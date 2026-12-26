@@ -204,6 +204,31 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
         if (off == PV_SCAN_VID_PID) return (sc && sc->get_vid_pid) ? sc->get_vid_pid() : 0U;
     } else if (page == PV_HMEM_BASE) {
         return pv_hmem_mmio_read(&g_hmem, off);
+    } else if (page == PV_CPUCTL_BASE) {
+        switch (off) {
+            case PV_CPUCTL_MAGIC:     return PV_CPUCTL_MAGIC_VAL;
+            case PV_CPUCTL_PROFILE:   return g_cpu.cpu_profile;
+            case PV_CPUCTL_COMPAT:    return g_cpu.compat_flags;
+            case PV_CPUCTL_FPU_MODE:  return g_cpu.fpu_mode;
+            case PV_CPUCTL_MMU_FLAGS: return g_cpu.mmu_ctl_flags;
+            case PV_CPUCTL_CACR:      return g_cpu.cacr;
+            case PV_CPUCTL_PCR:       return g_cpu.pcr;
+            case PV_CPUCTL_JIT:       return g_cpu.jit_enabled ? 1U : 0U;
+            case PV_CPUCTL_TC:        return g_cpu.tc;
+            case PV_CPUCTL_URP:       return g_cpu.urp;
+            case PV_CPUCTL_SRP:       return g_cpu.srp;
+            case PV_CPUCTL_DTT0:      return g_cpu.dtt0;
+            case PV_CPUCTL_FPCR:      return g_cpu.fpcr;
+            case PV_CPUCTL_FPSR:      return g_cpu.fpsr;
+            case PV_CPUCTL_ENF_HITS:  return g_cpu.enforcer_hits;
+            case PV_CPUCTL_ENF_PC:    return g_cpu.enforcer_last_pc;
+            case PV_CPUCTL_ENF_VA:    return g_cpu.enforcer_last_va;
+            case PV_CPUCTL_CYCLES_LO: return (uint32_t)(g_cpu.cycles & 0xFFFFFFFFULL);
+            case PV_CPUCTL_CYCLES_HI: return (uint32_t)(g_cpu.cycles >> 32);
+            case PV_CPUCTL_INSNS_LO:  return (uint32_t)(g_cpu.insns & 0xFFFFFFFFULL);
+            case PV_CPUCTL_INSNS_HI:  return (uint32_t)(g_cpu.insns >> 32);
+            default: return 0U;
+        }
     }
     return 0;
 }
@@ -602,6 +627,44 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         }
     } else if (page == PV_HMEM_BASE) {
         pv_hmem_mmio_write(&g_hmem, off, val);
+    } else if (page == PV_CPUCTL_BASE) {
+        switch (off) {
+            case PV_CPUCTL_PROFILE:   m68060_set_compat_profile(&g_cpu, val); break;
+            case PV_CPUCTL_COMPAT:
+                g_cpu.compat_flags = val;
+                m68060_atc_flush_all(&g_cpu);
+                m68060_jit_flush(&g_cpu);
+                break;
+            case PV_CPUCTL_FPU_MODE:
+                g_cpu.fpu_mode = val;
+                m68060_jit_flush(&g_cpu);
+                break;
+            case PV_CPUCTL_MMU_FLAGS:
+                g_cpu.mmu_ctl_flags = val;
+                m68060_atc_flush_all(&g_cpu);
+                m68060_jit_flush(&g_cpu);
+                break;
+            case PV_CPUCTL_CACR:
+                g_cpu.cacr = val;
+                m68060_jit_flush(&g_cpu);
+                break;
+            case PV_CPUCTL_PCR:       g_cpu.pcr = val; break;
+            case PV_CPUCTL_JIT:       m68060_jit_set_enabled(&g_cpu, val != 0U); break;
+            case PV_CPUCTL_FPCR:      g_cpu.fpcr = val; break;
+            case PV_CPUCTL_FPSR:      g_cpu.fpsr = val; break;
+            case PV_CPUCTL_ENF_HITS:
+                if (val == 0U) {
+                    g_cpu.enforcer_hits = 0U;
+                    g_cpu.enforcer_last_pc = 0U;
+                    g_cpu.enforcer_last_va = 0U;
+                }
+                break;
+            case PV_CPUCTL_FLUSH:
+                if (val & 1U) m68060_atc_flush_all(&g_cpu);
+                if (val & 2U) m68060_jit_flush(&g_cpu);
+                break;
+            default: break;
+        }
     }
 }
 

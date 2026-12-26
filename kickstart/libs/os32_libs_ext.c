@@ -854,42 +854,151 @@ int tf_unit_rw(int unit, int is_write, uint64_t byte_off, void *buf, uint32_t le
 
 /* ==================== MuManual 68040/68060/680x0/mmu.library ==================== */
 static ULONG g_fpu_ctrl_flags = 0;
-ULONG MC680x0_CPUType(void) { return 6; /* CPUTYPE_68060 */ }
-ULONG MC680x0_FPUType(void) { return 6; /* FPUTYPE_68060 */ }
-ULONG MC680x0_MMUType(void) { return 6; /* MMUTYPE_68060 */ }
+static ULONG g_mmu_def_ctx = 0x4D4D5543U;
+
+#ifndef PFS3_FREESTANDING
+static ULONG g_host_cpu_prof = 6U;
+static ULONG g_host_fpu_mode = 6U;
+typedef struct { ULONG lo, sz, props; int used; } host_mmu_range_t;
+static host_mmu_range_t g_host_mmu_ranges[16];
+#endif
+
+ULONG MC680x0_CPUType(void) {
+#ifdef PFS3_FREESTANDING
+    ULONG p = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+    return (p <= 6U && p != 5U) ? p : 6U;
+#else
+    return g_host_cpu_prof;
+#endif
+}
+ULONG MC680x0_FPUType(void) {
+#ifdef PFS3_FREESTANDING
+    return pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+#else
+    return g_host_fpu_mode;
+#endif
+}
+ULONG MC680x0_MMUType(void) {
+#ifdef PFS3_FREESTANDING
+    ULONG tc = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC);
+    if (!(tc & 0x8000U)) return 0U;
+    ULONG p = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+    if (p == 4U) return 4U;
+    if (p == 3U) return 3U;
+    return 6U;
+#else
+    return 6U;
+#endif
+}
 ULONG MC680x0_SetFPUExceptions(ULONG flags, ULONG mask) {
     ULONG old = g_fpu_ctrl_flags;
     g_fpu_ctrl_flags = (old & ~mask) | (flags & mask);
+#ifdef PFS3_FREESTANDING
+    ULONG fpcr = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR);
+    fpcr = (fpcr & ~mask) | (flags & mask);
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR, fpcr);
+#endif
     return old;
 }
 ULONG MC68060_FPUControl(ULONG flags, ULONG mask) {
     return MC680x0_SetFPUExceptions(flags, mask);
 }
 
-static ULONG g_mmu_def_ctx = 0x4D4D5543U;
 APTR MMU_AllocAligned(ULONG bytesize, ULONG reqments, ULONG alignment) {
-    (void)reqments; (void)alignment;
-    return bytesize ? wb_zalloc((size_t)bytesize) : NULL;
+    (void)reqments;
+    if (!bytesize) return NULL;
+    if (alignment < 4096U) alignment = 4096U;
+    return wb_zalloc((size_t)bytesize);
 }
-APTR MMU_GetMapping(APTR ctx) { (void)ctx; return NULL; }
+APTR MMU_GetMapping(APTR ctx) {
+    (void)ctx;
+#ifdef PFS3_FREESTANDING
+    return (APTR)(uintptr_t)mmu68_current_urp();
+#else
+    return &g_mmu_def_ctx;
+#endif
+}
 void MMU_ReleaseMapping(APTR ctx, APTR list) { (void)ctx; (void)list; }
 ULONG MMU_GetPageSize(APTR ctx) { (void)ctx; return 4096U; }
-UBYTE MMU_GetMMUType(void) { return 6U; /* MUTYPE_68060 */ }
+UBYTE MMU_GetMMUType(void) { return (UBYTE)MC680x0_MMUType(); }
 void MMU_LockContext(APTR ctx) { (void)ctx; }
 void MMU_UnlockContext(APTR ctx) { (void)ctx; }
 BOOL MMU_SetPropertiesA(APTR ctx, ULONG flags, ULONG mask, APTR lower, ULONG size, const struct TagItem *tags) {
-    (void)ctx; (void)flags; (void)mask; (void)lower; (void)size; (void)tags;
-    return TRUE;
+    (void)tags;
+    if (!lower || size == 0U) return FALSE;
+#ifdef PFS3_FREESTANDING
+    ULONG urp = (ctx && ctx != &g_mmu_def_ctx) ? *(ULONG *)ctx : mmu68_current_urp();
+    return (mmu68_set_page_props(urp, (ULONG)(uintptr_t)lower, size, flags, mask) == 0) ? TRUE : FALSE;
+#else
+    (void)ctx;
+    ULONG lo = (ULONG)(uintptr_t)lower;
+    for (int i = 0; i < 16; i++) {
+        if (g_host_mmu_ranges[i].used && g_host_mmu_ranges[i].lo == lo) {
+            g_host_mmu_ranges[i].sz = size;
+            g_host_mmu_ranges[i].props = (g_host_mmu_ranges[i].props & ~mask) | (flags & mask);
+            return TRUE;
+        }
+    }
+    for (int i = 0; i < 16; i++) {
+        if (!g_host_mmu_ranges[i].used) {
+            g_host_mmu_ranges[i].used = 1;
+            g_host_mmu_ranges[i].lo = lo;
+            g_host_mmu_ranges[i].sz = size;
+            g_host_mmu_ranges[i].props = flags & mask;
+            return TRUE;
+        }
+    }
+    return FALSE;
+#endif
 }
 ULONG MMU_GetPropertiesA(APTR ctx, APTR lower, const struct TagItem *tags) {
-    (void)ctx; (void)lower; (void)tags;
-    return 0;
+    (void)tags;
+    if (!lower) return 0x00000100U; /* MAPP_INVALID */
+#ifdef PFS3_FREESTANDING
+    ULONG urp = (ctx && ctx != &g_mmu_def_ctx) ? *(ULONG *)ctx : mmu68_current_urp();
+    return mmu68_get_page_props(urp, (ULONG)(uintptr_t)lower);
+#else
+    (void)ctx;
+    ULONG addr = (ULONG)(uintptr_t)lower;
+    for (int i = 0; i < 16; i++) {
+        if (g_host_mmu_ranges[i].used && addr >= g_host_mmu_ranges[i].lo &&
+            addr < g_host_mmu_ranges[i].lo + g_host_mmu_ranges[i].sz) {
+            return g_host_mmu_ranges[i].props;
+        }
+    }
+    return 0U;
+#endif
 }
-BOOL MMU_RebuildTree(APTR ctx) { (void)ctx; return TRUE; }
-APTR MMU_CreateContextA(const struct TagItem *tags) { (void)tags; return wb_zalloc(32); }
+BOOL MMU_RebuildTree(APTR ctx) {
+    (void)ctx;
+#ifdef PFS3_FREESTANDING
+    mmu68_flush_all();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+#endif
+    return TRUE;
+}
+APTR MMU_CreateContextA(const struct TagItem *tags) {
+    (void)tags;
+    ULONG *c = (ULONG *)wb_zalloc(32);
+#ifdef PFS3_FREESTANDING
+    if (c) *c = mmu68_current_urp();
+#else
+    if (c) *c = 0x4D4D5543U;
+#endif
+    return c;
+}
 void MMU_DeleteContext(APTR ctx) { if (ctx && ctx != &g_mmu_def_ctx) wb_free(ctx); }
 APTR MMU_AllocLineVec(ULONG bytesize, ULONG reqments) { (void)reqments; return bytesize ? wb_zalloc((size_t)bytesize) : NULL; }
-ULONG MMU_PhysicalPageLocation(APTR ctx, APTR addr) { (void)ctx; return (ULONG)(uintptr_t)addr; }
+ULONG MMU_PhysicalPageLocation(APTR ctx, APTR addr) {
+#ifdef PFS3_FREESTANDING
+    ULONG urp = (ctx && ctx != &g_mmu_def_ctx) ? *(ULONG *)ctx : mmu68_current_urp();
+    ULONG pa = mmu68_translate_pa(urp, (ULONG)(uintptr_t)addr);
+    return pa ? pa : (ULONG)(uintptr_t)addr;
+#else
+    (void)ctx;
+    return (ULONG)(uintptr_t)addr;
+#endif
+}
 APTR MMU_SuperContext(APTR ctx) { (void)ctx; return &g_mmu_def_ctx; }
 APTR MMU_DefaultContext(void) { return &g_mmu_def_ctx; }
 APTR MMU_CurrentContext(APTR task) { (void)task; return &g_mmu_def_ctx; }

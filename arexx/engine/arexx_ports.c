@@ -139,6 +139,15 @@ int arexx_wb_ext(const char *verb, const char *rest, char *res, size_t rsz) {
             k68_snprintf(res, rsz, "%u", (unsigned)(hi.free_bytes / (1024ULL * 1024ULL)));
         } else if (k68_stricmp(rest, "PORTS.COUNT") == 0) {
             k68_snprintf(res, rsz, "%d", arexx_host_port_count());
+        } else if (k68_stricmp(rest, "CPU.PROFILE") == 0) {
+            ULONG p = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+            k68_snprintf(res, rsz, "680%u0", (unsigned)(p <= 6U && p != 5U ? p : 6U));
+        } else if (k68_stricmp(rest, "CPU.FPU") == 0) {
+            ULONG f = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+            const char *fn = (f == 0U) ? "NONE" : (f == 1U) ? "68881" : (f == 2U) ? "68882" : (f == 4U) ? "68040" : "68060";
+            k68_strcpy(res, fn);
+        } else if (k68_stricmp(rest, "CPU.ENFORCER") == 0) {
+            k68_snprintf(res, rsz, "%u", (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_HITS));
         } else {
             k68_snprintf(res, rsz, "ERR unknown attr %s", rest);
             return 10;

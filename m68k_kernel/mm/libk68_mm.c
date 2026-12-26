@@ -637,6 +637,57 @@ int mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable) {
     return mmu68_protect_user_page_prot(urp, va, true, writable);
 }
 
+uint32_t mmu68_get_page_props(uint32_t urp, uint32_t va) {
+    uint32_t root = urp ? urp : g_urp;
+    uint32_t *pte_p = lookup_pte(root, va);
+    if (!pte_p || (*pte_p & 3U) == 0U) return KMMU_MAPP_INVALID;
+    uint32_t pte = *pte_p;
+    uint32_t props = 0U;
+    if (pte & PTE_WP)    props |= KMMU_MAPP_WRITEPROTECTED;
+    if (pte & PTE_SUPER) props |= KMMU_MAPP_SUPERVISORONLY;
+    uint32_t cm = pte & 0x60U;
+    if (cm == 0x20U)      props |= KMMU_MAPP_COPYBACK;
+    else if (cm == 0x40U) props |= KMMU_MAPP_CACHEINHIBIT;
+    else if (cm == 0x60U) props |= (KMMU_MAPP_CACHEINHIBIT | KMMU_MAPP_IMPRECISE);
+    return props;
+}
+
+int mmu68_set_page_props(uint32_t urp, uint32_t va, uint32_t size, uint32_t flags, uint32_t mask) {
+    if (size == 0U) return 0;
+    uint32_t root = urp ? urp : g_urp;
+    uint32_t start = va & 0xFFFFF000U;
+    uint32_t end = (va + size + 0xFFFU) & 0xFFFFF000U;
+    if (end < start) return -1;
+    int updated = 0;
+    for (uint32_t addr = start; addr < end; addr += 4096U) {
+        uint32_t *pte_p = lookup_pte(root, addr);
+        if (!pte_p || (*pte_p & 3U) == 0U) continue;
+        uint32_t pte = *pte_p;
+        if (mask & KMMU_MAPP_WRITEPROTECTED) {
+            if (flags & KMMU_MAPP_WRITEPROTECTED) pte |= PTE_WP;
+            else pte &= ~PTE_WP;
+        }
+        if (mask & KMMU_MAPP_SUPERVISORONLY) {
+            if (flags & KMMU_MAPP_SUPERVISORONLY) pte |= PTE_SUPER;
+            else pte &= ~PTE_SUPER;
+        }
+        if (mask & (KMMU_MAPP_CACHEINHIBIT | KMMU_MAPP_COPYBACK | KMMU_MAPP_IMPRECISE)) {
+            pte &= ~0x60U;
+            if ((flags & KMMU_MAPP_CACHEINHIBIT) && (flags & KMMU_MAPP_IMPRECISE)) pte |= 0x60U;
+            else if (flags & KMMU_MAPP_CACHEINHIBIT) pte |= 0x40U;
+            else if (flags & KMMU_MAPP_COPYBACK) pte |= 0x20U;
+        }
+        *pte_p = pte;
+        updated++;
+    }
+    if (updated > 0 && root == g_urp) k68_pflusha_asm();
+    return updated > 0 ? 0 : -1;
+}
+
+void mmu68_flush_all(void) {
+    k68_pflusha_asm();
+}
+
 uint32_t mmu68_clone_cow(uint32_t src_urp) {
     uint32_t dst_urp = mmu68_create_user_space();
     if (!dst_urp) return 0;

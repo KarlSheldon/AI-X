@@ -571,6 +571,97 @@ static void test_cpu_fpu_wave1_fixes(void) {
     CHECK((g_cpu.sr & M68K_SR_C) == 0, "CMP2.B handles wrap-around bounds lo=0xFE hi=0x02 val=0xFF");
 }
 
+static void test_cpuctl_compat(void) {
+    /* 1. User-mode MOVE SR, D0: 68000 profile allows full SR */
+    setup(0x1000);
+    w32(8 * 4, 0x00002000U); /* Vector 8: Privilege Violation */
+    w16(0x2000, 0x4E73U);
+    w16(0x1000, 0x40C0U); /* MOVE SR, D0 */
+    g_cpu.isp = 0x00010000U;
+    g_cpu.usp = 0x0000F000U;
+    g_cpu.a[7] = 0x0000F000U;
+    m68060_set_compat_profile(&g_cpu, 0U);
+    g_cpu.compat_flags = 0U;
+    m68060_set_sr(&g_cpu, 0x0015U); /* User mode, CCR=0x15 */
+    g_cpu.pc = 0x1000U;
+    g_cpu.d[0] = 0xFFFFFFFFU;
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.pc == 0x1002U && (g_cpu.d[0] & 0xFFFFU) == 0x0015U,
+          "CPUCTL 68000 profile allows user MOVE SR, D0");
+
+    /* 2. User-mode MOVE SR, D0: 68060 + MOVESR returns CCR only */
+    m68060_set_compat_profile(&g_cpu, 6U);
+    g_cpu.compat_flags = CPUCTL_COMPAT_MOVESR;
+    m68060_set_sr(&g_cpu, 0x0513U); /* User mode, IPL=5, CCR=0x13 */
+    g_cpu.pc = 0x1000U;
+    g_cpu.d[0] = 0x00000000U;
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.pc == 0x1002U && (g_cpu.d[0] & 0xFFFFU) == 0x0013U,
+          "CPUCTL 68060+MOVESR returns CCR only for user MOVE SR, D0");
+
+    /* 3. User-mode MOVE SR, D0: 68060 without MOVESR raises Privilege Violation */
+    m68060_set_compat_profile(&g_cpu, 6U);
+    g_cpu.compat_flags = 0U;
+    m68060_set_sr(&g_cpu, 0x0000U);
+    g_cpu.pc = 0x1000U;
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.pc == 0x2000U,
+          "CPUCTL 68060 strict raises VEC_PRIV_VIOL on user MOVE SR, D0");
+
+    /* 4. fpu_mode == 0 raises VEC_LINE_F (vector 11) */
+    setup(0x1000);
+    w32(11 * 4, 0x00002100U); /* Vector 11: Line-F */
+    w16(0x2100, 0x4E73U);
+    w16(0x1000, 0xF200U); /* FMOVE FP0, FP0 */
+    w16(0x1002, 0x0000U);
+    g_cpu.fpu_mode = 0U;
+    m68060_step(&g_cpu);
+    CHECK(g_cpu.pc == 0x2100U,
+          "CPUCTL fpu_mode=0 raises VEC_LINE_F on FPU instruction");
+
+    /* 5. CPUCTL_COMPAT_ADDR24 masks tagged 32-bit pointer to 24-bit PA */
+    setup(0x1000);
+    w32(0x00002000U, 0x13579BDFU);
+    g_cpu.compat_flags = CPUCTL_COMPAT_ADDR24;
+    g_cpu.tc = 0U;
+    uint32_t pa = 0; uint8_t *hp = NULL; bool mm = false;
+    bool ok24 = m68060_translate(&g_cpu, 0xAA002000U, false, false, false, &pa, &hp, &mm);
+    CHECK(ok24 && pa == 0x00002000U && hp == g_ram + 0x2000U,
+          "CPUCTL ADDR24 maps 0xAA002000 -> 0x00002000 (TC.E=0)");
+
+    /* 5b. ADDR24 retry fallback when TC.E=1 and upper byte unmapped */
+    uint32_t rt = 0x20000U, pt = 0x21000U, pg = 0x22000U;
+    w32(rt + 0U, pt | 0x02U);
+    w32(pt + 0U, pg | 0x02U);
+    w32(pg + 2U * 4U, 0x00002000U | 0x01U); /* VA $2000 -> PA $2000 */
+    g_cpu.srp = rt; g_cpu.urp = rt; g_cpu.tc = 0x8000U;
+    m68060_atc_flush_all(&g_cpu);
+    pa = 0; hp = NULL; mm = false;
+    bool ok24_mmu = m68060_translate(&g_cpu, 0xAA002000U, false, false, false, &pa, &hp, &mm);
+    CHECK(ok24_mmu && pa == 0x00002000U,
+          "CPUCTL ADDR24 retries masked 24-bit VA when TC.E=1");
+
+    /* 6. CPUCTL_MMU_ENFORCER: $0004 read silent, $0000 read hits, $0000 write sunk */
+    setup(0x1000);
+    w32(0x00000000U, 0xCAFEBABEU);
+    w32(0x00000004U, 0x00008000U);
+    g_cpu.mmu_ctl_flags = CPUCTL_MMU_ENFORCER;
+    g_cpu.enforcer_hits = 0U;
+    g_cpu.sr = 0x0000U; /* User mode */
+    g_cpu.pc = 0x1000U;
+    uint32_t sb = m68k_read32(&g_cpu, 0x00000004U);
+    CHECK(sb == 0x00008000U && g_cpu.enforcer_hits == 0U,
+          "CPUCTL Enforcer allows user read of AbsExecBase ($0004) silently");
+    (void)m68k_read32(&g_cpu, 0x00000000U);
+    CHECK(g_cpu.enforcer_hits == 1U && g_cpu.enforcer_last_va == 0x00000000U,
+          "CPUCTL Enforcer logs hit on user read of $0000");
+    m68k_write32(&g_cpu, 0x00000000U, 0xDEAD0000U);
+    uint32_t after = ((uint32_t)g_ram[0] << 24) | ((uint32_t)g_ram[1] << 16) |
+                     ((uint32_t)g_ram[2] << 8) | g_ram[3];
+    CHECK(g_cpu.enforcer_hits == 2U && after == 0xCAFEBABEU,
+          "CPUCTL Enforcer logs and sinks user write to $0000 without corrupting RAM");
+}
+
 int main(void) {
     test_integer_isa();
     test_fpu_soft80();
@@ -579,6 +670,7 @@ int main(void) {
     test_fmovem_and_split_atc();
     test_pv_hmem_and_mm();
     test_cpu_fpu_wave1_fixes();
+    test_cpuctl_compat();
     printf("MC68060 test suite: %d/%d passed (%d failed)\n", g_tests - g_fails, g_tests, g_fails);
     return g_fails ? 1 : 0;
 }

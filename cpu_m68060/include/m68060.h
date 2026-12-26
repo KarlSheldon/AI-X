@@ -143,6 +143,15 @@ struct m68060_cpu {
     /* Optional x86_64 JIT state (kept at end so hot register fields stay within disp8) */
     struct m68k_jit *jit;
     bool     jit_enabled;
+
+    /* SetCPU / compatibility profile state (appended after jit_enabled to keep JIT offsets stable) */
+    uint32_t cpu_profile;      /* 0=68000, 1=68010, 2=68020, 3=68030, 4=68040, 6=68060 */
+    uint32_t compat_flags;     /* CPUCTL_COMPAT_* */
+    uint32_t fpu_mode;         /* 0=NONE, 1=68881, 2=68882, 4=68040, 6=68060 */
+    uint32_t mmu_ctl_flags;    /* CPUCTL_MMU_* */
+    uint32_t enforcer_hits;
+    uint32_t enforcer_last_pc;
+    uint32_t enforcer_last_va;
 };
 
 #include "m68060_jit.h"
@@ -402,6 +411,44 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_HMEM_CHUNK         0x00200000U /* 2 MiB backing granule */
 #define PV_HMEM_MAX_HANDLES   16U
 #define PV_HMEM_MAX_XFER      0x01000000U /* max READ/WRITE/ZERO length per command: 16 MiB */
+
+/* PV_CPUCTL ($FF00D000): CPU/FPU/MMU compatibility profile, caches, JIT, Enforcer & perf counters */
+#define PV_CPUCTL_BASE        0xFF00D000U
+#define PV_CPUCTL_MAGIC       0x00U /* RO: 0x43505536 ("CPU6") */
+#define PV_CPUCTL_PROFILE     0x04U /* RW: 0=68000, 1=68010, 2=68020, 3=68030, 4=68040, 6=68060 */
+#define PV_CPUCTL_COMPAT      0x08U /* RW: CPUCTL_COMPAT_* */
+#define PV_CPUCTL_FPU_MODE    0x0CU /* RW: 0=NONE, 1=68881, 2=68882, 4=68040, 6=68060 */
+#define PV_CPUCTL_MMU_FLAGS   0x10U /* RW: CPUCTL_MMU_* */
+#define PV_CPUCTL_CACR        0x14U /* RW: CPU CACR */
+#define PV_CPUCTL_PCR         0x18U /* RO/RW: CPU PCR */
+#define PV_CPUCTL_JIT         0x1CU /* RW: 0=interpreter, 1=JIT enabled */
+#define PV_CPUCTL_TC          0x20U /* RO: MMU TC */
+#define PV_CPUCTL_URP         0x24U /* RO: MMU URP */
+#define PV_CPUCTL_SRP         0x28U /* RO: MMU SRP */
+#define PV_CPUCTL_DTT0        0x2CU /* RO: MMU DTT0 */
+#define PV_CPUCTL_FPCR        0x30U /* RW: FPU FPCR */
+#define PV_CPUCTL_FPSR        0x34U /* RW: FPU FPSR */
+#define PV_CPUCTL_ENF_HITS    0x38U /* RW: Enforcer page-0 hit count (write 0 to clear) */
+#define PV_CPUCTL_ENF_PC      0x3CU /* RO: last Enforcer hit PC */
+#define PV_CPUCTL_ENF_VA      0x40U /* RO: last Enforcer hit VA */
+#define PV_CPUCTL_CYCLES_LO   0x44U /* RO: executed cycles (low 32) */
+#define PV_CPUCTL_CYCLES_HI   0x48U /* RO: executed cycles (high 32) */
+#define PV_CPUCTL_INSNS_LO    0x4CU /* RO: executed instructions (low 32) */
+#define PV_CPUCTL_INSNS_HI    0x50U /* RO: executed instructions (high 32) */
+#define PV_CPUCTL_FLUSH       0x54U /* WO: bit0=ATC flush, bit1=JIT flush */
+
+#define PV_CPUCTL_MAGIC_VAL   0x43505536U
+
+#define CPUCTL_COMPAT_MOVESR  (1U << 0) /* Emulate user MOVE SR,<ea> as MOVE CCR */
+#define CPUCTL_COMPAT_ADDR24  (1U << 1) /* Mask high byte on unmapped user EA (24-bit apps) */
+#define CPUCTL_COMPAT_SELFMOD (1U << 2) /* Force interpreter / strict cache coherence */
+#define CPUCTL_COMPAT_ISP     (1U << 3) /* 68060 Integer Support Package */
+#define CPUCTL_COMPAT_FPSP    (1U << 4) /* 68060 Floating-Point Support Package */
+
+#define CPUCTL_MMU_ENFORCER   (1U << 0) /* Guard page 0 (except reads of $0004..$0007) */
+#define CPUCTL_MMU_FASTROM    (1U << 1) /* Write-protect shadowed Kickstart ROM */
+
+void m68060_set_compat_profile(m68060_cpu_t *cpu, uint32_t profile);
 
 #ifdef __cplusplus
 }

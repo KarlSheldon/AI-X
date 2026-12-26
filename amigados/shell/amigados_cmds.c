@@ -1723,6 +1723,262 @@ int dcmd_version(const char *args) {
     return 5;
 }
 
+static uint32_t setcpu_parse_hex(const char *s) {
+    uint32_t v = 0U;
+    if (!s) return 0U;
+    if (s[0] == '$') s++;
+    else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    while (*s) {
+        char c = *s++;
+        uint32_t d;
+        if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+    }
+    return v;
+}
+
+static const char *setcpu_prof_name(uint32_t p) {
+    switch (p) {
+        case 0U: return "68000";
+        case 1U: return "68010";
+        case 2U: return "68020";
+        case 3U: return "68030";
+        case 4U: return "68040";
+        default: return "68060";
+    }
+}
+
+static const char *setcpu_fpu_name(uint32_t f) {
+    switch (f) {
+        case 0U: return "NONE";
+        case 1U: return "68881";
+        case 2U: return "68882";
+        case 4U: return "68040FPU";
+        default: return "68060FPU";
+    }
+}
+
+static void setcpu_sync_attnflags(uint32_t prof, uint32_t fpu) {
+    UWORD af = 0U;
+    if (prof >= 1U) af |= AFF_68010;
+    if (prof >= 2U) af |= AFF_68020;
+    if (prof >= 3U) af |= AFF_68030;
+    if (prof >= 4U) af |= AFF_68040;
+    if (prof >= 6U) af |= AFF_68060;
+    if (fpu == 1U)      af |= AFF_68881;
+    else if (fpu == 2U) af |= AFF_68881 | AFF_68882;
+    else if (fpu >= 4U) af |= AFF_68881 | AFF_68882 | AFF_FPU40;
+    g_sysbase->AttnFlags = af;
+}
+
+static void setcpu_print_dump(void) {
+    uint32_t prof   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+    uint32_t compat = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT);
+    uint32_t fpu    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+    uint32_t mmufl  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS);
+    uint32_t cacr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR);
+    uint32_t pcr    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PCR);
+    uint32_t jit    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT);
+    uint32_t tc     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC);
+    uint32_t urp    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_URP);
+    uint32_t srp    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_SRP);
+    uint32_t dtt0   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_DTT0);
+    uint32_t fpcr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR);
+    uint32_t fpsr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPSR);
+    uint32_t ehits  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_HITS);
+    uint32_t epc    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_PC);
+    uint32_t eva    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_VA);
+    uint32_t cyc_lo = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CYCLES_LO);
+    uint32_t ins_lo = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_LO);
+
+    kcon_printf("SetCPU Profile: %s  FPU: %s  MMU: %s  JIT: %s\n",
+                setcpu_prof_name(prof), setcpu_fpu_name(fpu),
+                (tc & 0x8000U) ? "ON" : "OFF", jit ? "ON" : "OFF");
+    kcon_printf("  PCR=0x%08X  CACR=0x%08X  AttnFlags=0x%04X  ExecBase=0x%08X\n",
+                (unsigned)pcr, (unsigned)cacr, (unsigned)g_sysbase->AttnFlags,
+                (unsigned)(uintptr_t)g_sysbase);
+    kcon_printf("  FPU: FPCR=0x%08X  FPSR=0x%08X  FPSP=%s\n",
+                (unsigned)fpcr, (unsigned)fpsr, (compat & KCPUCTL_COMPAT_FPSP) ? "ON" : "OFF");
+    kcon_printf("  MMU: TC=0x%08X  URP=0x%08X  SRP=0x%08X  DTT0=0x%08X  Page=4096\n",
+                (unsigned)tc, (unsigned)urp, (unsigned)srp, (unsigned)dtt0);
+    kcon_printf("  Patches: MOVESR=%s ADDR24=%s SELFMOD=%s ISP=%s FASTROM=%s ENFORCER=%s\n",
+                (compat & KCPUCTL_COMPAT_MOVESR) ? "ON" : "OFF",
+                (compat & KCPUCTL_COMPAT_ADDR24) ? "ON" : "OFF",
+                (compat & KCPUCTL_COMPAT_SELFMOD) ? "ON" : "OFF",
+                (compat & KCPUCTL_COMPAT_ISP) ? "ON" : "OFF",
+                (mmufl & KCPUCTL_MMU_FASTROM) ? "ON" : "OFF",
+                (mmufl & KCPUCTL_MMU_ENFORCER) ? "ON" : "OFF");
+    kcon_printf("  Enforcer Hits=%u (Last PC=0x%08X VA=0x%08X)  Insns=%u Cycles=%u\n",
+                (unsigned)ehits, (unsigned)epc, (unsigned)eva, (unsigned)ins_lo, (unsigned)cyc_lo);
+}
+
+static int parse_cpu_num(const char *s, uint32_t *out) {
+    if (k68_stricmp(s, "68000") == 0 || k68_stricmp(s, "000") == 0) { *out = 0U; return 1; }
+    if (k68_stricmp(s, "68010") == 0 || k68_stricmp(s, "010") == 0) { *out = 1U; return 1; }
+    if (k68_stricmp(s, "68020") == 0 || k68_stricmp(s, "020") == 0) { *out = 2U; return 1; }
+    if (k68_stricmp(s, "68030") == 0 || k68_stricmp(s, "030") == 0) { *out = 3U; return 1; }
+    if (k68_stricmp(s, "68040") == 0 || k68_stricmp(s, "040") == 0) { *out = 4U; return 1; }
+    if (k68_stricmp(s, "68060") == 0 || k68_stricmp(s, "060") == 0) { *out = 6U; return 1; }
+    return 0;
+}
+
+int dcmd_setcpu(const char *args) {
+    uint32_t old_prof   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+    uint32_t old_compat = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT);
+    uint32_t old_fpu    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+    uint32_t old_mmufl  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS);
+    uint32_t old_cacr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR);
+    uint32_t old_jit    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT);
+    UWORD    old_attn   = g_sysbase->AttnFlags;
+
+    uint32_t prof = old_prof, compat = old_compat, fpu = old_fpu;
+    uint32_t mmufl = old_mmufl, cacr = old_cacr, jit = old_jit;
+    int changed = 0, do_dump = 0, quiet = 0;
+    const char *run_cmd = NULL;
+
+    if (!args || !args[0]) {
+        setcpu_print_dump();
+        return 0;
+    }
+
+    const char *p = args;
+    char t[64];
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *tok_start = p;
+        t[0] = '\0';
+        dos_tok(&p, t, sizeof(t));
+        if (!t[0]) break;
+        uint32_t cpu_val = 0;
+        if (parse_cpu_num(t, &cpu_val)) {
+            prof = cpu_val; changed = 1;
+        } else if (k68_stricmp(t, "RESET") == 0) {
+            prof = 6U; fpu = 6U; jit = 1U; cacr = 0x80008000U;
+            compat = KCPUCTL_COMPAT_MOVESR | KCPUCTL_COMPAT_ISP | KCPUCTL_COMPAT_FPSP;
+            mmufl = 0U;
+            pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_HITS, 0U);
+            changed = 1;
+        } else if (k68_stricmp(t, "DUMP") == 0) {
+            do_dump = 1;
+        } else if (k68_stricmp(t, "QUIET") == 0) {
+            quiet = 1;
+        } else if (k68_stricmp(t, "CHECK") == 0) {
+            char chk[32]; chk[0] = '\0'; dos_tok(&p, chk, sizeof(chk));
+            if (parse_cpu_num(chk, &cpu_val)) return (prof >= cpu_val) ? 0 : 5;
+            if (k68_stricmp(chk, "FPU") == 0) return (fpu != 0U) ? 0 : 5;
+            if (k68_stricmp(chk, "MMU") == 0) return (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? 0 : 5;
+            return 5;
+        } else if (k68_strnicmp(t, "FPU=", 4) == 0) {
+            const char *fv = t + 4;
+            if (k68_stricmp(fv, "NONE") == 0 || k68_stricmp(fv, "OFF") == 0) fpu = 0U;
+            else if (k68_stricmp(fv, "68881") == 0) fpu = 1U;
+            else if (k68_stricmp(fv, "68882") == 0) fpu = 2U;
+            else if (k68_stricmp(fv, "68040") == 0 || k68_stricmp(fv, "040") == 0) fpu = 4U;
+            else if (k68_stricmp(fv, "68060") == 0 || k68_stricmp(fv, "060") == 0) fpu = 6U;
+            else { kcon_printf("SETCPU: unknown FPU mode '%s'\n", fv); return 10; }
+            changed = 1;
+        } else if (k68_strnicmp(t, "FPCR=", 5) == 0) {
+            pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR, setcpu_parse_hex(t + 5));
+        } else if (k68_strnicmp(t, "MMU=", 4) == 0) {
+            if (!quiet) kcon_printf("SETCPU: MMU hardware state is %s (active kernel paging preserved)\n",
+                                    (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? "ON" : "OFF");
+        } else if (k68_stricmp(t, "CACHE") == 0)         { cacr |= 0x80008000U; g_cpu_flags |= 0x03U; changed = 1; }
+        else if (k68_stricmp(t, "NOCACHE") == 0)         { cacr &= ~0x80008000U; g_cpu_flags &= ~0x03U; changed = 1; }
+        else if (k68_stricmp(t, "INSTCACHE") == 0)       { cacr |= 0x00008000U; g_cpu_flags |= 0x01U; changed = 1; }
+        else if (k68_stricmp(t, "NOINSTCACHE") == 0)     { cacr &= ~0x00008000U; g_cpu_flags &= ~0x01U; changed = 1; }
+        else if (k68_stricmp(t, "DATACACHE") == 0)       { cacr |= 0x80000000U; g_cpu_flags |= 0x02U; changed = 1; }
+        else if (k68_stricmp(t, "NODATACACHE") == 0)     { cacr &= ~0x80000000U; g_cpu_flags &= ~0x02U; changed = 1; }
+        else if (k68_stricmp(t, "COPYBACK") == 0)        { g_cpu_flags |= 0x08U; changed = 1; }
+        else if (k68_stricmp(t, "NOCOPYBACK") == 0)      { g_cpu_flags &= ~0x08U; changed = 1; }
+        else if (k68_stricmp(t, "BRANCHCACHE") == 0)     { cacr |= 0x00800000U; changed = 1; }
+        else if (k68_stricmp(t, "NOBRANCHCACHE") == 0)   { cacr &= ~0x00800000U; changed = 1; }
+        else if (k68_stricmp(t, "SUPERSCALAR") == 0)     { cacr |= 0x00000001U; changed = 1; }
+        else if (k68_stricmp(t, "NOSUPERSCALAR") == 0)   { cacr &= ~0x00000001U; changed = 1; }
+        else if (k68_stricmp(t, "JIT") == 0)             { jit = 1U; changed = 1; }
+        else if (k68_stricmp(t, "NOJIT") == 0)           { jit = 0U; changed = 1; }
+        else if (k68_stricmp(t, "MOVESR") == 0)          { compat |= KCPUCTL_COMPAT_MOVESR; changed = 1; }
+        else if (k68_stricmp(t, "NOMOVESR") == 0)        { compat &= ~KCPUCTL_COMPAT_MOVESR; changed = 1; }
+        else if (k68_stricmp(t, "ADDR24") == 0)          { compat |= KCPUCTL_COMPAT_ADDR24; changed = 1; }
+        else if (k68_stricmp(t, "NOADDR24") == 0)        { compat &= ~KCPUCTL_COMPAT_ADDR24; changed = 1; }
+        else if (k68_stricmp(t, "SELFMOD") == 0)         { compat |= KCPUCTL_COMPAT_SELFMOD; changed = 1; }
+        else if (k68_stricmp(t, "NOSELFMOD") == 0)       { compat &= ~KCPUCTL_COMPAT_SELFMOD; changed = 1; }
+        else if (k68_stricmp(t, "ISP") == 0)             { compat |= KCPUCTL_COMPAT_ISP; changed = 1; }
+        else if (k68_stricmp(t, "NOISP") == 0)           { compat &= ~KCPUCTL_COMPAT_ISP; changed = 1; }
+        else if (k68_stricmp(t, "FPSP") == 0)            { compat |= KCPUCTL_COMPAT_FPSP; changed = 1; }
+        else if (k68_stricmp(t, "NOFPSP") == 0)          { compat &= ~KCPUCTL_COMPAT_FPSP; changed = 1; }
+        else if (k68_stricmp(t, "FASTROM") == 0)         { mmufl |= KCPUCTL_MMU_FASTROM; g_cpu_flags |= 0x10U; changed = 1; }
+        else if (k68_stricmp(t, "NOFASTROM") == 0)       { mmufl &= ~KCPUCTL_MMU_FASTROM; g_cpu_flags &= ~0x10U; changed = 1; }
+        else if (k68_stricmp(t, "ENFORCER") == 0)        { mmufl |= KCPUCTL_MMU_ENFORCER; changed = 1; }
+        else if (k68_stricmp(t, "NOENFORCER") == 0)      { mmufl &= ~KCPUCTL_MMU_ENFORCER; changed = 1; }
+        else if (k68_stricmp(t, "MAP") == 0) {
+            char sa[32], ss[32], sm[32];
+            sa[0] = ss[0] = sm[0] = '\0';
+            dos_tok(&p, sa, sizeof(sa));
+            dos_tok(&p, ss, sizeof(ss));
+            dos_tok(&p, sm, sizeof(sm));
+            uint32_t addr = setcpu_parse_hex(sa), sz = setcpu_parse_hex(ss);
+            uint32_t fl = 0U, mk = 0U;
+            if (k68_stricmp(sm, "WP") == 0)           { fl = KMMU_MAPP_WRITEPROTECTED; mk = KMMU_MAPP_WRITEPROTECTED; }
+            else if (k68_stricmp(sm, "RW") == 0)      { fl = 0U; mk = KMMU_MAPP_WRITEPROTECTED; }
+            else if (k68_stricmp(sm, "NOCACHE") == 0) { fl = KMMU_MAPP_CACHEINHIBIT; mk = KMMU_MAPP_CACHEINHIBIT | KMMU_MAPP_COPYBACK; }
+            else if (k68_stricmp(sm, "CACHE") == 0)   { fl = KMMU_MAPP_COPYBACK; mk = KMMU_MAPP_CACHEINHIBIT | KMMU_MAPP_COPYBACK; }
+            else { kcon_puts("SETCPU: MAP <hex_addr> <hex_size> <WP|RW|NOCACHE|CACHE>\n"); return 10; }
+            int mrc = mmu68_set_page_props(mmu68_current_urp(), addr, sz, fl, mk);
+            if (!quiet) kcon_printf("SETCPU MAP 0x%08X +0x%X %s -> %s\n", (unsigned)addr, (unsigned)sz, sm, mrc == 0 ? "OK" : "ERR");
+            return mrc == 0 ? 0 : 10;
+        } else if (k68_stricmp(t, "RUN") == 0) {
+            while (*p == ' ' || *p == '\t') p++;
+            if (!*p) { kcon_puts("SETCPU: RUN requires a command\n"); return 10; }
+            run_cmd = p;
+            break;
+        } else {
+            (void)tok_start;
+            kcon_printf("SETCPU: unknown option '%s'\n", t);
+            return 10;
+        }
+    }
+
+    if (changed) {
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE, prof);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT, compat);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE, fpu);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS, mmufl);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR, cacr);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT, jit);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+        setcpu_sync_attnflags(prof, fpu);
+    }
+
+    if (run_cmd) {
+        int rc = dos_run_command_line(run_cmd);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE, old_prof);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT, old_compat);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE, old_fpu);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS, old_mmufl);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR, old_cacr);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT, old_jit);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+        g_sysbase->AttnFlags = old_attn;
+        return rc;
+    }
+
+    if (do_dump || !changed) setcpu_print_dump();
+    else if (!quiet) {
+        kcon_printf("SetCPU: %s %s %s (JIT=%s MOVESR=%s ADDR24=%s ENFORCER=%s)\n",
+                    setcpu_prof_name(prof), setcpu_fpu_name(fpu),
+                    (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? "68060MMU" : "NoMMU",
+                    jit ? "ON" : "OFF",
+                    (compat & KCPUCTL_COMPAT_MOVESR) ? "ON" : "OFF",
+                    (compat & KCPUCTL_COMPAT_ADDR24) ? "ON" : "OFF",
+                    (mmufl & KCPUCTL_MMU_ENFORCER) ? "ON" : "OFF");
+    }
+    return 0;
+}
+
 int dcmd_cpu(const char *args) {
     if (args && args[0]) {
         const char *p = args;
@@ -1735,19 +1991,17 @@ int dcmd_cpu(const char *args) {
                 char chk[32]; chk[0] = '\0';
                 dos_tok(&p, chk, sizeof(chk));
                 if (k68_strnicmp(chk, "CHECK=", 6) == 0) k68_strcpy(chk, chk + 6);
-                int ok = (k68_stricmp(chk, "68060") == 0 || k68_stricmp(chk, "68040") == 0 ||
-                          k68_stricmp(chk, "68030") == 0 || k68_stricmp(chk, "68020") == 0 ||
-                          k68_stricmp(chk, "68010") == 0 || k68_stricmp(chk, "68000") == 0 ||
-                          k68_stricmp(chk, "FPU") == 0 || k68_stricmp(chk, "68881") == 0 ||
+                uint32_t cur = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE), cv = 0;
+                if (parse_cpu_num(chk, &cv)) return (cur >= cv) ? 0 : 5;
+                int ok = (k68_stricmp(chk, "FPU") == 0 || k68_stricmp(chk, "68881") == 0 ||
                           k68_stricmp(chk, "68882") == 0 || k68_stricmp(chk, "MMU") == 0);
                 return ok ? 0 : 5;
             }
             if (k68_strnicmp(t, "CHECK=", 6) == 0) {
                 const char *chk = t + 6;
-                int ok = (k68_stricmp(chk, "68060") == 0 || k68_stricmp(chk, "68040") == 0 ||
-                          k68_stricmp(chk, "68030") == 0 || k68_stricmp(chk, "68020") == 0 ||
-                          k68_stricmp(chk, "68010") == 0 || k68_stricmp(chk, "68000") == 0 ||
-                          k68_stricmp(chk, "FPU") == 0 || k68_stricmp(chk, "68881") == 0 ||
+                uint32_t cur = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE), cv = 0;
+                if (parse_cpu_num(chk, &cv)) return (cur >= cv) ? 0 : 5;
+                int ok = (k68_stricmp(chk, "FPU") == 0 || k68_stricmp(chk, "68881") == 0 ||
                           k68_stricmp(chk, "68882") == 0 || k68_stricmp(chk, "MMU") == 0);
                 return ok ? 0 : 5;
             }
@@ -1767,14 +2021,19 @@ int dcmd_cpu(const char *args) {
         }
     }
     char jit_info[128]; jit_info[0] = '\0';
-    kcon_printf("System: 68060 68060FPU 68060MMU (%s%s%s%s%s)\n",
+    uint32_t prof = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+    uint32_t fpu  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+    uint32_t pcr  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PCR);
+    kcon_printf("System: %s %s %s (%s%s%s%s%s)\n",
+                setcpu_prof_name(prof), setcpu_fpu_name(fpu),
+                (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? "68060MMU" : "NoMMU",
                 (g_cpu_flags & 0x01U) ? "InstCache " : "NoInstCache ",
                 (g_cpu_flags & 0x02U) ? "DataCache " : "NoDataCache ",
                 (g_cpu_flags & 0x04U) ? "Burst " : "NoBurst ",
                 (g_cpu_flags & 0x08U) ? "CopyBack" : "WriteThrough",
                 (g_cpu_flags & 0x10U) ? " FastROM" : "");
-    kcon_printf("PCR: 0x04300100 | ExecBase: 0x%08x | AttnFlags: 0x%04x\n",
-                (uint32_t)(uintptr_t)g_sysbase, g_sysbase->AttnFlags);
+    kcon_printf("PCR: 0x%08x | ExecBase: 0x%08x | AttnFlags: 0x%04x\n",
+                (unsigned)pcr, (uint32_t)(uintptr_t)g_sysbase, g_sysbase->AttnFlags);
     pv_w32(KPV_SYS_BASE + 0x24, (uint32_t)(uintptr_t)jit_info);
     pv_w32(KPV_SYS_BASE + 0x20, 5);
     if (pv_r32(KPV_SYS_BASE + 0x2C) == 0 && jit_info[0]) kcon_printf("Accelerator: %s\n", jit_info);

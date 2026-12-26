@@ -4402,6 +4402,31 @@ int main(int argc, char **argv) {
         DisposeObject(aobj);
     }
 
+    /* MuManual 680x0 / 68060 / mmu.library host checks */
+    {
+        extern ULONG MC680x0_CPUType(void);
+        extern ULONG MC680x0_FPUType(void);
+        extern ULONG MC680x0_MMUType(void);
+        extern ULONG MC68060_FPUControl(ULONG flags, ULONG mask);
+        extern ULONG MMU_GetPageSize(APTR ctx);
+        extern BOOL  MMU_SetPropertiesA(APTR ctx, ULONG flags, ULONG mask, APTR lower, ULONG size, const struct TagItem *tags);
+        extern ULONG MMU_GetPropertiesA(APTR ctx, APTR lower, const struct TagItem *tags);
+
+        CHECK(MC680x0_CPUType() == 6U, "680x0.library: CPUType == 6 (68060)");
+        CHECK(MC680x0_FPUType() == 6U, "680x0.library: FPUType == 6 (68060)");
+        CHECK(MC680x0_MMUType() == 6U, "680x0.library: MMUType == 6 (68060)");
+        (void)MC68060_FPUControl(0x00001000U, 0x0000FFFFU);
+        CHECK((MC68060_FPUControl(0U, 0U) & 0x0000FFFFU) == 0x00001000U,
+              "68060.library: FPUControl round-trips flags");
+        CHECK(MMU_GetPageSize(NULL) == 4096U, "mmu.library: GetPageSize == 4096");
+        CHECK(MMU_SetPropertiesA(NULL, 0x00000041U, 0x000000FFU, (APTR)(uintptr_t)0x00100000U, 0x2000U, NULL) == TRUE,
+              "mmu.library: SetPropertiesA succeeds");
+        CHECK(MMU_GetPropertiesA(NULL, (APTR)(uintptr_t)0x00100000U, NULL) == 0x00000041U,
+              "mmu.library: GetPropertiesA returns stored props");
+        CHECK(MMU_GetPropertiesA(NULL, (APTR)(uintptr_t)0x00101800U, NULL) == 0x00000041U,
+              "mmu.library: GetPropertiesA covers full range");
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

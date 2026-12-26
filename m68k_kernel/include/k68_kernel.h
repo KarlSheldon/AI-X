@@ -22,6 +22,50 @@
 #define KPV_MIDI_BASE   0xFF00A000U
 #define KPV_SCAN_BASE   0xFF00B000U
 #define KPV_HMEM_BASE   0xFF00C000U
+#define KPV_CPUCTL_BASE 0xFF00D000U
+
+#define KPV_CPUCTL_MAGIC     0x00U
+#define KPV_CPUCTL_PROFILE   0x04U
+#define KPV_CPUCTL_COMPAT    0x08U
+#define KPV_CPUCTL_FPU_MODE  0x0CU
+#define KPV_CPUCTL_MMU_FLAGS 0x10U
+#define KPV_CPUCTL_CACR      0x14U
+#define KPV_CPUCTL_PCR       0x18U
+#define KPV_CPUCTL_JIT       0x1CU
+#define KPV_CPUCTL_TC        0x20U
+#define KPV_CPUCTL_URP       0x24U
+#define KPV_CPUCTL_SRP       0x28U
+#define KPV_CPUCTL_DTT0      0x2CU
+#define KPV_CPUCTL_FPCR      0x30U
+#define KPV_CPUCTL_FPSR      0x34U
+#define KPV_CPUCTL_ENF_HITS  0x38U
+#define KPV_CPUCTL_ENF_PC    0x3CU
+#define KPV_CPUCTL_ENF_VA    0x40U
+#define KPV_CPUCTL_CYCLES_LO 0x44U
+#define KPV_CPUCTL_CYCLES_HI 0x48U
+#define KPV_CPUCTL_INSNS_LO  0x4CU
+#define KPV_CPUCTL_INSNS_HI  0x50U
+#define KPV_CPUCTL_FLUSH     0x54U
+
+#define KCPUCTL_MAGIC_VAL    0x43505536U
+
+#define KCPUCTL_COMPAT_MOVESR  (1U << 0)
+#define KCPUCTL_COMPAT_ADDR24  (1U << 1)
+#define KCPUCTL_COMPAT_SELFMOD (1U << 2)
+#define KCPUCTL_COMPAT_ISP     (1U << 3)
+#define KCPUCTL_COMPAT_FPSP    (1U << 4)
+
+#define KCPUCTL_MMU_ENFORCER   (1U << 0)
+#define KCPUCTL_MMU_FASTROM    (1U << 1)
+
+/* MuManual-compatible page property flags */
+#define KMMU_MAPP_WRITEPROTECTED 0x00000001U
+#define KMMU_MAPP_COPYBACK       0x00000008U
+#define KMMU_MAPP_CACHEINHIBIT   0x00000010U
+#define KMMU_MAPP_NONSERIALIZED  0x00000020U
+#define KMMU_MAPP_IMPRECISE      0x00000040U
+#define KMMU_MAPP_SUPERVISORONLY 0x00000080U
+#define KMMU_MAPP_INVALID        0x00000100U
 
 static inline uint32_t pv_r32(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void     pv_w32(uint32_t addr, uint32_t val) { *(volatile uint32_t *)addr = val; }
@@ -236,6 +280,9 @@ void     mmu68_switch_urp(uint32_t urp);
 uint32_t mmu68_current_urp(void);
 int      mmu68_map_super_range(uint32_t va, uint32_t pa, uint32_t len);
 void     mmu68_unmap_super_range(uint32_t va, uint32_t len);
+uint32_t mmu68_get_page_props(uint32_t urp, uint32_t va);
+int      mmu68_set_page_props(uint32_t urp, uint32_t va, uint32_t size, uint32_t flags, uint32_t mask);
+void     mmu68_flush_all(void);
 int      exec_mem_add_fast_region(void *base, uint32_t size);
 int      exec_mem_remove_fast_region(void);
 uint32_t exec_fast_total(void);

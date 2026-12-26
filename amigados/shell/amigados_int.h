@@ -106,6 +106,7 @@ int dcmd_requestchoice(const char *args);
 int dcmd_requestfile(const char *args);
 int dcmd_requeststring(const char *args);
 int dcmd_cpucheck(const char *args);
+int dcmd_setcpu(const char *args);
 int dcmd_loadmodule(const char *args);
 int dcmd_loadresource(const char *args);
 int dcmd_dacontrol(const char *args);

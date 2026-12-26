@@ -362,5 +362,24 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - `image/mkusbimg.py` & `image/build_wb_assets.py`: `SYS:REXX/test_ipc.rexx`, `sysinfo.rexx`, `theme_switch.rexx`, `commodity_ctl.rexx`, `browser_open.rexx`, `helper_math.rexx`, `net_diag.rexx`, `amigawork_ctl.rexx`, and updated `ARexx.guide`.
   - Permanent auditor: `python3 scripts/audit_arexx.py` (7/7 checks covering all 20 resident ports, 9 ELF app ports, 4 ARexx libraries, v36/v45 LVOs, `arexx.class`, 11 `REXXC:` commands, Workbench menu/`.rexx` exec, and staged scripts/guide).
 
+## `PV_CPUCTL` (`$FF00D000`), `C:SetCPU` & Real `680x0`/`68040`/`68060`/`mmu.library`
+
+- **`PV_CPUCTL` Paravirtual Control Page (`$FF00D000`, `cpu_m68060/include/m68060.h`, `m68k_kernel/include/k68_kernel.h`):**
+  - `0x00 MAGIC` (`0x43505536` = `"CPU6"`), `0x04 PROFILE` (`0/1/2/3/4/6` = `68000..68060`), `0x08 COMPAT` (`MOVESR`, `ADDR24`, `SELFMOD`, `ISP`, `FPSP`), `0x0C FPU_MODE` (`0/1/2/4/6`), `0x10 MMU_FLAGS` (`ENFORCER`, `FASTROM`).
+  - `0x14 CACR`, `0x18 PCR`, `0x1C JIT`, `0x20 TC`, `0x24 URP`, `0x28 SRP`, `0x2C DTT0`, `0x30 FPCR`, `0x34 FPSR`.
+  - `0x38 ENF_HITS`, `0x3C ENF_PC`, `0x40 ENF_VA`, `0x44/0x48 CYCLES_LO/HI`, `0x4C/0x50 INSNS_LO/HI`, `0x54 FLUSH` (write-only ATC/JIT flush).
+- **CPU/FPU/MMU Compatibility Engine (`cpu_060.c`, `mmu_060.c`, `paravirt_bridge.c`):**
+  - User-mode `MOVE from SR` (`0x40C0`): returns full `SR` on `68000` profile, `sr & 0x1F` with `MOVESR`, or raises `VEC_PRIV_VIOL`.
+  - `fpu_mode == 0` raises `VEC_LINE_F`; interpreter fallback engaged when compat patches/Enforcer/`fpu_mode == 0`/`cpu_profile == 0` require it.
+  - `ADDR24`: retries masked 24-bit VA (`va & 0x00FFFFFF`) on `TC.E==0` or invalid descriptor faults (supports both user mode and supervisor Hunk apps).
+  - `ENFORCER`: allows user reads of AbsExecBase (`$0004..$0007`) silently; logs all other user page-0 data accesses and sinks writes safely.
+- **Kernel MMU Helpers (`m68k_kernel/mm/libk68_mm.c`) & MuManual Libraries (`kickstart/libs/os32_libs_ext.c`):**
+  - `mmu68_get_page_props()`, `mmu68_set_page_props()`, `mmu68_flush_all()` manipulate real 3-level 68060 PTE `WP`/`S`/cache-mode bits.
+  - `680x0.library` (`-30` `CPUType`, `-36` `FPUType`, `-42` `MMUType`, `-48` `SetFPUExceptions`), `68040.library`/`68060.library` (`-222` `FPUControl`), `mmu.library` (`-48` `GetPageSize`, `-54` `GetMMUType`, `-84` `SetPropertiesA`, `-90` `GetPropertiesA`, `-96` `RebuildTree`, `-150` `DefaultContext`).
+- **`C:SetCPU` CLI Command (`amigados/shell/amigados_cmds.c`):**
+  - Profiles `68000..68060`, `FPU=NONE|68881|68882|040|060`, `FPCR=<hex>`, `MMU=ON|OFF`, `[NO]CACHE`/`INSTCACHE`/`DATACACHE`/`COPYBACK`/`BRANCHCACHE`/`SUPERSCALAR`/`JIT`/`MOVESR`/`ADDR24`/`SELFMOD`/`ISP`/`FPSP`/`FASTROM`/`ENFORCER`, `MAP <addr> <size> <WP|RW|NOCACHE|CACHE>`, `RESET`, `CHECK`, `DUMP`, `QUIET`, and scoped `RUN <cmd>` (snapshots and restores full `PV_CPUCTL_*` + `AttnFlags`).
+  - Live `WORKBENCH` ARexx `GETATTR` additions: `CPU.PROFILE`, `CPU.FPU`, `CPU.ENFORCER`.
+
+
 
 

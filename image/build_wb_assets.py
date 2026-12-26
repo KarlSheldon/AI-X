@@ -823,7 +823,7 @@ def main():
         "NewShell", "Open", "Owner", "Path", "Prompt", "Protect", "Quit", "Reboot",
         "Relabel", "RemRAD", "Rename", "RequestChoice", "RequestFile",
         "RequestString", "Resident", "Run", "Search", "Set", "SetClock",
-        "SetDate", "SetEcho", "SetEnv", "SetFont", "SetKeyboard", "SetMap", "SetPatch",
+        "SetDate", "SetEcho", "SetEnv", "SetFont", "SetKeyboard", "SetMap", "SetPatch", "SetCPU",
         "Shutdown", "Skip", "Sort", "Stack", "Status", "Touch", "Type", "UnAlias", "UnSet",
         "UnSetEnv", "Version", "Wait", "WBRun", "Which", "Why",
         "Zip", "UnZip", "7z", "LHA", "DTInfo",

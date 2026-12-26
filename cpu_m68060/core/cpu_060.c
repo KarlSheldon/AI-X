@@ -158,6 +158,13 @@ void m68060_reset(m68060_cpu_t *cpu) {
     cpu->faulted = false;
     cpu->in_exc_frame = false;
     cpu->pending_irq = 0;
+    cpu->cpu_profile = 6U;
+    cpu->compat_flags = CPUCTL_COMPAT_MOVESR | CPUCTL_COMPAT_ISP | CPUCTL_COMPAT_FPSP;
+    cpu->fpu_mode = 6U;
+    cpu->mmu_ctl_flags = 0U;
+    cpu->enforcer_hits = 0U;
+    cpu->enforcer_last_pc = 0U;
+    cpu->enforcer_last_va = 0U;
     m68060_atc_flush_all(cpu);
     m68060_jit_flush(cpu);
     /* Reset vector: SSP at $00000000, PC at $00000004 (or $00F80000 fallback) */
@@ -169,6 +176,17 @@ void m68060_reset(m68060_cpu_t *cpu) {
     }
     cpu->a[7] = cpu->isp = ssp;
     cpu->pc = pc;
+}
+
+void m68060_set_compat_profile(m68060_cpu_t *cpu, uint32_t profile) {
+    if (!cpu) return;
+    if (profile > 6U || profile == 5U) profile = 6U;
+    cpu->cpu_profile = profile;
+    if (profile == 6U) cpu->pcr = M68060_PCR_DEFAULT;
+    else if (profile == 4U) cpu->pcr = 0x04300000U;
+    else cpu->pcr = (0x04000000U | (profile << 16));
+    m68060_atc_flush_all(cpu);
+    m68060_jit_flush(cpu);
 }
 
 void m68060_set_irq(m68060_cpu_t *cpu, uint8_t level) {
@@ -1021,8 +1039,19 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
             return 1;
         }
         if ((op & 0xFFC0U) == 0x40C0U) { /* MOVE from SR */
+            uint16_t val = c->sr;
+            if (!(c->sr & M68K_SR_S)) {
+                if (c->cpu_profile == 0U) {
+                    val = c->sr; /* Authentic 68000 allows user MOVE SR,<ea> */
+                } else if (c->compat_flags & CPUCTL_COMPAT_MOVESR) {
+                    val = (uint16_t)(c->sr & 0x001FU); /* Compat patch: behave like MOVE CCR */
+                } else {
+                    m68060_raise_exception(c, VEC_PRIV_VIOL, c->fault_pc);
+                    return 1;
+                }
+            }
             ea_t ea = decode_ea(c, mode, reg, 2, true);
-            write_ea(c, &ea, 2, c->sr); return 1;
+            write_ea(c, &ea, 2, val); return 1;
         }
         if ((op & 0xFFC0U) == 0x42C0U) { /* MOVE from CCR */
             ea_t ea = decode_ea(c, mode, reg, 2, true);
@@ -1341,6 +1370,7 @@ static int m68060_exec_op(m68060_cpu_t *c, uint16_t op) {
     case 0xF: {
         uint16_t cpid = (op >> 9) & 7;
         if (cpid == 1) { /* MC68060 FPU */
+            if (c->fpu_mode == 0U) { m68060_raise_exception(c, VEC_LINE_F, c->fault_pc); return 1; }
             m68060_exec_fline(c, op);
             return 1;
         }
@@ -1398,7 +1428,12 @@ uint64_t m68060_run(m68060_cpu_t *cpu, uint64_t max_insns) {
     uint64_t n = 0;
     while (n < max_insns && !cpu->halted) {
         if (cpu->jit && cpu->jit_enabled && !cpu->stopped &&
-            !(cpu->sr & (M68K_SR_T0 | M68K_SR_T1))) {
+            !(cpu->sr & (M68K_SR_T0 | M68K_SR_T1)) &&
+            !(cpu->compat_flags & (CPUCTL_COMPAT_ADDR24 | CPUCTL_COMPAT_SELFMOD)) &&
+            !(cpu->mmu_ctl_flags & CPUCTL_MMU_ENFORCER) &&
+            (cpu->fpu_mode != 0U) &&
+            (cpu->compat_flags & CPUCTL_COMPAT_MOVESR) &&
+            (cpu->cpu_profile != 0U)) {
             uint8_t ipl = (uint8_t)((cpu->sr >> 8) & 7U);
             bool irq_ready = cpu->pending_irq && (cpu->pending_irq > ipl || cpu->pending_irq == 7);
             if (!irq_ready) {
