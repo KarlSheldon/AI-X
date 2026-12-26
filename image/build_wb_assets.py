@@ -3098,6 +3098,7 @@ def main():
             ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("BP7IDE",(20,50,175)), ("CMD",(150,150,155)),
             ("AmigaWebIRC",(40,145,195)), ("AmiTelnet",(55,105,155)), ("AmigaFTP60",(65,155,115)), ("AmiJS",(205,165,45)),
             ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
+            ("SysSpeed",(52,185,125)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
         ],
         "Tools/Commodities": [

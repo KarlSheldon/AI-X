@@ -4210,6 +4210,7 @@ void wb_app_amigamarkdown(const char *f)   { wb_launch_aw_app("/usr/bin/amigamar
 void wb_app_amigajson(const char *f)       { wb_launch_aw_app("/usr/bin/amigajson", f); }
 void wb_app_amigapdf(const char *f)        { wb_launch_aw_app("/usr/bin/amigapdf", f); }
 void wb_app_amidock(const char *arg)       { wb_launch_aw_app("/usr/bin/amidock", arg); }
+void wb_app_sysspeed(const char *arg)      { wb_launch_aw_app("/usr/bin/sysspeed", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4220,6 +4221,7 @@ int cmd_amigamarkdown(const char *args) { return exec_any_binary("/usr/bin/amiga
 int cmd_amigajson(const char *args)     { return exec_any_binary("/usr/bin/amigajson", (args && args[0]) ? args : ""); }
 int cmd_amigapdf(const char *args)      { return exec_any_binary("/usr/bin/amigapdf", (args && args[0]) ? args : ""); }
 int cmd_amidock(const char *args)       { return exec_any_binary("/usr/bin/amidock", (args && args[0]) ? args : ""); }
+int cmd_sysspeed(const char *args)      { return exec_any_binary("/usr/bin/sysspeed", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4230,6 +4232,7 @@ void wb_app_amigamarkdown(const char *f)   { (void)f; }
 void wb_app_amigajson(const char *f)       { (void)f; }
 void wb_app_amigapdf(const char *f)        { (void)f; }
 void wb_app_amidock(const char *arg)       { (void)arg; }
+void wb_app_sysspeed(const char *arg)      { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */

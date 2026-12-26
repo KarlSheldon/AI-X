@@ -40,7 +40,7 @@ def main():
     check(f"Resident system ports ({len(expected_ports) - len(missing_ports)}/{len(expected_ports)})",
           not missing_ports, f"missing={missing_ports}" if missing_ports else "all 20 registered")
 
-    # 2. All 9 POSIX ELF app ports
+    # 2. All 11 POSIX ELF app ports
     elf_apps = [
         ("AMIGAWEB", "browser/amigaweb/aw_main.c"),
         ("BPIDE", "pascal/ide/bp_ide.c"),
@@ -51,6 +51,8 @@ def main():
         ("AMITELNET", "apps/amigawork/amitelnet/main.c"),
         ("AMIGAWEBIRC", "apps/amigawork/amigawebirc/amigawebirc.c"),
         ("AMIGAFTP", "apps/amigawork/amigaftp60/src/ftp_gui.cpp"),
+        ("AMIDOCK", "apps/amidock/amidock.c"),
+        ("SYSSPEED", "apps/sysspeed/sysspeed.c"),
     ]
     bad_apps = []
     for port, rel in elf_apps:
@@ -59,8 +61,8 @@ def main():
                     "amiga_rexx_port_reply", "amiga_rexx_port_close"):
             if tok not in src:
                 bad_apps.append(f"{port}:{tok}")
-    check(f"POSIX ELF app ARexx ports ({len(elf_apps)}/9)", not bad_apps,
-          f"missing={bad_apps}" if bad_apps else "all 9 wired")
+    check(f"POSIX ELF app ARexx ports ({len(elf_apps)}/11)", not bad_apps,
+          f"missing={bad_apps}" if bad_apps else "all 11 wired")
 
     # 3. All 4 ARexx function libraries
     bifs = read("arexx/engine/arexx_bifs.c")

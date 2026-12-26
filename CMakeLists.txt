@@ -933,7 +933,19 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(amidock_m68k ALL DEPENDS ${AMIDOCK_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AMIDOCK_BIN})
+        set(SYSSPEED_BIN ${CMAKE_BINARY_DIR}/sysspeed)
+        add_custom_command(
+            OUTPUT ${SYSSPEED_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/sysspeed/sysspeed.c ${NDK_LIBAMIGA_ELF}
+                    -o ${SYSSPEED_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${SYSSPEED_BIN} ${SYSSPEED_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${SYSSPEED_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/sysspeed/sysspeed.c ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(sysspeed_m68k ALL DEPENDS ${SYSSPEED_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

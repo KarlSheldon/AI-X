@@ -439,3 +439,19 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - Persistent `ENVARC:Sys/amidock.prefs` (`POSITION`, `MAGNIFY`, `AUTOHIDE`, `ITEMS`).
   - ARexx port `AMIDOCK` (`AMIDOCK.1`): `PING`, `STATUS`, `POSITION <TOP|BOTTOM>`, `ADD`, `REMOVE`, `HOVER`, `LAUNCH`, `SAVE`, `QUIT`.
   - CLI flags: `--headless`/`--once`, `--selftest`, `--hover <idx>`, `--position <TOP|BOTTOM>`, `--hold-ms`/`--demo-ms <N>`.
+
+## Wave 6: SysSpeed 1.0 System Benchmark Suite & 11-Port ARexx Audit
+
+- **SysSpeed 1.0 (`apps/sysspeed/sysspeed.c`, `/usr/bin/sysspeed`, `SYS:Tools/SysSpeed`, 18 KiB ELF, 0 B ROM cost):**
+  - 7 real measured benchmark suites using `CLOCK_MONOTONIC` and `amiga_cpu_query()` cycle/instruction counters with `volatile` sinks:
+    1. `CPU Integer` (MIPS)
+    2. `FPU Double` (MFLOPS, pure `+ - * /` — no `libm`)
+    3. `Mem Read` (MB/s, 1 MiB sequential 32-bit read)
+    4. `Mem Write` (MB/s, 1 MiB sequential 32-bit write)
+    5. `Mem Copy` (MB/s, 1 MiB `memcpy`)
+    6. `RTG Blit` (MPix/s, ARGB offscreen blend/copy)
+    7. `Disk Seq R/W` (MB/s, 256 KiB write + read + unlink)
+  - Dark-slate Workbench dashboard (`760x500`) comparing live scores against classic Amiga baselines (`A500`, `A1200`, `A3000`, `A4040`, `A4060`, `This Sys`), with `[Run All]`, `[Save Report]`, and `[Quit]`.
+  - CLI flags: `--cli`, `--report <path>` (`RAM:` mapped to `/ram/`), `--selftest`, `--hold-ms <N>`.
+  - ARexx port `SYSSPEED` (`SYSSPEED.1`): `PING`, `STATUS`, `RUN [idx|ALL]`, `RESULTS`, `EXPORT <path>`, `QUIT`.
+- **`scripts/audit_arexx.py`:** Expanded to verify **11/11 POSIX ELF app ARexx ports** (adding `AMIDOCK` and `SYSSPEED`).
