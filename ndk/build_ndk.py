@@ -898,6 +898,10 @@ def main():
             ("crt0_amiga.o", "Lib/crt0_amiga.o"),
             ("libamiga.a", "Lib/libamiga.a"),
             ("libamiga_elf.a", "Lib/libamiga_elf.a"),
+            ("libauto.a", "Lib/libauto.a"),
+            ("libnix_amiga.a", "Lib/libnix_amiga.a"),
+            ("libclassact.a", "Lib/libclassact.a"),
+            ("libmui.a", "Lib/libmui.a"),
             ("flexcat_m68k", "Tools/FlexCat"),
             ("elf2hunk_m68k", "Tools/elf2hunk"),
         ]:

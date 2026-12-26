@@ -8,6 +8,7 @@ AMIGADEV_ID="1ep0xO00VADvGZq6roLgswfl2EsZjSvX5"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DRY_RUN=0
 USB_IMG=""
+VBOX_VDI=""
 VBOX_OVA=""
 VBOX_ZIP=""
 LIVE_ISO=""
@@ -19,6 +20,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --usb-img) USB_IMG="$2"; shift 2 ;;
+    --vdi) VBOX_VDI="$2"; shift 2 ;;
     --vbox-ova) VBOX_OVA="$2"; shift 2 ;;
     --vbox-zip) VBOX_ZIP="$2"; shift 2 ;;
     --live-iso) LIVE_ISO="$2"; shift 2 ;;
@@ -111,7 +113,7 @@ upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VIRTUALBOX_VM.md"
 if [[ -f "$REPO_ROOT/docs/VM_FORMATS.md" ]]; then
   upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/VM_FORMATS.md"
 fi
-for ddoc in DEVELOPER_GUIDE.md API_REFERENCE.md DRIVERS_AND_PLUGINS.md TOOLCHAIN_AND_TESTING.md PRINTER_DRIVERS.md MIDI_DRIVER.md SCANNER_DRIVERS.md WEB_BROWSER_AND_SCRIPTING.md MUI_GUIDE.md HIGH_MEMORY.md GDRIVE_CONNECTOR.md PASCAL_GUIDE.md; do
+for ddoc in DEVELOPER_GUIDE.md API_REFERENCE.md DRIVERS_AND_PLUGINS.md TOOLCHAIN_AND_TESTING.md PRINTER_DRIVERS.md MIDI_DRIVER.md SCANNER_DRIVERS.md WEB_BROWSER_AND_SCRIPTING.md MUI_GUIDE.md HIGH_MEMORY.md GDRIVE_CONNECTOR.md PASCAL_GUIDE.md THEMES_GUIDE.md AMINET_SEARCH_GUIDE.md IDE_AND_CONVERTER_GUIDE.md; do
   if [[ -f "$REPO_ROOT/docs/$ddoc" ]]; then
     upload_or_update "$SRC_FOLDER_ID" "$REPO_ROOT/docs/$ddoc"
   fi
@@ -121,6 +123,12 @@ if [[ -n "$USB_IMG" && -f "$USB_IMG" ]]; then
   sha256sum "$USB_IMG" > "${USB_IMG}.sha256"
   upload_or_update "$REL_FOLDER_ID" "$USB_IMG"
   upload_or_update "$REL_FOLDER_ID" "${USB_IMG}.sha256"
+fi
+
+if [[ -n "$VBOX_VDI" && -f "$VBOX_VDI" ]]; then
+  sha256sum "$VBOX_VDI" > "${VBOX_VDI}.sha256"
+  upload_or_update "$REL_FOLDER_ID" "$VBOX_VDI"
+  upload_or_update "$REL_FOLDER_ID" "${VBOX_VDI}.sha256"
 fi
 
 if [[ -n "$VBOX_OVA" && -f "$VBOX_OVA" ]]; then

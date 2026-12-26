@@ -49,9 +49,9 @@ def main():
             print(f"FAIL: THEME LIST: {msg_l}")
             failures += 1
 
-        # Open Themes Preferences GUI
-        q.send("WBRun SYS:Prefs/Themes")
-        time.sleep(1.8)
+        # Open Themes Preferences GUI via built-in Workbench launcher
+        q.run("THEMES", timeout_s=20)
+        time.sleep(1.5)
         q.screenshot(png_dir, "theme_prefs_gui")
 
         # Cycle through all distinct themes & capture screenshots
@@ -60,19 +60,19 @@ def main():
             if not ok_t:
                 print(f"FAIL: THEME SET {slug}: {msg_t}")
                 failures += 1
-            time.sleep(0.5)
+            time.sleep(0.4)
             q.screenshot(png_dir, shot)
 
         # Reset back to WB 3.1/3.2 and test KModCtl + AmiJS GUI
         q.run("THEME SET wb31", expects=("switched to",), timeout_s=20)
-        q.send("WBRun SYS:Tools/KModCtl")
-        time.sleep(1.2)
+        q.run("OPEN SYS:Tools/KModCtl", timeout_s=20)
+        time.sleep(1.0)
         q.screenshot(png_dir, "kmodctl_gui")
 
         q.send("AmiJS --gui --hold-ms 2500")
-        time.sleep(1.5)
+        time.sleep(1.8)
         q.screenshot(png_dir, "amijs_gui")
-        q.read_until("1.SYS:>", 20)
+        q.read_until("1.SYS:>", 25)
 
         mmu = q.mmu_faults()
         print(f"\n[themes13] MMU_FAULTS={mmu} failures={failures}")

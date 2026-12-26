@@ -617,7 +617,36 @@ if(BUILD_M68K_OS)
         COMMAND ${M68K_AR} rcs ${NDK_LIBAMIGA_ELF} ${NDK_BRIDGE_OBJ}
         DEPENDS ndk/libamiga/amiga_elf_bridge.c ndk/include_ext/amigaos68k/amiga_lvo.h
     )
-    set(NDK_BIN_DEPS ${NDK_CRT0} ${NDK_LIBAMIGA} ${NDK_LIBAMIGA_ELF})
+    set(NDK_AUTO_OBJ ${CMAKE_BINARY_DIR}/autoinit_lib.o)
+    set(NDK_LIBAUTO ${CMAKE_BINARY_DIR}/libauto.a)
+    set(NDK_NIX_OBJ ${CMAKE_BINARY_DIR}/nix_compat.o)
+    set(NDK_LIBNIX ${CMAKE_BINARY_DIR}/libnix_amiga.a)
+    set(NDK_CAMUI_OBJ ${CMAKE_BINARY_DIR}/classact_mui_stubs.o)
+    set(NDK_LIBCLASSACT ${CMAKE_BINARY_DIR}/libclassact.a)
+    set(NDK_LIBMUI ${CMAKE_BINARY_DIR}/libmui.a)
+    add_custom_command(
+        OUTPUT ${NDK_LIBAUTO}
+        COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector
+                -c ${CMAKE_SOURCE_DIR}/ndk/libamiga/autoinit_lib.c -o ${NDK_AUTO_OBJ}
+        COMMAND ${M68K_AR} rcs ${NDK_LIBAUTO} ${NDK_AUTO_OBJ}
+        DEPENDS ndk/libamiga/autoinit_lib.c
+    )
+    add_custom_command(
+        OUTPUT ${NDK_LIBNIX}
+        COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector
+                -c ${CMAKE_SOURCE_DIR}/ndk/libamiga/nix_compat.c -o ${NDK_NIX_OBJ}
+        COMMAND ${M68K_AR} rcs ${NDK_LIBNIX} ${NDK_NIX_OBJ}
+        DEPENDS ndk/libamiga/nix_compat.c
+    )
+    add_custom_command(
+        OUTPUT ${NDK_LIBCLASSACT} ${NDK_LIBMUI}
+        COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector
+                -c ${CMAKE_SOURCE_DIR}/ndk/libamiga/classact_mui_stubs.c -o ${NDK_CAMUI_OBJ}
+        COMMAND ${M68K_AR} rcs ${NDK_LIBCLASSACT} ${NDK_CAMUI_OBJ}
+        COMMAND ${M68K_AR} rcs ${NDK_LIBMUI} ${NDK_CAMUI_OBJ}
+        DEPENDS ndk/libamiga/classact_mui_stubs.c
+    )
+    set(NDK_BIN_DEPS ${NDK_CRT0} ${NDK_LIBAMIGA} ${NDK_LIBAMIGA_ELF} ${NDK_LIBAUTO} ${NDK_LIBNIX} ${NDK_LIBCLASSACT} ${NDK_LIBMUI})
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/usr/lib/libc.a")
         set(NDK_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
         set(ELF2HUNK_M68K ${CMAKE_BINARY_DIR}/elf2hunk_m68k)

@@ -77,7 +77,7 @@ if [ "$POSIX_MODE" -eq 1 ]; then
 else
     TMP_ELF="${OUT_FILE}.elf.tmp"
     trap 'rm -f "$TMP_ELF"' EXIT
-    eval "\"$CC_BIN\" -m68060 $OPT_FLAG -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector -nostdlib -I\"$NDK_DIR/Include_H\" -Wl,-q -T \"$NDK_DIR/Lib/amiga_hunk.ld\" \"$NDK_DIR/Lib/crt0_amiga.o\" $ARGS -L\"$NDK_DIR/Lib\" -lamiga -lgcc -o \"$TMP_ELF\"" || exit $?
+    eval "\"$CC_BIN\" -m68060 $OPT_FLAG -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector -nostdlib -I\"$NDK_DIR/Include_H\" -Wl,-q -T \"$NDK_DIR/Lib/amiga_hunk.ld\" \"$NDK_DIR/Lib/crt0_amiga.o\" $ARGS -L\"$NDK_DIR/Lib\" -Wl,--start-group -lamiga -lauto -lnix_amiga -lclassact -lmui -Wl,--end-group -lgcc -o \"$TMP_ELF\"" || exit $?
     "$ELF2HUNK_BIN" "$TMP_ELF" "$OUT_FILE" || exit $?
     rm -f "$TMP_ELF"
     trap - EXIT
