@@ -139,11 +139,14 @@ uint64_t hmem_free_bytes(void);
 #define VMM_USER     (1ULL << 2)
 #define VMM_PWT      (1ULL << 3)
 #define VMM_PCD      (1ULL << 4)
+#define VMM_PAT      (1ULL << 7)
 #define VMM_NOEXEC   (1ULL << 63)
 
 void vmm_init(const BootInfo *bi);
 void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 void vmm_map_mmio(uint64_t phys, uint64_t size);
+bool vmm_map_wc(uint64_t phys, uint64_t size);
+bool vmm_has_pat_wc(void);
 
 void  heap_init(void);
 void *kmalloc(size_t size);
@@ -220,6 +223,10 @@ typedef struct {
     void (*fill_rect)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
     void (*blit_argb)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch);
     void (*reconfigure)(uint32_t w, uint32_t h, uint32_t pitch);
+    void (*blit_argb_be)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride);
+    void (*copy_rect)(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h);
+    void (*wait_vblank)(void);
+    void (*flush)(void);
 } gpu_drv_ops_t;
 
 void fb_init(const BootFramebuffer *bf);
@@ -229,8 +236,12 @@ uint32_t fb_height(void);
 uint32_t fb_pitch(void);
 uint32_t *fb_ptr(void);
 uint32_t fb_format(void);
+uint64_t fb_phys(void);
+uint64_t fb_size(void);
 void fb_clear(uint32_t argb);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
+void fb_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h);
+void fb_wait_vblank(void);
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch);
 void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride);
@@ -451,5 +462,6 @@ void usb_scanner_bind(uk_usb_iface_t *u);
 
 /* Launch MC68060 Emulator & Unified Kernel */
 void m68060_boot_and_run(const BootInfo *bi);
+bool m68060_was_explicit_poweroff(void);
 
 #endif /* AMIGAOS68K_UKERNEL_H */

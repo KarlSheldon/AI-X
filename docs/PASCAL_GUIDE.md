@@ -75,3 +75,9 @@ python3 scripts/test_pascal_io_usb_qemu.sh
 - `Toolbar.pas` wraps `SYS:Libs/toolbar.library` v47.1 on `-Tamiga` and `SYS_AMIGA_LVO` op `37` (`amiga_wb_win_chrome`) on `-Tposix`.
 - Example: `pascal/examples/toolbar_winmenu_demo.pas` (demonstrates a 5-menu window-attached menu bar plus 4 simultaneous docked strips: `TOP 36x32`, `LEFT 32x32`, `RIGHT 28x28`, `BOTTOM 48x24`, custom ARGB32 icon + built-in GlowIcons, and `IDCMP_MENUPICK` dispatch).
 - QEMU test: `python3 scripts/test_toolbar_winmenu_qemu.sh`
+
+## BOBs, Upgraded Blitter & GPU Acceleration (`Blitter.pas` / `Sprites.pas`)
+- `Blitter.pas` / `blitter.inc`: adds `TGfxGPUInfo`, `TBlitNode`, `BLT_CLEANME`, `GPU_CAP_*`, `BltMaskBitMapRastPort`, `BltTemplate`, `BltPattern`, `BltClear`, `QBlit`, `QBSBlit`, and `GetGfxGPUInfo` (uses `PV_FB_*` on `-Tamiga` and `SYS_AMIGA_LVO` op `38` on `-Tposix`).
+- `Sprites.pas` / `sprites.inc`: adds `TBob`, `TDBufPacket`, `TGelsInfo`, `TAnimComp`, `TAnimOb`, `InitMasks`, `InitGMasks`, `GetGBuffers`, `FreeGBuffers`, `AddAnimOb`, `Animate`, and `RemBob`.
+- Example: `pascal/examples/bobs_blitter_gpu_demo.pas` (demonstrates GPU info query, Blitter minterms/scale/alpha/colorkey, and animated Z-sorted BOBs with collision detection).
+- QEMU test: `python3 scripts/test_bobs_blitter_gpu_qemu.sh`

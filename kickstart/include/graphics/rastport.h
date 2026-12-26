@@ -99,10 +99,19 @@ void AreaEnd(struct RastPort *rp);
 void GfxText(struct RastPort *rp, const char *str, ULONG count);
 void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, int count, ULONG fg_argb, ULONG bg_argb, BOOL draw_bg);
 ULONG gfx_decode_utf8_or_latin1(const char *str, int len, int *idx);
-void BltBitMap(const struct BitMap *srcBM, LONG xSrc, LONG ySrc, struct BitMap *dstBM, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm);
+LONG BltBitMap(const struct BitMap *srcBM, LONG xSrc, LONG ySrc, struct BitMap *dstBM, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm);
+LONG BltBitMapMask(const struct BitMap *srcBM, LONG xSrc, LONG ySrc, struct BitMap *dstBM, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm, ULONG mask);
 void BltBitMapRastPort(const struct BitMap *srcBM, LONG xSrc, LONG ySrc, struct RastPort *dstRP, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm);
 void ClipBlit(struct RastPort *srcRP, LONG xSrc, LONG ySrc, struct RastPort *dstRP, LONG xDest, LONG yDest, LONG xSize, LONG ySize, ULONG minterm);
 void ScrollRaster(struct RastPort *rp, LONG dx, LONG dy, LONG xMin, LONG yMin, LONG xMax, LONG yMax);
+BOOL gfx_pv_fill_rect(ULONG *dst_buf, ULONG dst_stride, LONG dx, LONG dy, LONG w, LONG h, ULONG color_argb);
+BOOL gfx_pv_blit_argb(const ULONG *src_buf, ULONG src_stride, LONG sx, LONG sy,
+                      ULONG *dst_buf, ULONG dst_stride, LONG dx, LONG dy,
+                      LONG w, LONG h, ULONG op_param, ULONG key_argb);
+BOOL gfx_pv_blit_masked(const ULONG *src_buf, ULONG src_stride, LONG sx, LONG sy,
+                        const UBYTE *mask_buf, ULONG mask_bpr, LONG mx, LONG my,
+                        ULONG *dst_buf, ULONG dst_stride, LONG dx, LONG dy,
+                        LONG w, LONG h, ULONG minterm);
 void gfx_blit_argb_opaque(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride);
 void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, const ULONG *src, LONG src_stride);
 void gfx_blit_argb_scaled(struct RastPort *rp, LONG dx, LONG dy, LONG dw, LONG dh, const ULONG *src, LONG sw, LONG sh);

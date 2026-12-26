@@ -79,6 +79,11 @@ void ukernel_main(BootInfo *bi) {
     fb_console_puts("[UKERNEL] Starting MC68060 CPU/FPU/MMU & Kickstart 3.1...\n");
     m68060_boot_and_run(bi);
 
-    kprintf("[UKERNEL] 68060 halted; shutting down cleanly.\n");
-    acpi_poweroff();
+    if (m68060_was_explicit_poweroff()) {
+        kprintf("[UKERNEL] 68060 requested clean shutdown.\n");
+        acpi_poweroff();
+    }
+    kprintf("[UKERNEL] Unexpected 68060 halt! Keeping VM open for diagnostics.\n");
+    fb_console_puts("\n[UKERNEL] HALTED UNEXPECTEDLY (VM kept open for diagnostics).\n");
+    for (;;) { irq_disable(); cpu_halt(); }
 }

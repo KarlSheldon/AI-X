@@ -30,6 +30,7 @@ CPU_SRCS=(
   cpu_m68060/fpu/fline_060.c
   cpu_m68060/mmu/mmu_060.c
   cpu_m68060/jit/jit_x86_64.c
+  host_ukernel/drivers/gpu_hw_common.c
   tests/cpu_m68060/test_m68060.c
   tests/cpu_m68060/test_m68060_jit.c
   tests/cpu_m68060/run_68060_host.c
@@ -54,6 +55,7 @@ WB_SRCS=(
   kickstart/libs/font_amiga_bullet.c
   kickstart/libs/font_ttf_otf.c
   kickstart/libs/graphics_layers.c
+  m68k_kernel/gui/gels_bobs_engine.c
   m68k_kernel/rtg/rtg_cgx_p96.c
   m68k_kernel/audio/ahi_device.c
   m68k_kernel/midi/midi_subsystem.c
@@ -111,7 +113,7 @@ check_group() {
   done
 }
 
-check_group "CPU" -Icpu_m68060/include -D_FILE_OFFSET_BITS=64 -- "${CPU_SRCS[@]}"
+check_group "CPU" -Icpu_m68060/include -Ihost_ukernel/include -D_FILE_OFFSET_BITS=64 -- "${CPU_SRCS[@]}"
 check_group "FS"  -Ifilesystems/include -D_FILE_OFFSET_BITS=64 -- "${FS_SRCS[@]}"
 check_group "WB"  -Ikickstart/include -Iworkbench/include -Ifilesystems/include -- "${WB_SRCS[@]}"
 check_group "NET" -Im68k_kernel/include -DK68_NET_HOST_TEST -- "${NET_SRCS[@]}"
@@ -188,6 +190,8 @@ host_files = [
     "kickstart/libs/mui_mcc.c",
     "kickstart/libs/ext_compat_libs.c",
     "kickstart/libs/reaction_classes.c",
+    "m68k_kernel/gui/gels_bobs_engine.c",
+    "host_ukernel/drivers/gpu_hw_common.c",
     "workbench/prefs/wb_prefs_iff.c",
     "tests/workbench/test_workbench_subsystems.c",
     "m68k_kernel/net/tcpip_stack.c",

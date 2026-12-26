@@ -1,6 +1,7 @@
 #include "ukernel.h"
 #include "m68060.h"
 #include "pv_hmem.h"
+#include "gpu_hw.h"
 
 /* Paravirtualized MC68060 -> x86_64 Microkernel Bridge ($FF000000 - $FFFFFFFF)
  * Allocates 68060 guest RAM + Kickstart 3.1 ROMs, wires all PV_* MMIO registers
@@ -30,6 +31,8 @@ typedef struct {
     uint32_t sys_arg0, sys_arg1, sys_res;
     uint32_t fb_x, fb_y, fb_w, fb_h, fb_fg, fb_bg, fb_data, fb_stride;
     uint32_t fb_logical_w, fb_logical_h, fb_depth, fb_mode_flags, fb_border_color, fb_oscan_xy;
+    uint32_t fb_src_pa, fb_src_stride, fb_dst_pa, fb_dst_stride, fb_op_param, fb_mask_pa, fb_mask_bpr;
+    bool explicit_poweroff;
     uk_hid_event_t last_hid;
 
     uint32_t      blk_sel, blk_lba_lo, blk_lba_hi, blk_nsec, blk_buf_pa, blk_status;
@@ -142,6 +145,20 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             if (off == PV_FB_VIEW_Y) return vy;
             if (off == PV_FB_VIEW_W) return vw;
             if (off == PV_FB_VIEW_H) return vh;
+        }
+        if (off == PV_FB_SRC_PA)      return s->fb_src_pa;
+        if (off == PV_FB_SRC_STRIDE)  return s->fb_src_stride;
+        if (off == PV_FB_DST_PA)      return s->fb_dst_pa;
+        if (off == PV_FB_DST_STRIDE)  return s->fb_dst_stride;
+        if (off == PV_FB_OP_PARAM)    return s->fb_op_param;
+        if (off == PV_FB_MASK_PA)     return s->fb_mask_pa;
+        if (off == PV_FB_MASK_BPR)    return s->fb_mask_bpr;
+        if (off == PV_FB_GPU_CAPS || off == PV_FB_GPU_VID_PID || off == PV_FB_GPU_VRAM_MB) {
+            const gpu_hw_info_t *gi = gpu_hw_get_info();
+            if (!gi) return 0U;
+            if (off == PV_FB_GPU_CAPS)    return gi->caps;
+            if (off == PV_FB_GPU_VID_PID) return ((uint32_t)gi->vendor_id << 16) | (uint32_t)gi->device_id;
+            if (off == PV_FB_GPU_VRAM_MB) return gi->vram_mb;
         }
     } else if (page == PV_HID_BASE) {
         if (off == PV_HID_POLL) {
@@ -316,6 +333,175 @@ static int pv_blk_cached_read(pv_state_t *s, uk_blk_dev_t *d, uint32_t sel, uint
     return 0;
 }
 
+static inline uint32_t pv_fb_read_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+
+static inline void pv_fb_write_be32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)((v >> 24) & 0xFFU);
+    p[1] = (uint8_t)((v >> 16) & 0xFFU);
+    p[2] = (uint8_t)((v >> 8)  & 0xFFU);
+    p[3] = (uint8_t)(v & 0xFFU);
+}
+
+static void pv_fb_jit_invalidate(uint32_t pa, uint32_t bytes) {
+    if (!g_cpu.jit || bytes == 0U) return;
+    uint32_t pg0 = pa >> 12;
+    uint32_t pg1 = (pa + bytes - 1U) >> 12;
+    for (uint32_t pg = pg0; pg <= pg1; pg++) {
+        if (m68060_jit_page_has_code(&g_cpu, pg << 12)) {
+            m68060_jit_on_write(&g_cpu, pg << 12, 4096U);
+        }
+    }
+}
+
+static uint32_t pv_fb_apply_minterm(uint32_t spx, uint32_t dpx, uint32_t mt) {
+    uint32_t r = 0U;
+    if (mt & 0x80U) r |= (spx & dpx);
+    if (mt & 0x40U) r |= (spx & ~dpx);
+    if (mt & 0x20U) r |= (~spx & dpx);
+    if (mt & 0x10U) r |= (~spx & ~dpx);
+    return (r & 0x00FFFFFFU) | (dpx & 0xFF000000U);
+}
+
+static void pv_fb_accel_fill(pv_state_t *s) {
+    uint32_t w = s->fb_w, h = s->fb_h;
+    if (w == 0U || h == 0U) return;
+    if (s->fb_dst_pa == 0U) {
+        fb_fill_rect(s->fb_x, s->fb_y, w, h, s->fb_fg);
+        gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, false);
+        return;
+    }
+    uint32_t dstride = s->fb_dst_stride ? s->fb_dst_stride : w;
+    uint64_t span = (uint64_t)(h - 1U) * (uint64_t)dstride * 4ULL + (uint64_t)w * 4ULL;
+    if ((uint64_t)s->fb_dst_pa + span > (uint64_t)s->ram_size) return;
+    uint32_t fg_be = ((s->fb_fg & 0x000000FFU) << 24) |
+                     ((s->fb_fg & 0x0000FF00U) << 8)  |
+                     ((s->fb_fg & 0x00FF0000U) >> 8)  |
+                     ((s->fb_fg & 0xFF000000U) >> 24);
+    uint64_t fg64 = ((uint64_t)fg_be << 32) | (uint64_t)fg_be;
+    for (uint32_t row = 0; row < h; row++) {
+        uint8_t *dst = s->ram + s->fb_dst_pa + (size_t)row * (size_t)dstride * 4U;
+        uint32_t x = 0;
+        if (((uintptr_t)dst & 7U) == 0U) {
+            uint64_t *d64 = (uint64_t *)dst;
+            while (x + 2U <= w) { d64[x >> 1] = fg64; x += 2U; }
+        }
+        while (x < w) {
+            pv_fb_write_be32(dst + (size_t)x * 4U, s->fb_fg);
+            x++;
+        }
+    }
+    pv_fb_jit_invalidate(s->fb_dst_pa, (uint32_t)span);
+    gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, true);
+}
+
+static void pv_fb_accel_blit(pv_state_t *s) {
+    uint32_t w = s->fb_w, h = s->fb_h;
+    if (w == 0U || h == 0U || s->fb_src_pa >= s->ram_size) return;
+    uint32_t sstride = s->fb_src_stride ? s->fb_src_stride : w;
+    uint64_t sspan = (uint64_t)(h - 1U) * (uint64_t)sstride * 4ULL + (uint64_t)w * 4ULL;
+    if ((uint64_t)s->fb_src_pa + sspan > (uint64_t)s->ram_size) return;
+
+    if (s->fb_dst_pa == 0U) {
+        fb_blit_rgb32_be(s->fb_x, s->fb_y, w, h, s->ram + s->fb_src_pa, sstride);
+        gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
+        return;
+    }
+    uint32_t dstride = s->fb_dst_stride ? s->fb_dst_stride : w;
+    uint64_t dspan = (uint64_t)(h - 1U) * (uint64_t)dstride * 4ULL + (uint64_t)w * 4ULL;
+    if ((uint64_t)s->fb_dst_pa + dspan > (uint64_t)s->ram_size) return;
+
+    uint32_t op = s->fb_op_param;
+    bool rev_y = (s->fb_dst_pa > s->fb_src_pa) &&
+                 ((uint64_t)s->fb_src_pa + sspan > (uint64_t)s->fb_dst_pa);
+    uint32_t row_bytes = w * 4U;
+
+    for (uint32_t ri = 0; ri < h; ri++) {
+        uint32_t row = rev_y ? (h - 1U - ri) : ri;
+        const uint8_t *sr = s->ram + s->fb_src_pa + (size_t)row * (size_t)sstride * 4U;
+        uint8_t *dr       = s->ram + s->fb_dst_pa + (size_t)row * (size_t)dstride * 4U;
+        if (op == 0xC0U) {
+            if (dr == sr) continue;
+            if (dr > sr && dr < sr + row_bytes) {
+                for (uint32_t x = w; x > 0U; x--) {
+                    pv_fb_write_be32(dr + (size_t)(x - 1U) * 4U,
+                                     pv_fb_read_be32(sr + (size_t)(x - 1U) * 4U));
+                }
+            } else {
+                kmemcpy(dr, sr, row_bytes);
+            }
+        } else if (op >= 0x100U && op <= 0x1FFU) {
+            uint32_t a = op & 0xFFU;
+            uint32_t ia = 255U - a;
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t sp = pv_fb_read_be32(sr + (size_t)x * 4U);
+                uint32_t dp = pv_fb_read_be32(dr + (size_t)x * 4U);
+                uint32_t r = (((sp >> 16) & 0xFFU) * a + ((dp >> 16) & 0xFFU) * ia) / 255U;
+                uint32_t g = (((sp >> 8)  & 0xFFU) * a + ((dp >> 8)  & 0xFFU) * ia) / 255U;
+                uint32_t b = (( sp        & 0xFFU) * a + ( dp        & 0xFFU) * ia) / 255U;
+                pv_fb_write_be32(dr + (size_t)x * 4U, 0xFF000000U | (r << 16) | (g << 8) | b);
+            }
+        } else if (op == 0x200U) {
+            uint32_t key = s->fb_bg & 0x00FFFFFFU;
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t sp = pv_fb_read_be32(sr + (size_t)x * 4U);
+                if ((sp & 0x00FFFFFFU) != key) {
+                    pv_fb_write_be32(dr + (size_t)x * 4U, sp);
+                }
+            }
+        } else {
+            uint32_t mt = op & 0xF0U;
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t sp = pv_fb_read_be32(sr + (size_t)x * 4U);
+                uint32_t dp = pv_fb_read_be32(dr + (size_t)x * 4U);
+                pv_fb_write_be32(dr + (size_t)x * 4U, pv_fb_apply_minterm(sp, dp, mt));
+            }
+        }
+    }
+    pv_fb_jit_invalidate(s->fb_dst_pa, (uint32_t)dspan);
+    gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, true);
+}
+
+static void pv_fb_accel_mask_blit(pv_state_t *s) {
+    uint32_t w = s->fb_w, h = s->fb_h;
+    if (w == 0U || h == 0U || s->fb_src_pa == 0U || s->fb_dst_pa == 0U || s->fb_mask_pa == 0U) return;
+    uint32_t sstride = s->fb_src_stride ? s->fb_src_stride : w;
+    uint32_t dstride = s->fb_dst_stride ? s->fb_dst_stride : w;
+    uint32_t mbpr    = s->fb_mask_bpr   ? s->fb_mask_bpr   : ((w + 7U) >> 3);
+    uint64_t sspan = (uint64_t)(h - 1U) * (uint64_t)sstride * 4ULL + (uint64_t)w * 4ULL;
+    uint64_t dspan = (uint64_t)(h - 1U) * (uint64_t)dstride * 4ULL + (uint64_t)w * 4ULL;
+    uint64_t mspan = (uint64_t)(h - 1U) * (uint64_t)mbpr + (uint64_t)((w + 7U) >> 3);
+    if ((uint64_t)s->fb_src_pa + sspan > (uint64_t)s->ram_size) return;
+    if ((uint64_t)s->fb_dst_pa + dspan > (uint64_t)s->ram_size) return;
+    if ((uint64_t)s->fb_mask_pa + mspan > (uint64_t)s->ram_size) return;
+
+    for (uint32_t row = 0; row < h; row++) {
+        const uint8_t *sr = s->ram + s->fb_src_pa  + (size_t)row * (size_t)sstride * 4U;
+        uint8_t       *dr = s->ram + s->fb_dst_pa  + (size_t)row * (size_t)dstride * 4U;
+        const uint8_t *mr = s->ram + s->fb_mask_pa + (size_t)row * (size_t)mbpr;
+        for (uint32_t x = 0; x < w; ) {
+            uint8_t mbyte = mr[x >> 3];
+            if (mbyte == 0U && (x & 7U) == 0U) {
+                x += 8U;
+                continue;
+            }
+            if (mbyte == 0xFFU && (x & 7U) == 0U && (x + 8U) <= w) {
+                kmemcpy(dr + (size_t)x * 4U, sr + (size_t)x * 4U, 32U);
+                x += 8U;
+                continue;
+            }
+            if (mbyte & (uint8_t)(0x80U >> (x & 7U))) {
+                pv_fb_write_be32(dr + (size_t)x * 4U, pv_fb_read_be32(sr + (size_t)x * 4U));
+            }
+            x++;
+        }
+    }
+    pv_fb_jit_invalidate(s->fb_dst_pa, (uint32_t)dspan);
+    gpu_hw_record_op(3U, (uint64_t)w * (uint64_t)h, true);
+}
+
 static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
     pv_state_t *s = (pv_state_t *)ctx;
     uint32_t page = paddr & 0xFFFFF000U;
@@ -349,7 +535,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         if (off == PV_SYS_ARG0) s->sys_arg0 = val;
         else if (off == PV_SYS_ARG1) s->sys_arg1 = val;
         else if (off == PV_SYS_CMD) {
-            if (val == 1) { g_cpu.halted = true; acpi_poweroff(); }
+            if (val == 1) { s->explicit_poweroff = true; g_cpu.halted = true; acpi_poweroff(); }
             else if (val == 2) { acpi_reboot(); }
             else if (val == 3) { /* copy kmod info string into guest RAM addr sys_arg1 */
                 const uk_kmod_info_t *ki = kmod_get((int)s->sys_arg0);
@@ -398,6 +584,13 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             case PV_FB_MODE_FLAGS:   s->fb_mode_flags = val; break;
             case PV_FB_BORDER_COLOR: s->fb_border_color = val; break;
             case PV_FB_OVERSCAN_XY:  s->fb_oscan_xy = val; break;
+            case PV_FB_SRC_PA:       s->fb_src_pa = val; break;
+            case PV_FB_SRC_STRIDE:   s->fb_src_stride = val; break;
+            case PV_FB_DST_PA:       s->fb_dst_pa = val; break;
+            case PV_FB_DST_STRIDE:   s->fb_dst_stride = val; break;
+            case PV_FB_OP_PARAM:     s->fb_op_param = val; break;
+            case PV_FB_MASK_PA:      s->fb_mask_pa = val; break;
+            case PV_FB_MASK_BPR:     s->fb_mask_bpr = val; break;
             case PV_FB_CMD:
                 if (val == 1) fb_clear(s->fb_bg);
                 else if (val == 2) fb_fill_rect(s->fb_x, s->fb_y, s->fb_w, s->fb_h, s->fb_fg);
@@ -428,6 +621,25 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                     if (end <= (uint64_t)s->ram_size) {
                         fb_blit_scaled_be(s->ram + s->fb_data, s->fb_w, s->fb_h, stride);
                     }
+                } else if (val == 8) {
+                    pv_fb_accel_fill(s);
+                } else if (val == 9) {
+                    pv_fb_accel_blit(s);
+                } else if (val == 10) {
+                    pv_fb_accel_mask_blit(s);
+                } else if (val == 11) {
+                    if ((uint64_t)s->fb_data + 64ULL <= (uint64_t)s->ram_size) {
+                        const gpu_hw_info_t *gi = gpu_hw_get_info();
+                        char *dst = (char *)(s->ram + s->fb_data);
+                        if (gi && gi->chip_name[0]) {
+                            ksnprintf(dst, 64, "%s [%s]", gi->chip_name,
+                                      gi->active_driver[0] ? gi->active_driver : "gop");
+                        } else {
+                            ksnprintf(dst, 64, "UEFI GOP Linear Framebuffer");
+                        }
+                    }
+                } else if (val == 12) {
+                    fb_wait_vblank();
                 }
                 break;
         }
@@ -717,8 +929,16 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
 
 static void pv_on_halt(void *ctx, uint32_t reason) {
     (void)ctx;
-    kprintf("[68060] CPU halted (reason=0x%x pc=0x%08x sr=0x%04x fa=0x%08x fslw=0x%08x)\n",
-            reason, g_cpu.pc, g_cpu.sr, g_cpu.bus_error_addr, g_cpu.bus_error_fslw);
+    char msg[160];
+    ksnprintf(msg, sizeof(msg),
+              "[68060] CPU halted (reason=0x%x pc=0x%08x sr=0x%04x fa=0x%08x fslw=0x%08x)\n",
+              reason, g_cpu.pc, g_cpu.sr, g_cpu.bus_error_addr, g_cpu.bus_error_fslw);
+    kprintf("%s", msg);
+    fb_console_puts(msg);
+}
+
+bool m68060_was_explicit_poweroff(void) {
+    return g_pv.explicit_poweroff;
 }
 
 static bool pv_is_qemu_tcg(void) {

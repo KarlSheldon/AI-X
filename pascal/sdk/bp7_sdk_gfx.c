@@ -330,6 +330,139 @@ void bp7_gel_set_collision(uint32_t num, uint32_t routine, uint32_t ginfo) {
     (void)bp7sdk_call_lvo(gb, LVO_GFX_SETCOLLISION, r);
 }
 
+void bp7_blt_mask_rp(uint32_t src_bm, int32_t xs, int32_t ys, uint32_t dst_rp,
+                     int32_t xd, int32_t yd, int32_t w, int32_t h, uint32_t mt, uint32_t mask) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !src_bm || !dst_rp) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = src_bm; r[0] = (uint32_t)xs; r[1] = (uint32_t)ys;
+    r[9] = dst_rp; r[2] = (uint32_t)xd; r[3] = (uint32_t)yd;
+    r[4] = (uint32_t)w; r[5] = (uint32_t)h; r[6] = mt; r[10] = mask;
+    (void)bp7sdk_call_lvo(gb, -636, r);
+}
+
+void bp7_blt_template(uint32_t src, int32_t sx, int32_t smod, uint32_t dst_rp,
+                      int32_t dx, int32_t dy, int32_t w, int32_t h) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !src || !dst_rp) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = src; r[0] = (uint32_t)sx; r[1] = (uint32_t)smod;
+    r[9] = dst_rp; r[2] = (uint32_t)dx; r[3] = (uint32_t)dy;
+    r[4] = (uint32_t)w; r[5] = (uint32_t)h;
+    (void)bp7sdk_call_lvo(gb, LVO_GFX_BLTTEMPLATE, r);
+}
+
+void bp7_blt_pattern(uint32_t dst_rp, uint32_t mask, int32_t x0, int32_t y0,
+                     int32_t x1, int32_t y1, uint32_t mask_bpr) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !dst_rp) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[9] = dst_rp; r[8] = mask; r[0] = (uint32_t)x0; r[1] = (uint32_t)y0;
+    r[2] = (uint32_t)x1; r[3] = (uint32_t)y1; r[4] = mask_bpr;
+    (void)bp7sdk_call_lvo(gb, -312, r);
+}
+
+void bp7_blt_clear(uint32_t mem_ptr, uint32_t byte_cnt, uint32_t flags) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !mem_ptr) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[9] = mem_ptr; r[0] = byte_cnt; r[1] = flags;
+    (void)bp7sdk_call_lvo(gb, -300, r);
+}
+
+void bp7_blt_qblit(uint32_t node_ptr) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !node_ptr) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[9] = node_ptr;
+    (void)bp7sdk_call_lvo(gb, -276, r);
+}
+
+void bp7_blt_qbsblit(uint32_t node_ptr) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !node_ptr) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[9] = node_ptr;
+    (void)bp7sdk_call_lvo(gb, -294, r);
+}
+
+void bp7_gel_init_masks(uint32_t vs) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !vs) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = vs;
+    (void)bp7sdk_call_lvo(gb, -126, r);
+}
+
+void bp7_gel_init_gmasks(uint32_t anob) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !anob) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = anob;
+    (void)bp7sdk_call_lvo(gb, -174, r);
+}
+
+uint8_t bp7_gel_get_gbuffers(uint32_t anob, uint32_t rp, uint8_t dbuf) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !anob) return 0;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = anob; r[9] = rp; r[0] = dbuf ? 1U : 0U;
+    return bp7sdk_call_lvo(gb, -168, r) ? 1U : 0U;
+}
+
+void bp7_gel_free_gbuffers(uint32_t anob, uint32_t rp, uint8_t dbuf) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !anob) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = anob; r[9] = rp; r[0] = dbuf ? 1U : 0U;
+    (void)bp7sdk_call_lvo(gb, -600, r);
+}
+
+void bp7_gel_add_animob(uint32_t anob, uint32_t ankey, uint32_t rp) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !anob || !ankey) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = anob; r[9] = ankey; r[10] = rp;
+    (void)bp7sdk_call_lvo(gb, -156, r);
+}
+
+void bp7_gel_animate(uint32_t ankey, uint32_t rp) {
+    uint32_t gb = gfx_base_u32();
+    if (!gb || !ankey) return;
+    uint32_t r[14]; bp7sdk_zero_regs(r);
+    r[8] = ankey; r[9] = rp;
+    (void)bp7sdk_call_lvo(gb, LVO_GFX_ANIMATE, r);
+}
+
+void bp7_gel_rem_bob(uint32_t bob_ptr) {
+    if (!bob_ptr) return;
+    uint16_t *fl = (uint16_t *)(uintptr_t)bob_ptr;
+    *fl |= 0x0400U; /* BOBSAWAY */
+}
+
+uint8_t bp7_gfx_gpu_info(uint32_t info_ptr) {
+    if (!info_ptr) return 0;
+#ifdef __AMIGAOS68K_POSIX__
+    return (amiga_gpu_ctl(0, (void *)(uintptr_t)info_ptr, 0) == 0) ? 1U : 0U;
+#else
+    volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)0xFF002000UL;
+    uint32_t vp = fb[0x78U >> 2];
+    uint8_t *dst = (uint8_t *)(uintptr_t)info_ptr;
+    dst[0] = (uint8_t)((vp >> 24) & 0xFFU);
+    dst[1] = (uint8_t)((vp >> 16) & 0xFFU);
+    dst[2] = (uint8_t)((vp >> 8)  & 0xFFU);
+    dst[3] = (uint8_t)(vp & 0xFFU);
+    uint32_t caps = fb[0x74U >> 2];
+    uint32_t vram = fb[0x7CU >> 2];
+    *(uint32_t *)(dst + 4) = caps;
+    *(uint32_t *)(dst + 8) = vram;
+    fb[0x28U >> 2] = info_ptr + 12U;
+    fb[0x0CU >> 2] = 11U;
+    dst[75] = 0;
+    return 1U;
+#endif
+}
+
 /* ==================== High-Speed RTG ARGB Software Blitter & Canvas ==================== */
 static uint32_t rtg_mt_px(uint32_t sp, uint32_t dp, uint32_t mt_hi) {
     switch (mt_hi) {

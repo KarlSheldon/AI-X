@@ -184,3 +184,7 @@ int amiga_rexx_port_reply(int handle, int msg_id, int rc, const char *result_str
 int amiga_wb_win_chrome(int handle, int subop, void *arg1, unsigned long arg2) {
     return (int)amiga_sys5(37, (long)handle, (long)subop, (long)(uintptr_t)arg1, (long)arg2);
 }
+
+int amiga_gpu_ctl(int subop, void *arg1, unsigned long arg2) {
+    return (int)amiga_sys5(38, (long)subop, (long)(uintptr_t)arg1, (long)arg2, 0);
+}

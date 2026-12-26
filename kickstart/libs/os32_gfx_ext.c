@@ -318,61 +318,7 @@ void ScrollRasterBF(struct RastPort *rp, LONG dx, LONG dy, LONG xMin, LONG yMin,
     SetAPen(rp, old_fg);
 }
 
-void BltMaskBitMapRastPort(const struct BitMap *srcBM, LONG xSrc, LONG ySrc,
-                          struct RastPort *destRP, LONG xDest, LONG yDest,
-                          LONG xSize, LONG ySize, ULONG minterm, CONST_APTR bltMask) {
-    gfx_flush_hw_blitter();
-    if (!srcBM || !destRP || !destRP->BitMap || xSize <= 0 || ySize <= 0) return;
-    if (!bltMask) {
-        BltBitMapRastPort(srcBM, xSrc, ySrc, destRP, xDest, yDest, xSize, ySize, minterm);
-        return;
-    }
-    BOOL is_rtg = ((srcBM->Flags & BMF_RTG_ARGB32) && srcBM->bm_ARGB) ? TRUE : FALSE;
-    LONG src_w = is_rtg ? (LONG)srcBM->bm_Width : (LONG)srcBM->BytesPerRow * 8;
-    LONG src_h = is_rtg ? (LONG)srcBM->bm_Height : (LONG)srcBM->Rows;
-    LONG bpr = (LONG)(srcBM->BytesPerRow ? srcBM->BytesPerRow : (((src_w + 15) / 16) * 2));
-    ULONG depth = (srcBM->Depth > 8) ? 8U : (ULONG)srcBM->Depth;
-    const UBYTE *mask = (const UBYTE *)bltMask;
-    UBYTE old_fg = destRP->FgPen;
-    BOOL old_use_argb = destRP->UseFgARGB;
-    ULONG old_fg_argb = destRP->FgARGB;
-    UBYTE old_dm = destRP->DrawMode;
-    destRP->DrawMode = JAM1;
-    for (LONG y = 0; y < ySize; y++) {
-        LONG sy = ySrc + y;
-        if (sy < 0 || sy >= src_h) continue;
-        const UBYTE *mrow = mask + (ULONG)sy * (ULONG)bpr;
-        for (LONG x = 0; x < xSize; x++) {
-            LONG sx = xSrc + x;
-            if (sx < 0 || sx >= src_w) continue;
-            if ((mrow[sx >> 3] & (0x80U >> (sx & 7))) != 0) {
-                if (is_rtg) {
-                    ULONG argb = srcBM->bm_ARGB[(ULONG)sy * srcBM->bm_Stride + (ULONG)sx];
-                    gfx_set_fg_argb(destRP, argb);
-                    WritePixel(destRP, xDest + x, yDest + y);
-                } else {
-                    ULONG pen = 0;
-                    ULONG boff = (ULONG)sy * (ULONG)srcBM->BytesPerRow + (ULONG)(sx >> 3);
-                    UBYTE bmsk = (UBYTE)(0x80U >> (sx & 7));
-                    for (ULONG p = 0; p < depth; p++) {
-                        const UBYTE *pl = srcBM->Planes[p];
-                        if (pl == (const UBYTE *)(uintptr_t)0xFFFFFFFFUL) pen |= (1UL << p);
-                        else if (pl && (pl[boff] & bmsk)) pen |= (1UL << p);
-                    }
-                    SetAPen(destRP, pen);
-                    WritePixel(destRP, xDest + x, yDest + y);
-                }
-            }
-        }
-    }
-    destRP->FgPen = old_fg;
-    destRP->UseFgARGB = old_use_argb;
-    destRP->FgARGB = old_fg_argb;
-    destRP->DrawMode = old_dm;
-    if ((destRP->BitMap->Flags & BMF_RTG_ARGB32) && destRP->BitMap->bm_ARGB) {
-        gfx_invalidate_rect(xDest + destRP->OriginX, yDest + destRP->OriginY, xSize, ySize);
-    }
-}
+/* BltMaskBitMapRastPort moved to m68k_kernel/gui/gels_bobs_engine.c */
 
 BOOL AttemptLockLayerRom(struct Layer *layer) {
     if (!layer) return FALSE;
@@ -561,20 +507,48 @@ APTR InitTmpRas(APTR tmpRas, APTR buffer, LONG size) {
     return tmpRas;
 }
 
-void QBlit(APTR blit) { (void)blit; }
-void QBSBlit(APTR blit) {
+static void exec_bltnode(APTR blit) {
     gfx_flush_hw_blitter();
     /* Standard Amiga struct bltnode: ln_Succ(0), fn(4), stat(8), blitsize(10), beamsync(12), cleanup(14) */
     if (!blit) return;
     typedef int (*bltn_fn_t)(APTR);
-    union { bltn_fn_t fn; UBYTE bytes[sizeof(bltn_fn_t)]; } pun;
+    typedef void (*bltn_clean_t)(APTR);
+#ifdef __m68k__
+    union { bltn_fn_t fn; UBYTE bytes[sizeof(bltn_fn_t)]; } pun_fn;
+    union { bltn_clean_t fn; UBYTE bytes[sizeof(bltn_clean_t)]; } pun_cl;
     UBYTE *raw = (UBYTE *)blit;
-    for (size_t i = 0; i < sizeof(bltn_fn_t); i++) pun.bytes[i] = raw[4 + i];
-    if (pun.fn) {
+    for (size_t i = 0; i < sizeof(bltn_fn_t); i++) pun_fn.bytes[i] = raw[4 + i];
+    if (pun_fn.fn) {
         int guard = 0;
-        while (guard++ < 16 && pun.fn(blit) != 0) { }
+        while (guard++ < 64 && pun_fn.fn(blit) != 0) { }
     }
+    if (raw[8] & 0x40U) { /* CLEANME */
+        for (size_t i = 0; i < sizeof(bltn_clean_t); i++) pun_cl.bytes[i] = raw[14 + i];
+        if (pun_cl.fn) pun_cl.fn(blit);
+    }
+#else
+    struct os_bltnode {
+        APTR ln_Succ;
+        bltn_fn_t fn;
+        UBYTE stat;
+        UBYTE pad;
+        UWORD blitsize;
+        WORD  beamsync;
+        bltn_clean_t cleanup;
+    };
+    const struct os_bltnode *bn = (const struct os_bltnode *)blit;
+    if (bn->fn) {
+        int guard = 0;
+        while (guard++ < 64 && bn->fn(blit) != 0) { }
+    }
+    if ((bn->stat & 0x40U) && bn->cleanup) { /* CLEANME */
+        bn->cleanup(blit);
+    }
+#endif
 }
+
+void QBlit(APTR blit) { exec_bltnode(blit); }
+void QBSBlit(APTR blit) { exec_bltnode(blit); }
 
 /* ==================== Real Sprite (0..7 + Ext 8..31) & GELs Engine ==================== */
 #define MAX_SPRITE_SLOTS 32
@@ -696,6 +670,42 @@ void gfx_composite_sprites_before_present(struct BitMap *scr_bm) {
     }
 }
 
+static BOOL g_spr_prev_dirty = FALSE;
+static LONG g_spr_px0 = 0, g_spr_py0 = 0, g_spr_px1 = 0, g_spr_py1 = 0;
+
+BOOL gfx_get_sprite_dirty_bounds(LONG *x0, LONG *y0, LONG *x1, LONG *y1) {
+    BOOL has = g_spr_prev_dirty;
+    LONG ux0 = g_spr_px0, uy0 = g_spr_py0, ux1 = g_spr_px1, uy1 = g_spr_py1;
+    BOOL cur_has = FALSE;
+    LONG cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
+    for (int i = 0; i < MAX_SPRITE_SLOTS; i++) {
+        sprite_slot_t *sl = &g_sprites[i];
+        if (!sl->saved) continue;
+        LONG sx0 = (LONG)sl->save_x, sy0 = (LONG)sl->save_y;
+        LONG sx1 = sx0 + (LONG)sl->save_w, sy1 = sy0 + (LONG)sl->save_h;
+        if (!cur_has) { cur_has = TRUE; cx0 = sx0; cy0 = sy0; cx1 = sx1; cy1 = sy1; }
+        else {
+            if (sx0 < cx0) cx0 = sx0;
+            if (sy0 < cy0) cy0 = sy0;
+            if (sx1 > cx1) cx1 = sx1;
+            if (sy1 > cy1) cy1 = sy1;
+        }
+        if (!has) { has = TRUE; ux0 = sx0; uy0 = sy0; ux1 = sx1; uy1 = sy1; }
+        else {
+            if (sx0 < ux0) ux0 = sx0;
+            if (sy0 < uy0) uy0 = sy0;
+            if (sx1 > ux1) ux1 = sx1;
+            if (sy1 > uy1) uy1 = sy1;
+        }
+    }
+    g_spr_prev_dirty = cur_has;
+    g_spr_px0 = cx0; g_spr_py0 = cy0; g_spr_px1 = cx1; g_spr_py1 = cy1;
+    if (has && x0 && y0 && x1 && y1) {
+        *x0 = ux0; *y0 = uy0; *x1 = ux1; *y1 = uy1;
+    }
+    return has;
+}
+
 void gfx_restore_sprites_after_present(struct BitMap *scr_bm) {
     if (!scr_bm || !scr_bm->bm_ARGB) return;
     ULONG st = scr_bm->bm_Stride;
@@ -711,186 +721,7 @@ void gfx_restore_sprites_after_present(struct BitMap *scr_bm) {
     }
 }
 
-/* ==================== GELs (VSprite / Bob / Collision / AnimOb) ==================== */
-#define MAX_GELS_OBJS 32
-typedef struct gel_rec {
-    BOOL    used;
-    BOOL    is_bob;
-    APTR    obj;        /* VSprite* or Bob* */
-    WORD    x, y;
-    UWORD   w_px, h_px;
-    UBYTE   depth;
-    UWORD   me_mask, hit_mask;
-    const UWORD *img;
-    ULONG  *argb;       /* optional RTG ARGB image */
-    struct RastPort *rp;
-} gel_rec_t;
-
-typedef struct gel_coll_fn {
-    void (*fn)(APTR, APTR);
-} gel_coll_fn_t;
-
-static gel_rec_t     g_gels[MAX_GELS_OBJS];
-static void        (*g_coll_table[16])(APTR, APTR);
-void InitGels(APTR head, APTR tail, APTR gelsInfo) {
-    (void)head; (void)tail; (void)gelsInfo;
-    for (int i = 0; i < MAX_GELS_OBJS; i++) g_gels[i].used = FALSE;
-    for (int i = 0; i < 16; i++) g_coll_table[i] = NULL;
-}
-
-static void gel_read_vsprite_fields(APTR vSprite, gel_rec_t *g) {
-    /* Clean-room host/m68k safe layout reading via known Simple/VSprite compact fields:
-     * Wait: on m68k, NDK offsets are exact (Y@22, X@24, Height@26, WidthWords@28, Depth@30, Me@32, Hit@34, ImageData@36).
-     * On host tests, use the same byte offsets inside a packed byte array. */
-    const UBYTE *b = (const UBYTE *)vSprite;
-    g->y        = (WORD)(((UWORD)b[22] << 8) | b[23]);
-    g->x        = (WORD)(((UWORD)b[24] << 8) | b[25]);
-    UWORD hw    = (UWORD)(((UWORD)b[26] << 8) | b[27]);
-    UWORD ww    = (UWORD)(((UWORD)b[28] << 8) | b[29]);
-    UWORD dp    = (UWORD)(((UWORD)b[30] << 8) | b[31]);
-    g->me_mask  = (UWORD)(((UWORD)b[32] << 8) | b[33]);
-    g->hit_mask = (UWORD)(((UWORD)b[34] << 8) | b[35]);
-    g->h_px     = hw ? hw : 16U;
-    g->w_px     = ww ? (UWORD)(ww * 16U) : 16U;
-    g->depth    = (UBYTE)(dp ? (dp > 8U ? 8U : dp) : 2U);
-#ifdef __m68k__
-    ULONG ptr = ((ULONG)b[36] << 24) | ((ULONG)b[37] << 16) | ((ULONG)b[38] << 8) | b[39];
-    g->img = (const UWORD *)(uintptr_t)ptr;
-#else
-    g->img = NULL;
-    wb_memcpy(&g->img, b + 36, sizeof(g->img));
-#endif
-}
-
-void AddVSprite(APTR vSprite, struct RastPort *rp) {
-    if (!vSprite) return;
-    for (int i = 0; i < MAX_GELS_OBJS; i++) {
-        if (!g_gels[i].used || g_gels[i].obj == vSprite) {
-            g_gels[i].used = TRUE;
-            g_gels[i].is_bob = FALSE;
-            g_gels[i].obj = vSprite;
-            g_gels[i].rp = rp;
-            g_gels[i].argb = NULL;
-            gel_read_vsprite_fields(vSprite, &g_gels[i]);
-            return;
-        }
-    }
-}
-
-void RemVSprite(APTR vSprite) {
-    for (int i = 0; i < MAX_GELS_OBJS; i++) {
-        if (g_gels[i].used && g_gels[i].obj == vSprite) { g_gels[i].used = FALSE; return; }
-    }
-}
-
-void AddBob(APTR bob, struct RastPort *rp) {
-    if (!bob) return;
-    const UBYTE *b = (const UBYTE *)bob;
-    APTR vs = NULL;
-#ifdef __m68k__
-    ULONG ptr = ((ULONG)b[18] << 24) | ((ULONG)b[19] << 16) | ((ULONG)b[20] << 8) | b[21];
-    vs = (APTR)(uintptr_t)ptr;
-#else
-    wb_memcpy(&vs, b + 18, sizeof(vs));
-#endif
-    if (!vs) vs = bob;
-    for (int i = 0; i < MAX_GELS_OBJS; i++) {
-        if (!g_gels[i].used || g_gels[i].obj == bob) {
-            g_gels[i].used = TRUE;
-            g_gels[i].is_bob = TRUE;
-            g_gels[i].obj = bob;
-            g_gels[i].rp = rp;
-            g_gels[i].argb = NULL;
-            gel_read_vsprite_fields(vs, &g_gels[i]);
-            return;
-        }
-    }
-}
-
-void RemIBob(APTR bob, struct RastPort *rp, struct ViewPort *vp) {
-    (void)rp; (void)vp;
-    RemVSprite(bob);
-}
-
-void SortGList(struct RastPort *rp) {
-    (void)rp;
-    for (int i = 0; i < MAX_GELS_OBJS - 1; i++) {
-        if (!g_gels[i].used) continue;
-        for (int j = i + 1; j < MAX_GELS_OBJS; j++) {
-            if (!g_gels[j].used) continue;
-            if (g_gels[j].y < g_gels[i].y || (g_gels[j].y == g_gels[i].y && g_gels[j].x < g_gels[i].x)) {
-                gel_rec_t tmp = g_gels[i];
-                g_gels[i] = g_gels[j];
-                g_gels[j] = tmp;
-            }
-        }
-    }
-}
-
-void DrawGList(struct RastPort *rp, struct ViewPort *vp) {
-    (void)vp;
-    if (!rp || !rp->BitMap) return;
-    UBYTE old_fg = rp->FgPen;
-    UBYTE old_dm = rp->DrawMode;
-    rp->DrawMode = JAM1;
-    for (int i = 0; i < MAX_GELS_OBJS; i++) {
-        gel_rec_t *g = &g_gels[i];
-        if (!g->used) continue;
-        if (!g->img) {
-            SetAPen(rp, (ULONG)((i % 6) + 1));
-            RectFill(rp, g->x, g->y, g->x + g->w_px - 1, g->y + g->h_px - 1);
-            continue;
-        }
-        UWORD wwords = (UWORD)((g->w_px + 15U) / 16U);
-        ULONG plane_words = (ULONG)wwords * (ULONG)g->h_px;
-        for (UWORD row = 0; row < g->h_px; row++) {
-            for (UWORD col = 0; col < g->w_px; col++) {
-                ULONG wi = (ULONG)row * wwords + (col >> 4);
-                UWORD bit = (UWORD)(0x8000U >> (col & 15U));
-                ULONG pen = 0;
-                for (UBYTE pl = 0; pl < g->depth; pl++) {
-                    if (g->img[(ULONG)pl * plane_words + wi] & bit) pen |= (1UL << pl);
-                }
-                if (pen != 0) {
-                    SetAPen(rp, pen);
-                    WritePixel(rp, (LONG)g->x + (LONG)col, (LONG)g->y + (LONG)row);
-                }
-            }
-        }
-    }
-    rp->FgPen = old_fg;
-    rp->DrawMode = old_dm;
-    gfx_invalidate_rect(0, 0, (LONG)rp->BitMap->bm_Width, (LONG)rp->BitMap->bm_Height);
-}
-
-void DoCollision(struct RastPort *rp) {
-    (void)rp;
-    for (int i = 0; i < MAX_GELS_OBJS; i++) {
-        if (!g_gels[i].used) continue;
-        for (int j = i + 1; j < MAX_GELS_OBJS; j++) {
-            if (!g_gels[j].used) continue;
-            gel_rec_t *a = &g_gels[i], *b = &g_gels[j];
-            if (!(a->hit_mask & b->me_mask) && !(b->hit_mask & a->me_mask)) continue;
-            int overlap = (a->x < b->x + (WORD)b->w_px) && (a->x + (WORD)a->w_px > b->x) &&
-                          (a->y < b->y + (WORD)b->h_px) && (a->y + (WORD)a->h_px > b->y);
-            if (overlap && g_coll_table[1]) {
-                g_coll_table[1](a->obj, b->obj);
-            }
-        }
-    }
-}
-
-void SetCollision(ULONG num, APTR routine, APTR gelsInfo) {
-    (void)gelsInfo;
-    if (num < 16U) g_coll_table[num] = (void (*)(APTR, APTR))routine;
-}
-
-void InitMasks(APTR vSprite) { (void)vSprite; }
-void AddAnimOb(APTR anOb, APTR anKey, struct RastPort *rp) { (void)anOb; (void)anKey; (void)rp; }
-void Animate(APTR anKey, struct RastPort *rp) { (void)anKey; DrawGList(rp, NULL); }
-BOOL GetGBuffers(APTR anOb, struct RastPort *rp, BOOL flag) { (void)anOb; (void)rp; (void)flag; return TRUE; }
-void FreeGBuffers(APTR anOb, struct RastPort *rp, BOOL flag) { (void)anOb; (void)rp; (void)flag; }
-void InitGMasks(APTR anOb) { (void)anOb; }
+/* GELs / BOBs / AnimOb engine moved to m68k_kernel/gui/gels_bobs_engine.c (.text) */
 
 static void spr_write_num(APTR sprite, WORD num) {
     if (!sprite) return;

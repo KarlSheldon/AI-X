@@ -7,6 +7,7 @@
 #include "m68060.h"
 #include "pv_hmem.h"
 #include "../../host_ukernel/include/mem_map.h"
+#include "../../host_ukernel/include/gpu_hw.h"
 
 #define RAM_SZ (4U * 1024U * 1024U)
 static uint8_t g_ram[RAM_SZ];
@@ -662,6 +663,65 @@ static void test_cpuctl_compat(void) {
           "CPUCTL Enforcer logs and sinks user write to $0000 without corrupting RAM");
 }
 
+static void test_gpu_hw_common(void) {
+    char name[64];
+    uint32_t gen = 0;
+
+    gpu_classify_intel(0x56A0U, name, sizeof(name), &gen);
+    CHECK(gen >= 12U && strstr(name, "Arc") != NULL, "GPU Intel Arc DG2 classifier");
+    gpu_classify_intel(0xE20BU, name, sizeof(name), &gen);
+    CHECK(gen >= 14U && strstr(name, "Battlemage") != NULL, "GPU Intel Battlemage Xe2 classifier");
+
+    gpu_classify_amd(0x744CU, name, sizeof(name), &gen);
+    CHECK(gen == 23U && strstr(name, "RDNA 3") != NULL, "GPU AMD RDNA3 classifier");
+    gpu_classify_amd(0x73BFU, name, sizeof(name), &gen);
+    CHECK(gen == 21U && strstr(name, "RDNA 2") != NULL, "GPU AMD RDNA2 classifier");
+
+    uint32_t nv_arch = gpu_nvidia_decode_pmc_boot0(0x192000A1U);
+    CHECK(nv_arch == 0x192U, "GPU NVIDIA PMC_BOOT_0 decode Ada");
+    gpu_classify_nvidia(0x2684U, 0x192000A1U, name, sizeof(name), &gen);
+    CHECK(strstr(name, "Ada") != NULL, "GPU NVIDIA Ada classifier");
+    gpu_classify_nvidia(0x2B85U, 0x1B2000A1U, name, sizeof(name), &gen);
+    CHECK(strstr(name, "Blackwell") != NULL, "GPU NVIDIA Blackwell classifier");
+
+    uint32_t ring[16];
+    memset(ring, 0, sizeof(ring));
+    CHECK(gpu_intel_emit_xy_color_blt(ring, 0x10000U, 256U, 0, 0, 16, 16, 0xFF112233U) >= 6U,
+          "GPU Intel XY_COLOR_BLT emits >= 6 DWORDs");
+    CHECK(gpu_intel_emit_xy_src_copy_blt(ring, 0x10000U, 256U, 0, 0, 0x20000U, 256U, 4, 4, 16, 16) >= 8U,
+          "GPU Intel XY_SRC_COPY_BLT emits >= 8 DWORDs");
+    CHECK(gpu_amd_emit_sdma_const_fill(ring, 0x100000ULL, 4096U, 0xDEADBEEFU) >= 5U,
+          "GPU AMD SDMA const fill emits >= 5 DWORDs");
+    CHECK(gpu_amd_emit_sdma_copy(ring, 0x100000ULL, 0x200000ULL, 4096U) >= 7U,
+          "GPU AMD SDMA copy emits >= 7 DWORDs");
+    CHECK(gpu_nvidia_emit_nv2d_fill(ring, 0x100000ULL, 256U, 2, 3, 16, 16, 0xFF445566U) >= 6U,
+          "GPU NVIDIA NV2D fill emits >= 6 DWORDs");
+    CHECK(gpu_nvidia_emit_nv2d_copy(ring, 0x100000ULL, 256U, 0, 0, 0x200000ULL, 256U, 4, 4, 16, 16) >= 8U,
+          "GPU NVIDIA NV2D copy emits >= 8 DWORDs");
+
+    uint32_t fb[32 * 16];
+    memset(fb, 0, sizeof(fb));
+    gpu_fast_fill_argb(fb, 32, 16, 32, 0, 2, 2, 10, 4, 0xFF112233U);
+    CHECK(fb[2 * 32 + 2] == 0x00112233U && fb[5 * 32 + 11] == 0x00112233U && fb[1 * 32 + 2] == 0U,
+          "GPU fast 64-bit fill writes exact BGRX rect");
+
+    uint8_t src_be[8 * 4];
+    for (int i = 0; i < 8; i++) {
+        uint32_t v = 0xFF000000U | ((uint32_t)(0x10 + i) << 16) | 0x55AAU;
+        src_be[i * 4 + 0] = (uint8_t)(v >> 24);
+        src_be[i * 4 + 1] = (uint8_t)(v >> 16);
+        src_be[i * 4 + 2] = (uint8_t)(v >> 8);
+        src_be[i * 4 + 3] = (uint8_t)(v & 0xFFU);
+    }
+    gpu_fast_blit_argb_be(fb, 32, 16, 32, 0, 4, 8, 8, 1, src_be, 8);
+    CHECK(fb[8 * 32 + 4] == 0x001055AAU && fb[8 * 32 + 11] == 0x001755AAU,
+          "GPU fast BE blit swaps endianness accurately");
+
+    gpu_fast_copy_rect(fb, 32, 16, 32, 4, 8, 6, 8, 8, 1);
+    CHECK(fb[8 * 32 + 6] == 0x001055AAU && fb[8 * 32 + 13] == 0x001755AAU,
+          "GPU fast copy_rect handles right-overlapping copy safely");
+}
+
 int main(void) {
     test_integer_isa();
     test_fpu_soft80();
@@ -671,6 +731,7 @@ int main(void) {
     test_pv_hmem_and_mm();
     test_cpu_fpu_wave1_fixes();
     test_cpuctl_compat();
+    test_gpu_hw_common();
     printf("MC68060 test suite: %d/%d passed (%d failed)\n", g_tests - g_fails, g_tests, g_fails);
     return g_fails ? 1 : 0;
 }

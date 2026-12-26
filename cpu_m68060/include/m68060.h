@@ -258,7 +258,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_FB_WIDTH        0x00
 #define PV_FB_HEIGHT       0x04
 #define PV_FB_PITCH        0x08
-#define PV_FB_CMD          0x0C /* 1=clear, 2=fill_rect, 3=draw_char, 4=blit, 5=console_putc, 6=set_emulated_mode, 7=blit_scaled_be */
+#define PV_FB_CMD          0x0C /* 1=clear, 2=fill_rect, 3=draw_char, 4=blit, 5=console_putc, 6=set_emulated_mode, 7=blit_scaled_be, 8=accel_fill, 9=accel_blit, 10=accel_mask_blit, 11=gpu_info_str, 12=wait_vblank */
 #define PV_FB_X            0x10
 #define PV_FB_Y            0x14
 #define PV_FB_W            0x18
@@ -277,6 +277,16 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_FB_VIEW_W       0x4C /* RO: viewport W inside physical GOP */
 #define PV_FB_VIEW_H       0x50 /* RO: viewport H inside physical GOP */
 #define PV_FB_OVERSCAN_XY  0x54 /* RW: (oscan_x & 0xFFFF) | ((oscan_y & 0xFFFF) << 16) */
+#define PV_FB_SRC_PA       0x58 /* RW: guest phys addr of source ARGB32 buffer */
+#define PV_FB_SRC_STRIDE   0x5C /* RW: source stride in pixels */
+#define PV_FB_DST_PA       0x60 /* RW: guest phys addr of dest ARGB32 buffer */
+#define PV_FB_DST_STRIDE   0x64 /* RW: dest stride in pixels */
+#define PV_FB_OP_PARAM     0x68 /* RW: 0x00..0xF0=minterm, 0x100..0x1FF=alpha, 0x200=colorkey */
+#define PV_FB_MASK_PA      0x6C /* RW: guest phys addr of 1-bit MSB-first BOB mask */
+#define PV_FB_MASK_BPR     0x70 /* RW: mask bytes per row */
+#define PV_FB_GPU_CAPS     0x74 /* RO: GPU_CAP_* bitmask */
+#define PV_FB_GPU_VID_PID  0x78 /* RO: (vendor_id << 16) | device_id */
+#define PV_FB_GPU_VRAM_MB  0x7C /* RO: detected VRAM / aperture MiB */
 
 #define PV_FBF_ASPECT_4_3  (1U << 0)
 #define PV_FBF_SCANLINES   (1U << 1)

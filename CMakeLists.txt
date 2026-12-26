@@ -19,6 +19,7 @@ if(BUILD_HOST_TESTS)
         cpu_m68060/jit/jit_x86_64.c
         cpu_m68060/paravirt/pv_hmem.c
         host_ukernel/mm/mem_map.c
+        host_ukernel/drivers/gpu_hw_common.c
         tests/cpu_m68060/test_m68060.c
     )
     target_include_directories(test_m68060 PRIVATE cpu_m68060/include host_ukernel/include)
@@ -119,6 +120,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/os32_libs_ext.c
         kickstart/libs/narrator_synth.c
         m68k_kernel/gui/win_toolbar_core.c
+        m68k_kernel/gui/gels_bobs_engine.c
         workbench/prefs/wb_prefs_iff.c
         tests/workbench/test_workbench_subsystems.c
     )
@@ -182,6 +184,9 @@ if(BUILD_UEFI_TARGET)
 
     set(SAMPLE_KMOD ${CMAKE_BINARY_DIR}/sample_drv.kmod)
     set(GFX_KMOD ${CMAKE_BINARY_DIR}/gfx_rtg.kmod)
+    set(INTEL_KMOD ${CMAKE_BINARY_DIR}/gpu_intel.kmod)
+    set(AMD_KMOD ${CMAKE_BINARY_DIR}/gpu_amd.kmod)
+    set(NV_KMOD ${CMAKE_BINARY_DIR}/gpu_nvidia.kmod)
     set(AC97_KMOD ${CMAKE_BINARY_DIR}/audio_ac97.kmod)
     set(PRN_KMOD ${CMAKE_BINARY_DIR}/printer_spool.kmod)
     set(KMOD_FLAGS --target=x86_64-unknown-elf -ffreestanding -mno-red-zone
@@ -195,7 +200,22 @@ if(BUILD_UEFI_TARGET)
     add_custom_command(
         OUTPUT ${GFX_KMOD}
         COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/gfx_rtg_kmod.c -o ${GFX_KMOD}
-        DEPENDS host_ukernel/drivers/kmods/gfx_rtg_kmod.c host_ukernel/include/ukernel.h
+        DEPENDS host_ukernel/drivers/kmods/gfx_rtg_kmod.c host_ukernel/include/ukernel.h host_ukernel/include/gpu_hw.h
+    )
+    add_custom_command(
+        OUTPUT ${INTEL_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/gpu_intel_kmod.c -o ${INTEL_KMOD}
+        DEPENDS host_ukernel/drivers/kmods/gpu_intel_kmod.c host_ukernel/include/ukernel.h host_ukernel/include/gpu_hw.h
+    )
+    add_custom_command(
+        OUTPUT ${AMD_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/gpu_amd_kmod.c -o ${AMD_KMOD}
+        DEPENDS host_ukernel/drivers/kmods/gpu_amd_kmod.c host_ukernel/include/ukernel.h host_ukernel/include/gpu_hw.h
+    )
+    add_custom_command(
+        OUTPUT ${NV_KMOD}
+        COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/gpu_nvidia_kmod.c -o ${NV_KMOD}
+        DEPENDS host_ukernel/drivers/kmods/gpu_nvidia_kmod.c host_ukernel/include/ukernel.h host_ukernel/include/gpu_hw.h
     )
     add_custom_command(
         OUTPUT ${AC97_KMOD}
@@ -207,7 +227,7 @@ if(BUILD_UEFI_TARGET)
         COMMAND ${CLANG_EXE} ${KMOD_FLAGS} -c ${CMAKE_SOURCE_DIR}/host_ukernel/drivers/kmods/printer_spool_kmod.c -o ${PRN_KMOD}
         DEPENDS host_ukernel/drivers/kmods/printer_spool_kmod.c host_ukernel/include/ukernel.h
     )
-    add_custom_target(sample_kmod ALL DEPENDS ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD})
+    add_custom_target(sample_kmod ALL DEPENDS ${SAMPLE_KMOD} ${GFX_KMOD} ${INTEL_KMOD} ${AMD_KMOD} ${NV_KMOD} ${AC97_KMOD} ${PRN_KMOD})
 
     set(UK_SRCS
         host_ukernel/arch/x86_64/entry.S
@@ -221,6 +241,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/kmod/kmod_loader.c
         host_ukernel/drivers/serial_rtc.c
         host_ukernel/drivers/gop_fb.c
+        host_ukernel/drivers/gpu_hw_common.c
         host_ukernel/drivers/pci_blk_hid.c
         host_ukernel/drivers/nvme.c
         host_ukernel/drivers/ahci.c
@@ -298,6 +319,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/intuition_lib.c
         m68k_kernel/gui/win_toolbar_core.c
+        m68k_kernel/gui/gels_bobs_engine.c
         kickstart/libs/boopsi_core.c
         kickstart/libs/mui_core.c
         kickstart/libs/mui_layout_draw.c

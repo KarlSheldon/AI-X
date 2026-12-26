@@ -316,6 +316,19 @@ static void vmm_map_ram_range(uint64_t start, uint64_t end, int use_1g) {
     }
 }
 
+static bool g_pat_wc = false;
+
+static void vmm_init_pat(void) {
+    uint32_t a = 1U, b = 0, c = 0, d = 0;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+    if (!((d >> 16) & 1U)) { g_pat_wc = false; return; } /* No PAT support */
+    uint64_t pat = rdmsr(0x277U);
+    /* Set PAT4 (bits 39:32, selected by PTE bit 7=PAT, PWT=0, PCD=0) to 0x01 (Write-Combining) */
+    pat = (pat & ~(0xFFULL << 32)) | (0x01ULL << 32);
+    wrmsr(0x277U, pat);
+    g_pat_wc = true;
+}
+
 void vmm_init(const BootInfo *bi) {
     g_pml4 = (uint64_t *)(uintptr_t)pmm_alloc_pages(1);
     uint64_t *pdpt = (uint64_t *)(uintptr_t)pmm_alloc_pages(1);
@@ -352,6 +365,7 @@ void vmm_init(const BootInfo *bi) {
 
     /* Ensure LAPIC, IOAPIC, and GOP FB are mapped (also covers >4 GiB GOP/ECAM) */
     write_cr3((uint64_t)(uintptr_t)g_pml4);
+    vmm_init_pat();
     if (bi->fb.fb_phys >= (4ULL << 30) && bi->fb.fb_size > 0) {
         vmm_map_mmio(bi->fb.fb_phys, bi->fb.fb_size);
     }
@@ -384,6 +398,25 @@ void vmm_map_mmio(uint64_t phys, uint64_t size) {
     for (uint64_t p = start; p < end; p += 4096ULL) {
         vmm_map_page(p, p, VMM_WRITABLE | VMM_PCD | VMM_PWT);
     }
+}
+
+bool vmm_has_pat_wc(void) {
+    return g_pat_wc;
+}
+
+bool vmm_map_wc(uint64_t phys, uint64_t size) {
+    if (!phys || !size || !g_pml4) return false;
+    uint64_t cap = 64ULL << 20; /* Cap WC aperture remap cleanly at 64 MiB */
+    if (size > cap) size = cap;
+    uint64_t start = phys & ~0xFFFULL;
+    uint64_t end   = (phys + size + 0xFFFULL) & ~0xFFFULL;
+    uint64_t flags = VMM_WRITABLE | (g_pat_wc ? VMM_PAT : VMM_PWT);
+    for (uint64_t p = start; p < end; p += 4096ULL) {
+        vmm_map_page(p, p, flags);
+    }
+    /* Flush full TLB so split 2 MiB huge-page entries are replaced cleanly */
+    write_cr3(read_cr3());
+    return g_pat_wc;
 }
 
 /* Kernel Heap (coalescing free-list backed by 16 MiB PMM arena) */

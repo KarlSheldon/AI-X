@@ -47,4 +47,88 @@ type
     VSBob: Pointer;
     PlanePick: ShortInt;
     PlaneOnOff: ShortInt;
+    VUserExt: SmallInt;
   end;
+
+  TDBufPacket = record
+    BufY: SmallInt;
+    BufX: SmallInt;
+    BufPath: Pointer;
+    BufBuffer: Pointer;
+  end;
+
+  TBob = record
+    Flags: SmallInt;
+    SaveBuffer: Pointer;
+    ImageShadow: Pointer;
+    Before: Pointer;
+    After: Pointer;
+    BobVSprite: Pointer;
+    BobComp: Pointer;
+    DBuffer: Pointer;
+    BUserExt: SmallInt;
+  end;
+
+  TGelsInfo = record
+    sprRsrvd: ShortInt;
+    Flags: Byte;
+    gelHead: Pointer;
+    gelTail: Pointer;
+    nextLine: Pointer;
+    lastColor: Pointer;
+    collHandler: Pointer;
+    leftmost: SmallInt;
+    rightmost: SmallInt;
+    topmost: SmallInt;
+    bottommost: SmallInt;
+    firstBlissObj: Pointer;
+    lastBlissObj: Pointer;
+  end;
+
+  TAnimComp = record
+    Flags: SmallInt;
+    Timer: SmallInt;
+    TimeSet: SmallInt;
+    NextComp: Pointer;
+    PrevComp: Pointer;
+    NextSeq: Pointer;
+    PrevSeq: Pointer;
+    AnimCRoutine: Pointer;
+    YTrans: SmallInt;
+    XTrans: SmallInt;
+    HeadOb: Pointer;
+    AnimBob: Pointer;
+  end;
+
+  TAnimOb = record
+    NextOb: Pointer;
+    PrevOb: Pointer;
+    Clock: SmallInt;
+    AnOldY: SmallInt;
+    AnOldX: SmallInt;
+    AnY: SmallInt;
+    AnX: SmallInt;
+    YVel: SmallInt;
+    XVel: SmallInt;
+    YAccel: SmallInt;
+    XAccel: SmallInt;
+    RingYTrans: SmallInt;
+    RingXTrans: SmallInt;
+    AnimORoutine: Pointer;
+    HeadComp: Pointer;
+    AUserExt: SmallInt;
+  end;
+
+const
+  BOB_SAVEBOB      = $0001;
+  BOB_BOBISCOMP    = $0002;
+  BOB_BDRAWN       = $0200;
+  BOB_BOBSAWAY     = $0400;
+  BOB_BOBNIX       = $0800;
+  VSF_RTG_ARGB32   = $0080;
+  ANFRACSIZE       = 6;
+  RINGTRIGGER_FLAG = $0001;
+  TOPHIT_FLAG      = $0001;
+  BOTTOMHIT_FLAG   = $0002;
+  LEFTHIT_FLAG     = $0004;
+  RIGHTHIT_FLAG    = $0008;

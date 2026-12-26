@@ -14,6 +14,16 @@ procedure BltBitMapRastPort(SrcBM: Pointer; XS, YS: LongInt; DstRP: Pointer;
                             XD, YD, W, H: LongInt; Minterm: Cardinal); external name 'bp7_blt_bitmap_rp';
 procedure ClipBlit(SrcRP: Pointer; XS, YS: LongInt; DstRP: Pointer;
                    XD, YD, W, H: LongInt; Minterm: Cardinal); external name 'bp7_blt_clip';
+procedure BltMaskBitMapRastPort(SrcBM: Pointer; XS, YS: LongInt; DstRP: Pointer;
+                                XD, YD, W, H: LongInt; Minterm: Cardinal; Mask: Pointer); external name 'bp7_blt_mask_rp';
+procedure BltTemplate(Src: Pointer; SrcX, SrcMod: LongInt; DstRP: Pointer;
+                      DstX, DstY, SizeX, SizeY: LongInt); external name 'bp7_blt_template';
+procedure BltPattern(DstRP, Mask: Pointer; XMin, YMin, XMax, YMax: LongInt;
+                     MaskBPR: Cardinal); external name 'bp7_blt_pattern';
+procedure BltClear(MemBlock: Pointer; ByteCount, Flags: Cardinal); external name 'bp7_blt_clear';
+procedure QBlit(BlitNode: Pointer); external name 'bp7_blt_qblit';
+procedure QBSBlit(BlitNode: Pointer); external name 'bp7_blt_qbsblit';
+function  GetGfxGPUInfo(var Info: TGfxGPUInfo): Boolean; external name 'bp7_gfx_gpu_info';
 
 { Unified RTG ARGB Software Blitter (minterms, alpha, color-key, scaling) }
 procedure RtgBlitMinterm(SrcBuf: Pointer; SW, SH, SX, SY: LongInt;

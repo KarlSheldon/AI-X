@@ -496,3 +496,17 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - ReAction `window.class`: `WINDOW_WindowMenu`, `WINDOW_ToolbarTop..Right`, `WMHI_MENUPICK`.
   - MUI `MUIC_Window`: `MUIA_Window_WindowMenu`, `MUIA_Window_ToolbarTop..Right`.
 - **POSIX ELF Bridge (`SYS_AMIGA_LVO` op `37`):** `amiga_wb_win_chrome(handle, subop, arg1, arg2)`, `AMIGA_WB_WIN_MENU`, `AMIGA_WB_EV_MENUPICK` (8), `AMIGA_WB_EV_TOOLBAR` (9).
+
+## AmigaOS 3.1/3.2 BOBs, Upgraded Blitter & GPU Acceleration
+- **Headers:** `kickstart/include/graphics/gels.h`, `ndk/include_ext/graphics/gels.h`, `ndk/include_ext/hardware/blit.h`, `host_ukernel/include/gpu_hw.h`.
+- **GELs / BOBs / AnimOb Engine (`m68k_kernel/gui/gels_bobs_engine.c`, `.text`):**
+  - Exact NDK 3.2 `VSprite` (60B), `DBufPacket` (12B), `Bob` (32B), `collTable` (64B), `GelsInfo` (38B), `AnimComp` (38B), `AnimOb` (40B) + `VSF_RTG_ARGB32=0x0080`.
+  - `InitGels`, `InitMasks`, `AddVSprite`, `RemVSprite`, `AddBob`, `RemIBob`, `SortGList` (`(Y,X)` + `Before`/`After` topological sort), 2-pass `DrawGList` (`SAVEBACK`, `DBuffer`, `BOBSAWAY`, `PlanePick`/`PlaneOnOff`, tight dirty rect), `SetCollision`, `DoCollision` (boundary `TOPHIT|BOTTOMHIT|LEFTHIT|RIGHTHIT` + pixel-accurate `CollMask`), `GetGBuffers`, `FreeGBuffers`, `InitGMasks`, `AddAnimOb`, `Animate` (`ANFRACSIZE=6`, `RINGTRIGGER`).
+- **Upgraded Blitter (`kickstart/libs/graphics_layers.c`, `os32_gfx_ext.c`):**
+  - ECS/AGA `BLTSIZV`/`BLTSIZH`, Inclusive/Exclusive Area Fill (`BLTCON1` bits 4/3/2 in `DESC=1`), Hardware Line Mode (`BLTCON1` bit 0), `BLTZERO` (`gfx_hw_blt_zero_flag()`), `BltBitMapMask` (LVO10 `%d7` plane mask + `LONG` return), `BltClear` (`flags & 4`/`flags & 2`), `BltPattern` (`AreaPtrn`/`AreaPtSz`), `BltMaskBitMapRastPort` (`ClipRect` + paravirt `CMD=10`), `QBlit`/`QBSBlit` (`CLEANME=0x40`).
+- **Host GPU Acceleration (`host_ukernel/`):**
+  - PAT Write-Combining (`PAT4=WC` in `MSR 0x277`, `vmm_map_wc()` capped at 64 MiB), `gpu_hw_common.c` (Intel Gen4–Xe2/Arc BCS, AMD R300–RDNA4/APU SDMA/RBBM, NVIDIA NV04–Blackwell `PMC_BOOT_0`/NV2D packet encoders + 64-bit paired-pixel fill/blit/copy/BE-bswap).
+  - Loadable `.kmod` drivers (7 total): `gfx_rtg.kmod` v2.0, `gpu_intel.kmod`, `gpu_amd.kmod`, `gpu_nvidia.kmod`.
+  - Paravirt `PV_FB_*` registers (`0x58..0x7C`) & `PV_FB_CMD` `8..12` (accel fill, blit minterm/alpha/colorkey, masked BOB blit, GPU info string, VBlank wait).
+- **POSIX ELF Bridge (`SYS_AMIGA_LVO` op `38`):** `AMIGA_LVO_GPU_BLT_CTL` (`amiga_gpu_ctl`: subop 0 = query `amiga_gpu_info_t`, 1 = accel fill, 2 = accel blit).
+- **VirtualBox Diagnostics:** `ukernel_main.c` only calls `acpi_poweroff()` on explicit `PV_SYS_CMD==1`; unexpected 68060 halts print `reason/PC/SR/FA/FSLW` to the framebuffer and stay open. `image/mkvbox.py` orders `<Hardware>` XML in standard VirtualBox XSD sequence.

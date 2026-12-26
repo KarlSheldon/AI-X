@@ -575,6 +575,7 @@ void gfx_invalidate_rect(LONG x, LONG y, LONG w, LONG h) {
 }
 
 extern BOOL gfx_has_active_sprites(void);
+extern BOOL gfx_get_sprite_dirty_bounds(LONG *x0, LONG *y0, LONG *x1, LONG *y1);
 extern void gfx_composite_sprites_before_present(struct BitMap *scr_bm);
 extern void gfx_restore_sprites_after_present(struct BitMap *scr_bm);
 
@@ -584,8 +585,12 @@ void gfx_present(void) {
     BOOL has_spr = gfx_has_active_sprites();
     if (!g_dirty && !has_spr) return;
     if (has_spr) gfx_composite_sprites_before_present(&g_scr_bm);
+    LONG sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
+    if (gfx_get_sprite_dirty_bounds(&sx0, &sy0, &sx1, &sy1)) {
+        gfx_invalidate_rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+    }
     ULONG visual_flags = g_active_flags & ~GFX_MF_VESA_NATIVE;
-    if (has_spr || g_scr_w != g_phys_w || g_scr_h != g_phys_h || visual_flags != 0 || g_active_depth < 24) {
+    if (g_scr_w != g_phys_w || g_scr_h != g_phys_h || visual_flags != 0 || g_active_depth < 24) {
         pv_w32(KPV_FB_BASE + 0x10, 0);
         pv_w32(KPV_FB_BASE + 0x14, 0);
         pv_w32(KPV_FB_BASE + 0x18, g_scr_w);
@@ -593,7 +598,7 @@ void gfx_present(void) {
         pv_w32(KPV_FB_BASE + 0x2C, g_scr_bm.bm_Stride);
         pv_w32(KPV_FB_BASE + 0x28, k68_pv_buf_to_pa(g_scr_bm.bm_ARGB));
         pv_w32(KPV_FB_BASE + 0x0C, 7);
-    } else {
+    } else if (g_dirty) {
         LONG w = g_dx1 - g_dx0, h = g_dy1 - g_dy0;
         if (w > 0 && h > 0) {
             ULONG *start = g_scr_bm.bm_ARGB + (ULONG)g_dy0 * g_scr_bm.bm_Stride + (ULONG)g_dx0;
@@ -895,9 +900,12 @@ void gfx_fill_rect_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULO
     if (!clip_rect(rp, &x0, &y0, &x1, &y1)) return;
     ULONG stride = rp->BitMap->bm_Stride;
     if (!rp->Layer && !(rp->DrawMode & COMPLEMENT)) {
-        for (LONG py = y0; py < y1; py++) {
-            ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * stride;
-            for (LONG px = x0; px < x1; px++) row[px] = argb;
+        LONG rw = x1 - x0, rh = y1 - y0;
+        if (rw * rh < 256 || !gfx_pv_fill_rect(rp->BitMap->bm_ARGB, stride, x0, y0, rw, rh, argb)) {
+            for (LONG py = y0; py < y1; py++) {
+                ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * stride;
+                for (LONG px = x0; px < x1; px++) row[px] = argb;
+            }
         }
     } else if (rp->Layer && !(rp->DrawMode & COMPLEMENT)) {
         for (struct ClipRect *cr = rp->Layer->ClipRect; cr; cr = cr->Next) {
@@ -907,9 +915,12 @@ void gfx_fill_rect_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULO
             LONG rx1 = (cr->bounds.MaxX + 1) < x1 ? (cr->bounds.MaxX + 1) : x1;
             LONG ry1 = (cr->bounds.MaxY + 1) < y1 ? (cr->bounds.MaxY + 1) : y1;
             if (rx1 <= rx0 || ry1 <= ry0) continue;
-            for (LONG py = ry0; py < ry1; py++) {
-                ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * stride;
-                for (LONG px = rx0; px < rx1; px++) row[px] = argb;
+            LONG rw = rx1 - rx0, rh = ry1 - ry0;
+            if (rw * rh < 256 || !gfx_pv_fill_rect(rp->BitMap->bm_ARGB, stride, rx0, ry0, rw, rh, argb)) {
+                for (LONG py = ry0; py < ry1; py++) {
+                    ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * stride;
+                    for (LONG px = rx0; px < rx1; px++) row[px] = argb;
+                }
             }
         }
     } else {
@@ -1128,55 +1139,109 @@ static ULONG rtg_apply_minterm(ULONG sp, ULONG dp, ULONG mt_hi, ULONG bg) {
     }
 }
 
-void BltBitMap(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, LONG xd, LONG yd, LONG w, LONG h, ULONG mt) {
+LONG BltBitMapMask(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, LONG xd, LONG yd, LONG w, LONG h, ULONG mt, ULONG mask) {
     gfx_flush_hw_blitter();
-    if (!src || !dst || w <= 0 || h <= 0) return;
+    if (!src || !dst || w <= 0 || h <= 0) return 0;
     BOOL src_rtg = bm_is_rtg(src);
     BOOL dst_rtg = bm_is_rtg(dst);
+    ULONG mt_hi = mt & 0xF0U;
+
+    if (src_rtg && dst_rtg) {
+        if (xs < 0) { xd -= xs; w += xs; xs = 0; }
+        if (ys < 0) { yd -= ys; h += ys; ys = 0; }
+        if (xd < 0) { xs -= xd; w += xd; xd = 0; }
+        if (yd < 0) { ys -= yd; h += yd; yd = 0; }
+        if (xs + w > (LONG)src->bm_Width)  w = (LONG)src->bm_Width  - xs;
+        if (xd + w > (LONG)dst->bm_Width)  w = (LONG)dst->bm_Width  - xd;
+        if (ys + h > (LONG)src->bm_Height) h = (LONG)src->bm_Height - ys;
+        if (yd + h > (LONG)dst->bm_Height) h = (LONG)dst->bm_Height - yd;
+        if (w <= 0 || h <= 0) return 0;
+        ULONG bg = gfx_pen_to_argb(NULL, 0);
+        if (w * h >= 256 && ((mask & 0xFFU) == 0xFFU)) {
+            if (gfx_pv_blit_argb(src->bm_ARGB, src->bm_Stride, xs, ys,
+                                 dst->bm_ARGB, dst->bm_Stride, xd, yd,
+                                 w, h, mt_hi, bg)) {
+                return (LONG)h;
+            }
+        }
+        LONG r_start = 0, r_end = h, r_step = 1;
+        LONG c_start = 0, c_end = w, c_step = 1;
+        if (src == dst) {
+            if (yd > ys) { r_start = h - 1; r_end = -1; r_step = -1; }
+            else if (yd == ys && xd > xs) { c_start = w - 1; c_end = -1; c_step = -1; }
+        }
+        for (LONG r = r_start; r != r_end; r += r_step) {
+            const ULONG *sr = src->bm_ARGB + (ULONG)(ys + r) * src->bm_Stride + (ULONG)xs;
+            ULONG       *dr = dst->bm_ARGB + (ULONG)(yd + r) * dst->bm_Stride + (ULONG)xd;
+            if (mt_hi == 0xC0U && c_step == 1 && (src != dst || yd != ys)) {
+                wb_memcpy(dr, sr, (size_t)w * 4U);
+            } else {
+                for (LONG c = c_start; c != c_end; c += c_step) {
+                    dr[c] = rtg_apply_minterm(sr[c], dr[c], mt_hi, bg);
+                }
+            }
+        }
+        return (LONG)h;
+    }
+
     LONG r_start = 0, r_end = h, r_step = 1;
     LONG c_start = 0, c_end = w, c_step = 1;
     if (src == dst) {
         if (yd > ys) { r_start = h - 1; r_end = -1; r_step = -1; }
         else if (yd == ys && xd > xs) { c_start = w - 1; c_end = -1; c_step = -1; }
     }
-    ULONG mt_hi = mt & 0xF0U;
-    if (src_rtg && dst_rtg) {
-        ULONG bg = gfx_pen_to_argb(NULL, 0);
-        for (LONG r = r_start; r != r_end; r += r_step) {
-            LONG sy = ys + r, dy = yd + r;
-            if (sy < 0 || dy < 0 || sy >= (LONG)src->bm_Height || dy >= (LONG)dst->bm_Height) continue;
-            for (LONG c = c_start; c != c_end; c += c_step) {
-                LONG sx = xs + c, dx = xd + c;
-                if (sx < 0 || dx < 0 || sx >= (LONG)src->bm_Width || dx >= (LONG)dst->bm_Width) continue;
-                ULONG *dp = &dst->bm_ARGB[(ULONG)dy * dst->bm_Stride + (ULONG)dx];
-                ULONG sp = src->bm_ARGB[(ULONG)sy * src->bm_Stride + (ULONG)sx];
-                *dp = rtg_apply_minterm(sp, *dp, mt_hi, bg);
-            }
-        }
-        return;
-    }
+
     if (!src_rtg && !dst_rtg) {
         ULONG sd = (src->Depth > 8) ? 8U : (ULONG)src->Depth;
         ULONG dd = (dst->Depth > 8) ? 8U : (ULONG)dst->Depth;
-        for (LONG r = r_start; r != r_end; r += r_step) {
-            LONG sy = ys + r, dy = yd + r;
-            if (sy < 0 || dy < 0 || sy >= (LONG)src->Rows || dy >= (LONG)dst->Rows) continue;
-            for (LONG c = c_start; c != c_end; c += c_step) {
-                LONG sx = xs + c, dx = xd + c;
-                if (sx < 0 || dx < 0 || (sx >> 3) >= (LONG)src->BytesPerRow || (dx >> 3) >= (LONG)dst->BytesPerRow) continue;
-                ULONG s_off = (ULONG)sy * (ULONG)src->BytesPerRow + (ULONG)(sx >> 3);
-                ULONG d_off = (ULONG)dy * (ULONG)dst->BytesPerRow + (ULONG)(dx >> 3);
-                UBYTE s_msk = (UBYTE)(0x80U >> (sx & 7));
-                UBYTE d_msk = (UBYTE)(0x80U >> (dx & 7));
-                for (ULONG p = 0; p < dd; p++) {
-                    UBYTE *dpl = dst->Planes[p];
-                    if (!dpl || dpl == (UBYTE *)(uintptr_t)0xFFFFFFFFUL) continue;
-                    ULONG sb = 0;
-                    if (p < sd) {
-                        const UBYTE *spl = src->Planes[p];
-                        if (spl == (const UBYTE *)(uintptr_t)0xFFFFFFFFUL) sb = 1U;
-                        else if (spl && (spl[s_off] & s_msk)) sb = 1U;
+        LONG planes_hit = 0;
+        if (mt_hi == 0xC0U && ((xs & 7) == 0) && ((xd & 7) == 0) && ((w & 7) == 0) &&
+            xs >= 0 && ys >= 0 && xd >= 0 && yd >= 0 &&
+            (ys + h) <= (LONG)src->Rows && (yd + h) <= (LONG)dst->Rows &&
+            ((xs + w) >> 3) <= (LONG)src->BytesPerRow && ((xd + w) >> 3) <= (LONG)dst->BytesPerRow) {
+            size_t nb = (size_t)(w >> 3);
+            for (ULONG p = 0; p < dd; p++) {
+                if (!((mask >> p) & 1U)) continue;
+                UBYTE *dpl = dst->Planes[p];
+                if (!dpl || dpl == (UBYTE *)(uintptr_t)0xFFFFFFFFUL) continue;
+                const UBYTE *spl = (p < sd) ? src->Planes[p] : NULL;
+                for (LONG r = r_start; r != r_end; r += r_step) {
+                    UBYTE *drow = dpl + (ULONG)(yd + r) * (ULONG)dst->BytesPerRow + (ULONG)(xd >> 3);
+                    if (!spl) wb_memset(drow, 0, nb);
+                    else if (spl == (const UBYTE *)(uintptr_t)0xFFFFFFFFUL) wb_memset(drow, 0xFF, nb);
+                    else {
+                        const UBYTE *srow = spl + (ULONG)(ys + r) * (ULONG)src->BytesPerRow + (ULONG)(xs >> 3);
+                        if (drow == srow) continue;
+                        if (drow > srow && drow < srow + nb) {
+                            for (size_t bi = nb; bi > 0; bi--) drow[bi - 1] = srow[bi - 1];
+                        } else {
+                            wb_memcpy(drow, srow, nb);
+                        }
                     }
+                }
+                planes_hit++;
+            }
+            return planes_hit;
+        }
+        for (ULONG p = 0; p < dd; p++) {
+            if (!((mask >> p) & 1U)) continue;
+            UBYTE *dpl = dst->Planes[p];
+            if (!dpl || dpl == (UBYTE *)(uintptr_t)0xFFFFFFFFUL) continue;
+            planes_hit++;
+            const UBYTE *spl = (p < sd) ? src->Planes[p] : NULL;
+            for (LONG r = r_start; r != r_end; r += r_step) {
+                LONG sy = ys + r, dy = yd + r;
+                if (sy < 0 || dy < 0 || sy >= (LONG)src->Rows || dy >= (LONG)dst->Rows) continue;
+                for (LONG c = c_start; c != c_end; c += c_step) {
+                    LONG sx = xs + c, dx = xd + c;
+                    if (sx < 0 || dx < 0 || (sx >> 3) >= (LONG)src->BytesPerRow || (dx >> 3) >= (LONG)dst->BytesPerRow) continue;
+                    ULONG s_off = (ULONG)sy * (ULONG)src->BytesPerRow + (ULONG)(sx >> 3);
+                    ULONG d_off = (ULONG)dy * (ULONG)dst->BytesPerRow + (ULONG)(dx >> 3);
+                    UBYTE s_msk = (UBYTE)(0x80U >> (sx & 7));
+                    UBYTE d_msk = (UBYTE)(0x80U >> (dx & 7));
+                    ULONG sb = 0;
+                    if (spl == (const UBYTE *)(uintptr_t)0xFFFFFFFFUL) sb = 1U;
+                    else if (spl && (spl[s_off] & s_msk)) sb = 1U;
                     ULONG db = (dpl[d_off] & d_msk) ? 1U : 0U;
                     ULONG out_bit = (mt >> (4U + (sb << 1) + db)) & 1U;
                     if (out_bit) dpl[d_off] |= d_msk;
@@ -1184,33 +1249,38 @@ void BltBitMap(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, L
                 }
             }
         }
-        return;
+        return planes_hit;
     }
+
     if (!src_rtg && dst_rtg) {
         ULONG sd = (src->Depth > 8) ? 8U : (ULONG)src->Depth;
         ULONG pmask = (1UL << (sd ? sd : 1U)) - 1UL;
         ULONG bg = gfx_pen_to_argb(NULL, 0);
+        ULONG lut[256];
+        for (ULONG pi = 0; pi < 256U; pi++) lut[pi] = gfx_pen_to_argb(NULL, pi);
         for (LONG r = r_start; r != r_end; r += r_step) {
             LONG sy = ys + r, dy = yd + r;
             if (sy < 0 || dy < 0 || sy >= (LONG)src->Rows || dy >= (LONG)dst->bm_Height) continue;
             for (LONG c = c_start; c != c_end; c += c_step) {
                 LONG sx = xs + c, dx = xd + c;
                 if (sx < 0 || dx < 0 || (sx >> 3) >= (LONG)src->BytesPerRow || dx >= (LONG)dst->bm_Width) continue;
-                ULONG pen = bm_planar_read_pen(src, sx, sy);
+                ULONG pen = bm_planar_read_pen(src, sx, sy) & mask;
                 ULONG *dp = &dst->bm_ARGB[(ULONG)dy * dst->bm_Stride + (ULONG)dx];
                 if (mt_hi == 0x00U)      *dp = bg;
-                else if (mt_hi == 0x30U) *dp = gfx_pen_to_argb(NULL, pen ^ pmask);
+                else if (mt_hi == 0x30U) *dp = lut[(pen ^ pmask) & 0xFFU];
                 else if (mt_hi == 0x50U) *dp = 0xFF000000U | ((~(*dp)) & 0x00FFFFFFU);
                 else if (mt_hi == 0x60U) { if (pen) *dp = 0xFF000000U | ((~(*dp)) & 0x00FFFFFFU); }
-                else if (mt_hi == 0x80U) *dp = pen ? (0xFF000000U | ((gfx_pen_to_argb(NULL, pen) & *dp) & 0x00FFFFFFU)) : bg;
-                else if (mt_hi == 0xE0U) { if (pen) *dp = gfx_pen_to_argb(NULL, pen); }
+                else if (mt_hi == 0x80U) *dp = pen ? (0xFF000000U | ((lut[pen & 0xFFU] & *dp) & 0x00FFFFFFU)) : bg;
+                else if (mt_hi == 0xE0U) { if (pen) *dp = lut[pen & 0xFFU]; }
                 else if (mt_hi == 0xF0U) *dp = 0xFFFFFFFFU;
-                else                     *dp = gfx_pen_to_argb(NULL, pen);
+                else                     *dp = lut[pen & 0xFFU];
             }
         }
-        return;
+        return (LONG)h;
     }
+
     /* RTG -> Planar */
+    ULONG dd = (dst->Depth > 8) ? 8U : (ULONG)dst->Depth;
     for (LONG r = r_start; r != r_end; r += r_step) {
         LONG sy = ys + r, dy = yd + r;
         if (sy < 0 || dy < 0 || sy >= (LONG)src->bm_Height || dy >= (LONG)dst->Rows) continue;
@@ -1218,10 +1288,10 @@ void BltBitMap(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, L
             LONG sx = xs + c, dx = xd + c;
             if (sx < 0 || dx < 0 || sx >= (LONG)src->bm_Width || (dx >> 3) >= (LONG)dst->BytesPerRow) continue;
             ULONG spen = argb_to_pen(NULL, src->bm_ARGB[(ULONG)sy * src->bm_Stride + (ULONG)sx]);
-            ULONG dd = (dst->Depth > 8) ? 8U : (ULONG)dst->Depth;
             ULONG d_off = (ULONG)dy * (ULONG)dst->BytesPerRow + (ULONG)(dx >> 3);
             UBYTE d_msk = (UBYTE)(0x80U >> (dx & 7));
             for (ULONG p = 0; p < dd; p++) {
+                if (!((mask >> p) & 1U)) continue;
                 UBYTE *dpl = dst->Planes[p];
                 if (!dpl || dpl == (UBYTE *)(uintptr_t)0xFFFFFFFFUL) continue;
                 ULONG sb = (spen >> p) & 1U;
@@ -1232,6 +1302,11 @@ void BltBitMap(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, L
             }
         }
     }
+    return (LONG)h;
+}
+
+LONG BltBitMap(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst, LONG xd, LONG yd, LONG w, LONG h, ULONG mt) {
+    return BltBitMapMask(src, xs, ys, dst, xd, yd, w, h, mt, 0xFFUL);
 }
 
 void BltBitMapRastPort(const struct BitMap *src, LONG xs, LONG ys, struct RastPort *rp, LONG xd, LONG yd, LONG w, LONG h, ULONG mt) {
@@ -1330,12 +1405,17 @@ void gfx_blit_argb_opaque(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, c
     if (dx0 >= dx1 || dy0 >= dy1) return;
 
     if (!rp->Layer) {
-        size_t span_bytes = (size_t)(dx1 - dx0) * 4U;
+        LONG rw = dx1 - dx0, rh = dy1 - dy0;
         LONG sx0 = dx0 - ox;
-        for (LONG dy = dy0; dy < dy1; dy++) {
-            const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride + (ULONG)sx0;
-            ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride + (ULONG)dx0;
-            wb_memcpy(drow, srow, span_bytes);
+        if (rw * rh < 256 || !gfx_pv_blit_argb(src, (ULONG)src_stride, sx0, dy0 - oy,
+                                               rp->BitMap->bm_ARGB, dst_stride, dx0, dy0,
+                                               rw, rh, 0xC0U, 0U)) {
+            size_t span_bytes = (size_t)rw * 4U;
+            for (LONG dy = dy0; dy < dy1; dy++) {
+                const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride + (ULONG)sx0;
+                ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride + (ULONG)dx0;
+                wb_memcpy(drow, srow, span_bytes);
+            }
         }
     } else if (!rp->Layer->ClipRegion) {
         const struct Layer *lay = rp->Layer;
@@ -1352,12 +1432,17 @@ void gfx_blit_argb_opaque(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, c
             if (rx1 > cr->bounds.MaxX + 1) rx1 = cr->bounds.MaxX + 1;
             if (ry1 > cr->bounds.MaxY + 1) ry1 = cr->bounds.MaxY + 1;
             if (rx0 >= rx1 || ry0 >= ry1) continue;
-            size_t span_bytes = (size_t)(rx1 - rx0) * 4U;
+            LONG rw = rx1 - rx0, rh = ry1 - ry0;
             LONG sx0 = rx0 - ox;
-            for (LONG dy = ry0; dy < ry1; dy++) {
-                const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride + (ULONG)sx0;
-                ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride + (ULONG)rx0;
-                wb_memcpy(drow, srow, span_bytes);
+            if (rw * rh < 256 || !gfx_pv_blit_argb(src, (ULONG)src_stride, sx0, ry0 - oy,
+                                                   rp->BitMap->bm_ARGB, dst_stride, rx0, ry0,
+                                                   rw, rh, 0xC0U, 0U)) {
+                size_t span_bytes = (size_t)rw * 4U;
+                for (LONG dy = ry0; dy < ry1; dy++) {
+                    const ULONG *srow = src + (ULONG)(dy - oy) * (ULONG)src_stride + (ULONG)sx0;
+                    ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * dst_stride + (ULONG)rx0;
+                    wb_memcpy(drow, srow, span_bytes);
+                }
             }
         }
     } else {
@@ -2552,6 +2637,9 @@ static inline uint16_t blt_eval_minterm(uint16_t a, uint16_t b, uint16_t c, uint
     }
 }
 
+static BOOL g_blt_zero = TRUE;
+BOOL gfx_hw_blt_zero_flag(void) { return g_blt_zero; }
+
 int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
     if (!regs) return 0;
     uint16_t bltsize = blt_r16(regs, 0x58U);
@@ -2577,7 +2665,6 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
 
     uint16_t bltcon0 = blt_r16(regs, 0x40U);
     uint16_t bltcon1 = blt_r16(regs, 0x42U);
-    if (bltcon1 & 0x0001U) return 0; /* LINE mode not handled here */
 
     uint32_t ash  = (uint32_t)(bltcon0 >> 12);
     uint32_t usea = (bltcon0 & 0x0800U) != 0U;
@@ -2586,13 +2673,6 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
     uint32_t used = (bltcon0 & 0x0100U) != 0U;
     uint32_t lf   = (uint32_t)(bltcon0 & 0x00FFU);
 
-    uint32_t bsh  = (uint32_t)(bltcon1 >> 12);
-    uint32_t desc = (bltcon1 & 0x0002U) != 0U;
-
-    uint16_t fwmask = blt_r16(regs, 0x44U);
-    uint16_t lwmask = blt_r16(regs, 0x46U);
-
-    /* Keep full 32-bit addresses so Exec allocations at $D0xxxxxx work intact */
     uint32_t cpt = blt_r32(regs, 0x48U) & ~1U;
     uint32_t bpt = blt_r32(regs, 0x4CU) & ~1U;
     uint32_t apt = blt_r32(regs, 0x50U) & ~1U;
@@ -2606,6 +2686,79 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
     uint16_t cdat = blt_r16(regs, 0x70U);
     uint16_t bdat = blt_r16(regs, 0x72U);
     uint16_t adat = blt_r16(regs, 0x74U);
+
+    /* Hardware Line Mode (BLTCON1 bit 0 = 1) */
+    if (bltcon1 & 0x0001U) {
+#ifdef PFS3_FREESTANDING
+        if (cpt < 0x1000U || (cpt >= 0x00DFF000U && cpt < 0x01000000U)) return 0;
+#endif
+        int32_t err  = (int32_t)(int16_t)(apt & 0xFFFFU);
+        uint32_t oct = (uint32_t)((bltcon1 >> 2) & 7U);
+        BOOL sign    = (bltcon1 & 0x0040U) != 0U;
+        BOOL sing    = (bltcon1 & 0x0002U) != 0U;
+        uint32_t bsh = (uint32_t)(bltcon1 >> 12);
+        uint32_t px  = ash;
+        uint32_t cur_c = cpt;
+        uint16_t pat_idx = (uint16_t)bsh;
+        uint32_t all_zero = 1U;
+        /* Octant decode: bit2=SUD, bit1=SUL, bit0=AUL */
+        int32_t dx_major = (oct & 4U) ? ((oct & 1U) ? -1 : 1) : ((oct & 2U) ? -1 : 1);
+        int32_t dy_major = (oct & 4U) ? ((oct & 2U) ? -cmod : cmod) : ((oct & 1U) ? -cmod : cmod);
+        BOOL swap_xy = (oct & 4U) == 0U;
+        BOOL drew_row = FALSE;
+
+        for (uint32_t i = 0; i < h; i++) {
+            uint16_t bbit = (uint16_t)((bdat >> (pat_idx & 15U)) & 1U);
+            if (!sing || !drew_row) {
+                uint16_t oldw = blt_mem_r16(ptr_base, cur_c);
+                uint16_t a_m  = (uint16_t)((adat & 0x8000U) >> px);
+                if (!a_m) a_m = (uint16_t)(0x8000U >> px);
+                uint16_t b_m  = bbit ? 0xFFFFU : 0x0000U;
+                uint16_t neww = blt_eval_minterm(a_m, b_m, oldw, lf);
+                if (neww != 0U) all_zero = 0U;
+                blt_mem_w16(ptr_base, cur_c, neww);
+                drew_row = TRUE;
+            }
+            pat_idx = (uint16_t)((pat_idx + 1U) & 15U);
+
+            /* Advance major axis */
+            if (!swap_xy) {
+                if (dx_major > 0) { px++; if (px >= 16U) { px = 0U; cur_c += 2U; } }
+                else { if (px == 0U) { px = 15U; cur_c -= 2U; } else px--; }
+            } else {
+                cur_c = (uint32_t)((int32_t)cur_c + dy_major);
+                drew_row = FALSE;
+            }
+            /* Error term & minor axis */
+            if (sign) {
+                err += bmod;
+            } else {
+                err += amod;
+                if (!swap_xy) {
+                    cur_c = (uint32_t)((int32_t)cur_c + dy_major);
+                    drew_row = FALSE;
+                } else {
+                    if (dx_major > 0) { px++; if (px >= 16U) { px = 0U; cur_c += 2U; } }
+                    else { if (px == 0U) { px = 15U; cur_c -= 2U; } else px--; }
+                }
+            }
+            sign = (err < 0);
+        }
+        blt_w32(regs, 0x48U, cur_c);
+        blt_w32(regs, 0x54U, cur_c);
+        g_blt_zero = (all_zero != 0U) ? TRUE : FALSE;
+        return 1;
+    }
+
+    uint32_t bsh  = (uint32_t)(bltcon1 >> 12);
+    uint32_t desc = (bltcon1 & 0x0002U) != 0U;
+    BOOL ife = (bltcon1 & 0x0008U) != 0U;
+    BOOL efe = (bltcon1 & 0x0010U) != 0U;
+    BOOL do_fill = (desc != 0U) && (ife || efe);
+    uint32_t fci = (bltcon1 & 0x0004U) != 0U ? 1U : 0U;
+
+    uint16_t fwmask = blt_r16(regs, 0x44U);
+    uint16_t lwmask = blt_r16(regs, 0x46U);
 
 #ifdef PFS3_FREESTANDING
     if (usea && apt < 0x1000U) return 0;
@@ -2625,8 +2778,10 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
 
     uint16_t a_prev = 0U;
     uint16_t b_prev = 0U;
+    uint32_t all_zero = 1U;
 
     for (uint32_t y = 0; y < h; y++) {
+        uint32_t fill_carry = fci;
         for (uint32_t x = 0; x < w; x++) {
             uint16_t a_raw;
             if (usea) {
@@ -2675,6 +2830,17 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
             }
 
             uint16_t res = blt_eval_minterm(a_sh, b_sh, c_raw, lf);
+            if (do_fill) {
+                uint16_t fout = 0U;
+                for (uint32_t bi = 0; bi < 16U; bi++) {
+                    uint32_t bit = (uint32_t)((res >> bi) & 1U);
+                    uint32_t out_b = ife ? (fill_carry | bit) : (fill_carry ^ bit);
+                    if (bit) fill_carry ^= 1U;
+                    if (out_b) fout |= (uint16_t)(1U << bi);
+                }
+                res = fout;
+            }
+            if (res != 0U) all_zero = 0U;
             if (used) {
                 blt_mem_w16(ptr_base, dpt, res);
                 dpt += (uint32_t)step;
@@ -2690,6 +2856,7 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
     if (useb) blt_w32(regs, 0x4CU, bpt);
     if (usec) blt_w32(regs, 0x48U, cpt);
     if (used) blt_w32(regs, 0x54U, dpt);
+    g_blt_zero = (all_zero != 0U) ? TRUE : FALSE;
     return 1;
 }
 
@@ -2704,21 +2871,27 @@ void OwnBlitter(void) { gfx_flush_hw_blitter(); }
 void DisownBlitter(void) { gfx_flush_hw_blitter(); }
 void WaitTOF(void) {
 #ifdef PFS3_FREESTANDING
-    uint32_t st = pv_r32(KPV_RTC_BASE + 0x08);
-    while ((pv_r32(KPV_RTC_BASE + 0x08) - st) < 16U) { }
+    gfx_wait_vblank();
 #endif
 }
 
 void BltClear(APTR memBlock, ULONG byteCount, ULONG flags) {
     gfx_flush_hw_blitter();
     if (!memBlock || byteCount == 0) return;
-    if (flags & 2U) { /* pattern in high 16 bits */
-        ULONG pat = flags >> 16;
+    ULONG total = byteCount;
+    if (flags & 4U) { /* rows in high 16 bits, bytes-per-row in low 16 bits */
+        ULONG rows = (byteCount >> 16) & 0xFFFFU;
+        ULONG bpr  = byteCount & 0xFFFFU;
+        total = rows * bpr;
+        if (total == 0) return;
+    }
+    if (flags & 2U) { /* 16-bit pattern in high 16 bits */
+        UWORD pat = (UWORD)(flags >> 16);
         UWORD *wp = (UWORD *)memBlock;
-        ULONG nw = byteCount / 2U;
-        for (ULONG i = 0; i < nw; i++) wp[i] = (UWORD)pat;
+        ULONG nw = total / 2U;
+        for (ULONG i = 0; i < nw; i++) wp[i] = pat;
     } else {
-        wb_memset(memBlock, 0, byteCount);
+        wb_memset(memBlock, 0, total);
     }
 }
 
@@ -2766,16 +2939,32 @@ void BltPattern(struct RastPort *rp, const UBYTE *mask, LONG xMin, LONG yMin,
                 LONG xMax, LONG yMax, ULONG maskBPR) {
     gfx_flush_hw_blitter();
     if (!rp || xMax < xMin || yMax < yMin) return;
-    if (!mask) { RectFill(rp, xMin, yMin, xMax, yMax); return; }
+    const UWORD *ptrn = rp->AreaPtrn;
+    LONG ph = (ptrn && rp->AreaPtSz >= 0) ? (1L << (rp->AreaPtSz & 7)) : 0;
+    if (!mask && !ptrn) { RectFill(rp, xMin, yMin, xMax, yMax); return; }
+    BOOL dst_rtg = (rp->BitMap && bm_is_rtg(rp->BitMap)) ? TRUE : FALSE;
+    ULONG fg = active_fg(rp);
+    ULONG bg = gfx_pen_to_argb(rp, rp->BgPen);
+    BOOL jam2 = ((rp->DrawMode & 3U) == JAM2);
+    BOOL inv = (rp->DrawMode & INVERSVID) != 0;
+    LONG ox = rp->OriginX, oy = rp->OriginY;
     for (LONG y = yMin; y <= yMax; y++) {
-        const UBYTE *row = mask + (ULONG)(y - yMin) * maskBPR;
+        const UBYTE *mrow = mask ? (mask + (ULONG)(y - yMin) * maskBPR) : NULL;
+        UWORD pword = (ptrn && ph > 0) ? ptrn[(ULONG)(y & (ph - 1))] : 0xFFFFU;
         for (LONG x = xMin; x <= xMax; x++) {
             LONG sx = x - xMin;
-            if ((row[sx >> 3] & (0x80U >> (sx & 7))) != 0) {
-                WritePixel(rp, x, y);
+            if (mrow && (mrow[sx >> 3] & (0x80U >> (sx & 7))) == 0) continue;
+            BOOL pbit = ((pword & (0x8000U >> (x & 15))) != 0) ^ inv;
+            if (dst_rtg) {
+                if (pbit) put_px_clip(rp, x + ox, y + oy, fg);
+                else if (jam2) put_px_clip(rp, x + ox, y + oy, bg);
+            } else {
+                if (pbit) WritePixel(rp, x, y);
+                else if (jam2) bm_planar_write_pen(rp->BitMap, x + ox, y + oy, rp->BgPen, JAM1);
             }
         }
     }
+    if (dst_rtg) gfx_invalidate_rect(xMin + ox, yMin + oy, xMax - xMin + 1, yMax - yMin + 1);
 }
 
 void PolyDraw(struct RastPort *rp, LONG count, const WORD *polyTable) {

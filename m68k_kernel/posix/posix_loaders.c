@@ -9481,6 +9481,67 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else {
                     res = -EINVAL;
                 }
+            } else if (d1 == 38) { /* AMIGA_LVO_GPU_BLT_CTL */
+                int subop = (int)d2;
+                if (subop == 0) {
+                    struct GfxGPUInfo gi;
+                    k68_memset(&gi, 0, sizeof(gi));
+                    BOOL ok = gfx_query_gpu_info(&gi);
+                    if (!d3 || u_copy_to(p, d3, &gi, sizeof(gi)) != 0) { res = -EFAULT; break; }
+                    res = ok ? 0 : -ENODEV;
+                } else if (subop == 1) {
+                    struct { uint32_t dst_ptr, dst_stride; int32_t x, y, w, h; uint32_t color; } freq;
+                    if (!d3 || u_copy_from(p, &freq, d3, sizeof(freq)) != 0) { res = -EFAULT; break; }
+                    if (freq.w <= 0 || freq.h <= 0 || !freq.dst_ptr || !freq.dst_stride) { res = -EINVAL; break; }
+                    uint64_t bytes = (uint64_t)(freq.y + freq.h - 1) * (uint64_t)freq.dst_stride * 4ULL +
+                                     (uint64_t)(freq.x + freq.w) * 4ULL;
+                    if (bytes > (4ULL << 20)) { res = -EINVAL; break; }
+                    ULONG *kbuf = (ULONG *)exec_alloc_vec((ULONG)bytes, MEMF_PUBLIC);
+                    if (!kbuf) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, kbuf, freq.dst_ptr, (size_t)bytes) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                    if (!gfx_pv_fill_rect(kbuf, freq.dst_stride, freq.x, freq.y, freq.w, freq.h, freq.color)) {
+                        for (int32_t ry = 0; ry < freq.h; ry++) {
+                            ULONG *row = kbuf + (ULONG)(freq.y + ry) * freq.dst_stride + (ULONG)freq.x;
+                            for (int32_t rx = 0; rx < freq.w; rx++) row[rx] = freq.color;
+                        }
+                    }
+                    int cerr = u_copy_to(p, freq.dst_ptr, kbuf, (size_t)bytes);
+                    exec_free_vec(kbuf);
+                    res = (cerr == 0) ? 0 : -EFAULT;
+                } else if (subop == 2) {
+                    struct { uint32_t src_ptr, src_stride; int32_t sx, sy; uint32_t dst_ptr, dst_stride; int32_t dx, dy, w, h; uint32_t op_param, key_argb; } breq;
+                    if (!d3 || u_copy_from(p, &breq, d3, sizeof(breq)) != 0) { res = -EFAULT; break; }
+                    if (breq.w <= 0 || breq.h <= 0 || !breq.src_ptr || !breq.dst_ptr) { res = -EINVAL; break; }
+                    if (!breq.src_stride) breq.src_stride = (uint32_t)breq.w;
+                    if (!breq.dst_stride) breq.dst_stride = (uint32_t)breq.w;
+                    uint64_t sb = (uint64_t)(breq.sy + breq.h - 1) * (uint64_t)breq.src_stride * 4ULL +
+                                  (uint64_t)(breq.sx + breq.w) * 4ULL;
+                    uint64_t db = (uint64_t)(breq.dy + breq.h - 1) * (uint64_t)breq.dst_stride * 4ULL +
+                                  (uint64_t)(breq.dx + breq.w) * 4ULL;
+                    if (sb > (4ULL << 20) || db > (4ULL << 20)) { res = -EINVAL; break; }
+                    ULONG *ks = (ULONG *)exec_alloc_vec((ULONG)sb, MEMF_PUBLIC);
+                    ULONG *kd = (ULONG *)exec_alloc_vec((ULONG)db, MEMF_PUBLIC);
+                    if (!ks || !kd) { if (ks) exec_free_vec(ks); if (kd) exec_free_vec(kd); res = -ENOMEM; break; }
+                    if (u_copy_from(p, ks, breq.src_ptr, (size_t)sb) != 0 ||
+                        u_copy_from(p, kd, breq.dst_ptr, (size_t)db) != 0) {
+                        exec_free_vec(ks); exec_free_vec(kd); res = -EFAULT; break;
+                    }
+                    if (!gfx_pv_blit_argb(ks, breq.src_stride, breq.sx, breq.sy,
+                                          kd, breq.dst_stride, breq.dx, breq.dy,
+                                          breq.w, breq.h, breq.op_param, breq.key_argb)) {
+                        for (int32_t ry = 0; ry < breq.h; ry++) {
+                            const ULONG *sr = ks + (ULONG)(breq.sy + ry) * breq.src_stride + (ULONG)breq.sx;
+                            ULONG *dr = kd + (ULONG)(breq.dy + ry) * breq.dst_stride + (ULONG)breq.dx;
+                            for (int32_t rx = 0; rx < breq.w; rx++) dr[rx] = sr[rx];
+                        }
+                    }
+                    int cerr = u_copy_to(p, breq.dst_ptr, kd, (size_t)db);
+                    exec_free_vec(ks);
+                    exec_free_vec(kd);
+                    res = (cerr == 0) ? 0 : -EFAULT;
+                } else {
+                    res = -EINVAL;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

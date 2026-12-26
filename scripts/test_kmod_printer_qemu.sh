@@ -97,8 +97,9 @@ def main():
         if not ok:
             print("FAIL: Workbench 3.2 did not boot")
             sys.exit(1)
-        for tok in ("sample_drv.kmod", "gfx_rtg.kmod", "audio_ac97.kmod", "printer_spool.kmod",
-                    "[KMOD-GFX]", "[KMOD-AC97]", "[PRN-KMOD]", "KMods=4"):
+        for tok in ("sample_drv.kmod", "gfx_rtg.kmod", "gpu_intel.kmod", "gpu_amd.kmod", "gpu_nvidia.kmod",
+                    "audio_ac97.kmod", "printer_spool.kmod",
+                    "[KMOD-GFX]", "[KMOD-AC97]", "[PRN-KMOD]", "KMods=7"):
             if tok not in log:
                 print(f"FAIL: missing boot token '{tok}'")
                 sys.exit(1)

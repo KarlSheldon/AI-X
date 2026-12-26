@@ -93,6 +93,34 @@ static void pci_probe_func(uint8_t bus, uint8_t dev, uint8_t func) {
                 }
             }
         }
+        /* Safely size memory BARs on display controllers (class 0x03) for VRAM/aperture detection */
+        if (d->class_code == 0x03U) {
+            uint16_t cmd_orig = pci_cfg_read16(bus, dev, func, 0x04);
+            pci_cfg_write16(bus, dev, func, 0x04, (uint16_t)(cmd_orig & ~0x0002U));
+            for (int b = 0; b < 6; b++) {
+                if (d->bar_is_io[b] || !d->bar[b]) continue;
+                uint16_t off = (uint16_t)(0x10 + b * 4);
+                uint32_t orig_lo = pci_cfg_read32(bus, dev, func, off);
+                uint32_t type = (orig_lo >> 1) & 3U;
+                pci_cfg_write32(bus, dev, func, off, 0xFFFFFFFFU);
+                uint32_t sz_lo = pci_cfg_read32(bus, dev, func, off);
+                if (type == 2 && b < 5) {
+                    uint32_t orig_hi = pci_cfg_read32(bus, dev, func, (uint16_t)(off + 4));
+                    pci_cfg_write32(bus, dev, func, (uint16_t)(off + 4), 0xFFFFFFFFU);
+                    uint32_t sz_hi = pci_cfg_read32(bus, dev, func, (uint16_t)(off + 4));
+                    pci_cfg_write32(bus, dev, func, off, orig_lo);
+                    pci_cfg_write32(bus, dev, func, (uint16_t)(off + 4), orig_hi);
+                    uint64_t mask = (((uint64_t)sz_hi) << 32) | (uint64_t)(sz_lo & ~0xFU);
+                    if (mask && mask != ~0xFULL) d->bar_size[b] = (~mask) + 1ULL;
+                    b++;
+                } else {
+                    pci_cfg_write32(bus, dev, func, off, orig_lo);
+                    uint32_t mask = sz_lo & ~0xFU;
+                    if (mask && mask != 0xFFFFFFF0U) d->bar_size[b] = (uint64_t)((~mask) + 1U);
+                }
+            }
+            pci_cfg_write16(bus, dev, func, 0x04, cmd_orig);
+        }
     }
 }
 

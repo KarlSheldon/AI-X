@@ -60,8 +60,30 @@ struct BitMap *AllocBitMap(ULONG sizex, ULONG sizey, ULONG depth, ULONG flags, s
 void FreeBitMap(struct BitMap *bm);
 void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height);
 
-/* OCS/ECS $00DFF000 software Blitter engine (host-testable) */
+/* OCS/ECS/AGA $00DFF000 software Blitter engine (host-testable) */
 int  gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base);
 void gfx_flush_hw_blitter(void);
+BOOL gfx_hw_blt_zero_flag(void);
+
+/* Hardware GPU capabilities / telemetry query (Intel/AMD/NVIDIA/.kmod) */
+#define GFX_GPU_CAP_WC_VRAM      (1U << 0)
+#define GFX_GPU_CAP_HW_BLIT_2D   (1U << 1)
+#define GFX_GPU_CAP_HW_FILL_2D   (1U << 2)
+#define GFX_GPU_CAP_HW_VSYNC     (1U << 3)
+#define GFX_GPU_CAP_HW_CURSOR    (1U << 4)
+#define GFX_GPU_CAP_HW_MODESET   (1U << 5)
+#define GFX_GPU_CAP_FAST_BE_BLIT (1U << 6)
+#define GFX_GPU_CAP_HW_MASK_BLIT (1U << 7)
+
+struct GfxGPUInfo {
+    UWORD vendor_id;
+    UWORD device_id;
+    ULONG caps;
+    ULONG vram_mb;
+    char  name[64];
+};
+
+BOOL gfx_query_gpu_info(struct GfxGPUInfo *out);
+void gfx_wait_vblank(void);
 
 #endif

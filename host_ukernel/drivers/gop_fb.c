@@ -246,6 +246,8 @@ uint32_t fb_height(void) { return g_h; }
 uint32_t fb_pitch(void) { return g_pitch; }
 uint32_t *fb_ptr(void) { return g_fb; }
 uint32_t fb_format(void) { return g_fmt; }
+uint64_t fb_phys(void) { return g_fb_phys; }
+uint64_t fb_size(void) { return g_fb_size; }
 
 void fb_clear(uint32_t argb) {
     if (g_gpu_ops && g_gpu_ops->clear) { g_gpu_ops->clear(argb); return; }
@@ -269,6 +271,31 @@ void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb)
     }
 }
 
+void fb_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h) {
+    if (g_gpu_ops && g_gpu_ops->copy_rect) { g_gpu_ops->copy_rect(sx, sy, dx, dy, w, h); return; }
+    if (!g_fb || w == 0 || h == 0 || sx >= g_w || sy >= g_h || dx >= g_w || dy >= g_h) return;
+    if (sx + w > g_w) w = g_w - sx;
+    if (dx + w > g_w) w = g_w - dx;
+    if (sy + h > g_h) h = g_h - sy;
+    if (dy + h > g_h) h = g_h - dy;
+    int rev_y = (dy > sy);
+    int rev_x = (dy == sy && dx > sx);
+    for (uint32_t i = 0; i < h; i++) {
+        uint32_t r = rev_y ? (h - 1U - i) : i;
+        const uint32_t *sr = g_fb + (size_t)(sy + r) * g_pitch + sx;
+        uint32_t *dr = g_fb + (size_t)(dy + r) * g_pitch + dx;
+        if (rev_x) { for (uint32_t j = w; j > 0; j--) dr[j - 1U] = sr[j - 1U]; }
+        else       { for (uint32_t c = 0; c < w; c++) dr[c] = sr[c]; }
+    }
+}
+
+void fb_wait_vblank(void) {
+    if (g_gpu_ops && g_gpu_ops->wait_vblank) { g_gpu_ops->wait_vblank(); return; }
+    /* Fallback VGA status register 0x3DA bit 3 (vertical retrace) with bounded timeout */
+    for (uint32_t t = 0; t < 200000U && (inb(0x3DA) & 0x08U); t++) cpu_pause();
+    for (uint32_t t = 0; t < 200000U && !(inb(0x3DA) & 0x08U); t++) cpu_pause();
+}
+
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch) {
     if (g_gpu_ops && g_gpu_ops->blit_argb) { g_gpu_ops->blit_argb(x, y, w, h, src, src_pitch); return; }
     if (!g_fb || !src || x >= g_w || y >= g_h) return;
@@ -286,6 +313,10 @@ void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint
     if (src_stride == 0) src_stride = w;
     if (x + w > g_w) w = g_w - x;
     if (y + h > g_h) h = g_h - y;
+    if (g_gpu_ops && g_gpu_ops->blit_argb_be) {
+        g_gpu_ops->blit_argb_be(x, y, w, h, src_be, src_stride);
+        return;
+    }
     if (g_gpu_ops && g_gpu_ops->blit_argb) {
         uint32_t rowbuf[2048];
         for (uint32_t r = 0; r < h; r++) {

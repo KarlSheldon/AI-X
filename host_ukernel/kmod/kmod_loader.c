@@ -1,4 +1,5 @@
 #include "ukernel.h"
+#include "gpu_hw.h"
 
 /* Dynamic ELF64 relocatable object (.kmod) loader */
 typedef struct __attribute__((packed)) {
@@ -70,6 +71,28 @@ static const kmod_export_t g_exports[] = {
     { "fb_pitch",           (uint64_t)(uintptr_t)fb_pitch },
     { "fb_ptr",             (uint64_t)(uintptr_t)fb_ptr },
     { "fb_format",          (uint64_t)(uintptr_t)fb_format },
+    { "fb_phys",            (uint64_t)(uintptr_t)fb_phys },
+    { "fb_size",            (uint64_t)(uintptr_t)fb_size },
+    { "fb_wait_vblank",     (uint64_t)(uintptr_t)fb_wait_vblank },
+    { "vmm_map_wc",         (uint64_t)(uintptr_t)vmm_map_wc },
+    { "vmm_has_pat_wc",     (uint64_t)(uintptr_t)vmm_has_pat_wc },
+    { "gpu_hw_set_info",    (uint64_t)(uintptr_t)gpu_hw_set_info },
+    { "gpu_hw_get_info",    (uint64_t)(uintptr_t)gpu_hw_get_info },
+    { "gpu_hw_record_op",   (uint64_t)(uintptr_t)gpu_hw_record_op },
+    { "gpu_fast_fill_argb", (uint64_t)(uintptr_t)gpu_fast_fill_argb },
+    { "gpu_fast_blit_argb", (uint64_t)(uintptr_t)gpu_fast_blit_argb },
+    { "gpu_fast_blit_argb_be", (uint64_t)(uintptr_t)gpu_fast_blit_argb_be },
+    { "gpu_fast_copy_rect", (uint64_t)(uintptr_t)gpu_fast_copy_rect },
+    { "gpu_classify_intel", (uint64_t)(uintptr_t)gpu_classify_intel },
+    { "gpu_classify_amd",   (uint64_t)(uintptr_t)gpu_classify_amd },
+    { "gpu_classify_nvidia",(uint64_t)(uintptr_t)gpu_classify_nvidia },
+    { "gpu_intel_emit_xy_color_blt",    (uint64_t)(uintptr_t)gpu_intel_emit_xy_color_blt },
+    { "gpu_intel_emit_xy_src_copy_blt", (uint64_t)(uintptr_t)gpu_intel_emit_xy_src_copy_blt },
+    { "gpu_intel_emit_mi_flush_dw",     (uint64_t)(uintptr_t)gpu_intel_emit_mi_flush_dw },
+    { "gpu_amd_emit_sdma_const_fill",   (uint64_t)(uintptr_t)gpu_amd_emit_sdma_const_fill },
+    { "gpu_amd_emit_sdma_copy",         (uint64_t)(uintptr_t)gpu_amd_emit_sdma_copy },
+    { "gpu_nvidia_emit_nv2d_fill",      (uint64_t)(uintptr_t)gpu_nvidia_emit_nv2d_fill },
+    { "gpu_nvidia_emit_nv2d_copy",      (uint64_t)(uintptr_t)gpu_nvidia_emit_nv2d_copy },
     { "uk_audio_get",       (uint64_t)(uintptr_t)uk_audio_get },
     { "uk_printer_get",     (uint64_t)(uintptr_t)uk_printer_get },
     { "pci_cfg_read16",     (uint64_t)(uintptr_t)pci_cfg_read16 },

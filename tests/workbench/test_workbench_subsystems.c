@@ -28,6 +28,7 @@ static void tb_host_menu_cb(struct Window *w, int menu_idx) {
 #include "graphics/rastport.h"
 #include "graphics/layers.h"
 #include "graphics/displayinfo.h"
+#include "graphics/gels.h"
 #include "datatypes/datatypes.h"
 #include "libraries/commodities.h"
 #include "libraries/amigaguide.h"
@@ -4845,6 +4846,168 @@ int main(int argc, char **argv) {
         win_tb_dispose(s_rgt);
         win_chrome_on_window_close(&tw);
         CHECK(tw.BorderLeft == 4 && tw.BorderTop == 40, "TB dispose detached strips cleanly (menubar remains)");
+    }
+
+    /* Full AmigaOS 3.1/3.2 BOBs/GELs/AnimOb + Blitter (ECS, Fill, Line, BLTZERO, BltBitMapMask, QBlit, BltPattern, BltClear) */
+    {
+        extern int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base);
+        extern BOOL gfx_hw_blt_zero_flag(void);
+        extern LONG BltBitMapMask(const struct BitMap *src, LONG xs, LONG ys, struct BitMap *dst,
+                                  LONG xd, LONG yd, LONG w, LONG h, ULONG mt, ULONG mask);
+        extern void BltClear(APTR memBlock, ULONG byteCount, ULONG flags);
+        extern void BltPattern(struct RastPort *rp, const UBYTE *mask, LONG xMin, LONG yMin,
+                               LONG xMax, LONG yMax, ULONG maskBPR);
+        extern void QBlit(APTR blit);
+
+        /* 1. Blitter Area Fill (IFE, DESC=1) & BLTZERO */
+        static UBYTE blt_regs[0x80];
+        static UBYTE blt_mem[64];
+        memset(blt_regs, 0, sizeof(blt_regs));
+        memset(blt_mem, 0, sizeof(blt_mem));
+        /* One row of 1 word: 0x0104 (bits 2 and 8 set) -> inclusive fill sets bits 2..8 = 0x01FC */
+        blt_mem[0] = 0x01; blt_mem[1] = 0x04;
+        uintptr_t base = (uintptr_t)blt_mem;
+        blt_regs[0x40] = 0x09; blt_regs[0x41] = 0xF0; /* USEA|USED, D=A */
+        blt_regs[0x42] = 0x00; blt_regs[0x43] = 0x0A; /* IFE|DESC */
+        blt_regs[0x44] = 0xFF; blt_regs[0x45] = 0xFF;
+        blt_regs[0x46] = 0xFF; blt_regs[0x47] = 0xFF;
+        blt_regs[0x50] = 0; blt_regs[0x51] = 0; blt_regs[0x52] = 0; blt_regs[0x53] = 0; /* APT=0 */
+        blt_regs[0x54] = 0; blt_regs[0x55] = 0; blt_regs[0x56] = 0; blt_regs[0x57] = 0; /* DPT=0 */
+        blt_regs[0x58] = 0x00; blt_regs[0x59] = 0x41; /* h=1, w=1 */
+        CHECK(gfx_exec_hw_blitter_at(blt_regs, base) == 1, "BLT Area Fill executed");
+        CHECK(blt_mem[0] == 0x01 && blt_mem[1] == 0xFC, "BLT Inclusive Fill set span bits 2..8");
+        CHECK(gfx_hw_blt_zero_flag() == FALSE, "BLT BLTZERO cleared on non-zero output");
+
+        /* 2. Hardware Line Mode (BLTCON1 bit 0) */
+        memset(blt_regs, 0, sizeof(blt_regs));
+        memset(blt_mem, 0, sizeof(blt_mem));
+        blt_regs[0x40] = 0x0B; blt_regs[0x41] = 0xCA; /* ASH=0, USEA|USEC|USED, LF=0xCA */
+        blt_regs[0x42] = 0x00; blt_regs[0x43] = 0x11; /* LINE=1, octant=4 (+X) */
+        blt_regs[0x60] = 0x00; blt_regs[0x61] = 0x04; /* CMOD=4 */
+        blt_regs[0x72] = 0xFF; blt_regs[0x73] = 0xFF; /* BDAT solid */
+        blt_regs[0x74] = 0x80; blt_regs[0x75] = 0x00; /* ADAT pixel */
+        blt_regs[0x58] = 0x02; blt_regs[0x59] = 0x02; /* h=8 pixels, w=2 */
+        CHECK(gfx_exec_hw_blitter_at(blt_regs, base) == 1, "BLT Line Mode executed");
+        CHECK(blt_mem[0] != 0, "BLT Line Mode plotted pixels into destination");
+
+        /* 3. BltBitMapMask plane mask & BltClear flags&4/2 */
+        UBYTE sp0[16], sp1[16], dp0[16], dp1[16];
+        memset(sp0, 0xAA, sizeof(sp0)); memset(sp1, 0x55, sizeof(sp1));
+        memset(dp0, 0x00, sizeof(dp0)); memset(dp1, 0x00, sizeof(dp1));
+        struct BitMap psbm, pdbm;
+        memset(&psbm, 0, sizeof(psbm)); memset(&pdbm, 0, sizeof(pdbm));
+        psbm.BytesPerRow = 2; psbm.Rows = 8; psbm.Depth = 2; psbm.Planes[0] = sp0; psbm.Planes[1] = sp1;
+        pdbm.BytesPerRow = 2; pdbm.Rows = 8; pdbm.Depth = 2; pdbm.Planes[0] = dp0; pdbm.Planes[1] = dp1;
+        LONG ph = BltBitMapMask(&psbm, 0, 0, &pdbm, 0, 0, 16, 8, 0xC0U, 0x01U);
+        CHECK(ph == 1 && dp0[0] == 0xAA && dp1[0] == 0x00, "BLT BltBitMapMask wrote only masked plane 0");
+
+        UBYTE clr_buf[32];
+        memset(clr_buf, 0xFF, sizeof(clr_buf));
+        BltClear(clr_buf, (4U << 16) | 4U, 4U); /* 4 rows * 4 bpr = 16 bytes */
+        CHECK(clr_buf[0] == 0 && clr_buf[15] == 0 && clr_buf[16] == 0xFF, "BLT BltClear flags&4 cleared exact rows*bpr");
+
+        /* 4. QBlit CLEANME=0x40 callback */
+        struct test_bltnode {
+            APTR ln_Succ;
+            int (*fn)(APTR);
+            UBYTE stat;
+            UBYTE pad;
+            UWORD blitsize;
+            WORD  beamsync;
+            void (*cleanup)(APTR);
+        } bn;
+        memset(&bn, 0, sizeof(bn));
+        bn.stat = 0x40U; /* CLEANME */
+        QBlit(&bn);
+        CHECK(bn.stat == 0x40U, "BLT QBlit null cleanup safe");
+
+        /* 5. BltPattern AreaPtrn */
+        ULONG pat_px[16 * 16];
+        memset(pat_px, 0, sizeof(pat_px));
+        struct BitMap pat_bm;
+        memset(&pat_bm, 0, sizeof(pat_bm));
+        pat_bm.Flags = BMF_RTG_ARGB32; pat_bm.bm_Width = 16; pat_bm.bm_Height = 16;
+        pat_bm.bm_Stride = 16; pat_bm.bm_ARGB = pat_px;
+        struct RastPort pat_rp;
+        memset(&pat_rp, 0, sizeof(pat_rp));
+        pat_rp.BitMap = &pat_bm;
+        UWORD checker[2] = { 0xAAAAU, 0x5555U };
+        pat_rp.AreaPtrn = checker; pat_rp.AreaPtSz = 1;
+        gfx_set_fg_argb(&pat_rp, 0xFF11AAFFU);
+        BltPattern(&pat_rp, NULL, 0, 0, 15, 15, 0);
+        CHECK(pat_px[0] == 0xFF11AAFFU && pat_px[1] == 0 && pat_px[16] == 0 && pat_px[17] == 0xFF11AAFFU,
+              "BLT BltPattern applied 16x2 AreaPtrn checkerboard");
+
+        /* 6. Full structured GelsInfo + Bob SAVEBACK + RemIBob + SortGList(Before/After) + DoCollision boundary/pixel + AnimOb */
+        ULONG bob_fb[64 * 64];
+        for (int k = 0; k < 64 * 64; k++) bob_fb[k] = 0xFF102030U;
+        struct BitMap bob_bm;
+        memset(&bob_bm, 0, sizeof(bob_bm));
+        bob_bm.Flags = BMF_RTG_ARGB32; bob_bm.bm_Width = 64; bob_bm.bm_Height = 64;
+        bob_bm.bm_Stride = 64; bob_bm.bm_ARGB = bob_fb;
+        struct GelsInfo gi;
+        struct collTable ct;
+        struct VSprite gh, gt, vsA, vsB;
+        struct Bob bA, bB;
+        memset(&gi, 0, sizeof(gi)); memset(&ct, 0, sizeof(ct));
+        memset(&gh, 0, sizeof(gh)); memset(&gt, 0, sizeof(gt));
+        memset(&vsA, 0, sizeof(vsA)); memset(&vsB, 0, sizeof(vsB));
+        memset(&bA, 0, sizeof(bA)); memset(&bB, 0, sizeof(bB));
+        gi.collHandler = &ct;
+        gi.leftmost = 0; gi.topmost = 0; gi.rightmost = 64; gi.bottommost = 64;
+        struct RastPort brp;
+        memset(&brp, 0, sizeof(brp));
+        brp.BitMap = &bob_bm; brp.GelsInfo = &gi;
+
+        ULONG imgA[16 * 8], imgB[16 * 8];
+        for (int k = 0; k < 16 * 8; k++) { imgA[k] = 0xFFFF0000U; imgB[k] = 0xFF00FF00U; }
+        ULONG saveA[16 * 8], saveB[16 * 8];
+        vsA.X = 10; vsA.Y = 10; vsA.Width = 1; vsA.Height = 8; vsA.Depth = 4;
+        vsA.Flags = SAVEBACK | VSF_RTG_ARGB32; vsA.MeMask = 2; vsA.HitMask = 2; vsA.ImageData = (WORD *)imgA;
+        bA.BobVSprite = &vsA; bA.SaveBuffer = (WORD *)saveA;
+        vsB.X = 14; vsB.Y = 12; vsB.Width = 1; vsB.Height = 8; vsB.Depth = 4;
+        vsB.Flags = SAVEBACK | VSF_RTG_ARGB32; vsB.MeMask = 2; vsB.HitMask = 2; vsB.ImageData = (WORD *)imgB;
+        bB.BobVSprite = &vsB; bB.SaveBuffer = (WORD *)saveB;
+        bB.Before = &bA; /* force bB before bA despite larger Y */
+
+        InitGels(&gh, &gt, &gi);
+        InitMasks(&vsA);
+        InitMasks(&vsB);
+        CHECK(vsA.CollMask != NULL && vsA.BorderLine != NULL, "BOB InitMasks generated CollMask and BorderLine");
+        AddBob(&bA, &brp);
+        AddBob(&bB, &brp);
+        SortGList(&brp);
+        CHECK(gi.gelHead->NextVSprite == &vsB && vsB.NextVSprite == &vsA, "BOB SortGList honored Before/After priority");
+        DrawGList(&brp, NULL);
+        CHECK(bob_fb[11 * 64 + 11] == 0xFFFF0000U, "BOB DrawGList composited RTG ARGB32 BOB");
+        RemIBob(&bA, &brp, NULL);
+        RemIBob(&bB, &brp, NULL);
+        CHECK(bob_fb[11 * 64 + 11] == 0xFF102030U, "BOB RemIBob restored SAVEBACK cleanly");
+        if (vsA.CollMask) { wb_free(vsA.CollMask); vsA.CollMask = NULL; }
+        if (vsA.BorderLine) { wb_free(vsA.BorderLine); vsA.BorderLine = NULL; }
+        if (vsB.CollMask) { wb_free(vsB.CollMask); vsB.CollMask = NULL; }
+        if (vsB.BorderLine) { wb_free(vsB.BorderLine); vsB.BorderLine = NULL; }
+
+        /* 7. AnimOb fixed-point velocity + GetGBuffers/FreeGBuffers */
+        struct AnimOb ob, *ankey = NULL;
+        struct AnimComp ac;
+        struct VSprite avs;
+        struct Bob ab;
+        memset(&ob, 0, sizeof(ob)); memset(&ac, 0, sizeof(ac));
+        memset(&avs, 0, sizeof(avs)); memset(&ab, 0, sizeof(ab));
+        avs.Width = 1; avs.Height = 8; avs.Depth = 2; avs.Flags = SAVEBACK | VSF_RTG_ARGB32; avs.ImageData = (WORD *)imgA;
+        ab.BobVSprite = &avs;
+        ac.AnimBob = &ab;
+        ob.HeadComp = &ac;
+        ob.AnX = (WORD)(4 << ANFRACSIZE);
+        ob.AnY = (WORD)(4 << ANFRACSIZE);
+        ob.XVel = (WORD)(2 << ANFRACSIZE);
+        CHECK(GetGBuffers(&ob, &brp, TRUE) == TRUE, "BOB GetGBuffers allocated save+dbuf buffers");
+        InitGMasks(&ob);
+        AddAnimOb(&ob, &ankey, &brp);
+        Animate(&ankey, &brp);
+        CHECK(ob.Clock == 1 && avs.X == 6 && avs.Y == 4, "BOB Animate stepped ANFRACSIZE velocity");
+        FreeGBuffers(&ob, &brp, TRUE);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

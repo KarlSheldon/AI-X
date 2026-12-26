@@ -24,6 +24,13 @@ procedure SortGList(RP: Pointer); external name 'bp7_gel_sort';
 procedure DrawGList(RP, VP: Pointer); external name 'bp7_gel_draw';
 procedure DoCollision(RP: Pointer); external name 'bp7_gel_do_collision';
 procedure SetCollision(Num: Cardinal; Routine, GelsInfo: Pointer); external name 'bp7_gel_set_collision';
+procedure InitMasks(VS: Pointer); external name 'bp7_gel_init_masks';
+procedure InitGMasks(AnOb: Pointer); external name 'bp7_gel_init_gmasks';
+function  GetGBuffers(AnOb, RP: Pointer; DBuf: Boolean): Boolean; external name 'bp7_gel_get_gbuffers';
+procedure FreeGBuffers(AnOb, RP: Pointer; DBuf: Boolean); external name 'bp7_gel_free_gbuffers';
+procedure AddAnimOb(AnOb, AnKey, RP: Pointer); external name 'bp7_gel_add_animob';
+procedure Animate(AnKey, RP: Pointer); external name 'bp7_gel_animate';
+procedure RemBob(Bob: Pointer); external name 'bp7_gel_rem_bob';
 
 { Portable RTG 32-slot Sprite / Bob Compositor (works on -Tamiga & -Tposix) }
 function  RtgSprAlloc(W, H: LongInt; PixelsPtr: Pointer): LongInt; external name 'bp7_rtg_spr_alloc';

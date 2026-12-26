@@ -896,7 +896,7 @@ k68_call_hook_abi:
     rts
 
 /* ==================== Additional graphics.library RTG/Blit LVOs ==================== */
-LVO9 lvo2_gfx_bltbm,     BltBitMap,          %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6
+LVO10 lvo2_gfx_bltbm,    BltBitMapMask,      %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6, %d7
 LVO3 lvo2_gfx_writepx,   WritePixel,         %a1, %d0, %d1
 LVO3 lvo2_gfx_readpx,    ReadPixel,          %a1, %d0, %d1
 LVO9 lvo2_gfx_bltbmrp,   BltBitMapRastPort,  %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6

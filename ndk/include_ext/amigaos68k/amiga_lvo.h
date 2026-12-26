@@ -146,6 +146,36 @@ int   amiga_rexx_port_open(const char *base_name, char *out_port_name, unsigned 
 int   amiga_rexx_port_close(int handle);
 int   amiga_rexx_port_poll(int handle, char *cmd_out, unsigned long cmd_cap);
 int   amiga_rexx_port_reply(int handle, int msg_id, int rc, const char *result_str);
+
+/* Hardware GPU / 2D Blitter bridge (SYS_AMIGA_LVO op 38) */
+#define AMIGA_LVO_GPU_BLT_CTL 38
+typedef struct amiga_gpu_info {
+    uint16_t vendor_id;
+    uint16_t device_id;
+    uint32_t caps;
+    uint32_t vram_mb;
+    char     name[64];
+} amiga_gpu_info_t;
+
+typedef struct amiga_gpu_fill_req {
+    uint32_t dst_ptr;
+    uint32_t dst_stride;
+    int32_t  x, y, w, h;
+    uint32_t color;
+} amiga_gpu_fill_req_t;
+
+typedef struct amiga_gpu_blit_req {
+    uint32_t src_ptr;
+    uint32_t src_stride;
+    int32_t  sx, sy;
+    uint32_t dst_ptr;
+    uint32_t dst_stride;
+    int32_t  dx, dy, w, h;
+    uint32_t op_param;
+    uint32_t key_argb;
+} amiga_gpu_blit_req_t;
+
+int   amiga_gpu_ctl(int subop, void *arg1, unsigned long arg2);
 #endif
 
 #ifdef __cplusplus

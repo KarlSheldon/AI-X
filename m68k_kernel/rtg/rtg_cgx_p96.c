@@ -845,6 +845,10 @@ ULONG CGX_FillPixelArray(struct RastPort *rp, UWORD destX, UWORD destY,
     struct BitMap *bm = rtg_resolve_rp(rp, &ox, &oy, &layer, NULL);
     if (!bm || !bm->bm_ARGB || !sizeX || !sizeY) return 0;
     ULONG col = argb | 0xFF000000U;
+    if (rp && rp->BitMap == bm && bm->bm_ARGB) {
+        gfx_fill_rect_argb(rp, (LONG)destX, (LONG)destY, (LONG)sizeX, (LONG)sizeY, col);
+        return (ULONG)sizeX * (ULONG)sizeY;
+    }
     for (UWORD y = 0; y < sizeY; y++) {
         for (UWORD x = 0; x < sizeX; x++) {
             rtg_put_px(bm, layer, ox + (LONG)(destX + x), oy + (LONG)(destY + y), col);
@@ -1599,16 +1603,25 @@ LONG P96_GetRTGDataTagList(const struct TagItem *tags) {
 LONG P96_GetBoardDataTagList(ULONG boardNum, const struct TagItem *tags) {
     rtg_seed_picasso_modes();
     if (boardNum != 0 || !tags) return 0;
+    static struct GfxGPUInfo s_gpu_info;
+    static BOOL s_gpu_init = FALSE;
+    if (!s_gpu_init) {
+        (void)gfx_query_gpu_info(&s_gpu_info);
+        s_gpu_init = TRUE;
+    }
+    const char *chip = s_gpu_info.name[0] ? s_gpu_info.name : "GD5446/RTG-GOP";
+    ULONG total_vram = (s_gpu_info.vram_mb > 0U) ? (s_gpu_info.vram_mb * 1024UL * 1024UL) : PICASSOIV_VRAM_SIZE;
+    if (total_vram < PICASSOIV_VRAM_SIZE) total_vram = PICASSOIV_VRAM_SIZE;
     LONG n = 0;
-    ULONG free_vram = (PICASSOIV_VRAM_SIZE > g_rtg_vram_used) ? (PICASSOIV_VRAM_SIZE - g_rtg_vram_used) : 0;
+    ULONG free_vram = (total_vram > g_rtg_vram_used) ? (total_vram - g_rtg_vram_used) : 0;
     struct TagItem *p = (struct TagItem *)tags, *ti;
     while ((ti = NextTagItem(&p)) != NULL) {
         ULONG *dst = (ULONG *)(uintptr_t)ti->ti_Data;
         if (!dst) continue;
         switch (ti->ti_Tag) {
             case P96BD_BoardName:         *(IPTR *)(uintptr_t)ti->ti_Data = (IPTR)"PicassoIV"; n++; break;
-            case P96BD_ChipName:          *(IPTR *)(uintptr_t)ti->ti_Data = (IPTR)"GD5446/RTG-GOP"; n++; break;
-            case P96BD_TotalMemory:       *dst = PICASSOIV_VRAM_SIZE; n++; break;
+            case P96BD_ChipName:          *(IPTR *)(uintptr_t)ti->ti_Data = (IPTR)chip; n++; break;
+            case P96BD_TotalMemory:       *dst = total_vram; n++; break;
             case P96BD_FreeMemory:        *dst = free_vram; n++; break;
             case P96BD_LargestFreeMemory: *dst = free_vram; n++; break;
             case P96BD_MonitorSwitch:     *dst = 1UL; n++; break;
