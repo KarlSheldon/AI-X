@@ -734,6 +734,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
             ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_gfx.c
             ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_gfx2d3d.c
             ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_audio.c
+            ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_net_rexx.c
         )
         set(BP7_SDK_AMIGA ${CMAKE_BINARY_DIR}/libbp7sdk_amiga.a)
         set(BP7_SDK_POSIX ${CMAKE_BINARY_DIR}/libbp7sdk_posix.a)
