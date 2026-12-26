@@ -727,6 +727,52 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(bp7_rtl_m68k ALL DEPENDS ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX})
 
+        set(BP7_SDK_SRCS
+            ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_gfx.c
+        )
+        set(BP7_SDK_AMIGA ${CMAKE_BINARY_DIR}/libbp7sdk_amiga.a)
+        set(BP7_SDK_POSIX ${CMAKE_BINARY_DIR}/libbp7sdk_posix.a)
+        set(BP7_SDK_OBJS_A "")
+        set(BP7_SDK_OBJS_P "")
+        foreach(SDK_SRC ${BP7_SDK_SRCS})
+            get_filename_component(SDK_STEM ${SDK_SRC} NAME_WE)
+            set(OBJ_A ${CMAKE_BINARY_DIR}/${SDK_STEM}_amiga.o)
+            set(OBJ_P ${CMAKE_BINARY_DIR}/${SDK_STEM}_posix.o)
+            add_custom_command(
+                OUTPUT ${OBJ_A}
+                COMMAND ${M68K_GCC} -m68060 -Os -std=c11 -Wall -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector
+                        -ffunction-sections -fdata-sections
+                        -DBP7_TARGET_AMIGA -I${CMAKE_SOURCE_DIR}/pascal/rtl -I${CMAKE_SOURCE_DIR}/pascal/sdk
+                        -c ${SDK_SRC} -o ${OBJ_A}
+                DEPENDS ${SDK_SRC} ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_common.h ${CMAKE_SOURCE_DIR}/pascal/rtl/bp7_rtl.h
+            )
+            add_custom_command(
+                OUTPUT ${OBJ_P}
+                COMMAND ${M68K_GCC} -m68060 -O2 -std=gnu11 -Wall -U_TIME_BITS -U_FILE_OFFSET_BITS
+                        -ffunction-sections -fdata-sections
+                        -DBP7_TARGET_POSIX -D__AMIGAOS68K_POSIX__
+                        --sysroot=${AW_SYSROOT} -isystem ${AW_SYSROOT}/usr/include
+                        -I${CMAKE_SOURCE_DIR}/ndk/include_ext -I${CMAKE_SOURCE_DIR}/pascal/rtl -I${CMAKE_SOURCE_DIR}/pascal/sdk
+                        -c ${SDK_SRC} -o ${OBJ_P}
+                DEPENDS ${SDK_SRC} ${CMAKE_SOURCE_DIR}/pascal/sdk/bp7_sdk_common.h ${CMAKE_SOURCE_DIR}/pascal/rtl/bp7_rtl.h
+            )
+            list(APPEND BP7_SDK_OBJS_A ${OBJ_A})
+            list(APPEND BP7_SDK_OBJS_P ${OBJ_P})
+        endforeach()
+        add_custom_command(
+            OUTPUT ${BP7_SDK_AMIGA}
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${BP7_SDK_AMIGA}
+            COMMAND ${M68K_AR} rcs ${BP7_SDK_AMIGA} ${BP7_SDK_OBJS_A}
+            DEPENDS ${BP7_SDK_OBJS_A}
+        )
+        add_custom_command(
+            OUTPUT ${BP7_SDK_POSIX}
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${BP7_SDK_POSIX}
+            COMMAND ${M68K_AR} rcs ${BP7_SDK_POSIX} ${BP7_SDK_OBJS_P}
+            DEPENDS ${BP7_SDK_OBJS_P}
+        )
+        add_custom_target(bp7_sdk_m68k ALL DEPENDS ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX})
+
         set(BPC_BIN ${CMAKE_BINARY_DIR}/bpc)
         set(BPC_SRCS
             ${CMAKE_SOURCE_DIR}/pascal/compiler/pas_lexer.c
@@ -950,6 +996,8 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")
         set(BP7_RTL_POSIX "")
+        set(BP7_SDK_AMIGA "")
+        set(BP7_SDK_POSIX "")
         set(BPC_BIN "")
         set(BP_IDE_BIN "")
         set(AMIGAWORK_BINS "")
@@ -958,7 +1006,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${AMINET_LIB_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${AMINET_LIB_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

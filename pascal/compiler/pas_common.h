@@ -15,7 +15,7 @@
 #define PAS_MAX_DIAG      64
 #define PAS_MAX_PATHS     16
 #define PAS_MAX_DEFS      64
-#define PAS_MAX_UNITS     48
+#define PAS_MAX_UNITS     96
 #define PAS_MAX_STR       512
 #define PAS_NAME_MAX      64
 #define PAS_MAX_SCOPES    16

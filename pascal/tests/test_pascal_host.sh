@@ -10,7 +10,8 @@ OUT="/tmp/pas_host_test"
 rm -rf "${OUT}"
 mkdir -p "${OUT}/bp7/lib"
 ln -s "${REPO_ROOT}/pascal/units" "${OUT}/bp7/units"
-cp "${BUILD_DIR}/libbp7rtl_amiga.a" "${BUILD_DIR}/libbp7rtl_posix.a" "${OUT}/bp7/lib/"
+ln -s "${REPO_ROOT}/pascal/include" "${OUT}/bp7/include"
+cp "${BUILD_DIR}/libbp7rtl_amiga.a" "${BUILD_DIR}/libbp7rtl_posix.a" "${BUILD_DIR}/libbp7sdk_amiga.a" "${BUILD_DIR}/libbp7sdk_posix.a" "${OUT}/bp7/lib/"
 
 COMMON=(
   "--bp7=${OUT}/bp7"
@@ -32,12 +33,16 @@ check_magic() {
   echo "  OK magic=${got} ${file} ($(stat -c%s "${file}") bytes)"
 }
 
-echo "[PASCAL-HOST] Cross-compiling all 4 examples for -Tamiga (Hunk) & -Tposix (ELF32)..."
-for ex in hello_bp7 fpc_modern tv_demo amiga_native; do
+echo "[PASCAL-HOST] Cross-compiling all examples for -Tamiga (Hunk) & -Tposix (ELF32)..."
+for ex in hello_bp7 fpc_modern tv_demo amiga_native blitter_sprite_demo; do
   mode="-Mtp"
   [[ "${ex}" == "fpc_modern" ]] && mode="-Mobjfpc"
   echo "=== ${ex} (-Tamiga) ==="
-  "${BPC}" "${COMMON[@]}" "${mode}" -Tamiga "${REPO_ROOT}/pascal/examples/${ex}.pas" -o "${OUT}/${ex}.hunk"
+  "${BPC}" "${COMMON[@]}" "${mode}" -Tamiga "${REPO_ROOT}/pascal/examples/${ex}.pas" -o "${OUT}/${ex}.hunk" 2>&1 | tee "${OUT}/${ex}.amiga.log"
+  if grep -q "elf2hunk: warning" "${OUT}/${ex}.amiga.log"; then
+    echo "FAIL: elf2hunk warning on ${ex}" >&2
+    exit 1
+  fi
   check_magic "${OUT}/${ex}.hunk" "000003f3"
   echo "=== ${ex} (-Tposix) ==="
   "${BPC}" "${COMMON[@]}" "${mode}" -Tposix "${REPO_ROOT}/pascal/examples/${ex}.pas" -o "${OUT}/${ex}.elf"

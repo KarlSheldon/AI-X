@@ -12,7 +12,7 @@ const
   WB_EV_RAWKEY     = 6;
 
 function OpenIntuition: Pointer;
-function WBOpenWindow(const Title: String; W, H, Flags: Cardinal): LongInt; external name 'bp7_amiga_wb_open_win';
+function WBOpenWindow(const Title: ShortString; W, H, Flags: Cardinal): LongInt; external name 'bp7_amiga_wb_open_win';
 function WBBlitWindow(Handle: LongInt; ArgbPtr: Pointer; W, H: Cardinal): LongInt; external name 'bp7_amiga_wb_blit';
 function WBPollEvent(Handle: LongInt; EvPtr: Pointer; WaitMS: Cardinal): LongInt; external name 'bp7_amiga_wb_poll';
 function WBCloseWindow(Handle: LongInt): LongInt; external name 'bp7_amiga_wb_close_win';

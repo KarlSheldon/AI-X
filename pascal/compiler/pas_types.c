@@ -427,6 +427,21 @@ char *pas_find_file(pas_ctx_t *ctx, const char *name, const char *ext, const cha
             if (file_readable(cand)) { pas_strncpy(out, cand, cap); return out; }
         }
     }
+
+    /* Search -Fi / inc_paths */
+    for (int i = 0; i < ctx->inc_path_cnt; i++) {
+        snprintf(cand, sizeof(cand), "%s/%s", ctx->inc_paths[i], name);
+        if (file_readable(cand)) { pas_strncpy(out, cand, cap); return out; }
+        if (ext) {
+            snprintf(cand, sizeof(cand), "%s/%s%s", ctx->inc_paths[i], name, ext);
+            if (file_readable(cand)) { pas_strncpy(out, cand, cap); return out; }
+            char lc[128]; size_t j = 0;
+            while (name[j] && j + 1 < sizeof(lc)) { lc[j] = (char)tolower((unsigned char)name[j]); j++; }
+            lc[j] = '\0';
+            snprintf(cand, sizeof(cand), "%s/%s%s", ctx->inc_paths[i], lc, ext);
+            if (file_readable(cand)) { pas_strncpy(out, cand, cap); return out; }
+        }
+    }
     return NULL;
 }
 

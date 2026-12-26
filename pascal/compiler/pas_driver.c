@@ -206,12 +206,17 @@ int main(int argc, char **argv) {
     if (ctx->mode == MODE_OBJFPC) { pas_define(ctx, "FPC"); pas_define(ctx, "OBJFPC"); }
     else pas_define(ctx, "TP");
 
-    /* Default unit search paths */
+    /* Default unit & include search paths */
     char def_u1[PAS_MAX_STR], def_u2[PAS_MAX_STR];
+    char def_i1[PAS_MAX_STR], def_i2[PAS_MAX_STR];
     snprintf(def_u1, sizeof(def_u1), "%s/units", ctx->bp7_dir);
     snprintf(def_u2, sizeof(def_u2), "%s/Pascal/Units", ctx->ndk_dir);
+    snprintf(def_i1, sizeof(def_i1), "%s/include", ctx->bp7_dir);
+    snprintf(def_i2, sizeof(def_i2), "%s/Pascal/Include", ctx->ndk_dir);
     if (ctx->unit_path_cnt < PAS_MAX_PATHS) ctx->unit_paths[ctx->unit_path_cnt++] = def_u1;
     if (ctx->unit_path_cnt < PAS_MAX_PATHS) ctx->unit_paths[ctx->unit_path_cnt++] = def_u2;
+    if (ctx->inc_path_cnt < PAS_MAX_PATHS) ctx->inc_paths[ctx->inc_path_cnt++] = def_i1;
+    if (ctx->inc_path_cnt < PAS_MAX_PATHS) ctx->inc_paths[ctx->inc_path_cnt++] = def_i2;
 
     pas_types_init(ctx);
 
@@ -310,16 +315,16 @@ int main(int argc, char **argv) {
                      "\"%s\" -m68060 -nostdlib -nostartfiles -no-pie -Wl,--no-warn-rwx-segments,-q "
                      "-T \"%s/Lib/amiga_hunk.ld\" "
                      "\"%s/Lib/crt0_amiga.o\" \"%s\" "
-                     "\"%s/lib/libbp7rtl_amiga.a\" \"%s/Lib/libamiga.a\" \"%s/libgcc.a\" -o \"%s\"",
+                     "\"%s/lib/libbp7sdk_amiga.a\" \"%s/lib/libbp7rtl_amiga.a\" \"%s/Lib/libamiga.a\" \"%s/libgcc.a\" -o \"%s\"",
                      cc_bin, ctx->ndk_dir, ctx->ndk_dir, obj_path,
-                     ctx->bp7_dir, ctx->ndk_dir, gcc_dir, elf_tmp);
+                     ctx->bp7_dir, ctx->bp7_dir, ctx->ndk_dir, gcc_dir, elf_tmp);
         } else {
             snprintf(cmd, sizeof(cmd),
                      "\"%s\" -m m68kelf --no-warn-rwx-segments -q -T \"%s/Lib/amiga_hunk.ld\" "
                      "\"%s/Lib/crt0_amiga.o\" \"%s\" "
-                     "\"%s/lib/libbp7rtl_amiga.a\" \"%s/Lib/libamiga.a\" \"%s/libgcc.a\" -o \"%s\"",
+                     "\"%s/lib/libbp7sdk_amiga.a\" \"%s/lib/libbp7rtl_amiga.a\" \"%s/Lib/libamiga.a\" \"%s/libgcc.a\" -o \"%s\"",
                      ld_bin, ctx->ndk_dir, ctx->ndk_dir, obj_path,
-                     ctx->bp7_dir, ctx->ndk_dir, gcc_dir, elf_tmp);
+                     ctx->bp7_dir, ctx->bp7_dir, ctx->ndk_dir, gcc_dir, elf_tmp);
         }
         if (run_cmd(cmd, ctx->verbose) != 0) {
             remove(obj_path);
@@ -343,10 +348,10 @@ int main(int argc, char **argv) {
             else sr_flag[0] = '\0';
             snprintf(cmd, sizeof(cmd),
                      "\"%s\" -m68060 %s -no-pie \"%s\" "
-                     "\"%s/lib/libbp7rtl_posix.a\" \"%s/Lib/libamiga_elf.a\" "
+                     "\"%s/lib/libbp7sdk_posix.a\" \"%s/lib/libbp7rtl_posix.a\" \"%s/Lib/libamiga_elf.a\" "
                      "-lm -o \"%s\"",
                      cc_bin, sr_flag, obj_path,
-                     ctx->bp7_dir, ctx->ndk_dir, out_buf);
+                     ctx->bp7_dir, ctx->bp7_dir, ctx->ndk_dir, out_buf);
         } else {
             char sr_flag[PAS_MAX_STR + 32];
             if (sr[0]) snprintf(sr_flag, sizeof(sr_flag), "--sysroot=\"%s\"", sr);
@@ -354,11 +359,11 @@ int main(int argc, char **argv) {
             snprintf(cmd, sizeof(cmd),
                      "\"%s\" -m m68kelf %s -dynamic-linker /lib/ld.so.1 "
                      "\"%s/usr/lib/crt1.o\" \"%s/usr/lib/crti.o\" \"%s/crtbegin.o\" "
-                     "\"%s\" \"%s/lib/libbp7rtl_posix.a\" \"%s/Lib/libamiga_elf.a\" "
+                     "\"%s\" \"%s/lib/libbp7sdk_posix.a\" \"%s/lib/libbp7rtl_posix.a\" \"%s/Lib/libamiga_elf.a\" "
                      "-L\"%s/usr/lib\" -L\"%s/lib\" -rpath-link \"%s/lib\" -rpath-link \"%s/usr/lib\" "
                      "-lc -lm \"%s/libgcc.a\" \"%s/crtend.o\" \"%s/usr/lib/crtn.o\" -o \"%s\"",
                      ld_bin, sr_flag, sr, sr, gcc_dir,
-                     obj_path, ctx->bp7_dir, ctx->ndk_dir,
+                     obj_path, ctx->bp7_dir, ctx->bp7_dir, ctx->ndk_dir,
                      sr, sr, sr, sr,
                      gcc_dir, gcc_dir, sr, out_buf);
         }

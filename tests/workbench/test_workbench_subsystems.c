@@ -184,6 +184,30 @@ static ULONG w4_hook_cb(struct Hook *h, APTR obj, APTR msg) {
     return 0;
 }
 
+extern BOOL gfx_has_active_sprites(void);
+extern void gfx_composite_sprites_before_present(struct BitMap *scr_bm);
+extern void gfx_restore_sprites_after_present(struct BitMap *scr_bm);
+extern WORD GetSprite(APTR sprite, WORD num);
+extern void FreeSprite(WORD num);
+extern void ChangeSprite(struct ViewPort *vp, APTR sprite, APTR newData);
+extern void MoveSprite(struct ViewPort *vp, APTR sprite, WORD x, WORD y);
+extern APTR AllocSpriteDataA(const struct BitMap *bm, const struct TagItem *tags);
+extern void FreeSpriteData(APTR sp);
+extern void InitGels(APTR head, APTR tail, APTR gelsInfo);
+extern void AddVSprite(APTR vSprite, struct RastPort *rp);
+extern void AddBob(APTR bob, struct RastPort *rp);
+extern void RemIBob(APTR bob, struct RastPort *rp, struct ViewPort *vp);
+extern void SortGList(struct RastPort *rp);
+extern void DrawGList(struct RastPort *rp, struct ViewPort *vp);
+extern void DoCollision(struct RastPort *rp);
+extern void SetCollision(ULONG num, APTR routine, APTR gelsInfo);
+
+static int g_w1_coll_hits = 0;
+static void w1_gel_coll_cb(APTR a, APTR b) {
+    (void)a; (void)b;
+    g_w1_coll_hits++;
+}
+
 static ULONG test_hook_fn(struct Hook *h, APTR obj, APTR msg) {
     (void)h; (void)obj;
     return *(ULONG *)msg + 10U;
@@ -4535,6 +4559,100 @@ int main(int argc, char **argv) {
         uintptr_t fargs[2] = { 42U, (uintptr_t)"World" };
         Loc_FormatString(NULL, "Hi %2$s #%1$ld!", fargs, &fhk);
         CHECK(strcmp(fctx.buf, "Hi World #42!") == 0, "W4 positional Loc_FormatString");
+    }
+
+    /* Pascal SDK Wave 1: Unified Blitter minterms (planar & RTG), Sprites, and GELs */
+    {
+        /* 1. RTG <-> RTG minterms */
+        ULONG spx[4] = { 0xFF00FF00U, 0xFF00FF00U, 0x00112233U, 0xFF123456U };
+        ULONG dpx[4] = { 0xFFFF0000U, 0xFFFF0000U, 0xFF445566U, 0xFFABCDEFU };
+        struct BitMap sbm, dbm;
+        memset(&sbm, 0, sizeof(sbm)); memset(&dbm, 0, sizeof(dbm));
+        sbm.Flags = BMF_RTG_ARGB32; sbm.bm_Width = 4; sbm.bm_Height = 1; sbm.bm_Stride = 4; sbm.bm_ARGB = spx;
+        dbm.Flags = BMF_RTG_ARGB32; dbm.bm_Width = 4; dbm.bm_Height = 1; dbm.bm_Stride = 4; dbm.bm_ARGB = dpx;
+
+        BltBitMap(&sbm, 0, 0, &dbm, 0, 0, 1, 1, 0x60U); /* XOR */
+        CHECK((dpx[0] & 0x00FFFFFFU) == 0x00FFFF00U, "PS1 RTG BltBitMap XOR ($60)");
+        BltBitMap(&sbm, 0, 0, &dbm, 0, 0, 1, 1, 0x80U); /* AND */
+        CHECK((dpx[0] & 0x00FFFFFFU) == 0x0000FF00U, "PS1 RTG BltBitMap AND ($80)");
+        BltBitMap(&sbm, 1, 0, &dbm, 1, 0, 1, 1, 0x30U); /* ~S */
+        CHECK((dpx[1] & 0x00FFFFFFU) == 0x00FF00FFU, "PS1 RTG BltBitMap INV_SRC ($30)");
+        BltBitMap(&sbm, 2, 0, &dbm, 2, 0, 1, 1, 0xE0U); /* OR transparent alpha=0 keeps dst */
+        CHECK(dpx[2] == 0xFF445566U, "PS1 RTG BltBitMap OR cookie-cut ($E0)");
+        BltBitMap(&sbm, 3, 0, &dbm, 3, 0, 1, 1, 0xF0U); /* Fill 1s */
+        CHECK(dpx[3] == 0xFFFFFFFFU, "PS1 RTG BltBitMap FILL ($F0)");
+        dpx[3] = 0xFF001122U;
+        BltBitMap(&sbm, 3, 0, &dbm, 3, 0, 1, 1, 0x50U); /* INV_DST */
+        CHECK((dpx[3] & 0x00FFFFFFU) == 0x00FFEEDDU, "PS1 RTG BltBitMap INV_DST ($50)");
+
+        /* 2. Planar <-> Planar minterms ($80 AND, $F0 FILL, $60 XOR, $00 CLR) */
+        UBYTE spl[2] = { 0xAA, 0x00 }, dpl[2] = { 0xF0, 0x00 };
+        struct BitMap psrc, pdst;
+        memset(&psrc, 0, sizeof(psrc)); memset(&pdst, 0, sizeof(pdst));
+        psrc.BytesPerRow = 1; psrc.Rows = 1; psrc.Depth = 1; psrc.Planes[0] = spl;
+        pdst.BytesPerRow = 1; pdst.Rows = 1; pdst.Depth = 1; pdst.Planes[0] = dpl;
+        BltBitMap(&psrc, 0, 0, &pdst, 0, 0, 8, 1, 0x80U);
+        CHECK(dpl[0] == 0xA0, "PS1 Planar BltBitMap AND ($80)");
+        BltBitMap(&psrc, 0, 0, &pdst, 0, 0, 8, 1, 0xF0U);
+        CHECK(dpl[0] == 0xFF, "PS1 Planar BltBitMap FILL ($F0)");
+        BltBitMap(&psrc, 0, 0, &pdst, 0, 0, 8, 1, 0x60U);
+        CHECK(dpl[0] == 0x55, "PS1 Planar BltBitMap XOR ($60)");
+        BltBitMap(&psrc, 0, 0, &pdst, 0, 0, 8, 1, 0x00U);
+        CHECK(dpl[0] == 0x00, "PS1 Planar BltBitMap CLR ($00)");
+
+        /* 3. Sprite lifecycle, AllocSpriteDataA ('SPRD'), and non-destructive compositor */
+        ULONG canvas_px[32 * 32];
+        for (int i = 0; i < 32 * 32; i++) canvas_px[i] = 0xFF102030U;
+        struct BitMap cbm;
+        memset(&cbm, 0, sizeof(cbm));
+        cbm.Flags = BMF_RTG_ARGB32; cbm.bm_Width = 32; cbm.bm_Height = 32; cbm.bm_Stride = 32; cbm.bm_ARGB = canvas_px;
+
+        ULONG sp_img[4 * 4];
+        for (int i = 0; i < 16; i++) sp_img[i] = 0xFFFF0000U;
+        struct BitMap spbm;
+        memset(&spbm, 0, sizeof(spbm));
+        spbm.Flags = BMF_RTG_ARGB32; spbm.bm_Width = 4; spbm.bm_Height = 4; spbm.bm_Stride = 4; spbm.bm_ARGB = sp_img;
+
+        APTR sdata = AllocSpriteDataA(&spbm, NULL);
+        CHECK(sdata != NULL, "PS1 AllocSpriteDataA non-NULL");
+        UBYTE srec[16]; memset(srec, 0, sizeof(srec));
+        srec[5] = 4; /* height=4 */
+        WORD snum = GetSprite(srec, 9); /* extended slot 9 */
+        CHECK(snum == 9, "PS1 GetSprite extended slot 9");
+        ChangeSprite(NULL, srec, sdata);
+        MoveSprite(NULL, srec, 8, 8);
+        CHECK(gfx_has_active_sprites() == TRUE, "PS1 gfx_has_active_sprites TRUE");
+        gfx_composite_sprites_before_present(&cbm);
+        CHECK(canvas_px[8 * 32 + 8] == 0xFFFF0000U, "PS1 sprite composited at (8,8)");
+        gfx_restore_sprites_after_present(&cbm);
+        CHECK(canvas_px[8 * 32 + 8] == 0xFF102030U, "PS1 sprite non-destructive restore");
+        FreeSprite(snum);
+        FreeSpriteData(sdata);
+        CHECK(gfx_has_active_sprites() == FALSE, "PS1 FreeSprite clears active");
+
+        /* 4. GELs: InitGels, AddVSprite/AddBob, SortGList, DrawGList, DoCollision */
+        struct RastPort grp;
+        memset(&grp, 0, sizeof(grp));
+        grp.BitMap = &cbm;
+        UBYTE vs1[48], vs2[48], bob1[32];
+        memset(vs1, 0, sizeof(vs1)); memset(vs2, 0, sizeof(vs2)); memset(bob1, 0, sizeof(bob1));
+        /* vs1 at (4,4) 8x8 -> ww=1 (16px), h=8, me=1, hit=1 */
+        vs1[23] = 4; vs1[25] = 4; vs1[27] = 8; vs1[29] = 1; vs1[31] = 2; vs1[33] = 1; vs1[35] = 1;
+        /* vs2 at (10,6) 16x8 overlapping vs1 */
+        vs2[23] = 6; vs2[25] = 10; vs2[27] = 8; vs2[29] = 1; vs2[31] = 2; vs2[33] = 1; vs2[35] = 1;
+        APTR vs2_ptr = vs2;
+        memcpy(bob1 + 18, &vs2_ptr, sizeof(vs2_ptr));
+        g_w1_coll_hits = 0;
+        InitGels(NULL, NULL, NULL);
+        SetCollision(1, (APTR)(uintptr_t)w1_gel_coll_cb, NULL);
+        AddVSprite(vs1, &grp);
+        AddBob(bob1, &grp);
+        SortGList(&grp);
+        DrawGList(&grp, NULL);
+        CHECK(canvas_px[5 * 32 + 5] != 0xFF102030U, "PS1 DrawGList rendered GEL pixels");
+        DoCollision(&grp);
+        CHECK(g_w1_coll_hits == 1, "PS1 DoCollision invoked callback");
+        RemIBob(bob1, &grp, NULL);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

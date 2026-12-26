@@ -431,11 +431,11 @@ def main():
         bp7_dst = os.path.join(sys_dir, "usr", "share", "bp7")
         bp7_lib_dst = os.path.join(bp7_dst, "lib")
         os.makedirs(bp7_lib_dst, exist_ok=True)
-        for lib_nm in ["libbp7rtl_amiga.a", "libbp7rtl_posix.a"]:
+        for lib_nm in ["libbp7rtl_amiga.a", "libbp7rtl_posix.a", "libbp7sdk_amiga.a", "libbp7sdk_posix.a"]:
             lp = os.path.join(build_dir, lib_nm)
             if os.path.isfile(lp):
                 shutil.copy2(lp, os.path.join(bp7_lib_dst, lib_nm))
-        for sub_nm in ["units", "examples"]:
+        for sub_nm in ["include", "units", "examples"]:
             sd = os.path.join(repo_root, "pascal", sub_nm)
             if os.path.isdir(sd):
                 copy_tree_symlinks(sd, os.path.join(bp7_dst, sub_nm))

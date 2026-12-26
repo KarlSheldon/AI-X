@@ -345,7 +345,8 @@ static void emit_call(pas_ctx_t *ctx, pas_node_t *n) {
             pk = (pas_param_kind_t)proc_ty->param_kinds[i];
         }
 
-        if (pk == PK_VAR || pk == PK_OUT || (pk == PK_CONST && is_agg_type(pt))) {
+        if (pk == PK_VAR || pk == PK_OUT ||
+            (pk == PK_CONST && is_agg_type(pt) && pt->kind != TY_SHORTSTRING)) {
             if (arg->type && arg->type->kind == TY_CLASS && !is_agg_type(pt)) {
                 emit_addr(ctx, arg);
             } else {

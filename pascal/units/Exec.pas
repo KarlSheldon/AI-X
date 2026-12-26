@@ -9,7 +9,7 @@ const
   MEMF_LARGEST = $00020000;
 
 function  GetSysBase: Pointer; external name 'bp7_amiga_sysbase';
-function  OpenLibrary(const LibName: String; Version: Cardinal): Pointer; external name 'bp7_amiga_open_lib';
+function  OpenLibrary(const LibName: ShortString; Version: Cardinal): Pointer; external name 'bp7_amiga_open_lib';
 procedure CloseLibrary(LibBase: Pointer); external name 'bp7_amiga_close_lib';
 function  AvailMem(Requirements: Cardinal): Cardinal; external name 'bp7_amiga_avail_mem';
 function  AllocMem(ByteSize, Requirements: Cardinal): Pointer; external name 'bp7_amiga_alloc_mem';
