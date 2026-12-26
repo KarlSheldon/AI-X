@@ -15,6 +15,9 @@ function  AvailMem(Requirements: Cardinal): Cardinal; external name 'bp7_amiga_a
 function  AllocMem(ByteSize, Requirements: Cardinal): Pointer; external name 'bp7_amiga_alloc_mem';
 procedure FreeMem(MemoryBlock: Pointer; ByteSize: Cardinal); external name 'bp7_amiga_free_mem';
 function  CallLVO(LibBase: Pointer; NegLVO: LongInt; Regs14: Pointer): Cardinal; external name 'bp7_amiga_lvo';
+function  FindTask: Pointer; external name 'bp7_exec_find_task';
+function  AllocVec(ByteSize, Requirements: Cardinal): Pointer; external name 'bp7_exec_alloc_vec';
+procedure FreeVec(MemoryBlock: Pointer); external name 'bp7_exec_free_vec';
 
 implementation
 end.

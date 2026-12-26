@@ -379,7 +379,16 @@ void pas_track_proc(pas_ctx_t *ctx, pas_sym_t *s) {
     }
 }
 
+#ifdef __unix__
+#include <sys/stat.h>
+#endif
+
 static bool file_readable(const char *p) {
+#ifdef __unix__
+    struct stat st;
+    if (stat(p, &st) != 0) return false;
+    if (!S_ISREG(st.st_mode)) return false;
+#endif
     FILE *f = fopen(p, "rb");
     if (!f) return false;
     fclose(f);

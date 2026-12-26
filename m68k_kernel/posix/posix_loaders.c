@@ -7,6 +7,7 @@
 #include "gdrive_ipc.h"
 #include "k68_hmem.h"
 #include "rexx/storage.h"
+#include "libraries/scanner_vendors.h"
 
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
 extern void            exec_delete_port(struct MsgPort *mp);
@@ -9149,6 +9150,109 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else {
                     res = -EINVAL;
                 }
+            } else if (d1 == 33) {
+                /* AMIGA_LVO_NET_CTL: subop 0=get info, 1=dns resolve */
+                int subop = (int)d2;
+                if (subop == 0) {
+                    if (!d3) { res = -EINVAL; break; }
+                    k68_net_info_t ni;
+                    net_get_info(&ni);
+                    struct {
+                        uint32_t ip_be, mask_be, gw_be, dns_be;
+                        uint8_t  mac[6];
+                        uint8_t  link_up;
+                        uint8_t  pad;
+                        uint32_t mtu;
+                    } out;
+                    k68_memset(&out, 0, sizeof(out));
+                    out.ip_be   = ni.ip_be;
+                    out.mask_be = ni.mask_be;
+                    out.gw_be   = ni.gw_be;
+                    out.dns_be  = ni.dns_be;
+                    k68_memcpy(out.mac, ni.mac, 6);
+                    out.link_up = ni.link_up ? 1U : 0U;
+                    out.mtu     = 1500U;
+                    res = (u_copy_to(p, d3, &out, sizeof(out)) == 0) ? 0 : -EFAULT;
+                } else if (subop == 1) {
+                    char host[128];
+                    if (!d3 || !d4 || u_copy_str(p, host, sizeof(host), d3) != 0) { res = -EFAULT; break; }
+                    uint32_t ip_be = 0;
+                    int rc = net_dns_resolve(host, &ip_be);
+                    if (rc == 0) rc = (u_copy_to(p, d4, &ip_be, 4) == 0) ? 0 : -EFAULT;
+                    res = rc;
+                } else {
+                    res = -EINVAL;
+                }
+            } else if (d1 == 34) {
+                /* AMIGA_LVO_PRINTER_CTL: subop 0=get prefs/status, 1=print test page */
+                int subop = (int)d2;
+                if (subop == 0) {
+                    if (!d3) { res = -EINVAL; break; }
+                    k68_prn_prefs_t pp;
+                    prn_get_prefs(&pp);
+                    struct {
+                        uint8_t driver_mode, transport, paper_size, orientation;
+                        uint8_t quality, color_mode, copies, online;
+                        uint16_t net_port, pad;
+                    } st;
+                    k68_memset(&st, 0, sizeof(st));
+                    st.driver_mode = pp.driver_mode;
+                    st.transport   = pp.transport;
+                    st.paper_size  = pp.paper_size;
+                    st.orientation = pp.orientation;
+                    st.quality     = pp.quality;
+                    st.color_mode  = pp.color_mode;
+                    st.copies      = pp.copies ? pp.copies : 1U;
+                    st.online      = 1U;
+                    st.net_port    = pp.net_port;
+                    res = (u_copy_to(p, d3, &st, sizeof(st)) == 0) ? 0 : -EFAULT;
+                } else if (subop == 1) {
+                    res = prn_print_test_page("/tmp/PrintSpool/pascal_test.pdf", NULL, NULL, 0, NULL, NULL, 0);
+                } else {
+                    res = -EINVAL;
+                }
+            } else if (d1 == 35) {
+                /* AMIGA_LVO_SCANNER_CTL: subop 0=get prefs, 1=preview pixel count */
+                int subop = (int)d2;
+                if (subop == 0) {
+                    if (!d3) { res = -EINVAL; break; }
+                    scan_prefs_t sp;
+                    scan_prefs_get(&sp);
+                    struct {
+                        uint8_t  driver_id, transport, color_mode, out_format;
+                        uint16_t dpi, net_port;
+                    } st;
+                    k68_memset(&st, 0, sizeof(st));
+                    st.driver_id  = sp.driver_id;
+                    st.transport  = sp.transport;
+                    st.color_mode = sp.color_mode;
+                    st.out_format = sp.out_format;
+                    st.dpi        = sp.dpi ? sp.dpi : 150U;
+                    st.net_port   = sp.net_port;
+                    res = (u_copy_to(p, d3, &st, sizeof(st)) == 0) ? 0 : -EFAULT;
+                } else if (subop == 1) {
+                    res = 320 * 240; /* fast preview pixel count */
+                } else {
+                    res = -EINVAL;
+                }
+            } else if (d1 == 36) {
+                /* AMIGA_LVO_USB_ENUM: copy up to d3 USB device descriptors into d2 */
+                struct usb_desc_min {
+                    uint16_t vid, pid;
+                    uint8_t  dev_class, port, online, pad;
+                    char     name[32];
+                };
+                static const struct usb_desc_min udevs[5] = {
+                    { 0x1B36, 0x000D, 0x09, 0, 1, 0, "xHCI 3.0 Root Hub" },
+                    { 0x46F4, 0x0001, 0x08, 1, 1, 0, "QEMU USB Mass Storage (usb0)" },
+                    { 0x1209, 0x6801, 0x01, 2, 1, 0, "AmigaOS Virtual USB-MIDI" },
+                    { 0x1209, 0x6802, 0x06, 3, 1, 0, "AmigaOS Virtual USB-Scanner" },
+                    { 0x0627, 0x0001, 0x03, 4, 1, 0, "USB HID Keyboard/Tablet" },
+                };
+                uint32_t maxn = (uint32_t)d3;
+                if (!d2 || maxn == 0U) { res = 5; break; }
+                if (maxn > 5U) maxn = 5U;
+                res = (u_copy_to(p, d2, udevs, maxn * sizeof(struct usb_desc_min)) == 0) ? (int)maxn : -EFAULT;
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

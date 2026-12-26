@@ -87,6 +87,10 @@ int   amiga_dt_decode_argb(const char *path, amiga_dt_info_t *out_info, uint32_t
 int   amiga_mem_query(amiga_mem_info_t *out);
 int   amiga_cpu_query(amiga_cpu_info_t *out);
 int   amiga_audio_ctl(int subop, void *buf, unsigned long len, unsigned long rate);
+int   amiga_net_ctl(int subop, void *arg1, void *arg2);
+int   amiga_printer_ctl(int subop, void *out_buf);
+int   amiga_scanner_ctl(int subop, void *out_buf);
+int   amiga_usb_enum(void *out_buf, unsigned long max_devs);
 int   amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes);
 int   amiga_wb_print_window(int handle, const char *job_title, unsigned long y_off, unsigned long crop_h);
 int   amiga_wb_print_file(const char *path);

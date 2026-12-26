@@ -15,7 +15,11 @@ const
   kbEsc       = $011B;
   kbEnter     = $1C0D;
   kbAltX      = $2D00;
+  kbF1        = $3B00;
+  kbF2        = $3C00;
+  kbF5        = $3F00;
   kbF9        = $4300;
+  kbF10       = $4400;
   kbCtrlF9    = $6600;
 
 type

@@ -10,6 +10,9 @@ const
   WB_EV_MOUSE_UP   = 3;
   WB_EV_KEY        = 5;
   WB_EV_RAWKEY     = 6;
+  WB_EV_RESIZE     = 7;
+  WB_WIN_BORDERLESS = $0001;
+  WB_WIN_POS        = $0002;
 
 function OpenIntuition: Pointer;
 function WBOpenWindow(const Title: ShortString; W, H, Flags: Cardinal): LongInt; external name 'bp7_amiga_wb_open_win';

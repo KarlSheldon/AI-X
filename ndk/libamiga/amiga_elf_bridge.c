@@ -122,6 +122,22 @@ int amiga_audio_ctl(int subop, void *buf, unsigned long len, unsigned long rate)
     return (int)amiga_sys5(32, (long)subop, (long)(uintptr_t)buf, (long)len, (long)rate);
 }
 
+int amiga_net_ctl(int subop, void *arg1, void *arg2) {
+    return (int)amiga_sys5(33, (long)subop, (long)(uintptr_t)arg1, (long)(uintptr_t)arg2, 0);
+}
+
+int amiga_printer_ctl(int subop, void *out_buf) {
+    return (int)amiga_sys5(34, (long)subop, (long)(uintptr_t)out_buf, 0, 0);
+}
+
+int amiga_scanner_ctl(int subop, void *out_buf) {
+    return (int)amiga_sys5(35, (long)subop, (long)(uintptr_t)out_buf, 0, 0);
+}
+
+int amiga_usb_enum(void *out_buf, unsigned long max_devs) {
+    return (int)amiga_sys5(36, (long)(uintptr_t)out_buf, (long)max_devs, 0, 0);
+}
+
 int amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes) {
     return (int)amiga_sys5(25, (long)(uintptr_t)path, (long)(uintptr_t)out_info,
                            (long)(uintptr_t)out_text, (long)max_bytes);
