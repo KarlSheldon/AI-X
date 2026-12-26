@@ -316,7 +316,67 @@ int run_gui(const std::string &init_url, int hold_ms) {
 
     uint32_t t0 = now_ms();
     bool printed = false;
+#ifdef __AMIGAOS68K_POSIX__
+    char rx_port_name[32]; rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("AMIGAFTP", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) {
+        std::cout << "[AMIGAFTP-AREXX] port='" << rx_port_name << "'\n";
+        std::cout.flush();
+    }
+#endif
     while (st.running) {
+#ifdef __AMIGAOS68K_POSIX__
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                std::string line(rx_cmd);
+                auto pair = command_and_argument(line);
+                std::string verb = lower(pair.first);
+                std::string arg = pair.second;
+                char rres[256]; rres[0] = '\0'; int rrc = 0;
+                if (verb == "status") {
+                    std::snprintf(rres, sizeof(rres), "%s %s:%s local=%s",
+                                  st.client.is_open() ? "CONNECTED" : "DISCONNECTED",
+                                  st.host.c_str(), st.port.c_str(), st.local_dir.c_str());
+                } else if (verb == "host") {
+                    if (!arg.empty()) { st.host = arg; st.dirty = true; }
+                    std::snprintf(rres, sizeof(rres), "%s", st.host.c_str());
+                } else if (verb == "port") {
+                    if (!arg.empty()) { st.port = arg; st.dirty = true; }
+                    std::snprintf(rres, sizeof(rres), "%s", st.port.c_str());
+                } else if (verb == "user") {
+                    if (!arg.empty()) { st.user = arg; st.dirty = true; }
+                    std::snprintf(rres, sizeof(rres), "%s", st.user.c_str());
+                } else if (verb == "localdir") {
+                    if (!arg.empty()) { st.local_dir = arg; st.refresh_local(); st.dirty = true; }
+                    std::snprintf(rres, sizeof(rres), "%s", st.local_dir.c_str());
+                } else if (verb == "connect") {
+                    st.do_connect(); st.dirty = true;
+                    std::snprintf(rres, sizeof(rres), "%s", st.client.is_open() ? "OK" : "ERR");
+                    if (!st.client.is_open()) rrc = 10;
+                } else if (verb == "disconnect") {
+                    if (st.client.is_open()) st.client.quit();
+                    st.status = "Disconnected"; st.dirty = true;
+                    std::snprintf(rres, sizeof(rres), "OK");
+                } else if (verb == "refresh") {
+                    st.refresh_local(); st.dirty = true;
+                    std::snprintf(rres, sizeof(rres), "OK");
+                } else if (verb == "version") {
+                    std::snprintf(rres, sizeof(rres), "AmigaFTP60 1.1");
+                } else if (verb == "quit") {
+                    st.running = false;
+                    std::snprintf(rres, sizeof(rres), "OK");
+                } else if (verb == "help") {
+                    std::snprintf(rres, sizeof(rres), "STATUS HOST PORT USER LOCALDIR CONNECT DISCONNECT REFRESH VERSION QUIT HELP");
+                } else {
+                    std::snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb.c_str());
+                    rrc = 10;
+                }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+            }
+        }
+#endif
         if (st.dirty) {
             st.render();
             amiga_wb_win_blit(win, st.fb.data(), W, H);
@@ -375,6 +435,9 @@ int run_gui(const std::string &init_url, int hold_ms) {
     }
 
     if (st.client.is_open()) st.client.quit();
+#ifdef __AMIGAOS68K_POSIX__
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
+#endif
     amiga_wb_win_close(win);
     net_cleanup();
     return 0;

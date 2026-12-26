@@ -1,6 +1,10 @@
 #include "arexx_int.h"
+#include "intuition/intuition.h"
+#include "libraries/asl.h"
 
-/* Clean-room ARexx 1.15 Built-in Functions (100+ BIFs), rexxsupport.library & rexxmathlib.library */
+extern int wb_desktop_is_running(void);
+
+/* Clean-room ARexx 1.15 Built-in Functions (100+ BIFs), rexxsupport, rexxmathlib, rexxdossupport & rexxreqtools */
 
 /* IEEE-754 double math functions exported by kickstart/libs/math_libs.c */
 extern uint64_t idb_IEEEDPFloor(uint32_t hi, uint32_t lo);
@@ -1094,7 +1098,7 @@ static int bif_sys_support(rx_ctx_t *ctx, const char *fn, int argc, char **argv,
         return 1;
     }
     /* rexxsupport.library functions */
-    if (!rx_lib_exists("rexxsupport.library")) return 0;
+    if (rx_lib_exists("rexxsupport.library")) {
     if (k68_strcmp(fn, "ALLOCMEM") == 0 || k68_strcmp(fn, "GETSPACE") == 0) {
         long sz = arg_int(argc, argv, 0, 0);
         if (sz <= 0 || sz > 65536) { k68_strcpy(out, "00000000"); return 1; }
@@ -1245,6 +1249,187 @@ static int bif_sys_support(rx_ctx_t *ctx, const char *fn, int argc, char **argv,
             exec_reply_msg(&rm->rm_Node);
         }
         k68_strcpy(out, "1"); return 1;
+    }
+    }
+    /* rexxdossupport.library functions */
+    if (rx_lib_exists("rexxdossupport.library")) {
+        if (k68_strcmp(fn, "GETVAR") == 0 && a0[0]) {
+            char vp[128];
+            char mode = a1[0] ? to_up(a1[0]) : 'A';
+            uint32_t got = 0;
+            int found = 0;
+            if (mode != 'G') {
+                k68_snprintf(vp, sizeof(vp), "ENV:%s", a0);
+                if (vfs_read_all(vp, out, (uint32_t)(osz - 1U), &got) == 0) found = 1;
+            }
+            if (!found && (mode == 'G' || mode == 'A' || mode == 'S')) {
+                k68_snprintf(vp, sizeof(vp), "ENVARC:%s", a0);
+                if (vfs_read_all(vp, out, (uint32_t)(osz - 1U), &got) == 0) found = 1;
+            }
+            if (found) {
+                out[got] = '\0';
+                while (got > 0 && (out[got - 1U] == '\n' || out[got - 1U] == '\r')) out[--got] = '\0';
+            } else {
+                out[0] = '\0';
+            }
+            return 1;
+        }
+        if (k68_strcmp(fn, "SETVAR") == 0 && a0[0]) {
+            char vp[128];
+            int save = 0;
+            for (const char *mp = a2; *mp; mp++) {
+                char mc = to_up(*mp);
+                if (mc == 'G' || mc == 'S') save = 1;
+            }
+            k68_snprintf(vp, sizeof(vp), "ENV:%s", a0);
+            int rc = vfs_write_all(vp, a1, (uint32_t)k68_strlen(a1));
+            if (save) {
+                k68_snprintf(vp, sizeof(vp), "ENVARC:%s", a0);
+                int rc2 = vfs_write_all(vp, a1, (uint32_t)k68_strlen(a1));
+                if (rc != 0) rc = rc2;
+            }
+            k68_strcpy(out, rc == 0 ? "1" : "0");
+            return 1;
+        }
+        if (k68_strcmp(fn, "DELETEVAR") == 0 && a0[0]) {
+            char vp[128];
+            int save = 0;
+            for (const char *mp = a1; *mp; mp++) {
+                char mc = to_up(*mp);
+                if (mc == 'G' || mc == 'S') save = 1;
+            }
+            k68_snprintf(vp, sizeof(vp), "ENV:%s", a0);
+            int rc = vfs_unlink(vp);
+            if (save) {
+                k68_snprintf(vp, sizeof(vp), "ENVARC:%s", a0);
+                int rc2 = vfs_unlink(vp);
+                if (rc != 0) rc = rc2;
+            }
+            k68_strcpy(out, rc == 0 ? "1" : "0");
+            return 1;
+        }
+        if (k68_strcmp(fn, "PATHPART") == 0) {
+            int last_sep = -1;
+            for (int i = 0; a0[i]; i++) {
+                if (a0[i] == '/' || a0[i] == ':') last_sep = i;
+            }
+            if (last_sep < 0) { out[0] = '\0'; return 1; }
+            int n = (a0[last_sep] == ':') ? (last_sep + 1) : last_sep;
+            if ((size_t)n >= osz) n = (int)osz - 1;
+            k68_memcpy(out, a0, (size_t)n);
+            out[n] = '\0';
+            return 1;
+        }
+        if (k68_strcmp(fn, "FILEPART") == 0) {
+            const char *base = a0;
+            for (const char *p = a0; *p; p++) {
+                if (*p == '/' || *p == ':') base = p + 1;
+            }
+            k68_strncpy(out, base, osz);
+            return 1;
+        }
+        if (k68_strcmp(fn, "ADDPART") == 0) {
+            if (!a0[0]) { k68_strncpy(out, a1, osz); return 1; }
+            size_t dl = k68_strlen(a0);
+            if (!a1[0]) { k68_strncpy(out, a0, osz); return 1; }
+            if (k68_strchr(a1, ':')) { k68_strncpy(out, a1, osz); return 1; }
+            if (a0[dl - 1U] == ':' || a0[dl - 1U] == '/') k68_snprintf(out, osz, "%s%s", a0, a1);
+            else k68_snprintf(out, osz, "%s/%s", a0, a1);
+            return 1;
+        }
+        if (k68_strcmp(fn, "ABSOLUTEPATH") == 0) {
+            if (k68_strchr(a0, ':')) { k68_strncpy(out, a0, osz); return 1; }
+            if (!a0[0]) { k68_strncpy(out, g_cwd, osz); return 1; }
+            size_t cl = k68_strlen(g_cwd);
+            if (cl > 0 && (g_cwd[cl - 1U] == ':' || g_cwd[cl - 1U] == '/')) k68_snprintf(out, osz, "%s%s", g_cwd, a0);
+            else k68_snprintf(out, osz, "%s/%s", g_cwd, a0);
+            return 1;
+        }
+        if (k68_strcmp(fn, "PARSEPATTERN") == 0) {
+            size_t oi = 0;
+            for (size_t i = 0; a0[i] && oi + 1U < osz; i++) {
+                if (a0[i] == '#' && a0[i + 1U] == '?') { out[oi++] = '*'; i++; }
+                else out[oi++] = to_up(a0[i]);
+            }
+            out[oi] = '\0';
+            return 1;
+        }
+        if (k68_strcmp(fn, "MATCHPATTERN") == 0) {
+            /* Normalize #? -> * then iterative wildcard match (case-insensitive) */
+            char np[128];
+            size_t pi = 0;
+            for (size_t i = 0; a0[i] && pi + 1U < sizeof(np); i++) {
+                if (a0[i] == '#' && a0[i + 1U] == '?') { np[pi++] = '*'; i++; }
+                else np[pi++] = to_up(a0[i]);
+            }
+            np[pi] = '\0';
+            const char *p = np, *s = a1;
+            const char *star_p = NULL, *star_s = NULL;
+            while (*s) {
+                if (*p == '*') { star_p = p++; star_s = s; }
+                else if (*p == '?' || *p == to_up(*s)) { p++; s++; }
+                else if (star_p) { p = star_p + 1; s = ++star_s; }
+                else { k68_strcpy(out, "0"); return 1; }
+            }
+            while (*p == '*') p++;
+            k68_strcpy(out, (*p == '\0') ? "1" : "0");
+            return 1;
+        }
+    }
+    /* rexxreqtools.library functions */
+    if (rx_lib_exists("rexxreqtools.library")) {
+        const char *a3 = arg_str(argc, argv, 3);
+        if (k68_strcmp(fn, "RTEZREQUEST") == 0) {
+            if (!wb_desktop_is_running() || (a3[0] && k68_strstr(a3, "NOUI"))) {
+                k68_strcpy(out, "1");
+                return 1;
+            }
+            struct EasyStruct es;
+            es.es_StructSize = sizeof(es);
+            es.es_Flags = 0;
+            es.es_Title = (STRPTR)(a2[0] ? a2 : "ARexx Request");
+            es.es_TextFormat = (STRPTR)(a0[0] ? a0 : "");
+            es.es_GadgetFormat = (STRPTR)(a1[0] ? a1 : "OK");
+            LONG rc = EasyRequestArgs(NULL, &es, NULL, NULL);
+            k68_snprintf(out, osz, "%d", (int)rc);
+            return 1;
+        }
+        if (k68_strcmp(fn, "RTGETSTRING") == 0) {
+            k68_strncpy(out, a0, osz);
+            return 1;
+        }
+        if (k68_strcmp(fn, "RTGETLONG") == 0) {
+            k68_snprintf(out, osz, "%d", (int)arg_int(argc, argv, 0, 0));
+            return 1;
+        }
+        if (k68_strcmp(fn, "RTFILEREQUEST") == 0) {
+            const char *dir = a0[0] ? a0 : g_cwd;
+            const char *fl  = a1;
+            if (wb_desktop_is_running() && !(a3[0] && k68_strstr(a3, "NOUI"))) {
+                struct FileRequester *fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, NULL);
+                if (fr) {
+                    if (AslRequest(fr, NULL) && fr->fr_File[0]) {
+                        const char *fd = fr->fr_Drawer[0] ? fr->fr_Drawer : dir;
+                        size_t dl = k68_strlen(fd);
+                        if (dl > 0 && (fd[dl - 1U] == ':' || fd[dl - 1U] == '/'))
+                            k68_snprintf(out, osz, "%s%s", fd, fr->fr_File);
+                        else
+                            k68_snprintf(out, osz, "%s/%s", fd, fr->fr_File);
+                    } else {
+                        out[0] = '\0';
+                    }
+                    FreeAslRequest(fr);
+                    return 1;
+                }
+            }
+            if (!fl[0]) { k68_strncpy(out, dir, osz); return 1; }
+            size_t dl = k68_strlen(dir);
+            if (dl > 0 && (dir[dl - 1U] == ':' || dir[dl - 1U] == '/'))
+                k68_snprintf(out, osz, "%s%s", dir, fl);
+            else
+                k68_snprintf(out, osz, "%s/%s", dir, fl);
+            return 1;
+        }
     }
     return 0;
 }

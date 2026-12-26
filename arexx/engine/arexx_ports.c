@@ -15,6 +15,7 @@
 #include "devices/midi_api.h"
 #include "libraries/scanner_vendors.h"
 #include "k68_hmem.h"
+#include "k68_net.h"
 
 extern void intuition_redraw_all(void);
 extern void DisplayBeep(struct Screen *scr);
@@ -606,6 +607,144 @@ static int port_datatypes(const char *pn, const char *cmd, int wr, char *res, si
     return 10;
 }
 
+/* ==================== NET Port ==================== */
+static int port_net(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud;
+    char verb[32]; const char *rest;
+    rxs_split_cmd_pub(cmd, verb, sizeof(verb), &rest);
+    if (k68_stricmp(verb, "STATUS") == 0 || k68_stricmp(verb, "INFO") == 0) {
+        k68_net_info_t ni;
+        net_get_info(&ni);
+        uint32_t ip = ni.ip_be;
+        k68_snprintf(res, rsz, "PRESENT=%d LINK=%d IP=%u.%u.%u.%u TX=%u RX=%u",
+                     ni.present ? 1 : 0, ni.link_up ? 1 : 0,
+                     (unsigned)((ip >> 24) & 255U), (unsigned)((ip >> 16) & 255U),
+                     (unsigned)((ip >> 8) & 255U), (unsigned)(ip & 255U),
+                     (unsigned)ni.tx_pkts, (unsigned)ni.rx_pkts);
+        return 0;
+    }
+    if (k68_stricmp(verb, "RESOLVE") == 0 && rest[0]) {
+        uint32_t ip = 0;
+        if (net_dns_resolve(rest, &ip) == 0) {
+            k68_snprintf(res, rsz, "%u.%u.%u.%u",
+                         (unsigned)((ip >> 24) & 255U), (unsigned)((ip >> 16) & 255U),
+                         (unsigned)((ip >> 8) & 255U), (unsigned)(ip & 255U));
+            return 0;
+        }
+        k68_strcpy(res, "ERR resolve failed");
+        return 10;
+    }
+    if (k68_stricmp(verb, "PING") == 0 && rest[0]) {
+        uint32_t ip = bsd_inet_addr(rest);
+        if (ip == 0U || ip == 0xFFFFFFFFU) {
+            if (net_dns_resolve(rest, &ip) != 0) {
+                k68_strcpy(res, "ERR resolve failed");
+                return 10;
+            }
+        }
+        uint32_t rtt = 0;
+        if (net_ping(ip, 1, 1500, &rtt) == 0) {
+            k68_snprintf(res, rsz, "OK %u ms", (unsigned)rtt);
+            return 0;
+        }
+        k68_strcpy(res, "ERR timeout");
+        return 5;
+    }
+    if (k68_stricmp(verb, "HELP") == 0) {
+        k68_strcpy(res, "STATUS INFO RESOLVE PING HELP");
+        return 0;
+    }
+    k68_snprintf(res, rsz, "ERR unknown NET command: %s", verb);
+    return 10;
+}
+
+/* ==================== CLOCK.1 Port ==================== */
+static int port_clock(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud;
+    char verb[32]; const char *rest;
+    rxs_split_cmd_pub(cmd, verb, sizeof(verb), &rest);
+    uint32_t now = k68_rtc_now_sec();
+    if (k68_stricmp(verb, "TIMESTAMP") == 0) {
+        k68_snprintf(res, rsz, "%u", (unsigned)now);
+        return 0;
+    }
+    if (k68_stricmp(verb, "TIME") == 0) {
+        uint32_t sec = now % 86400U;
+        k68_snprintf(res, rsz, "%02u:%02u:%02u",
+                     (unsigned)(sec / 3600U), (unsigned)((sec / 60U) % 60U), (unsigned)(sec % 60U));
+        return 0;
+    }
+    if (k68_stricmp(verb, "DATE") == 0) {
+        int64_t z = (int64_t)(now / 86400U) + 719468;
+        int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+        uint64_t doe = (uint64_t)(z - era * 146097);
+        uint64_t yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+        int64_t y = (int64_t)yoe + era * 400;
+        uint64_t doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+        uint64_t mp = (5U * doy + 2U) / 153U;
+        uint64_t d = doy - (153U * mp + 2U) / 5U + 1U;
+        uint64_t m = mp < 10U ? mp + 3U : mp - 9U;
+        if (m <= 2U) y += 1;
+        k68_snprintf(res, rsz, "%04d-%02d-%02d", (int)y, (int)m, (int)d);
+        return 0;
+    }
+    if (k68_stricmp(verb, "OPEN") == 0) {
+        if (wb_desktop_is_running()) wb_app_clock();
+        k68_strcpy(res, "OK");
+        return 0;
+    }
+    if (k68_stricmp(verb, "HELP") == 0) {
+        k68_strcpy(res, "TIME DATE TIMESTAMP OPEN HELP");
+        return 0;
+    }
+    k68_snprintf(res, rsz, "ERR unknown CLOCK command: %s", verb);
+    return 10;
+}
+
+/* ==================== STORAGE Port ==================== */
+static int port_storage(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud;
+    char verb[32]; const char *rest;
+    rxs_split_cmd_pub(cmd, verb, sizeof(verb), &rest);
+    if (k68_stricmp(verb, "VOLUMES") == 0) {
+        int nm = vfs_mount_count();
+        res[0] = '\0';
+        for (int i = 0; i < nm; i++) {
+            k68_mount_t *m = vfs_get_mount(i);
+            if (!m || !m->dev_name[0]) continue;
+            if (res[0] && k68_strlen(res) + 1U < rsz) k68_strcat(res, " ");
+            if (k68_strlen(res) + k68_strlen(m->dev_name) + 1U < rsz) k68_strcat(res, m->dev_name);
+        }
+        if (!res[0]) k68_strcpy(res, "NONE");
+        return 0;
+    }
+    if (k68_stricmp(verb, "ASSIGNS") == 0) {
+        k68_assign_t asg[16];
+        int na = vfs_assign_list(asg, 16);
+        res[0] = '\0';
+        for (int i = 0; i < na; i++) {
+            if (!asg[i].name[0]) continue;
+            if (res[0] && k68_strlen(res) + 1U < rsz) k68_strcat(res, " ");
+            if (k68_strlen(res) + k68_strlen(asg[i].name) + 1U < rsz) k68_strcat(res, asg[i].name);
+        }
+        if (!res[0]) k68_strcpy(res, "NONE");
+        return 0;
+    }
+    if (k68_stricmp(verb, "INFO") == 0 || k68_stricmp(verb, "STATUS") == 0) {
+        k68_assign_t asg[16];
+        int na = vfs_assign_list(asg, 16);
+        int nm = vfs_mount_count();
+        k68_snprintf(res, rsz, "VOLUMES=%d ASSIGNS=%d", nm, na);
+        return 0;
+    }
+    if (k68_stricmp(verb, "HELP") == 0) {
+        k68_strcpy(res, "VOLUMES ASSIGNS INFO STATUS HELP");
+        return 0;
+    }
+    k68_snprintf(res, rsz, "ERR unknown STORAGE command: %s", verb);
+    return 10;
+}
+
 void arexx_register_system_ports(void) {
     arexx_register_port("PREFS",       port_prefs,       NULL);
     arexx_register_port("COMMODITIES", port_commodities, NULL);
@@ -616,4 +755,7 @@ void arexx_register_system_ports(void) {
     arexx_register_port("HIGHMEM",     port_highmem,     NULL);
     arexx_register_port("GDRIVE",      port_gdrive,      NULL);
     arexx_register_port("DATATYPES",   port_datatypes,   NULL);
+    arexx_register_port("NET",         port_net,         NULL);
+    arexx_register_port("CLOCK.1",     port_clock,       NULL);
+    arexx_register_port("STORAGE",     port_storage,     NULL);
 }

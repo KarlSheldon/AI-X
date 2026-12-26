@@ -607,7 +607,51 @@ static int run_amiwork_gui(int hold_ms)
     char status[96] = "Click any app card to launch, or close window.";
     int dirty = 1, running = 1, printed = 0;
     uint32_t t0 = aw_now_ms();
+#ifdef __AMIGAOS68K_POSIX__
+    char rx_port_name[32]; rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("AMIWORK", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) { printf("[AMIWORK-AREXX] port='%s'\n", rx_port_name); fflush(stdout); }
+#endif
     while (running) {
+#ifdef __AMIGAOS68K_POSIX__
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                char verb[32]; size_t vi = 0; const char *rp = rx_cmd;
+                while (*rp == ' ' || *rp == '\t') rp++;
+                while (*rp && *rp != ' ' && *rp != '\t' && vi + 1 < sizeof(verb)) verb[vi++] = (*rp >= 'a' && *rp <= 'z') ? (char)(*rp - 32) : *rp, rp++;
+                verb[vi] = '\0';
+                while (*rp == ' ' || *rp == '\t') rp++;
+                char rres[256]; rres[0] = '\0'; int rrc = 0;
+                if (strcmp(verb, "STATUS") == 0) snprintf(rres, sizeof(rres), "%s", status);
+                else if (strcmp(verb, "APPS") == 0) snprintf(rres, sizeof(rres), "AmigaWeb AmiTelnet AmigaFTP60 AmigaWebIRC AmigaMarkdown AmigaJSON AmigaPDF BP7IDE");
+                else if (strcmp(verb, "MEMORY") == 0) snprintf(rres, sizeof(rres), "%s", mem_txt);
+                else if (strcmp(verb, "LAUNCH") == 0 && rp[0]) {
+                    int li = -1;
+                    if (rp[0] >= '0' && rp[0] <= '7' && rp[1] == '\0') li = rp[0] - '0';
+                    else {
+                        for (int ai = 0; ai < 8; ai++) {
+                            const char *bn = strrchr(apps[ai].bin, '/'); bn = bn ? bn + 1 : apps[ai].bin;
+                            size_t rl = strlen(rp);
+                            if (strncasecmp(bn, rp, rl) == 0 || strncasecmp(apps[ai].name, rp, rl) == 0) { li = ai; break; }
+                        }
+                    }
+                    if (li >= 0) {
+                        pid_t pid = fork();
+                        if (pid == 0) { execl(apps[li].bin, apps[li].bin, (char *)NULL); _exit(127); }
+                        snprintf(status, sizeof(status), "Launched %s (%s)", apps[li].name, apps[li].bin);
+                        dirty = 1;
+                        snprintf(rres, sizeof(rres), "OK %s", apps[li].name);
+                    } else { snprintf(rres, sizeof(rres), "ERR unknown app"); rrc = 10; }
+                } else if (strcmp(verb, "VERSION") == 0) snprintf(rres, sizeof(rres), "AmiWork 1.1");
+                else if (strcmp(verb, "QUIT") == 0) { running = 0; snprintf(rres, sizeof(rres), "OK"); }
+                else if (strcmp(verb, "HELP") == 0) snprintf(rres, sizeof(rres), "STATUS APPS MEMORY LAUNCH VERSION QUIT HELP");
+                else { snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb); rrc = 10; }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+            }
+        }
+#endif
         if (dirty) {
             awg_rect(fb, W, H, 0, 0, W, H, 0xFF151E2DU);
             awg_rect(fb, W, H, 0, 0, W, 52, 0xFF23324AU);
@@ -650,6 +694,9 @@ static int run_amiwork_gui(int hold_ms)
         }
         if (hold_ms > 0 && (int)(aw_now_ms() - t0) >= hold_ms) running = 0;
     }
+#ifdef __AMIGAOS68K_POSIX__
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
+#endif
     amiga_wb_win_close(win);
     free(fb);
     return 0;

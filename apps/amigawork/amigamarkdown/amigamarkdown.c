@@ -153,7 +153,37 @@ int main(int argc, char **argv) {
 
     int scroll = 0, dirty = 1, running = 1;
     uint32_t t0 = md_now_ms();
+#ifdef __AMIGAOS68K_POSIX__
+    char rx_port_name[32]; rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("AMIGAMD", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) { printf("[AMIGAMD-AREXX] port='%s'\n", rx_port_name); fflush(stdout); }
+#endif
     while (running) {
+#ifdef __AMIGAOS68K_POSIX__
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                char verb[32]; size_t vi = 0; const char *rp = rx_cmd;
+                while (*rp == ' ' || *rp == '\t') rp++;
+                while (*rp && *rp != ' ' && *rp != '\t' && vi + 1 < sizeof(verb)) verb[vi++] = (*rp >= 'a' && *rp <= 'z') ? (char)(*rp - 32) : *rp, rp++;
+                verb[vi] = '\0';
+                while (*rp == ' ' || *rp == '\t') rp++;
+                char rres[256]; rres[0] = '\0'; int rrc = 0;
+                if (strcmp(verb, "FILE") == 0) snprintf(rres, sizeof(rres), "%s", file);
+                else if (strcmp(verb, "SIZE") == 0) snprintf(rres, sizeof(rres), "%lu", (unsigned long)len);
+                else if (strcmp(verb, "SCROLL") == 0) {
+                    int ns = atoi(rp); if (ns < 0) ns = 0;
+                    scroll = ns; dirty = 1;
+                    snprintf(rres, sizeof(rres), "OK %d", scroll);
+                } else if (strcmp(verb, "VERSION") == 0) snprintf(rres, sizeof(rres), "AmigaMarkdown 1.0");
+                else if (strcmp(verb, "QUIT") == 0) { running = 0; snprintf(rres, sizeof(rres), "OK"); }
+                else if (strcmp(verb, "HELP") == 0) snprintf(rres, sizeof(rres), "FILE SIZE SCROLL VERSION QUIT HELP");
+                else { snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb); rrc = 10; }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+            }
+        }
+#endif
         if (dirty) {
             for (int i = 0; i < W * H; i++) fb[i] = 0xFF121A28U;
             for (int y = 0; y < 24; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF1F3654U;
@@ -191,6 +221,9 @@ int main(int argc, char **argv) {
         }
         if (hold_ms > 0 && (int)(md_now_ms() - t0) >= hold_ms) running = 0;
     }
+#ifdef __AMIGAOS68K_POSIX__
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
+#endif
     amiga_wb_win_close(win);
     free(fb);
     free(md);

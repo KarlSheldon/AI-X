@@ -571,7 +571,44 @@ int main(int argc, char **argv) {
 
     uint32_t t0 = now_ms();
     bool printed_ready = false;
+#ifdef __AMIGAOS68K_POSIX__
+    char rx_port_name[32]; rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("AMIGAWEBIRC", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) { printf("[AMIGAWEBIRC-AREXX] port='%s'\n", rx_port_name); fflush(stdout); }
+#endif
     while (!g_stop) {
+#ifdef __AMIGAOS68K_POSIX__
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                char verb[32]; size_t vi = 0; const char *rp = rx_cmd;
+                while (*rp == ' ' || *rp == '\t') rp++;
+                while (*rp && *rp != ' ' && *rp != '\t' && vi + 1 < sizeof(verb)) verb[vi++] = (*rp >= 'a' && *rp <= 'z') ? (char)(*rp - 32) : *rp, rp++;
+                verb[vi] = '\0';
+                while (*rp == ' ' || *rp == '\t') rp++;
+                char rres[256]; rres[0] = '\0'; int rrc = 0;
+                if (strcmp(verb, "STATUS") == 0) {
+                    snprintf(rres, sizeof(rres), "CONNECTED=%d JOINED=%d SERVER=%s CHAN=%s NICK=%s",
+                             g_connected ? 1 : 0, g_joined ? 1 : 0, g_server, g_channel, g_nick);
+                } else if (strcmp(verb, "SERVER") == 0) snprintf(rres, sizeof(rres), "%s:%u", g_server, g_port);
+                else if (strcmp(verb, "CHANNEL") == 0) snprintf(rres, sizeof(rres), "%s", g_channel);
+                else if (strcmp(verb, "NICK") == 0) snprintf(rres, sizeof(rres), "%s", g_nick);
+                else if (strcmp(verb, "SEND") == 0 && rp[0]) {
+                    send_user_input(rp); g_dirty = true;
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcmp(verb, "JOIN") == 0 && rp[0]) {
+                    char jb[128]; snprintf(jb, sizeof(jb), "/join %s", rp);
+                    send_user_input(jb); g_dirty = true;
+                    snprintf(rres, sizeof(rres), "OK %s", rp);
+                } else if (strcmp(verb, "VERSION") == 0) snprintf(rres, sizeof(rres), "AmigaWebIRC 1.1");
+                else if (strcmp(verb, "QUIT") == 0) { g_stop = 1; snprintf(rres, sizeof(rres), "OK"); }
+                else if (strcmp(verb, "HELP") == 0) snprintf(rres, sizeof(rres), "STATUS SERVER CHANNEL NICK SEND JOIN VERSION QUIT HELP");
+                else { snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb); rrc = 10; }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+            }
+        }
+#endif
         if (g_connected) {
             net_receive();
             net_flush();
@@ -624,6 +661,9 @@ int main(int argc, char **argv) {
         net_flush();
     }
     close_connection();
+#ifdef __AMIGAOS68K_POSIX__
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
+#endif
     if (win >= 0) amiga_wb_win_close(win);
     free(fb);
     return 0;

@@ -1068,6 +1068,11 @@ void wb_desktop_open_file(const char *path) {
                          wb_stricmp(ext, ".hdf") == 0 || wb_stricmp(ext, ".iso") == 0 ||
                          wb_stricmp(ext, ".bin") == 0 || wb_stricmp(ext, ".cue") == 0 ||
                          wb_stricmp(ext, ".img") == 0 || wb_stricmp(ext, ".ima") == 0)) wb_app_unarc(path);
+        else if (ext && (wb_stricmp(ext, ".rexx") == 0 || wb_stricmp(ext, ".rx") == 0)) {
+            char cmd[192];
+            wb_snprintf(cmd, sizeof(cmd), "RX %s", path);
+            wb_desktop_run_command(cmd);
+        }
         else wb_app_multiview(path);
     }
 }
@@ -1431,6 +1436,39 @@ static void open_execute_dialog(void) {
     if (es.cmd[0]) wb_desktop_run_command(es.cmd);
 }
 
+static void open_arexx_dialog(void) {
+    exec_dlg_st es; wb_memset(&es, 0, sizeof(es));
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngs = { 90, 32, 260, 22, (STRPTR)"Script", NULL, 10, 0, NULL, NULL };
+    struct TagItem st[] = { { GTST_String, (ULONG)(uintptr_t)"REXX:sysinfo.rexx" }, { GTST_MaxChars, 150 }, { TAG_DONE, 0 } };
+    g = es.g_cmd = CreateGadgetA(STRING_KIND, g, &ngs, st);
+    struct NewGadget ngo = { 16, 68, 90, 22, (STRPTR)"OK", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
+    struct NewGadget ngc = { 260, 68, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    struct TagItem wt[] = {
+        { WA_Left, 330 }, { WA_Top, 250 }, { WA_Width, 382 }, { WA_Height, 116 },
+        { WA_Title, (ULONG)(uintptr_t)"Execute ARexx Script" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&es }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    w->ActiveStrGadget = es.g_cmd; w->OnEvent = exec_dlg_ev;
+    intuition_redraw_all();
+    while (!es.done) intuition_poll_input();
+    CloseWindow(w);
+    FreeGadgets(glist);
+    if (es.cmd[0]) {
+        if (wb_strnicmp(es.cmd, "RX ", 3) == 0) {
+            wb_desktop_run_command(es.cmd);
+        } else {
+            char cmd[192];
+            wb_snprintf(cmd, sizeof(cmd), "RX %s", es.cmd);
+            wb_desktop_run_command(cmd);
+        }
+    }
+}
+
 static void open_about_dialog(void) {
     struct EasyStruct es = {
         sizeof(struct EasyStruct), 0, "About Workbench",
@@ -1522,6 +1560,18 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"AmiWork Hub...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"GDrive Prefs...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Downloads Prefs", NULL, 0, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"ARexx", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Execute ARexx...", (STRPTR)"R", 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Open SYS:REXX Drawer", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"System Info (sysinfo.rexx)", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Theme: OS 3.2", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Theme: MagicWB", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Theme: Retro 1.3", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Theme: Dark", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"ARexx Guide...", NULL, 0, 0, NULL },
     { NM_END, 0, NULL, NULL, 0, 0, NULL }
 };
 
@@ -1719,6 +1769,15 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 4) wb_app_amiwork(NULL);
         else if (it == 5) wb_app_prefs_gdrive();
         else if (it == 6) wb_app_prefs_downloads();
+    } else if (m == 5) { /* ARexx */
+        if (it == 0) open_arexx_dialog();
+        else if (it == 1) wb_desktop_open_drawer("SYS:REXX");
+        else if (it == 2) wb_desktop_run_command("RX REXX:sysinfo.rexx");
+        else if (it == 4) wb_desktop_run_command("RX REXX:theme_switch.rexx OS32");
+        else if (it == 5) wb_desktop_run_command("RX REXX:theme_switch.rexx MAGICWB");
+        else if (it == 6) wb_desktop_run_command("RX REXX:theme_switch.rexx RETRO13");
+        else if (it == 7) wb_desktop_run_command("RX REXX:theme_switch.rexx DARK");
+        else if (it == 9) wb_app_amigaguide("SYS:Locale/Help/english/ARexx.guide");
     }
 }
 

@@ -358,7 +358,52 @@ static int run_gui(const char *init_host, unsigned long init_port, int force_ech
 
     uint32_t t0 = now_ms();
     bool printed = false;
+#ifdef __AMIGAOS68K_POSIX__
+    char rx_port_name[32]; rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("AMITELNET", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) { printf("[AMITELNET-AREXX] port='%s'\n", rx_port_name); fflush(stdout); }
+#endif
     while (g->running && !g_stop) {
+#ifdef __AMIGAOS68K_POSIX__
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                char verb[32]; size_t vi = 0; const char *rp = rx_cmd;
+                while (*rp == ' ' || *rp == '\t') rp++;
+                while (*rp && *rp != ' ' && *rp != '\t' && vi + 1 < sizeof(verb)) verb[vi++] = (*rp >= 'a' && *rp <= 'z') ? (char)(*rp - 32) : *rp, rp++;
+                verb[vi] = '\0';
+                while (*rp == ' ' || *rp == '\t') rp++;
+                char rres[256]; rres[0] = '\0'; int rrc = 0;
+                if (strcmp(verb, "STATUS") == 0) snprintf(rres, sizeof(rres), "%s %s:%s", g->connected ? "CONNECTED" : "DISCONNECTED", g->host, g->port_str);
+                else if (strcmp(verb, "HOST") == 0) {
+                    if (rp[0]) { strncpy(g->host, rp, sizeof(g->host) - 1); g->host[sizeof(g->host) - 1] = 0; g->dirty = true; }
+                    snprintf(rres, sizeof(rres), "%s", g->host);
+                } else if (strcmp(verb, "PORT") == 0) {
+                    if (rp[0]) { strncpy(g->port_str, rp, sizeof(g->port_str) - 1); g->port_str[sizeof(g->port_str) - 1] = 0; g->dirty = true; }
+                    snprintf(rres, sizeof(rres), "%s", g->port_str);
+                } else if (strcmp(verb, "CONNECT") == 0) {
+                    gui_connect(g); g->dirty = true;
+                    snprintf(rres, sizeof(rres), "%s", g->connected ? "OK" : "ERR");
+                    if (!g->connected) rrc = 10;
+                } else if (strcmp(verb, "DISCONNECT") == 0) {
+                    gui_disconnect(g); g->dirty = true;
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcmp(verb, "SEND") == 0 && rp[0]) {
+                    strncpy(g->input, rp, sizeof(g->input) - 1); g->input[sizeof(g->input) - 1] = 0;
+                    gui_send_line(g); g->dirty = true;
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcmp(verb, "ECHO") == 0) {
+                    g->force_echo = !g->force_echo; g->dirty = true;
+                    snprintf(rres, sizeof(rres), "%s", g->force_echo ? "ON" : "OFF");
+                } else if (strcmp(verb, "VERSION") == 0) snprintf(rres, sizeof(rres), "AmiTelnet 1.1");
+                else if (strcmp(verb, "QUIT") == 0) { g->running = false; snprintf(rres, sizeof(rres), "OK"); }
+                else if (strcmp(verb, "HELP") == 0) snprintf(rres, sizeof(rres), "STATUS HOST PORT CONNECT DISCONNECT SEND ECHO VERSION QUIT HELP");
+                else { snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb); rrc = 10; }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+            }
+        }
+#endif
         if (g->connected && g->fd >= 0) {
             struct pollfd pfd = { g->fd, POLLIN, 0 };
             if (poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR))) {
@@ -417,6 +462,9 @@ static int run_gui(const char *init_host, unsigned long init_port, int force_ech
     }
 
     if (g->fd >= 0) close(g->fd);
+#ifdef __AMIGAOS68K_POSIX__
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
+#endif
     amiga_wb_win_close(win);
     g_active_gui = NULL;
     free(g);

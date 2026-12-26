@@ -290,7 +290,11 @@ def main():
             "ADDRESS HIGHMEM 'INFO'; SAY 'P_HMEM=' || RC || ':' || (POS('TOTAL=', RESULT) > 0)",
             "ADDRESS GDRIVE 'STATUS'; SAY 'P_GD=' || RC || ':' || (LENGTH(RESULT) > 0)",
             "ADDRESS DATATYPES 'COUNT'; SAY 'P_DT=' || RC || ':' || (RESULT >= 100)",
-            "ADDRESS WORKBENCH 'GETATTR PORTS.COUNT'; SAY 'P_PCNT=' || RC || ':' || (RESULT >= 17)",
+            "ADDRESS WORKBENCH 'GETATTR PORTS.COUNT'; SAY 'P_PCNT=' || RC || ':' || (RESULT >= 20)",
+            "ADDRESS NET 'STATUS'; SAY 'P_NET=' || RC || ':' || (POS('PRESENT=', RESULT) > 0)",
+            "ADDRESS CLOCK.1 'DATE'; c_dt = RESULT; ADDRESS CLOCK.1 'TIME'; c_tm = RESULT; ADDRESS CLOCK.1 'TIMESTAMP'; c_ts = RESULT; SAY 'P_CLK=' || RC || ':' || (POS('-', c_dt) = 5 & POS(':', c_tm) = 3 & c_ts > 0)",
+            "ADDRESS STORAGE 'VOLUMES'; SAY 'P_STO=' || RC || ':' || (LENGTH(RESULT) > 0)",
+            "SAY 'LIBS_OK=' || (POS('rexxdossupport.library', SHOW('L')) > 0 & POS('rexxreqtools.library', SHOW('L')) > 0)",
             "ADDRESS PRINTER 'VENDORS'; SAY 'P_PVND=' || RC || ':' || (POS('PDF', RESULT) > 0)",
             "ADDRESS TEXTEDIT.1 'NEW'; ADDRESS TEXTEDIT.1 'INSERT line one'; ADDRESS TEXTEDIT.1 'INSERT line two'; ADDRESS TEXTEDIT.1 'FIND two'; SAY 'P_TEF=' || RC || ':' || RESULT",
             "SAY '[EXTREXX] PASS'",
@@ -313,6 +317,10 @@ def main():
             "P_GD=0:1",
             "P_DT=0:1",
             "P_PCNT=0:1",
+            "P_NET=0:1",
+            "P_CLK=0:1",
+            "P_STO=0:1",
+            "LIBS_OK=1",
             "P_PVND=0:1",
             "P_TEF=0:2",
             "[EXTREXX] PASS",
@@ -320,6 +328,7 @@ def main():
 
         run_cmd(proc, "RX REXX:sysinfo.rexx", expect_all=["[SYSINFO] PASS"])
         run_cmd(proc, "RX REXX:commodity_ctl.rexx", expect_all=["[CXCTL] PASS"])
+        run_cmd(proc, "RX REXX:net_diag.rexx", expect_all=["[NETDIAG] PASS"])
 
         # 8. Check theme_switch.rexx (shell mode)
         print("\n--- [8/8] REXX:theme_switch.rexx ---")
@@ -348,13 +357,29 @@ def main():
             for c, exp in [
                 ("RX REXX:theme_switch.rexx MAGICWB", ["THEME=OK MAGICWB", "STYLE=1"]),
                 ("RX \"ADDRESS WORKBENCH 'OPEN SYS:REXX'\"", []),
-                ("RX \"ADDRESS WORKBENCH 'SETTEXT ARexx_1.15_17_Ports_Active'\"", []),
+                ("RX \"ADDRESS WORKBENCH 'SETTEXT ARexx_1.15_20_Ports_Active'\"", []),
                 ("RX \"OPTIONS RESULTS; ADDRESS WORKBENCH 'WINDOWS'; SAY RESULT\"", ["REXX"]),
                 ("RX REXX:sysinfo.rexx", ["[SYSINFO] PASS"]),
+                ("RX REXX:net_diag.rexx", ["[NETDIAG] PASS"]),
             ]:
                 ok, why, _ = q.run(c, exp, 30)
                 if not ok:
                     print(f"FAIL: Phase 9 '{c}' -> {why}")
+                    sys.exit(1)
+            # Verify AmiWork, AmigaJSON, and AmigaPDF advertise their live ARexx ports
+            for app_cmd, expected_port in [
+                ("AmiWork --gui --hold-ms 1200", "[AMIWORK-AREXX] port='AMIWORK.1'"),
+                ("AmigaJSON --hold-ms 1200", "[AMIGAJSON-AREXX] port='AMIGAJSON.1'"),
+                ("AmigaPDF --hold-ms 1200", "[AMIGAPDF-AREXX] port='AMIGAPDF.1'"),
+            ]:
+                q.send(app_cmd)
+                _, hit = q.read_until(expected_port, 45)
+                if not hit:
+                    print(f"FAIL: '{app_cmd}' did not advertise {expected_port}")
+                    sys.exit(1)
+                _, hit_p = q.read_until("1.SYS:>", 40)
+                if not hit_p:
+                    print(f"FAIL: '{app_cmd}' did not exit back to prompt")
                     sys.exit(1)
             # Launch AmigaWeb and verify it opens AMIGAWEB.1 ARexx port cleanly
             q.send("AmigaWeb --hold-ms 2500 --url SYS:Samples/welcome_web.html")

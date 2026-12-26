@@ -21,7 +21,7 @@ static rx_clip_t g_rx_clips[RX_MAX_CLIPS];
 static ULONG     g_rxs_lock_cnt = 0;
 static int       g_dispatch_depth = 0;
 
-#define MAX_AREXX_HOSTS 32
+#define MAX_AREXX_HOSTS 48
 typedef struct {
     char                  name[40];
     struct MsgPort       *mp;
@@ -1006,6 +1006,8 @@ void arexx_init(void) {
 
     rx_lib_add("rexxsupport.library");
     rx_lib_add("rexxmathlib.library");
+    rx_lib_add("rexxdossupport.library");
+    rx_lib_add("rexxreqtools.library");
 
     arexx_register_port("REXX",         wrap_rexx,       NULL);
     arexx_register_port("COMMAND",      wrap_command,    NULL);

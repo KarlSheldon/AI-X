@@ -5313,7 +5313,7 @@ static void wb_ext_win_close_slot(int h) {
     k68_memset(ew, 0, sizeof(*ew));
 }
 
-#define MAX_POSIX_REXX_PORTS 8
+#define MAX_POSIX_REXX_PORTS 16
 typedef struct {
     int             in_use;
     uint32_t        owner_pid;
