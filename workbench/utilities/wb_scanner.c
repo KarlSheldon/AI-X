@@ -209,7 +209,7 @@ static void sc_app_draw(struct Window *w, struct RastPort *rp) {
     scan_app_st_t *st = (scan_app_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
 
     /* Left preview canvas */
     gfx_fill_rect_argb(rp, SCAN_CANV_X, SCAN_CANV_Y, SCAN_CANV_W, SCAN_CANV_H, 0xFF202630U);

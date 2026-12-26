@@ -416,7 +416,7 @@ static void ex_refresh_list(ex_st_t *es) {
 
 static void ex_draw(struct Window *w, struct RastPort *rp) {
     ex_st_t *es = (ex_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     int total = cx_broker_count();
     int active = 0;
     for (int i = 0; i < total; i++) {
@@ -548,7 +548,7 @@ static void blk_close(struct Window *w) {
 }
 static void blk_draw(struct Window *w, struct RastPort *rp) {
     blk_st_t *st = (blk_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[64]; wb_snprintf(b, sizeof(b), "Idle timeout: %d seconds", st->sec);
     gfx_draw_text_argb(rp, 16, 94, b, -1, 0xFF002255U, 0, FALSE);
@@ -824,7 +824,7 @@ void wb_app_crossdos_prefs(void) {
 }
 
 static void deficons_draw(struct Window *w, struct RastPort *rp) {
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_draw_text_argb(rp, 12, 18, "Default Icon Associations (ENVARC:Sys/):", -1, 0xFF002255U, 0, FALSE);
     wb_dirent_t *ents = (wb_dirent_t *)wb_zalloc(sizeof(wb_dirent_t) * 96U);
     if (!ents) return;

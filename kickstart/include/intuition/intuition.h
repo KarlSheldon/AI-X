@@ -628,4 +628,29 @@ void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id);
 BOOL intuition_has_userport_windows(void);
 void intuition_set_scroll(struct Window *win, LONG content_w, LONG content_h, LONG scroll_x, LONG scroll_y);
 
+/* Unified live Intuition/ReAction visual theme (host + ROM portable) */
+typedef struct rx_theme {
+    int   style;          /* 0=Classic 3.1, 1=Bevel 3.2, 2=Modern Flat */
+    UWORD bevel;          /* 0=Thin, 1=Thick, 2=Standard */
+    UWORD glyph;          /* 0=Standard, 1=Simple */
+    UWORD spacing;        /* 0..8 extra layout padding/gap px */
+    BOOL  title_gradient; /* vertical gradient on titlebars/menus/headers */
+    BOOL  prop_3d;        /* 3D beveled scroll/slider knobs with grip lines */
+    BOOL  label_3d;       /* subtle embossed highlight on labels */
+    BOOL  look_3d;        /* 3D beveled widgets vs crisp flat */
+    BOOL  simple_refresh; /* simple refresh preference flag */
+    BOOL  wb_borderless;  /* borderless desktop/drawer icons */
+    int   win_pattern;    /* WBPattern Windows pattern ID (0..4) */
+    ULONG pat_c0;         /* harmonized pattern primary ARGB */
+    ULONG pat_c1;         /* harmonized pattern secondary ARGB */
+    ULONG palette[8];     /* active 8-pen ARGB palette */
+} rx_theme_t;
+
+void rx_set_theme(const rx_theme_t *theme);
+void rx_get_theme(rx_theme_t *out);
+void intuition_theme_bevel_colors(ULONG base_argb, ULONG *out_shine, ULONG *out_shadow);
+void intuition_draw_window_bg(struct Window *win, struct RastPort *rp);
+ULONG intuition_theme_text_argb(const struct RastPort *rp);
+ULONG intuition_theme_accent_argb(const struct RastPort *rp);
+
 #endif

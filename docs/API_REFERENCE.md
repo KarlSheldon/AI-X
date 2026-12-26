@@ -313,3 +313,22 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
 - **Pre-populated `ENVARC:Sys/` & Audits (`image/build_wb_assets.py`, `scripts/audit_prefs.py`, `scripts/audit_wb_disk.py`):**
   - All 17 canonical `.prefs` files pre-populated in `SYS:Prefs/Env-Archive/Sys/` with Workbench 3.2 defaults (`1024×768×32` `0x50001300`, `DejaVuSans.ttf 12`, `topaz.font 8`, `usa1`, `115200` baud).
 - **Verification:** `audit_prefs.py` (3/3), `audit_wb_disk.py` (19/19), `test_msvc_compat.sh` PASS, `test_workbench_subsystems` (**934 / 934**), `ctest` (5/5), live MC68060 `scripts/test_prefs_qemu.sh` (NDK 3.2R4 Hunk `prefstest` via `InitIFFasDOS`, `IPrefs`, CLI `USE`, `MMU faults=0`, screenshots `prefs_os32_suite.png` & `prefs_io_editors.png`), ROM `.extrom = 953,508 B` / `.text = 384,590 B`.
+
+## Intuition / ReAction Visual Polish & Unified Live Theming
+
+- **Pure Integer Graphics Primitives (`kickstart/include/graphics/rastport.h`, `kickstart/libs/graphics_layers.c`):**
+  - `ULONG gfx_argb_shade(ULONG argb, int delta)` — RGB channel shift clamped to `[0, 255]`, preserving `0xFF000000U` alpha.
+  - `int gfx_argb_luma(ULONG argb)` — fast integer luminance `(r*3 + g*6 + b) / 10` in `[0, 255]` for automatic contrast selection across light and dark palettes.
+  - `void gfx_fill_gradient_v_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG top_argb, ULONG bot_argb)` — clipping- and layer-aware linear vertical ARGB gradient (no float, `<math.h>`, or VLAs).
+- **Unified Host + ROM Live Theme Engine (`kickstart/include/intuition/intuition.h`, `kickstart/libs/reaction_classes.c`, `kickstart/libs/intuition_lib.c`):**
+  - `rx_theme_t` (`style`, `bevel`, `glyph`, `spacing`, `title_gradient`, `prop_3d`, `label_3d`, `look_3d`, `simple_refresh`, `wb_borderless`, `win_pattern`, `pat_c0`, `pat_c1`, `palette[8]`), `rx_set_theme(const rx_theme_t *)`, `rx_get_theme(rx_theme_t *)`, and `intuition_theme_bevel_colors(base_argb, &shine, &shadow)`.
+  - `intuition_draw_window_bg(win, rp)`, `intuition_theme_text_argb(rp)`, and `intuition_theme_accent_argb(rp)` apply active palette and `WBPattern` "Windows" pattern across all Intuition, Drawer, Prefs, Utility, Commodity, and ReAction windows.
+  - Intuition rendering honors `Classic 3.1` / `Bevel 3.2` / `Modern Flat`, `Thin` / `Thick` / `Standard` bevels, `Standard` / `Simple` glyphs, vertical titlebar/button/screen-bar gradients, 3D proportional scrollbar & slider knobs with grip lines, and automatic high-contrast text (including dark palettes such as Retro OS 1.3).
+  - ReAction (`reaction_classes.c`) dynamically reflows layout `spacing` (`0..8`), paints `WinPattern` backgrounds, applies gradient buttons/fuelgauges in `Bevel 3.2`, embossed `3D Label` highlights, 3D slider grips, and contrast-aware `FuelGauge` percentage text.
+- **Live Propagation & Preview (`workbench/desktop/workbench_desktop.c`, `workbench/prefs/wb_prefs.c`, `amigados/shell/amigados.c`):**
+  - `wb_desktop_apply_prefs()` pushes `rx_theme_t`, harmonizes `WBPattern` colors, updates screen & open standard window fonts live, and honors `wb_borderless` on icons.
+  - `ReAction Preferences` previews changes live across all open windows on every gadget click and reverts cleanly on Cancel / Close.
+  - `Palette`, `WBPattern`, `Font`, `ReAction` CLI `FROM ... USE` and `C:IPrefs` all call `wb_desktop_apply_prefs(); wb_desktop_redraw_all();`.
+  - 44 hardcoded window background clears across `wb_prefs.c`, `wb_commodities.c`, `wb_commodities_ext.c`, `wb_scanner.c`, `wb_tools.c`, and `wb_utilities.c` now call `intuition_draw_window_bg(w, rp)`.
+- **Verification:** `test_workbench_subsystems` (**945 / 945**), `scripts/test_theming_qemu.sh` (live 3-theme switch across open `SYS:Prefs`, `Palette`, `ReAction`, `Font`, and `ReActionDemo` windows, `MMU faults=0`, screenshots `theme_os32_bevel_live.png`, `theme_magicwb_pattern_live.png`, `theme_retro13_flat_live.png`).
+

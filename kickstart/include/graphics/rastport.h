@@ -108,6 +108,9 @@ void gfx_blit_argb_alpha(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, co
 void gfx_blit_argb_scaled(struct RastPort *rp, LONG dx, LONG dy, LONG dw, LONG dh, const ULONG *src, LONG sw, LONG sh);
 void gfx_draw_bevel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, BOOL recessed, ULONG shine, ULONG shadow);
 void gfx_draw_pattern_rect(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, int pattern_id, ULONG c0, ULONG c1);
+ULONG gfx_argb_shade(ULONG argb, int delta);
+int gfx_argb_luma(ULONG argb);
+void gfx_fill_gradient_v_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG top_argb, ULONG bot_argb);
 
 /* Host GOP compositor backbuffer management */
 struct BitMap *gfx_get_screen_bm(void);

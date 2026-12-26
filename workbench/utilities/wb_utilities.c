@@ -475,7 +475,7 @@ static BOOL g_clock_digital = FALSE;
 static void clock_draw(struct Window *w, struct RastPort *rp) {
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFAAAAAAU);
+    intuition_draw_window_bg(w, rp);
     ULONG ep = wb_unix_time();
     struct ClockData cd;
     Amiga2Date(ep > 252460800U ? ep - 252460800U : 0, &cd);
@@ -576,7 +576,7 @@ static void say_ui_draw(struct Window *w, struct RastPort *rp) {
     say_ui_st_t *st = (say_ui_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw > 0 ? iw : w->Width, ih > 0 ? ih : w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[96];
     wb_snprintf(b, sizeof(b), "Pitch: %d%%   Speed: %d%%   Voice: %s",
@@ -674,7 +674,7 @@ static void fmt_ui_close(struct Window *w) {
 }
 static void fmt_ui_draw(struct Window *w, struct RastPort *rp) {
     fmt_ui_st_t *st = (fmt_ui_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     gfx_draw_text_argb(rp, 14, 124, st->msg, -1, 0xFF882222U, 0, FALSE);
 }
@@ -749,7 +749,7 @@ static void dc_close(struct Window *w) {
 }
 static void dc_draw(struct Window *w, struct RastPort *rp) {
     dc_st_t *st = (dc_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (st && st->msg[0]) gfx_draw_text_argb(rp, 14, 86, st->msg, -1, 0xFF002255U, 0, FALSE);
 }
 static void dc_ev(struct Window *w, struct IntuiMessage *m) {
@@ -843,7 +843,7 @@ static void find_draw(struct Window *w, struct RastPort *rp) {
     find_st_t *st = (find_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_fill_rect_argb(rp, 10, 62, iw - 20, ih - 72, 0xFFFFFFFFU);
     gfx_draw_bevel(rp, 10, 62, iw - 20, ih - 72, TRUE, 0xFFFFFFFFU, 0xFF444444U);
     if (!st) return;
@@ -1055,7 +1055,7 @@ static void dd_close(struct Window *w) {
 }
 static void dd_draw(struct Window *w, struct RastPort *rp) {
     dd_st_t *st = (dd_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_fill_rect_argb(rp, 12, 58, w->Width - 40, w->Height - 102, 0xFFFFFFFFU);
     gfx_draw_bevel(rp, 12, 58, w->Width - 40, w->Height - 102, TRUE, 0xFFFFFFFFU, 0xFF000000U);
     if (!st) return;
@@ -1159,7 +1159,7 @@ static void arc_draw(struct Window *w, struct RastPort *rp) {
     arc_st_t *st = (arc_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_fill_rect_argb(rp, 10, 82, iw - 20, ih - 122, 0xFFFFFFFFU);
     gfx_draw_bevel(rp, 10, 82, iw - 20, ih - 122, TRUE, 0xFFFFFFFFU, 0xFF444444U);
     if (!st) return;
@@ -1640,7 +1640,7 @@ static void if_draw(struct Window *w, struct RastPort *rp) {
     if_state_t *st = (if_state_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFDDDDDDU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     if (st->hdr_tf) SetFont(rp, st->hdr_tf);
     char hdr[96];

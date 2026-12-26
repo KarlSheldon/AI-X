@@ -426,63 +426,146 @@ void intuition_draw_pointer(BOOL busy) {
     gfx_invalidate_rect(g_ptr_ux, g_ptr_uy, 18, 18);
 }
 
+/* ==================== Live Theme Helpers ==================== */
+static ULONG i_contrast_text(ULONG bg, ULONG preferred) {
+    int bl = gfx_argb_luma(bg);
+    int pl = gfx_argb_luma(preferred);
+    int diff = bl > pl ? (bl - pl) : (pl - bl);
+    if (diff >= 72) return preferred;
+    return bl < 128 ? 0xFFFFFFFFU : 0xFF000000U;
+}
+
+static void i_draw_themed_bevel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h,
+                                BOOL recessed, ULONG shine, ULONG shadow, const rx_theme_t *th) {
+    if (!rp || w < 2 || h < 2) return;
+    if (th->style == 2 || !th->look_3d) {
+        ULONG edge = recessed ? gfx_argb_shade(shadow, -10) : shadow;
+        gfx_fill_rect_argb(rp, x, y, w, 1, edge);
+        gfx_fill_rect_argb(rp, x, y + h - 1, w, 1, edge);
+        gfx_fill_rect_argb(rp, x, y, 1, h, edge);
+        gfx_fill_rect_argb(rp, x + w - 1, y, 1, h, edge);
+        return;
+    }
+    gfx_draw_bevel(rp, x, y, w, h, recessed, shine, shadow);
+    if (th->bevel == 1 && w >= 6 && h >= 6) {
+        gfx_draw_bevel(rp, x + 1, y + 1, w - 2, h - 2, recessed,
+                       gfx_argb_shade(shine, -16), gfx_argb_shade(shadow, 18));
+    }
+}
+
+ULONG intuition_theme_text_argb(const struct RastPort *rp) {
+    ULONG bg = gfx_pen_to_argb(rp, 0);
+    ULONG p1 = gfx_pen_to_argb(rp, 1);
+    return i_contrast_text(bg, p1);
+}
+
+ULONG intuition_theme_accent_argb(const struct RastPort *rp) {
+    ULONG bg = gfx_pen_to_argb(rp, 0);
+    ULONG acc = gfx_pen_to_argb(rp, 3);
+    int bl = gfx_argb_luma(bg);
+    int al = gfx_argb_luma(acc);
+    int diff = bl > al ? (bl - al) : (al - bl);
+    if (diff >= 56) return acc;
+    return intuition_theme_text_argb(rp);
+}
+
+void intuition_draw_window_bg(struct Window *win, struct RastPort *rp) {
+    if (!win || !rp) return;
+    LONG iw = win->Width - win->BorderLeft - win->BorderRight;
+    LONG ih = win->Height - win->BorderTop - win->BorderBottom;
+    if (iw <= 0 || ih <= 0) return;
+    rx_theme_t th; rx_get_theme(&th);
+    int pid = (win->WScreen) ? win->WScreen->WinPatternID : th.win_pattern;
+    if (pid > 0) {
+        ULONG c0 = th.pat_c0 ? th.pat_c0 : gfx_pen_to_argb(rp, 0);
+        ULONG c1 = th.pat_c1 ? th.pat_c1 : gfx_argb_shade(c0, -18);
+        gfx_draw_pattern_rect(rp, 0, 0, iw, ih, pid, c0, c1);
+    } else {
+        gfx_fill_rect_argb(rp, 0, 0, iw, ih, gfx_pen_to_argb(rp, 0));
+    }
+}
+
 /* ==================== System Gadgets Vector Renderer (sysiclass) ==================== */
 void intuition_draw_sys_image(struct RastPort *rp, int id, LONG x, LONG y, LONG w, LONG h, BOOL pressed) {
-    ULONG shine = 0xFFFFFFFFU, shadow = 0xFF000000U;
-    ULONG bg = gfx_pen_to_argb(rp, pressed ? 3 : 0);
-    gfx_fill_rect_argb(rp, x, y, w, h, bg);
-    gfx_draw_bevel(rp, x, y, w, h, pressed, shine, shadow);
+    rx_theme_t th; rx_get_theme(&th);
+    ULONG base = gfx_pen_to_argb(rp, pressed ? 3 : 0);
+    ULONG shine = 0, shadow = 0;
+    intuition_theme_bevel_colors(gfx_pen_to_argb(rp, 0), &shine, &shadow);
+    ULONG ink = i_contrast_text(base, gfx_argb_luma(base) < 115 ? 0xFFFFFFFFU : 0xFF000000U);
+    ULONG face_hi = gfx_argb_luma(base) < 115 ? gfx_argb_shade(base, 40) : 0xFFFFFFFFU;
+    if (th.style == 1 && th.title_gradient) {
+        ULONG top = pressed ? gfx_argb_shade(base, -14) : gfx_argb_shade(base, 18);
+        ULONG bot = pressed ? gfx_argb_shade(base, 16) : gfx_argb_shade(base, -14);
+        gfx_fill_gradient_v_argb(rp, x, y, w, h, top, bot);
+    } else {
+        gfx_fill_rect_argb(rp, x, y, w, h, base);
+    }
+    i_draw_themed_bevel(rp, x, y, w, h, pressed, shine, shadow, &th);
     LONG cx = x + w / 2, cy = y + h / 2;
+    BOOL simple = (th.glyph == 1);
     switch (id) {
         case SYSIA_Close:
-            gfx_fill_rect_argb(rp, cx - 2, cy - 3, 5, 7, shadow);
-            gfx_fill_rect_argb(rp, cx - 1, cy - 2, 3, 5, shine);
+            if (simple) {
+                gfx_draw_line_argb(rp, cx - 3, cy - 3, cx + 3, cy + 3, ink);
+                gfx_draw_line_argb(rp, cx + 3, cy - 3, cx - 3, cy + 3, ink);
+            } else {
+                gfx_fill_rect_argb(rp, cx - 2, cy - 3, 5, 7, ink);
+                gfx_fill_rect_argb(rp, cx - 1, cy - 2, 3, 5, face_hi);
+            }
             break;
         case SYSIA_Depth:
-            /* Back square + Front white square */
-            gfx_draw_bevel(rp, x + 5, y + 4, w - 10, h - 10, FALSE, shadow, shadow);
-            gfx_fill_rect_argb(rp, x + 8, y + 7, w - 12, h - 11, shine);
-            gfx_draw_bevel(rp, x + 8, y + 7, w - 12, h - 11, FALSE, shadow, shadow);
+            if (simple) {
+                gfx_draw_bevel(rp, x + 5, y + 5, w - 10, h - 10, FALSE, ink, ink);
+                gfx_fill_rect_argb(rp, x + 7, y + 7, w - 14, h - 14, face_hi);
+            } else {
+                gfx_draw_bevel(rp, x + 5, y + 4, w - 10, h - 10, FALSE, ink, ink);
+                gfx_fill_rect_argb(rp, x + 8, y + 7, w - 12, h - 11, face_hi);
+                gfx_draw_bevel(rp, x + 8, y + 7, w - 12, h - 11, FALSE, ink, ink);
+            }
             break;
         case SYSIA_Zoom:
-            /* Outer frame + inner corner box */
-            gfx_draw_bevel(rp, x + 4, y + 4, w - 8, h - 8, FALSE, shadow, shadow);
-            gfx_fill_rect_argb(rp, x + 5, y + 5, (w - 10) / 2, (h - 10) / 2, shine);
-            gfx_draw_bevel(rp, x + 5, y + 5, (w - 10) / 2 + 1, (h - 10) / 2 + 1, FALSE, shadow, shadow);
+            gfx_draw_bevel(rp, x + 4, y + 4, w - 8, h - 8, FALSE, ink, ink);
+            if (!simple) {
+                gfx_fill_rect_argb(rp, x + 5, y + 5, (w - 10) / 2, (h - 10) / 2, face_hi);
+                gfx_draw_bevel(rp, x + 5, y + 5, (w - 10) / 2 + 1, (h - 10) / 2 + 1, FALSE, ink, ink);
+            } else {
+                gfx_fill_rect_argb(rp, x + 5, y + 5, w - 10, 2, ink);
+            }
             break;
         case SYSIA_Iconify:
-            /* OS 3.2 Iconify square with tiny lower-left box */
-            gfx_draw_bevel(rp, x + 4, y + 4, w - 8, h - 8, FALSE, shadow, shadow);
-            gfx_fill_rect_argb(rp, x + 6, y + h - 9, 5, 3, shadow);
+            gfx_draw_bevel(rp, x + 4, y + 4, w - 8, h - 8, FALSE, ink, ink);
+            if (simple) gfx_fill_rect_argb(rp, x + 6, y + h - 7, w - 12, 2, ink);
+            else gfx_fill_rect_argb(rp, x + 6, y + h - 9, 5, 3, ink);
             break;
         case SYSIA_Size:
-            /* Classic Amiga diagonal resize ridges */
             gfx_draw_line_argb(rp, x + 4, y + h - 3, x + w - 3, y + 4, shine);
-            gfx_draw_line_argb(rp, x + 5, y + h - 3, x + w - 3, y + 5, shadow);
-            gfx_draw_line_argb(rp, x + 9, y + h - 3, x + w - 3, y + 9, shine);
-            gfx_draw_line_argb(rp, x + 10, y + h - 3, x + w - 3, y + 10, shadow);
+            gfx_draw_line_argb(rp, x + 5, y + h - 3, x + w - 3, y + 5, ink);
+            if (!simple) {
+                gfx_draw_line_argb(rp, x + 9, y + h - 3, x + w - 3, y + 9, shine);
+                gfx_draw_line_argb(rp, x + 10, y + h - 3, x + w - 3, y + 10, ink);
+            }
             break;
         case SYSIA_UpArrow:
-            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - i, cy - 2 + i, i * 2 + 1, 1, shadow);
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - i, cy - 2 + i, i * 2 + 1, 1, ink);
             break;
         case SYSIA_DnArrow:
-            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 3 + i, cy - 2 + i, (4 - i) * 2 - 1, 1, shadow);
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 3 + i, cy - 2 + i, (4 - i) * 2 - 1, 1, ink);
             break;
         case SYSIA_LtArrow:
-            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 2 + i, cy - i, 1, i * 2 + 1, shadow);
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 2 + i, cy - i, 1, i * 2 + 1, ink);
             break;
         case SYSIA_RtArrow:
-            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 2 + i, cy - 3 + i, 1, (4 - i) * 2 - 1, shadow);
+            for (int i = 0; i < 4; i++) gfx_fill_rect_argb(rp, cx - 2 + i, cy - 3 + i, 1, (4 - i) * 2 - 1, ink);
             break;
         case SYSIA_Check:
-            gfx_draw_line_argb(rp, x + 3, y + h / 2, x + w / 2 - 1, y + h - 4, shadow);
-            gfx_draw_line_argb(rp, x + w / 2 - 1, y + h - 4, x + w - 3, y + 3, shadow);
-            gfx_draw_line_argb(rp, x + 3, y + h / 2 + 1, x + w / 2 - 1, y + h - 3, shadow);
+            gfx_draw_line_argb(rp, x + 3, y + h / 2, x + w / 2 - 1, y + h - 4, ink);
+            gfx_draw_line_argb(rp, x + w / 2 - 1, y + h - 4, x + w - 3, y + 3, ink);
+            gfx_draw_line_argb(rp, x + 3, y + h / 2 + 1, x + w / 2 - 1, y + h - 3, ink);
             break;
         case SYSIA_Amiga:
-            gfx_fill_rect_argb(rp, x, y, w, h, 0xFFFFFFFFU);
-            gfx_draw_bevel(rp, x, y, w, h, FALSE, shine, shadow);
-            gfx_draw_text_argb(rp, x + 3, y + h - 3, "A", 1, shadow, 0, FALSE);
+            gfx_fill_rect_argb(rp, x, y, w, h, face_hi);
+            i_draw_themed_bevel(rp, x, y, w, h, FALSE, shine, shadow, &th);
+            gfx_draw_text_argb(rp, x + 3, y + h - 3, "A", 1, ink, 0, FALSE);
             break;
     }
 }
@@ -506,8 +589,14 @@ static void gadget_calc_rect(const struct Window *win, const struct Gadget *g,
 
 static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct Gadget *g) {
     if (!g) return;
-    ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
+    rx_theme_t th; rx_get_theme(&th);
     ULONG grey = gfx_pen_to_argb(rp, 0), blue = gfx_pen_to_argb(rp, 3);
+    ULONG shine = 0, shadow = 0;
+    intuition_theme_bevel_colors(grey, &shine, &shadow);
+    ULONG ink = intuition_theme_text_argb(rp);
+    BOOL dark_theme = (gfx_argb_luma(grey) < 110) ? TRUE : FALSE;
+    ULONG field_bg = dark_theme ? gfx_argb_shade(grey, -26) : 0xFFFFFFFFU;
+    ULONG field_tx = dark_theme ? 0xFFFFFFFFU : 0xFF000000U;
     LONG sx = (!win->CustomScroll && (win->Flags & WFLG_HSCROLL)) ? win->ScrollX : 0;
     LONG sy = (!win->CustomScroll && (win->Flags & WFLG_VSCROLL)) ? win->ScrollY : 0;
     LONG gx = 0, gy = 0, gw = 0, gh = 0;
@@ -515,7 +604,9 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
     if (gw <= 0 || gh <= 0) return;
     BOOL dis = (g->Flags & GFLG_DISABLED) != 0;
     BOOL sel = (g->Flags & GFLG_SELECTED) != 0;
-    ULONG txt_col = dis ? gfx_pen_to_argb(rp, 7) : shadow;
+    ULONG txt_col = dis ? gfx_argb_shade(grey, dark_theme ? 42 : -48) : ink;
+    ULONG sel_tx = i_contrast_text(blue, 0xFFFFFFFFU);
+    ULONG btn_base = sel ? blue : gfx_argb_shade(grey, dark_theme ? 16 : 12);
 
     gt_gadget_ext_t *ex = gt_find_ext(g);
     if (ex && ex->gt_OnDraw) { ex->gt_OnDraw(win, g, rp); return; }
@@ -523,8 +614,9 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
     /* Classic Intuition non-GadTools gadgets (no sidecar record) */
     if (!ex) {
         if ((g->GadgetType & 7U) == GTYP_PROPGADGET) {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFF888888U);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            ULONG track = gfx_argb_shade(grey, -28);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, track);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             struct PropInfo *pi = (struct PropInfo *)g->SpecialInfo;
             LONG kx = gx + 2, ky = gy + 2, kw = gw - 4, kh = gh - 4;
             if (pi && kw > 0 && kh > 0) {
@@ -547,21 +639,21 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             }
             if (kw > 0 && kh > 0) {
                 if (!pi || (pi->Flags & AUTOKNOB) || !g->GadgetRender) {
-                    gfx_fill_rect_argb(rp, kx, ky, kw, kh, sel ? blue : grey);
-                    gfx_draw_bevel(rp, kx, ky, kw, kh, sel, shine, shadow);
+                    gfx_fill_rect_argb(rp, kx, ky, kw, kh, sel ? blue : btn_base);
+                    i_draw_themed_bevel(rp, kx, ky, kw, kh, sel, shine, shadow, &th);
                 } else if (g->Flags & GFLG_GADGIMAGE) {
                     DrawImage(rp, (struct Image *)g->GadgetRender, kx, ky);
                 } else {
-                    gfx_fill_rect_argb(rp, kx, ky, kw, kh, sel ? blue : grey);
-                    gfx_draw_bevel(rp, kx, ky, kw, kh, sel, shine, shadow);
+                    gfx_fill_rect_argb(rp, kx, ky, kw, kh, sel ? blue : btn_base);
+                    i_draw_themed_bevel(rp, kx, ky, kw, kh, sel, shine, shadow, &th);
                 }
             }
             if (g->GadgetText) PrintIText(rp, g->GadgetText, gx, gy);
             return;
         }
         if ((g->GadgetType & 7U) == GTYP_STRGADGET) {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFFFFFFFFU);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, field_bg);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
             const char *s = (si && si->Buffer) ? si->Buffer : "";
             LONG ty = gy + (gh + rp->TxHeight) / 2 - 2;
@@ -570,10 +662,10 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             rp->HasClip = TRUE;
             rp->ClipBounds.MinX = (WORD)(gx + 3); rp->ClipBounds.MinY = (WORD)(gy + 2);
             rp->ClipBounds.MaxX = (WORD)(gx + gw - 4); rp->ClipBounds.MaxY = (WORD)(gy + gh - 3);
-            gfx_draw_text_argb(rp, gx + 5, ty, s, -1, shadow, 0, FALSE);
+            gfx_draw_text_argb(rp, gx + 5, ty, s, -1, field_tx, 0, FALSE);
             if (win->ActiveStrGadget == g) {
                 WORD curw = TextLength(rp, s, (ULONG)(si ? si->BufferPos : (int)wb_strlen(s)));
-                gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, 0xFF0055AAU);
+                gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, blue);
             }
             rp->HasClip = old_hc; rp->ClipBounds = old_clip;
             if (g->GadgetText) PrintIText(rp, g->GadgetText, gx, gy);
@@ -586,37 +678,51 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             }
             DrawImage(rp, img, gx, gy);
             if (sel && !(g->Flags & GFLG_GADGHIMAGE) && (g->Flags & GFLG_GADGHIGHBITS) != GFLG_GADGHNONE) {
-                gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+                i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             }
             if (g->GadgetText) PrintIText(rp, g->GadgetText, gx, gy);
             return;
         }
         if (!(g->Flags & GFLG_GADGIMAGE) && g->GadgetRender) {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, sel ? blue : grey);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, btn_base);
             DrawBorder(rp, (const struct Border *)((sel && (g->Flags & GFLG_GADGHIMAGE) && g->SelectRender) ? g->SelectRender : g->GadgetRender), gx, gy);
             if (g->GadgetText) PrintIText(rp, g->GadgetText, gx, gy);
             return;
         }
-        gfx_fill_rect_argb(rp, gx, gy, gw, gh, sel ? blue : grey);
-        gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
+        gfx_fill_rect_argb(rp, gx, gy, gw, gh, btn_base);
+        i_draw_themed_bevel(rp, gx, gy, gw, gh, sel, shine, shadow, &th);
         if (g->GadgetText) PrintIText(rp, g->GadgetText, gx, gy);
         return;
     }
 
     switch (ex->gt_Kind) {
         case CHECKBOX_KIND:
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, grey);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
-            if (ex->gt_Value) intuition_draw_sys_image(rp, SYSIA_Check, gx + 1, gy + 1, gw - 2, gh - 2, FALSE);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, field_bg);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
+            if (ex->gt_Value) {
+                if (th.glyph == 1) {
+                    gfx_fill_rect_argb(rp, gx + 4, gy + 4, gw - 8, gh - 8, blue);
+                } else {
+                    ULONG ck = i_contrast_text(field_bg, blue);
+                    gfx_draw_line_argb(rp, gx + 4, gy + gh / 2, gx + gw / 2 - 1, gy + gh - 5, ck);
+                    gfx_draw_line_argb(rp, gx + gw / 2 - 1, gy + gh - 5, gx + gw - 4, gy + 4, ck);
+                    gfx_draw_line_argb(rp, gx + 4, gy + gh / 2 + 1, gx + gw / 2 - 1, gy + gh - 4, ck);
+                }
+            }
             if (g->GadgetText && g->GadgetText->IText) {
+                if (th.label_3d && !dark_theme && !dis) {
+                    gfx_draw_text_argb(rp, gx + gw + 7, gy + gh / 2 + rp->TxBaseline / 2 + 1, g->GadgetText->IText, -1, shine, 0, FALSE);
+                }
                 gfx_draw_text_argb(rp, gx + gw + 6, gy + gh / 2 + rp->TxBaseline / 2, g->GadgetText->IText, -1, txt_col, 0, FALSE);
             }
             break;
         case STRING_KIND:
         case INTEGER_KIND: {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFFFFFFFFU);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
-            gfx_draw_bevel(rp, gx + 1, gy + 1, gw - 2, gh - 2, win->ActiveStrGadget == g, blue, shadow);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, field_bg);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, win->ActiveStrGadget == g ? blue : shadow, &th);
+            if (win->ActiveStrGadget == g && gw > 4 && gh > 4) {
+                gfx_draw_bevel(rp, gx + 1, gy + 1, gw - 2, gh - 2, TRUE, gfx_argb_shade(blue, 36), blue);
+            }
             struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
             const char *s = (si && si->Buffer) ? si->Buffer : "";
             LONG ty = gy + (gh + rp->TxHeight) / 2 - 2;
@@ -625,10 +731,10 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             rp->HasClip = TRUE;
             rp->ClipBounds.MinX = (WORD)(gx + 3); rp->ClipBounds.MinY = (WORD)(gy + 2);
             rp->ClipBounds.MaxX = (WORD)(gx + gw - 4); rp->ClipBounds.MaxY = (WORD)(gy + gh - 3);
-            gfx_draw_text_argb(rp, gx + 5, ty, s, -1, shadow, 0, FALSE);
+            gfx_draw_text_argb(rp, gx + 5, ty, s, -1, field_tx, 0, FALSE);
             if (win->ActiveStrGadget == g) {
                 WORD curw = TextLength(rp, s, (ULONG)(si ? si->BufferPos : (int)wb_strlen(s)));
-                gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, 0xFF0055AAU);
+                gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, blue);
             }
             rp->HasClip = old_hc; rp->ClipBounds = old_clip;
             if (g->GadgetText && g->GadgetText->IText) {
@@ -638,15 +744,21 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             break;
         }
         case CYCLE_KIND: {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, sel ? blue : grey);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
-            /* Cycle glyph left box */
+            if (th.style == 1 && th.title_gradient) {
+                ULONG top = sel ? gfx_argb_shade(btn_base, -14) : gfx_argb_shade(btn_base, 18);
+                ULONG bot = sel ? gfx_argb_shade(btn_base, 16) : gfx_argb_shade(btn_base, -14);
+                gfx_fill_gradient_v_argb(rp, gx, gy, gw, gh, top, bot);
+            } else {
+                gfx_fill_rect_argb(rp, gx, gy, gw, gh, btn_base);
+            }
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, sel, shine, shadow, &th);
+            ULONG gink = sel ? sel_tx : i_contrast_text(btn_base, ink);
             gfx_fill_rect_argb(rp, gx + 18, gy + 2, 1, gh - 4, shadow);
             gfx_fill_rect_argb(rp, gx + 19, gy + 2, 1, gh - 4, shine);
-            gfx_draw_bevel(rp, gx + 5, gy + 5, 9, gh - 10, FALSE, shadow, shadow);
-            gfx_fill_rect_argb(rp, gx + 12, gy + gh / 2, 4, 2, shadow);
+            gfx_draw_bevel(rp, gx + 5, gy + 5, 9, gh - 10, FALSE, gink, gink);
+            gfx_fill_rect_argb(rp, gx + 12, gy + gh / 2, 4, 2, gink);
             const char *lbl = (ex->gt_Labels && ex->gt_Labels[ex->gt_Value]) ? ex->gt_Labels[ex->gt_Value] : "";
-            gfx_draw_text_argb(rp, gx + 25, gy + (gh + rp->TxHeight) / 2 - 2, lbl, -1, sel ? shine : txt_col, 0, FALSE);
+            gfx_draw_text_argb(rp, gx + 25, gy + (gh + rp->TxHeight) / 2 - 2, lbl, -1, gink, 0, FALSE);
             if (g->GadgetText && g->GadgetText->IText) {
                 WORD lw = TextLength(rp, g->GadgetText->IText, (ULONG)wb_strlen(g->GadgetText->IText));
                 gfx_draw_text_argb(rp, gx - lw - 8, gy + (gh + rp->TxHeight) / 2 - 2, g->GadgetText->IText, -1, txt_col, 0, FALSE);
@@ -655,16 +767,27 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
         }
         case SLIDER_KIND:
         case SCROLLER_KIND: {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFF888888U);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            ULONG track = gfx_argb_shade(grey, -28);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, track);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             LONG range = (ex->gt_Max > ex->gt_Min) ? (ex->gt_Max - ex->gt_Min) : 1;
             LONG val = ex->gt_Value;
             if (val < ex->gt_Min) val = ex->gt_Min;
             if (val > ex->gt_Max) val = ex->gt_Max;
             LONG kw = 16;
             LONG kx = gx + 2 + ((val - ex->gt_Min) * (gw - kw - 4)) / range;
-            gfx_fill_rect_argb(rp, kx, gy + 2, kw, gh - 4, grey);
-            gfx_draw_bevel(rp, kx, gy + 2, kw, gh - 4, FALSE, shine, shadow);
+            ULONG kcol = th.prop_3d ? gfx_argb_shade(grey, 18) : blue;
+            if (th.style == 1 && th.title_gradient && th.prop_3d) {
+                gfx_fill_gradient_v_argb(rp, kx, gy + 2, kw, gh - 4,
+                                         gfx_argb_shade(kcol, 16), gfx_argb_shade(kcol, -14));
+            } else {
+                gfx_fill_rect_argb(rp, kx, gy + 2, kw, gh - 4, kcol);
+            }
+            i_draw_themed_bevel(rp, kx, gy + 2, kw, gh - 4, FALSE, shine, shadow, &th);
+            if (th.prop_3d && gh >= 12) {
+                gfx_fill_rect_argb(rp, kx + 6, gy + 5, 1, gh - 10, shadow);
+                gfx_fill_rect_argb(rp, kx + 9, gy + 5, 1, gh - 10, shadow);
+            }
             if (g->GadgetText && g->GadgetText->IText) {
                 char lb[64];
                 wb_snprintf(lb, sizeof(lb), "%s %ld", g->GadgetText->IText, (long)val);
@@ -674,8 +797,8 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             break;
         }
         case LISTVIEW_KIND: {
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, 0xFFFFFFFFU);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            gfx_fill_rect_argb(rp, gx, gy, gw, gh, field_bg);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             int row_h = (int)(rp->TxHeight + 5);
             if (row_h < 14) row_h = 14;
             int vis = (int)(gh - 4) / row_h;
@@ -704,22 +827,22 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
                         LONG ry = gy + 2 + i * row_h;
                         BOOL is_sel = (idx == (int)ex->gt_Value);
                         if (is_sel) gfx_fill_rect_argb(rp, gx + 2, ry, gw - 16, row_h, blue);
-                        gfx_draw_text_argb(rp, gx + 6, ry + row_h - 4, items[idx] ? items[idx] : "", -1, is_sel ? shine : shadow, 0, FALSE);
+                        gfx_draw_text_argb(rp, gx + 6, ry + row_h - 4, items[idx] ? items[idx] : "", -1, is_sel ? sel_tx : field_tx, 0, FALSE);
                     }
                 }
                 rp->HasClip = old_clip;
                 rp->ClipBounds = old_bounds;
             }
             /* Mini right scrollbar track */
-            gfx_fill_rect_argb(rp, gx + gw - 14, gy + 1, 13, gh - 2, 0xFF888888U);
-            gfx_draw_bevel(rp, gx + gw - 14, gy + 1, 13, gh - 2, TRUE, shine, shadow);
+            gfx_fill_rect_argb(rp, gx + gw - 14, gy + 1, 13, gh - 2, gfx_argb_shade(grey, -28));
+            i_draw_themed_bevel(rp, gx + gw - 14, gy + 1, 13, gh - 2, TRUE, shine, shadow, &th);
             if (ex->gt_ListCount > 0 && vis > 0) {
                 int kh = (ex->gt_ListCount <= vis) ? (gh - 6) : ((vis * (gh - 6)) / ex->gt_ListCount);
                 if (kh < 12) kh = 12;
                 int max_top = ex->gt_ListCount - vis;
                 int ky = (max_top > 0) ? (gy + 3 + (ex->gt_ListTop * (gh - 6 - kh)) / max_top) : (gy + 3);
-                gfx_fill_rect_argb(rp, gx + gw - 12, ky, 9, kh, grey);
-                gfx_draw_bevel(rp, gx + gw - 12, ky, 9, kh, FALSE, shine, shadow);
+                gfx_fill_rect_argb(rp, gx + gw - 12, ky, 9, kh, th.prop_3d ? gfx_argb_shade(grey, 16) : blue);
+                i_draw_themed_bevel(rp, gx + gw - 12, ky, 9, kh, FALSE, shine, shadow, &th);
             }
             break;
         }
@@ -729,8 +852,8 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
                 if (row_h < 16) row_h = 16;
                 for (int i = 0; ex->gt_Labels[i]; i++) {
                     LONG ry = gy + i * row_h;
-                    gfx_fill_rect_argb(rp, gx, ry + 1, 13, 13, grey);
-                    gfx_draw_bevel(rp, gx, ry + 1, 13, 13, (i == (int)ex->gt_Value), shine, shadow);
+                    gfx_fill_rect_argb(rp, gx, ry + 1, 13, 13, field_bg);
+                    i_draw_themed_bevel(rp, gx, ry + 1, 13, 13, (i == (int)ex->gt_Value), shine, shadow, &th);
                     if (i == (int)ex->gt_Value) {
                         gfx_fill_rect_argb(rp, gx + 4, ry + 5, 5, 5, blue);
                     }
@@ -740,7 +863,7 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             break;
         }
         case PALETTE_KIND: {
-            gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             int ncolors = (ex->gt_Max > 0) ? (int)ex->gt_Max : 8;
             int rows = (ncolors <= 4) ? 1 : 2;
             int cols = (ncolors + rows - 1) / rows;
@@ -762,23 +885,30 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
         case TEXT_KIND:
         case NUMBER_KIND: {
             if (ex->gt_Recessed) {
-                gfx_fill_rect_argb(rp, gx, gy, gw, gh, grey);
-                gfx_draw_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow);
+                gfx_fill_rect_argb(rp, gx, gy, gw, gh, field_bg);
+                i_draw_themed_bevel(rp, gx, gy, gw, gh, TRUE, shine, shadow, &th);
             }
             char buf[64];
             const char *s = "";
             if (ex->gt_Kind == NUMBER_KIND) { wb_snprintf(buf, sizeof(buf), "%ld", (long)ex->gt_Value); s = buf; }
             else if (g->GadgetText && g->GadgetText->IText) s = g->GadgetText->IText;
-            gfx_draw_text_argb(rp, gx + 4, gy + (gh + rp->TxHeight) / 2 - 2, s, -1, txt_col, 0, FALSE);
+            gfx_draw_text_argb(rp, gx + 4, gy + (gh + rp->TxHeight) / 2 - 2, s, -1, ex->gt_Recessed ? field_tx : txt_col, 0, FALSE);
             break;
         }
         default: { /* BUTTON_KIND / generic boolean gadget */
-            gfx_fill_rect_argb(rp, gx, gy, gw, gh, sel ? blue : grey);
-            gfx_draw_bevel(rp, gx, gy, gw, gh, sel, shine, shadow);
+            if (th.style == 1 && th.title_gradient) {
+                ULONG top = sel ? gfx_argb_shade(btn_base, -14) : gfx_argb_shade(btn_base, 18);
+                ULONG bot = sel ? gfx_argb_shade(btn_base, 16) : gfx_argb_shade(btn_base, -14);
+                gfx_fill_gradient_v_argb(rp, gx, gy, gw, gh, top, bot);
+            } else {
+                gfx_fill_rect_argb(rp, gx, gy, gw, gh, btn_base);
+            }
+            i_draw_themed_bevel(rp, gx, gy, gw, gh, sel, shine, (th.style == 2 && sel) ? blue : shadow, &th);
             if (g->GadgetText && g->GadgetText->IText) {
                 WORD lw = TextLength(rp, g->GadgetText->IText, (ULONG)wb_strlen(g->GadgetText->IText));
+                ULONG btx = sel ? sel_tx : i_contrast_text(btn_base, txt_col);
                 gfx_draw_text_argb(rp, gx + (gw - lw) / 2, gy + (gh + rp->TxHeight) / 2 - 2,
-                                   g->GadgetText->IText, -1, sel ? shine : txt_col, 0, FALSE);
+                                   g->GadgetText->IText, -1, btx, 0, FALSE);
             }
             break;
         }
@@ -788,35 +918,50 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
 /* ==================== Screen Bar & Pull-Down Menu Drawing ==================== */
 static void draw_screen_bar(struct Screen *scr) {
     if (!g_menu_open && !scr->TitleVisible) return;
+    rx_theme_t th; rx_get_theme(&th);
     struct RastPort *rp = &scr->RastPort;
     rp->HasClip = FALSE; rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0;
     SetFont(rp, scr->sc_TextFont ? scr->sc_TextFont : g_default_font);
     ULONG bar_bg = g_beep_flash ? 0xFFEE4422U : gfx_pen_to_argb(rp, 2);
-    ULONG bar_fg = g_beep_flash ? 0xFFFFFFFFU : gfx_pen_to_argb(rp, 1);
+    ULONG bar_fg = g_beep_flash ? 0xFFFFFFFFU : i_contrast_text(bar_bg, gfx_pen_to_argb(rp, 1));
+    ULONG acc = gfx_pen_to_argb(rp, 3);
+    ULONG dis = gfx_argb_shade(bar_bg, gfx_argb_luma(bar_bg) < 128 ? 60 : -65);
     LONG bh = scr->BarHeight ? scr->BarHeight : 20;
-    gfx_fill_rect_argb(rp, 0, 0, scr->Width, bh, bar_bg);
-    gfx_fill_rect_argb(rp, 0, bh - 1, scr->Width, 1, bar_fg);
+    if (!g_beep_flash && th.title_gradient && th.style != 2) {
+        gfx_fill_gradient_v_argb(rp, 0, 0, scr->Width, bh - 1,
+                                 gfx_argb_shade(bar_bg, 10), gfx_argb_shade(bar_bg, -14));
+    } else {
+        gfx_fill_rect_argb(rp, 0, 0, scr->Width, bh, bar_bg);
+    }
+    gfx_fill_rect_argb(rp, 0, bh - 1, scr->Width, 1, gfx_argb_shade(bar_bg, -72));
+    if (th.style == 1 && !g_beep_flash) {
+        gfx_fill_rect_argb(rp, 0, bh, scr->Width, 1, gfx_argb_shade(gfx_pen_to_argb(rp, 0), 36));
+    }
+    LONG ty = (bh + (LONG)rp->TxBaseline) / 2;
+    if (ty > bh - 3) ty = bh - 3;
 
     if (g_menu_open && g_open_menu_strip) {
         LONG mx = 10;
         int mi = 0;
+        ULONG hi_bg = (th.style == 0) ? bar_fg : acc;
+        ULONG hi_fg = (th.style == 0) ? bar_bg : i_contrast_text(acc, 0xFFFFFFFFU);
         for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
             WORD tw = TextLength(rp, m->MenuName, (ULONG)wb_strlen(m->MenuName));
             m->LeftEdge = (WORD)mx; m->TopEdge = 0; m->Width = (WORD)(tw + 16); m->Height = (WORD)bh;
             BOOL en = (m->Flags & MENUENABLED) != 0;
             BOOL hi = (mi == g_sel_menu) && en;
-            if (hi) gfx_fill_rect_argb(rp, mx, 0, tw + 16, bh - 1, bar_fg);
-            ULONG tc = !en ? gfx_pen_to_argb(rp, 7) : (hi ? bar_bg : bar_fg);
-            gfx_draw_text_argb(rp, mx + 8, bh - 5, m->MenuName, -1, tc, 0, FALSE);
+            if (hi) gfx_fill_rect_argb(rp, mx, 0, tw + 16, bh - 1, hi_bg);
+            ULONG tc = !en ? dis : (hi ? hi_fg : bar_fg);
+            gfx_draw_text_argb(rp, mx + 8, ty, m->MenuName, -1, tc, 0, FALSE);
             mx += tw + 18;
         }
     } else {
         const char *title = (g_active_win && g_active_win->ScreenTitle) ? g_active_win->ScreenTitle :
                             (scr->Title ? scr->Title : "Amiga Workbench 3.2");
-        gfx_draw_text_argb(rp, 10, bh - 5, title, -1, bar_fg, 0, FALSE);
+        gfx_draw_text_argb(rp, 10, ty, title, -1, bar_fg, 0, FALSE);
         if (g_bar_right[0]) {
             WORD rw = TextLength(rp, g_bar_right, (ULONG)wb_strlen(g_bar_right));
-            gfx_draw_text_argb(rp, scr->Width - 28 - rw, bh - 5, g_bar_right, -1, bar_fg, 0, FALSE);
+            gfx_draw_text_argb(rp, scr->Width - 28 - rw, ty, g_bar_right, -1, bar_fg, 0, FALSE);
         }
         /* Screen depth gadget at top-right */
         intuition_draw_sys_image(rp, SYSIA_Depth, scr->Width - 22, 1, 20, bh - 2, FALSE);
@@ -836,10 +981,18 @@ static LONG calc_submenu_width(struct RastPort *rp, struct MenuItem *first) {
 
 static void draw_open_menus(struct Screen *scr) {
     if (!g_menu_open || !g_open_menu_strip || g_sel_menu < 0) return;
+    rx_theme_t th; rx_get_theme(&th);
     struct RastPort *rp = &scr->RastPort;
     rp->HasClip = FALSE; rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0;
     SetFont(rp, scr->sc_TextFont ? scr->sc_TextFont : g_default_font);
-    ULONG bg = gfx_pen_to_argb(rp, 2), fg = gfx_pen_to_argb(rp, 1), dis = gfx_pen_to_argb(rp, 7);
+    ULONG bg = gfx_pen_to_argb(rp, 2);
+    ULONG fg = i_contrast_text(bg, gfx_pen_to_argb(rp, 1));
+    ULONG acc = gfx_pen_to_argb(rp, 3);
+    ULONG hi_bg = (th.style == 0) ? fg : acc;
+    ULONG hi_fg = (th.style == 0) ? bg : i_contrast_text(acc, 0xFFFFFFFFU);
+    ULONG dis = gfx_argb_shade(bg, gfx_argb_luma(bg) < 128 ? 60 : -65);
+    ULONG shine = 0, shadow = 0;
+    intuition_theme_bevel_colors(bg, &shine, &shadow);
     struct Menu *m = g_open_menu_strip;
     for (int i = 0; i < g_sel_menu && m; i++) m = m->NextMenu;
     if (!m || !(m->Flags & MENUENABLED)) return;
@@ -855,10 +1008,10 @@ static void draw_open_menus(struct Screen *scr) {
     }
     LONG mx = m->LeftEdge;
     if (mx + maxw > scr->Width - 2) mx = scr->Width - maxw - 2;
-    /* Drop shadow + 3D menu box */
-    gfx_fill_rect_argb(rp, mx + 2, bh + 2, maxw, totalh, 0xFF333333U);
+    /* Drop shadow + themed menu box */
+    gfx_fill_rect_argb(rp, mx + 2, bh + 2, maxw, totalh, 0xFF222222U);
     gfx_fill_rect_argb(rp, mx, bh, maxw, totalh, bg);
-    gfx_draw_bevel(rp, mx, bh, maxw, totalh, FALSE, fg, fg);
+    i_draw_themed_bevel(rp, mx, bh, maxw, totalh, FALSE, shine, shadow, &th);
 
     LONG y = bh + 2;
     int ii = 0;
@@ -871,8 +1024,8 @@ static void draw_open_menus(struct Screen *scr) {
         }
         BOOL hi = (ii == g_sel_item);
         BOOL en = (it->Flags & ITEMENABLED) != 0;
-        if (hi && en) gfx_fill_rect_argb(rp, mx + 2, y, maxw - 4, 18, fg);
-        ULONG tc = !en ? dis : (hi ? bg : fg);
+        if (hi && en) gfx_fill_rect_argb(rp, mx + 2, y, maxw - 4, 18, hi_bg);
+        ULONG tc = !en ? dis : (hi ? hi_fg : fg);
         if (it->Flags & CHECKED) {
             gfx_draw_line_argb(rp, mx + 6, y + 9, mx + 9, y + 13, tc);
             gfx_draw_line_argb(rp, mx + 9, y + 13, mx + 14, y + 5, tc);
@@ -887,9 +1040,9 @@ static void draw_open_menus(struct Screen *scr) {
                     smh += (si->mi_Label == NM_BARLABEL) ? 7 : 18;
                 }
                 if (smx + smw > scr->Width) smx = mx - smw + 2;
-                gfx_fill_rect_argb(rp, smx + 2, smy + 2, smw, smh, 0xFF333333U);
+                gfx_fill_rect_argb(rp, smx + 2, smy + 2, smw, smh, 0xFF222222U);
                 gfx_fill_rect_argb(rp, smx, smy, smw, smh, bg);
-                gfx_draw_bevel(rp, smx, smy, smw, smh, FALSE, fg, fg);
+                i_draw_themed_bevel(rp, smx, smy, smw, smh, FALSE, shine, shadow, &th);
                 LONG sy = smy + 2;
                 int sidx = 0;
                 for (struct MenuItem *si = it->SubItem; si; si = si->NextItem, sidx++) {
@@ -900,8 +1053,8 @@ static void draw_open_menus(struct Screen *scr) {
                     }
                     BOOL sen = (si->Flags & ITEMENABLED) != 0;
                     BOOL shi = (sidx == g_sel_sub) && sen;
-                    if (shi) gfx_fill_rect_argb(rp, smx + 2, sy, smw - 4, 18, fg);
-                    ULONG stc = !sen ? dis : (shi ? bg : fg);
+                    if (shi) gfx_fill_rect_argb(rp, smx + 2, sy, smw - 4, 18, hi_bg);
+                    ULONG stc = !sen ? dis : (shi ? hi_fg : fg);
                     if (si->Flags & CHECKED) {
                         gfx_draw_line_argb(rp, smx + 6, sy + 9, smx + 9, sy + 13, stc);
                         gfx_draw_line_argb(rp, smx + 9, sy + 13, smx + 14, sy + 5, stc);
@@ -985,8 +1138,11 @@ static void intuition_sync_auto_scroll(struct Window *w) {
 }
 
 static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
-    ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
-    ULONG grey = gfx_pen_to_argb(rp, 0), track = 0xFF888888U;
+    rx_theme_t th; rx_get_theme(&th);
+    ULONG grey = gfx_pen_to_argb(rp, 0), acc = gfx_pen_to_argb(rp, 3);
+    ULONG shine = 0, shadow = 0;
+    intuition_theme_bevel_colors(grey, &shine, &shadow);
+    ULONG track = gfx_argb_shade(grey, -28);
     BOOL act = (win == g_active_win);
     LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
     if (win->Flags & WFLG_VSCROLL) {
@@ -997,17 +1153,27 @@ static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
         if (bh > 32) {
             intuition_draw_sys_image(rp, SYSIA_UpArrow, bx, by + bh - 28, bw, 14, FALSE);
             intuition_draw_sys_image(rp, SYSIA_DnArrow, bx, by + bh - 14, bw, 14, FALSE);
-            LONG th = bh - 28;
-            gfx_fill_rect_argb(rp, bx, by, bw, th, track);
-            gfx_draw_bevel(rp, bx, by, bw, th, TRUE, shine, shadow);
+            LONG th_px = bh - 28;
+            gfx_fill_rect_argb(rp, bx, by, bw, th_px, track);
+            i_draw_themed_bevel(rp, bx, by, bw, th_px, TRUE, shine, shadow, &th);
             ULONG body = win->VScrollInfo.VertBody ? win->VScrollInfo.VertBody : MAXBODY;
-            LONG kh = (LONG)((ULONG)(th - 4) * body / MAXBODY);
+            LONG kh = (LONG)((ULONG)(th_px - 4) * body / MAXBODY);
             if (kh < 14) kh = 14;
-            if (kh > th - 4) kh = th - 4;
-            LONG ky = by + 2 + (LONG)((ULONG)(th - 4 - kh) * win->VScrollInfo.VertPot / MAXPOT);
-            ULONG kcol = (act && body < MAXBODY) ? 0xFF7799CCU : grey;
-            gfx_fill_rect_argb(rp, bx + 2, ky, bw - 4, kh, kcol);
-            gfx_draw_bevel(rp, bx + 2, ky, bw - 4, kh, FALSE, shine, shadow);
+            if (kh > th_px - 4) kh = th_px - 4;
+            LONG ky = by + 2 + (LONG)((ULONG)(th_px - 4 - kh) * win->VScrollInfo.VertPot / MAXPOT);
+            ULONG kcol = (act && body < MAXBODY) ? acc : gfx_argb_shade(grey, 14);
+            if (th.style == 1 && th.title_gradient && th.prop_3d) {
+                gfx_fill_gradient_v_argb(rp, bx + 2, ky, bw - 4, kh,
+                                         gfx_argb_shade(kcol, 16), gfx_argb_shade(kcol, -14));
+            } else {
+                gfx_fill_rect_argb(rp, bx + 2, ky, bw - 4, kh, kcol);
+            }
+            i_draw_themed_bevel(rp, bx + 2, ky, bw - 4, kh, FALSE, shine, shadow, &th);
+            if (th.prop_3d && th.style != 2 && kh >= 18 && bw >= 10) {
+                LONG midy = ky + kh / 2;
+                gfx_fill_rect_argb(rp, bx + 4, midy - 2, bw - 8, 1, shadow);
+                gfx_fill_rect_argb(rp, bx + 4, midy + 1, bw - 8, 1, shadow);
+            }
         }
     }
     if (win->Flags & WFLG_HSCROLL) {
@@ -1020,60 +1186,88 @@ static void draw_window_scrollbars(struct Window *win, struct RastPort *rp) {
             intuition_draw_sys_image(rp, SYSIA_RtArrow, bx + bw - 14, by, 14, bh, FALSE);
             LONG tw = bw - 28;
             gfx_fill_rect_argb(rp, bx, by, tw, bh, track);
-            gfx_draw_bevel(rp, bx, by, tw, bh, TRUE, shine, shadow);
+            i_draw_themed_bevel(rp, bx, by, tw, bh, TRUE, shine, shadow, &th);
             ULONG body = win->HScrollInfo.HorizBody ? win->HScrollInfo.HorizBody : MAXBODY;
             LONG kw = (LONG)((ULONG)(tw - 4) * body / MAXBODY);
             if (kw < 14) kw = 14;
             if (kw > tw - 4) kw = tw - 4;
             LONG kx = bx + 2 + (LONG)((ULONG)(tw - 4 - kw) * win->HScrollInfo.HorizPot / MAXPOT);
-            ULONG kcol = (act && body < MAXBODY) ? 0xFF7799CCU : grey;
-            gfx_fill_rect_argb(rp, kx, by + 2, kw, bh - 4, kcol);
-            gfx_draw_bevel(rp, kx, by + 2, kw, bh - 4, FALSE, shine, shadow);
+            ULONG kcol = (act && body < MAXBODY) ? acc : gfx_argb_shade(grey, 14);
+            if (th.style == 1 && th.title_gradient && th.prop_3d) {
+                gfx_fill_gradient_v_argb(rp, kx, by + 2, kw, bh - 4,
+                                         gfx_argb_shade(kcol, 16), gfx_argb_shade(kcol, -14));
+            } else {
+                gfx_fill_rect_argb(rp, kx, by + 2, kw, bh - 4, kcol);
+            }
+            i_draw_themed_bevel(rp, kx, by + 2, kw, bh - 4, FALSE, shine, shadow, &th);
+            if (th.prop_3d && th.style != 2 && kw >= 18 && bh >= 10) {
+                LONG midx = kx + kw / 2;
+                gfx_fill_rect_argb(rp, midx - 2, by + 4, 1, bh - 8, shadow);
+                gfx_fill_rect_argb(rp, midx + 1, by + 4, 1, bh - 8, shadow);
+            }
         }
     }
 }
 
 static void draw_window_frame_only(struct Window *win, struct RastPort *rp) {
+    rx_theme_t th; rx_get_theme(&th);
     BOOL act = (win == g_active_win);
-    ULONG shine = gfx_pen_to_argb(rp, 2), shadow = gfx_pen_to_argb(rp, 1);
-    ULONG fill = gfx_pen_to_argb(rp, act ? 3 : 0);
+    ULONG base = gfx_pen_to_argb(rp, 0);
+    ULONG acc = gfx_pen_to_argb(rp, 3);
+    ULONG shine = 0, shadow = 0;
+    intuition_theme_bevel_colors(base, &shine, &shadow);
+    ULONG fill = act ? acc : base;
+    ULONG title_fg = act ? ((gfx_argb_luma(acc) >= 140) ? 0xFF000000U : 0xFFFFFFFFU)
+                         : i_contrast_text(fill, gfx_pen_to_argb(rp, 1));
     LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
     if (!(win->Flags & WFLG_BORDERLESS)) {
-        /* 3D window frame */
-        gfx_draw_bevel(rp, x, y, w, h, FALSE, shine, shadow);
         /* Titlebar */
-        LONG th = win->BorderTop ? win->BorderTop : 20;
-        gfx_fill_rect_argb(rp, x + 1, y + 1, w - 2, th - 1, fill);
-        gfx_fill_rect_argb(rp, x, y + th - 1, w, 1, shadow);
+        LONG th_px = win->BorderTop ? win->BorderTop : 20;
+        if (act && th.title_gradient && th.style != 2) {
+            gfx_fill_gradient_v_argb(rp, x + 1, y + 1, w - 2, th_px - 1,
+                                     gfx_argb_shade(acc, 26), gfx_argb_shade(acc, -18));
+        } else if (!act && th.title_gradient && th.style == 1) {
+            gfx_fill_gradient_v_argb(rp, x + 1, y + 1, w - 2, th_px - 1,
+                                     gfx_argb_shade(base, 12), gfx_argb_shade(base, -10));
+        } else {
+            gfx_fill_rect_argb(rp, x + 1, y + 1, w - 2, th_px - 1, fill);
+        }
+        gfx_fill_rect_argb(rp, x, y + th_px - 1, w, 1, shadow);
         /* Side/bottom active borders */
-        gfx_fill_rect_argb(rp, x + 1, y + th, win->BorderLeft - 1, h - th - 1, fill);
-        gfx_fill_rect_argb(rp, x + w - win->BorderRight, y + th, win->BorderRight - 1, h - th - 1, fill);
+        gfx_fill_rect_argb(rp, x + 1, y + th_px, win->BorderLeft - 1, h - th_px - 1, fill);
+        gfx_fill_rect_argb(rp, x + w - win->BorderRight, y + th_px, win->BorderRight - 1, h - th_px - 1, fill);
         gfx_fill_rect_argb(rp, x + 1, y + h - win->BorderBottom, w - 2, win->BorderBottom - 1, fill);
+        /* Outer window bevel (Thick/Standard/Thin/Flat) */
+        i_draw_themed_bevel(rp, x, y, w, h, FALSE,
+                            (act && th.style == 1) ? gfx_argb_shade(acc, 48) : shine,
+                            (act && th.style == 2) ? acc : shadow, &th);
 
         LONG tx0 = x + 6;
         if (win->Flags & WFLG_CLOSEGADGET) {
-            intuition_draw_sys_image(rp, SYSIA_Close, x + 1, y + 1, 20, th - 2, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_Close, x + 1, y + 1, 20, th_px - 2, FALSE);
             tx0 = x + 26;
         }
         LONG rx = x + w - 21;
         if (win->Flags & WFLG_DEPTHGADGET) {
-            intuition_draw_sys_image(rp, SYSIA_Depth, rx, y + 1, 20, th - 2, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_Depth, rx, y + 1, 20, th_px - 2, FALSE);
             rx -= 20;
         }
         if (win->Flags & WFLG_HASZOOM) {
-            intuition_draw_sys_image(rp, SYSIA_Zoom, rx, y + 1, 20, th - 2, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_Zoom, rx, y + 1, 20, th_px - 2, FALSE);
             rx -= 20;
         }
         if (win->Flags & WFLG_ICONIFY) {
-            intuition_draw_sys_image(rp, SYSIA_Iconify, rx, y + 1, 20, th - 2, FALSE);
+            intuition_draw_sys_image(rp, SYSIA_Iconify, rx, y + 1, 20, th_px - 2, FALSE);
             rx -= 20;
         }
         if (win->Title) {
             struct Rectangle oc = rp->ClipBounds;
             rp->HasClip = TRUE;
             rp->ClipBounds.MinX = (WORD)tx0; rp->ClipBounds.MinY = (WORD)(y + 1);
-            rp->ClipBounds.MaxX = (WORD)(rx + 18); rp->ClipBounds.MaxY = (WORD)(y + th - 2);
-            gfx_draw_text_argb(rp, tx0, y + th - 5, win->Title, -1, act ? shine : shadow, 0, FALSE);
+            rp->ClipBounds.MaxX = (WORD)(rx + 18); rp->ClipBounds.MaxY = (WORD)(y + th_px - 2);
+            LONG ty = y + (th_px + (LONG)rp->TxBaseline) / 2;
+            if (ty > y + th_px - 3) ty = y + th_px - 3;
+            gfx_draw_text_argb(rp, tx0, ty, win->Title, -1, title_fg, 0, FALSE);
             rp->HasClip = FALSE; rp->ClipBounds = oc;
         }
         draw_window_scrollbars(win, rp);
@@ -1091,21 +1285,29 @@ static void redraw_window_raw(struct Window *win) {
     rp->Layer = win->WLayer; rp->OriginX = 0; rp->OriginY = 0; rp->HasClip = FALSE;
     SetFont(rp, scr->sc_TextFont ? scr->sc_TextFont : g_default_font);
 
-    ULONG body = gfx_pen_to_argb(rp, 0);
     LONG x = win->LeftEdge, y = win->TopEdge, w = win->Width, h = win->Height;
+    LONG ix0 = x + win->BorderLeft;
+    LONG iy0 = y + win->BorderTop;
+    LONG ix1 = x + w - win->BorderRight - 1;
+    LONG iy1 = y + h - win->BorderBottom - 1;
 
-    /* Interior fill */
-    gfx_fill_rect_argb(rp, x, y, w, h, body);
+    /* Interior fill (supports WBPattern Windows pattern + active palette) */
+    if (ix1 >= ix0 && iy1 >= iy0) {
+        struct RastPort bg_rp = *rp;
+        bg_rp.OriginX = (WORD)ix0;
+        bg_rp.OriginY = (WORD)iy0;
+        bg_rp.HasClip = TRUE;
+        bg_rp.ClipBounds.MinX = (WORD)ix0; bg_rp.ClipBounds.MinY = (WORD)iy0;
+        bg_rp.ClipBounds.MaxX = (WORD)ix1; bg_rp.ClipBounds.MaxY = (WORD)iy1;
+        bg_rp.Layer = win->WLayer;
+        intuition_draw_window_bg(win, &bg_rp);
+    }
     draw_window_frame_only(win, rp);
 
     /* Window inner clip for custom OnRedraw callback */
     BOOL auto_scr = (!win->CustomScroll && (win->Flags & (WFLG_VSCROLL | WFLG_HSCROLL))) ? TRUE : FALSE;
     LONG sx = (!win->CustomScroll && (win->Flags & WFLG_HSCROLL)) ? win->ScrollX : 0;
     LONG sy = (!win->CustomScroll && (win->Flags & WFLG_VSCROLL)) ? win->ScrollY : 0;
-    LONG ix0 = x + win->BorderLeft;
-    LONG iy0 = y + win->BorderTop;
-    LONG ix1 = x + w - win->BorderRight - 1;
-    LONG iy1 = y + h - win->BorderBottom - 1;
     if (win->OnRedraw && ix1 >= ix0 && iy1 >= iy0) {
         struct RastPort wrp = *rp;
         wrp.OriginX = (WORD)(ix0 - sx);

@@ -693,7 +693,7 @@ static void ie_save_info(ie_st_t *ie) {
 }
 static void ie_draw(struct Window *w, struct RastPort *rp) {
     ie_st_t *ie = (ie_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFAAAAAAU);
+    intuition_draw_window_bg(w, rp);
     if (!ie) return;
     for (int y = 0; y < 16; y++) {
         for (int x = 0; x < 16; x++) {
@@ -777,7 +777,7 @@ static const UBYTE g_ks_r2[11] = { 0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,
 static const UBYTE g_ks_r3[10] = { 0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x3A };
 static void keyshow_draw(struct Window *w, struct RastPort *rp) {
     ks_st_t *ks = (ks_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFAAAAAAU);
+    intuition_draw_window_bg(w, rp);
     UWORD qual = 0;
     if (ks && ks->shift) qual |= 0x0001U;
     if (ks && ks->caps)  qual |= 0x0004U;
@@ -1055,7 +1055,7 @@ static void prnprev_draw(struct Window *w, struct RastPort *rp) {
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
     if (iw < 200 || ih < 120) return;
 
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
 
     /* Left Pane: Live WYSIWYG Print Preview */
     LONG lp_x = 8, lp_y = 8, lp_w = 276, lp_h = 376;
@@ -1698,7 +1698,7 @@ static void hdb_close(struct Window *w) {
 }
 static void hdb_draw(struct Window *w, struct RastPort *rp) {
     hdb_st_t *st = (hdb_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_fill_rect_argb(rp, 12, 92, w->Width - 40, 74, 0xFFFFFFFFU);
     gfx_draw_bevel(rp, 12, 92, w->Width - 40, 74, TRUE, 0xFFFFFFFFU, 0xFF000000U);
     if (!st) return;
@@ -1792,7 +1792,7 @@ static void dimg_close(struct Window *w) {
 }
 static void dimg_draw(struct Window *w, struct RastPort *rp) {
     dimg_st_t *st = (dimg_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_fill_rect_argb(rp, 12, 68, w->Width - 40, 108, 0xFFFFFFFFU);
     gfx_draw_bevel(rp, 12, 68, w->Width - 40, 108, TRUE, 0xFFFFFFFFU, 0xFF000000U);
     if (!st) return;

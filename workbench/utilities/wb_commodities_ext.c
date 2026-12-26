@@ -114,7 +114,7 @@ static void es_close(struct Window *w) {
 }
 static void es_draw(struct Window *w, struct RastPort *rp) {
     es_st_t *st = (es_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char buf[64];
     wb_snprintf(buf, sizeof(buf), "Drag edge (%dpx) or Ctrl+Alt+Arrows", st->margin);
@@ -698,7 +698,7 @@ static void ma_close(struct Window *w) {
 }
 static void ma_draw(struct Window *w, struct RastPort *rp) {
     ma_st_t *st = (ma_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[64];
     wb_snprintf(b, sizeof(b), "Threshold: %d px   Multiplier: %dx", st->thresh, st->mult_idx + 1);

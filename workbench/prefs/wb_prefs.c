@@ -295,9 +295,8 @@ static void font_prefs_ev(struct Window *w, struct IntuiMessage *m) {
 
 static void font_prefs_draw(struct Window *w, struct RastPort *rp) {
     fp_ui_state_t *st = (fp_ui_state_t *)w->UserData;
-    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
-    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFDDDDDDU);
+    intuition_draw_window_bg(w, rp);
+    ULONG hdr = intuition_theme_accent_argb(rp);
     const char *lbls[3] = { "Workbench Icon Text:", "System Default Text:", "Screen Title Text:" };
     const char *names[3] = { g_wb_prefs.icon_font_name, g_wb_prefs.sys_font_name, g_wb_prefs.scr_font_name };
     UWORD sizes[3] = { g_wb_prefs.icon_font_size, g_wb_prefs.sys_font_size, g_wb_prefs.scr_font_size };
@@ -306,7 +305,7 @@ static void font_prefs_draw(struct Window *w, struct RastPort *rp) {
         if (st && st->hdr_tf) SetFont(rp, st->hdr_tf);
         char b[112];
         wb_snprintf(b, sizeof(b), "%s %s %upx", lbls[i], names[i], (unsigned)sizes[i]);
-        gfx_draw_text_argb(rp, 12, y + 8, b, -1, 0xFF002255U, 0, FALSE);
+        gfx_draw_text_argb(rp, 12, y + 8, b, -1, hdr, 0, FALSE);
         gfx_fill_rect_argb(rp, 12, y + 14, 296, 32, 0xFFFFFFFFU);
         gfx_draw_bevel(rp, 12, y + 14, 296, 32, TRUE, 0xFFFFFFFFU, 0xFF444444U);
         if (st && st->pv_tf[i]) {
@@ -389,6 +388,7 @@ static void pal_apply(const ULONG pal[8], int preset) {
     g_wb_prefs.palette_preset = preset;
     for (int i = 0; i < 8; i++) g_wb_prefs.palette[i] = pal[i];
     g_wb_prefs.wb_pat_c0 = pal[0];
+    g_wb_prefs.wb_pat_c1 = gfx_argb_shade(pal[0], gfx_argb_luma(pal[0]) < 110 ? 22 : -18);
     wb_desktop_apply_prefs();
     wb_desktop_redraw_all();
 }
@@ -401,9 +401,7 @@ static void pal_close(struct Window *w) {
 }
 static void pal_draw(struct Window *w, struct RastPort *rp) {
     pal_st_t *st = (pal_st_t *)w->UserData;
-    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
-    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     for (int i = 0; i < 8; i++) {
         LONG sx = 14 + i * 30;
@@ -418,7 +416,7 @@ static void pal_draw(struct Window *w, struct RastPort *rp) {
     wb_snprintf(b, sizeof(b), "Pen %d: R=%u G=%u B=%u (#%06X)", st->sel_pen,
                 (unsigned)((c >> 16) & 0xFFU), (unsigned)((c >> 8) & 0xFFU),
                 (unsigned)(c & 0xFFU), (unsigned)(c & 0xFFFFFFU));
-    gfx_draw_text_argb(rp, 14, 162, b, -1, 0xFF002255U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 162, b, -1, intuition_theme_text_argb(rp), 0, FALSE);
 }
 static void pal_ev(struct Window *w, struct IntuiMessage *m) {
     pal_st_t *st = (pal_st_t *)w->UserData;
@@ -504,10 +502,10 @@ static void pat_close(struct Window *w) {
 }
 static void pat_draw(struct Window *w, struct RastPort *rp) {
     pat_st_t *st = (pat_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     int pid = st->place ? st->win_pat : st->wb_pat;
-    gfx_draw_pattern_rect(rp, 204, 14, 100, 62, pid, g_wb_prefs.wb_pat_c0, g_wb_prefs.wb_pat_c1);
+    gfx_draw_pattern_rect(rp, 204, 14, 100, 62, pid, g_wb_prefs.wb_pat_c0, gfx_argb_shade(g_wb_prefs.wb_pat_c0, gfx_argb_luma(g_wb_prefs.wb_pat_c0) < 110 ? 22 : -18));
     gfx_draw_bevel(rp, 204, 14, 100, 62, TRUE, 0xFFFFFFFFU, 0xFF000000U);
 }
 static void pat_ev(struct Window *w, struct IntuiMessage *m) {
@@ -634,7 +632,7 @@ static void sm_pref_draw(struct Window *w, struct RastPort *rp) {
     sm_pref_st_t *st = (sm_pref_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_draw_text_argb(rp, 12, 12, "Display Modes (RTG / VESA / PAL / NTSC / ...):", -1, 0xFF102850U, 0, FALSE);
     if (st && st->count > 0) {
         char pg[48];
@@ -805,7 +803,7 @@ static void ptr_close(struct Window *w) {
 }
 static void ptr_draw(struct Window *w, struct RastPort *rp) {
     ptr_st_t *st = (ptr_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_fill_rect_argb(rp, 224, 14, 52, 42, 0xFF6688BBU);
     gfx_draw_bevel(rp, 224, 14, 52, 42, TRUE, 0xFFFFFFFFU, 0xFF000000U);
     ULONG c = (st && st->cur == 2) ? 0xFFFF8800U : ((st && st->cur == 1) ? 0xFF101828U : 0xFFEE3333U);
@@ -868,7 +866,7 @@ static void time_close(struct Window *w) {
 }
 static void time_draw(struct Window *w, struct RastPort *rp) {
     time_st_t *st = (time_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     struct ClockData cd; ULONG ep = wb_unix_time();
     Amiga2Date(ep > 252460800U ? ep - 252460800U : 0, &cd);
     char b[64]; wb_snprintf(b, sizeof(b), "Current: %04u-%02u-%02u %02u:%02u:%02u UTC", cd.year, cd.month, cd.mday, cd.hour, cd.min, cd.sec);
@@ -965,7 +963,7 @@ static void inp_close(struct Window *w) {
 }
 static void inp_draw(struct Window *w, struct RastPort *rp) {
     inp_st_t *st = (inp_st_t *)w->UserData;
-    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[96];
     wb_snprintf(b, sizeof(b), "Speed: %dx  DblClk: %d ms  Rpt: %d/%d ms", st->speed, st->dbl_ms, st->rpt_delay, st->rpt_rate);
@@ -1068,7 +1066,7 @@ static void loc_draw(struct Window *w, struct RastPort *rp) {
     loc_st_t *st = (loc_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[80];
     wb_snprintf(b, sizeof(b), "Country: %s  (GMT %s%d:00)",
@@ -1157,7 +1155,7 @@ static void ic_draw(struct Window *w, struct RastPort *rp) {
     ic_st_t *st = (ic_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[64];
     wb_snprintf(b, sizeof(b), "Verify Timeout: %u ticks  |  MetaDrag: LAmiga", (unsigned)st->timeout);
@@ -1282,7 +1280,7 @@ static void wbpr_draw(struct Window *w, struct RastPort *rp) {
     wbpr_st_t *st = (wbpr_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     (void)st;
 }
 static void wbpr_ev(struct Window *w, struct IntuiMessage *m) {
@@ -1497,16 +1495,16 @@ static void prn_pref_close(struct Window *w) {
 static void prn_pref_draw(struct Window *w, struct RastPort *rp) {
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
 
     /* Group 1: Driver & Connection */
     gfx_draw_bevel(rp, 8, 10, iw - 16, 126, TRUE, 0xFFFFFFFFU, 0xFF333333U);
-    gfx_fill_rect_argb(rp, 16, 4, 168, 13, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 16, 4, 168, 13, gfx_pen_to_argb(rp, 0));
     gfx_draw_text_argb(rp, 20, 14, "Driver & Connection", -1, 0xFF102850U, 0, FALSE);
 
     /* Group 2: Graphics & Page Setup */
     gfx_draw_bevel(rp, 8, 148, iw - 16, 152, TRUE, 0xFFFFFFFFU, 0xFF333333U);
-    gfx_fill_rect_argb(rp, 16, 142, 178, 13, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 16, 142, 178, 13, gfx_pen_to_argb(rp, 0));
     gfx_draw_text_argb(rp, 20, 152, "Graphics & Page Setup", -1, 0xFF102850U, 0, FALSE);
 
     /* Status bar */
@@ -1791,7 +1789,7 @@ static void pgfx_draw(struct Window *w, struct RastPort *rp) {
     pgfx_st_t *st = (pgfx_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[80];
     wb_snprintf(b, sizeof(b), "Threshold: %d / 15   |   Print Density: %d / 7", st->thresh, st->density);
@@ -1925,7 +1923,7 @@ static void oscan_draw(struct Window *w, struct RastPort *rp) {
     oscan_st_t *st = (oscan_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[96];
     wb_snprintf(b, sizeof(b), "Margin X: %d px   Margin Y: %d px", (int)st->ox, (int)st->oy);
@@ -2005,7 +2003,7 @@ static void snd_draw(struct Window *w, struct RastPort *rp) {
     snd_st_t *st = (snd_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[80];
     wb_snprintf(b, sizeof(b), "%d Hz | %d ms | Vol %d/64", st->freq, st->dur, st->vol);
@@ -2120,7 +2118,7 @@ static void ser_draw(struct Window *w, struct RastPort *rp) {
     ser_st_t *st = (ser_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[80];
     wb_snprintf(b, sizeof(b), "COM1: %d %s%c%s  (%s)  Buf %u B",
@@ -2231,7 +2229,7 @@ static void prnps_draw(struct Window *w, struct RastPort *rp) {
     prnps_st_t *st = (prnps_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     char b[80];
     wb_snprintf(b, sizeof(b), "Scale: %d%%  |  Margin: %d pt  |  %s DPI", st->scale, st->margin, g_ps_dpis[st->dpi_i % 3]);
@@ -2340,7 +2338,7 @@ static void asl_close(struct Window *w) {
 static void asl_draw(struct Window *w, struct RastPort *rp) {
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
 }
 static void asl_ev(struct Window *w, struct IntuiMessage *m) {
     asl_st_t *st = (asl_st_t *)w->UserData;
@@ -2409,53 +2407,58 @@ static const char *const g_reac_styles[4] = { "Classic 3.1", "Bevel 3.2", "Moder
 static const char *const g_reac_bevels[4] = { "Thin", "Thick", "Standard", NULL };
 static const char *const g_reac_glyphs[3] = { "Standard", "Simple", NULL };
 typedef struct reac_st {
+    int orig_style, orig_bevel, orig_glyph, orig_spacing;
+    BOOL orig_grad, orig_prop3d, orig_label3d, orig_look3d, orig_simple_ref;
     int style, bevel, glyph, spacing;
     BOOL grad, prop3d, label3d, look3d, simple_ref;
     struct Gadget *glist;
 } reac_st_t;
+static void reac_apply_to_prefs(const reac_st_t *st, BOOL revert) {
+    g_wb_prefs.reaction_style      = revert ? st->orig_style      : st->style;
+    g_wb_prefs.reac_bevel          = (UWORD)(revert ? st->orig_bevel   : st->bevel);
+    g_wb_prefs.reac_glyph          = (UWORD)(revert ? st->orig_glyph   : st->glyph);
+    g_wb_prefs.reac_spacing        = (UWORD)(revert ? st->orig_spacing : st->spacing);
+    g_wb_prefs.title_gradient      = revert ? st->orig_grad       : st->grad;
+    g_wb_prefs.reac_3d_prop        = revert ? st->orig_prop3d     : st->prop3d;
+    g_wb_prefs.reac_3d_label       = revert ? st->orig_label3d    : st->label3d;
+    g_wb_prefs.reac_3d_look        = revert ? st->orig_look3d     : st->look3d;
+    g_wb_prefs.reac_simple_refresh = revert ? st->orig_simple_ref : st->simple_ref;
+    wb_desktop_apply_prefs();
+    wb_desktop_redraw_all();
+}
 static void reac_close(struct Window *w) {
     reac_st_t *st = (reac_st_t *)w->UserData; struct Gadget *gl = st ? st->glist : NULL;
     w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (st) wb_free(st);
 }
 static void reac_draw(struct Window *w, struct RastPort *rp) {
-    LONG iw = w->Width - w->BorderLeft - w->BorderRight;
-    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
 }
 static void reac_ev(struct Window *w, struct IntuiMessage *m) {
     reac_st_t *st = (reac_st_t *)w->UserData;
     if (!st) return;
-    if (m->Class == IDCMP_CLOSEWINDOW) { reac_close(w); return; }
+    if (m->Class == IDCMP_CLOSEWINDOW) { reac_apply_to_prefs(st, TRUE); reac_close(w); return; }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
         switch (g->GadgetID) {
-        case 1: st->style = (int)(gt_get_val(g) % 3U); break;
-        case 6: st->bevel = (int)(gt_get_val(g) % 3U); break;
-        case 7: st->glyph = (int)(gt_get_val(g) & 1U); break;
-        case 8: st->spacing = (int)gt_get_val(g); break;
-        case 2: st->grad = (gt_get_val(g) != 0); break;
-        case 9: st->prop3d = (gt_get_val(g) != 0); break;
-        case 10: st->label3d = (gt_get_val(g) != 0); break;
-        case 11: st->look3d = (gt_get_val(g) != 0); break;
-        case 12: st->simple_ref = (gt_get_val(g) != 0); break;
+        case 1: st->style = (int)(gt_get_val(g) % 3U); reac_apply_to_prefs(st, FALSE); break;
+        case 6: st->bevel = (int)(gt_get_val(g) % 3U); reac_apply_to_prefs(st, FALSE); break;
+        case 7: st->glyph = (int)(gt_get_val(g) & 1U); reac_apply_to_prefs(st, FALSE); break;
+        case 8: st->spacing = (int)gt_get_val(g); reac_apply_to_prefs(st, FALSE); break;
+        case 2: st->grad = (gt_get_val(g) != 0); reac_apply_to_prefs(st, FALSE); break;
+        case 9: st->prop3d = (gt_get_val(g) != 0); reac_apply_to_prefs(st, FALSE); break;
+        case 10: st->label3d = (gt_get_val(g) != 0); reac_apply_to_prefs(st, FALSE); break;
+        case 11: st->look3d = (gt_get_val(g) != 0); reac_apply_to_prefs(st, FALSE); break;
+        case 12: st->simple_ref = (gt_get_val(g) != 0); reac_apply_to_prefs(st, FALSE); break;
         case 3:
         case 4: {
             BOOL sv = (g->GadgetID == 3);
-            g_wb_prefs.reaction_style = st->style;
-            g_wb_prefs.title_gradient = st->grad;
-            g_wb_prefs.reac_bevel = (UWORD)st->bevel;
-            g_wb_prefs.reac_glyph = (UWORD)st->glyph;
-            g_wb_prefs.reac_spacing = (UWORD)st->spacing;
-            g_wb_prefs.reac_3d_prop = st->prop3d;
-            g_wb_prefs.reac_3d_label = st->label3d;
-            g_wb_prefs.reac_3d_look = st->look3d;
-            g_wb_prefs.reac_simple_refresh = st->simple_ref;
+            reac_apply_to_prefs(st, FALSE);
             pref_save_pair("reaction.prefs", sv, wb_pref_save_reaction);
             reac_close(w);
             break;
         }
-        case 5: reac_close(w); break;
+        case 5: reac_apply_to_prefs(st, TRUE); reac_close(w); break;
         default: break;
         }
     }
@@ -2463,15 +2466,15 @@ static void reac_ev(struct Window *w, struct IntuiMessage *m) {
 void wb_app_prefs_reaction(void) {
     reac_st_t *st = (reac_st_t *)wb_zalloc(sizeof(reac_st_t));
     if (!st) return;
-    st->style = g_wb_prefs.reaction_style % 3;
-    st->bevel = g_wb_prefs.reac_bevel % 3;
-    st->glyph = g_wb_prefs.reac_glyph & 1;
-    st->spacing = g_wb_prefs.reac_spacing <= 8 ? (int)g_wb_prefs.reac_spacing : 2;
-    st->grad = g_wb_prefs.title_gradient;
-    st->prop3d = g_wb_prefs.reac_3d_prop;
-    st->label3d = g_wb_prefs.reac_3d_label;
-    st->look3d = g_wb_prefs.reac_3d_look;
-    st->simple_ref = g_wb_prefs.reac_simple_refresh;
+    st->orig_style = st->style = g_wb_prefs.reaction_style % 3;
+    st->orig_bevel = st->bevel = g_wb_prefs.reac_bevel % 3;
+    st->orig_glyph = st->glyph = g_wb_prefs.reac_glyph & 1;
+    st->orig_spacing = st->spacing = g_wb_prefs.reac_spacing <= 8 ? (int)g_wb_prefs.reac_spacing : 2;
+    st->orig_grad = st->grad = g_wb_prefs.title_gradient;
+    st->orig_prop3d = st->prop3d = g_wb_prefs.reac_3d_prop;
+    st->orig_label3d = st->label3d = g_wb_prefs.reac_3d_label;
+    st->orig_look3d = st->look3d = g_wb_prefs.reac_3d_look;
+    st->orig_simple_ref = st->simple_ref = g_wb_prefs.reac_simple_refresh;
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
     struct NewGadget n1 = { 84, 30, 118, 20, (STRPTR)"Style:", NULL, 1, 0, NULL, NULL };
     struct TagItem t1[] = { { GTCY_Labels, (IPTR)g_reac_styles }, { GTCY_Active, (IPTR)st->style }, { TAG_DONE, 0 } };
@@ -2587,7 +2590,7 @@ static void ahi_pref_draw(struct Window *w, struct RastPort *rp) {
     ahi_pref_st_t *st = (ahi_pref_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     /* Mode list box in inner coords (y=30..128) */
     gfx_fill_rect_argb(rp, 10, 30, iw - 20, 96, 0xFF99999AU);
@@ -2751,7 +2754,7 @@ static void p96m_draw(struct Window *w, struct RastPort *rp) {
     p96m_st_t *st = (p96m_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     /* Board summary box */
     gfx_fill_rect_argb(rp, 10, 6, iw - 20, 38, 0xFFE6ECF5U);
@@ -2917,7 +2920,7 @@ static void midip_draw(struct Window *w, struct RastPort *rp) {
     midip_st_t *st = (midip_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFAAAAAAU);
+    intuition_draw_window_bg(w, rp);
     gfx_draw_bevel(rp, 8, 8, iw - 16, 62, TRUE, 0xFFFFFFFFU, 0xFF555555U);
     gfx_draw_text_argb(rp, 16, 24, "USB-MIDI 1.0 / CAMD v40.1 / midi.device", -1, 0xFF003366U, 0, FALSE);
     if (st) {
@@ -3116,7 +3119,7 @@ static void scanp_draw(struct Window *w, struct RastPort *rp) {
     scanp_st_t *st = (scanp_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_draw_bevel(rp, 8, 8, iw - 16, 52, TRUE, 0xFFFFFFFFU, 0xFF555555U);
     gfx_draw_text_argb(rp, 14, 22, "Canon / HP / Epson Scanners (scanner.device v40.1)", -1, 0xFF003366U, 0, FALSE);
     if (!st) return;
@@ -3422,7 +3425,7 @@ static void dlp_draw(struct Window *w, struct RastPort *rp) {
     dlp_st_t *st = (dlp_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     gfx_draw_bevel(rp, 8, 8, iw - 16, 42, TRUE, 0xFFFFFFFFU, 0xFF555555U);
     gfx_draw_text_argb(rp, 14, 22, "Desktop Downloads Folder Preferences", -1, 0xFF003366U, 0, FALSE);
     if (!st) return;
@@ -3665,7 +3668,7 @@ static void memp_draw(struct Window *w, struct RastPort *rp) {
     if (!st) return;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    ULONG bg = 0xFFAAAAAAU, fg = 0xFF000000U, hi = 0xFF1E3E6EU, sh = 0xFFFFFFFFU, dk = 0xFF444444U;
+    ULONG bg = gfx_pen_to_argb(rp, 0), fg = intuition_theme_text_argb(rp), hi = intuition_theme_accent_argb(rp), sh = 0xFFFFFFFFU, dk = 0xFF444444U;
     gfx_fill_rect_argb(rp, 8, 8, iw - 16, 66, 0xFFB8C0C8U);
     gfx_draw_line_argb(rp, 8, 8, iw - 9, 8, sh);
     gfx_draw_line_argb(rp, 8, 73, iw - 9, 73, dk);
@@ -3971,7 +3974,7 @@ static void gdp_draw(struct Window *w, struct RastPort *rp) {
     gdp_st_t *st = (gdp_st_t *)w->UserData;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
     LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, 0xFFBBBBBCU);
+    intuition_draw_window_bg(w, rp);
     if (!st) return;
     gdrive_ipc_status_t gs;
     wb_memset(&gs, 0, sizeof(gs));
@@ -4359,12 +4362,18 @@ int wb_prefs_cli(const char *pref_name, const char *args) {
         wb_desktop_set_show_pc_vols(g_wb_prefs.wb_show_pc_vols);
     } else if (wb_stricmp(d->name, "overscan") == 0 && g_wb_prefs.border_color) {
         gfx_set_border_color(g_wb_prefs.border_color);
+    } else if (wb_stricmp(d->name, "palette") == 0) {
+        g_wb_prefs.wb_pat_c0 = g_wb_prefs.palette[0];
+        g_wb_prefs.wb_pat_c1 = gfx_argb_shade(g_wb_prefs.palette[0], gfx_argb_luma(g_wb_prefs.palette[0]) < 110 ? 22 : -18);
     } else if (wb_stricmp(d->name, "screenmode") == 0) {
         gfx_set_display_mode(g_wb_prefs.mode_id, g_wb_prefs.scr_w, g_wb_prefs.scr_h,
                              g_wb_prefs.scr_depth ? g_wb_prefs.scr_depth : 32,
                              g_wb_prefs.scr_flags, g_wb_prefs.oscan_x, g_wb_prefs.oscan_y);
     }
-    if (wb_desktop_is_running()) wb_desktop_apply_prefs();
+    if (wb_desktop_is_running()) {
+        wb_desktop_apply_prefs();
+        wb_desktop_redraw_all();
+    }
 
 #ifdef PFS3_FREESTANDING
     kcon_printf("%s: %s%s%s OK (ENV:Sys/%s)\n", d->name,

@@ -4232,6 +4232,75 @@ int main(int argc, char **argv) {
         free(dst);
     }
 
+    /* 35. Unified live theming helpers (gfx_argb_shade/luma/gradient + rx_theme_t) */
+    {
+        CHECK(gfx_argb_shade(0xFFF0F0F0U, 40) == 0xFFFFFFFFU, "theme: shade overflow clamps to 0xFF");
+        CHECK(gfx_argb_shade(0xFF101010U, -40) == 0xFF000000U, "theme: shade underflow clamps to 0x00");
+        CHECK(gfx_argb_shade(0xFF406080U, 16) == 0xFF507090U, "theme: shade positive shift exact");
+        CHECK(gfx_argb_shade(0xFF406080U, -16) == 0xFF305070U, "theme: shade negative shift exact");
+
+        CHECK(gfx_argb_luma(0xFF000000U) == 0, "theme: luma black == 0");
+        CHECK(gfx_argb_luma(0xFFFFFFFFU) == 255, "theme: luma white == 255");
+        CHECK(gfx_argb_luma(0xFF0055AAU) < 110, "theme: luma OS 1.3 blue < 110 (dark)");
+        CHECK(gfx_argb_luma(0xFFB4B6BAU) > 150, "theme: luma OS 3.2 grey > 150 (light)");
+
+        ULONG shine = 0, shadow = 0;
+        intuition_theme_bevel_colors(0xFF0055AAU, &shine, &shadow);
+        CHECK(gfx_argb_luma(shine) > gfx_argb_luma(0xFF0055AAU) &&
+              gfx_argb_luma(shadow) < gfx_argb_luma(0xFF0055AAU),
+              "theme: bevel colors contrast on dark palette");
+
+        /* Test vertical gradient interpolation into RTG BitMap */
+        {
+            static ULONG grad_buf[16 * 10];
+            struct BitMap bm;
+            struct RastPort rp;
+            memset(&bm, 0, sizeof(bm));
+            bm.Flags = BMF_RTG_ARGB32;
+            bm.bm_Width = 16; bm.bm_Height = 10; bm.bm_Stride = 16;
+            bm.bm_ARGB = grad_buf;
+            InitRastPort(&rp);
+            rp.BitMap = &bm;
+            memset(grad_buf, 0, sizeof(grad_buf));
+            gfx_fill_gradient_v_argb(&rp, 2, 1, 12, 8, 0xFF204080U, 0xFF90B0F0U);
+            CHECK(grad_buf[1 * 16 + 4] == 0xFF204080U &&
+                  grad_buf[8 * 16 + 4] == 0xFF90B0F0U &&
+                  grad_buf[4 * 16 + 4] != grad_buf[1 * 16 + 4] &&
+                  grad_buf[4 * 16 + 4] != grad_buf[8 * 16 + 4] &&
+                  grad_buf[0 * 16 + 4] == 0x00000000U &&
+                  grad_buf[9 * 16 + 4] == 0x00000000U,
+                  "theme: vertical gradient bounds and interpolation");
+        }
+
+        /* Test rx_set_theme / rx_get_theme round-trip & clamping */
+        {
+            rx_theme_t orig, set, got;
+            rx_get_theme(&orig);
+            memset(&set, 0, sizeof(set));
+            set.style = 99;
+            set.bevel = 99;
+            set.glyph = 99;
+            set.spacing = 99;
+            set.title_gradient = FALSE;
+            set.prop_3d = TRUE;
+            set.label_3d = FALSE;
+            set.look_3d = TRUE;
+            set.simple_refresh = FALSE;
+            set.wb_borderless = FALSE;
+            set.win_pattern = 99;
+            set.palette[0] = 0xFF0055AAU;
+            set.palette[3] = 0xFFFF8800U;
+            rx_set_theme(&set);
+            rx_get_theme(&got);
+            CHECK(got.style == 2 && got.bevel == 2 && got.glyph == 1 &&
+                  got.spacing == 8 && got.win_pattern == 4 &&
+                  got.pat_c0 == 0xFF0055AAU && got.pat_c1 != 0 &&
+                  got.palette[3] == 0xFFFF8800U && got.title_gradient == FALSE,
+                  "theme: rx_set_theme clamps and derives pattern defaults");
+            rx_set_theme(&orig);
+        }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

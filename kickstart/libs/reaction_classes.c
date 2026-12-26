@@ -181,6 +181,49 @@ static int g_rx_open_wins = 0;
 static APTR g_rx_draw_active = NULL;
 #endif
 
+static rx_theme_t g_rx_theme = {
+    1,    /* style: Bevel 3.2 */
+    2,    /* bevel: Standard */
+    0,    /* glyph: Standard */
+    2,    /* spacing: 2 px */
+    TRUE, /* title_gradient */
+    TRUE, /* prop_3d */
+    TRUE, /* label_3d */
+    TRUE, /* look_3d */
+    TRUE, /* simple_refresh */
+    TRUE, /* wb_borderless */
+    0,    /* win_pattern */
+    0xFFB4B6BAU,
+    0xFFA2A4A8U,
+    { 0xFFB4B6BAU, 0xFF10141AU, 0xFFFFFFFFU, 0xFF2E69B5U,
+      0xFFD9413BU, 0xFF3AA65DU, 0xFFF0B429U, 0xFF6E737BU }
+};
+
+void rx_set_theme(const rx_theme_t *theme) {
+    if (!theme) return;
+    rx_theme_t t = *theme;
+    if (t.style < 0) t.style = 0;
+    if (t.style > 2) t.style = 2;
+    if (t.bevel > 2) t.bevel = 2;
+    if (t.glyph > 1) t.glyph = 1;
+    if (t.spacing > 8) t.spacing = 8;
+    if (t.win_pattern < 0) t.win_pattern = 0;
+    if (t.win_pattern > 4) t.win_pattern = 4;
+    if (t.pat_c0 == 0) t.pat_c0 = t.palette[0] ? t.palette[0] : 0xFFB4B6BAU;
+    if (t.pat_c1 == 0) t.pat_c1 = gfx_argb_shade(t.pat_c0, -18);
+    g_rx_theme = t;
+}
+
+void rx_get_theme(rx_theme_t *out) {
+    if (!out) return;
+    *out = g_rx_theme;
+}
+
+void intuition_theme_bevel_colors(ULONG base_argb, ULONG *out_shine, ULONG *out_shadow) {
+    if (out_shine)  *out_shine  = gfx_argb_shade(base_argb, 50);
+    if (out_shadow) *out_shadow = gfx_argb_shade(base_argb, -62);
+}
+
 static rx_node_t *rx_find(APTR obj) {
     if (!obj) return NULL;
     for (int i = 0; i < RX_MAX_WIDGETS; i++) {
@@ -304,8 +347,9 @@ static void rx_layout_tree(rx_node_t *n, WORD x, WORD y, WORD w, WORD h) {
     n->x = x; n->y = y; n->w = w; n->h = h;
     if (n->kind != RXK_LAYOUT && n->kind != RXK_PAGE) return;
     if (n->child_cnt <= 0) return;
-    WORD pad = n->space_outer ? 8 : 2;
-    WORD gap = n->space_inner ? 6 : 2;
+    int sp = (int)g_rx_theme.spacing;
+    WORD pad = (WORD)((n->space_outer ? 6 : 2) + sp);
+    WORD gap = (WORD)((n->space_inner ? 4 : 2) + sp);
     WORD top_extra = n->text[0] ? 14 : 0;
     WORD ix = (WORD)(x + pad);
     WORD iy = (WORD)(y + pad + top_extra);
@@ -351,21 +395,64 @@ static void rx_layout_tree(rx_node_t *n, WORD x, WORD y, WORD w, WORD h) {
 }
 
 #ifdef PFS3_FREESTANDING
+static void rx_draw_themed_bevel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h,
+                                 BOOL recessed, ULONG shine, ULONG shadow) {
+    if (!rp || w < 2 || h < 2) return;
+    if (g_rx_theme.style == 2 || !g_rx_theme.look_3d) {
+        ULONG edge = recessed ? gfx_argb_shade(shadow, -10) : shadow;
+        gfx_fill_rect_argb(rp, x, y, w, 1, edge);
+        gfx_fill_rect_argb(rp, x, y + h - 1, w, 1, edge);
+        gfx_fill_rect_argb(rp, x, y, 1, h, edge);
+        gfx_fill_rect_argb(rp, x + w - 1, y, 1, h, edge);
+        return;
+    }
+    gfx_draw_bevel(rp, x, y, w, h, recessed, shine, shadow);
+    if (g_rx_theme.bevel == 1 && w >= 6 && h >= 6) {
+        gfx_draw_bevel(rp, x + 1, y + 1, w - 2, h - 2, recessed,
+                       gfx_argb_shade(shine, -16), gfx_argb_shade(shadow, 18));
+    }
+}
+
+static ULONG rx_contrast_text(ULONG bg, ULONG preferred) {
+    int bl = gfx_argb_luma(bg);
+    int pl = gfx_argb_luma(preferred);
+    int diff = bl > pl ? (bl - pl) : (pl - bl);
+    if (diff >= 72) return preferred;
+    return bl < 128 ? 0xFFFFFFFFU : 0xFF000000U;
+}
+
+static void rx_draw_label_text(struct RastPort *rp, LONG x, LONG y, const char *s, LONG len, ULONG col_tx, ULONG col_bg, ULONG col_hi) {
+    if (!s || len <= 0) return;
+    if (g_rx_theme.label_3d && gfx_argb_luma(col_bg) >= 96 && gfx_argb_luma(col_tx) < 128) {
+        gfx_draw_text_argb(rp, x + 1, y + 1, s, len, col_hi, 0, FALSE);
+    }
+    gfx_draw_text_argb(rp, x, y, s, len, col_tx, 0, FALSE);
+}
+
 static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
     if (!rp || !n) return;
-    ULONG col_bg = 0xFFAAAAAAU;
-    ULONG col_hi = 0xFFFFFFFFU;
-    ULONG col_sh = 0xFF404040U;
-    ULONG col_tx = 0xFF000000U;
-    ULONG col_acc = 0xFF6688BBU;
+    ULONG col_bg = gfx_pen_to_argb(rp, 0);
+    ULONG col_hi = 0, col_sh = 0;
+    intuition_theme_bevel_colors(col_bg, &col_hi, &col_sh);
+    ULONG col_tx = rx_contrast_text(col_bg, gfx_pen_to_argb(rp, 1));
+    ULONG col_acc = gfx_pen_to_argb(rp, 3);
+    ULONG col_hdr = rx_contrast_text(col_bg, col_acc);
+    ULONG col_acc_tx = (gfx_argb_luma(col_acc) >= 140) ? 0xFF000000U : 0xFFFFFFFFU;
+    BOOL  dark_theme = (gfx_argb_luma(col_bg) < 110) ? TRUE : FALSE;
+    ULONG field_bg = dark_theme ? gfx_argb_shade(col_bg, -24) : 0xFFFFFFFFU;
+    ULONG field_tx = dark_theme ? 0xFFFFFFFFU : 0xFF000000U;
 
     if (n->kind == RXK_LAYOUT || n->kind == RXK_PAGE) {
         if (n->text[0] || n->space_outer) {
-            gfx_draw_bevel(rp, n->x, n->y + (n->text[0] ? 6 : 0), n->w, n->h - (n->text[0] ? 6 : 0), FALSE, col_hi, col_sh);
+            rx_draw_themed_bevel(rp, n->x, n->y + (n->text[0] ? 6 : 0), n->w, n->h - (n->text[0] ? 6 : 0), FALSE, col_hi, col_sh);
             if (n->text[0]) {
                 WORD tw = (WORD)TextLength(rp, n->text, (ULONG)wb_strlen(n->text));
-                gfx_fill_rect_argb(rp, n->x + 10, n->y, tw + 8, 12, col_bg);
-                gfx_draw_text_argb(rp, n->x + 14, n->y + 10, n->text, (LONG)wb_strlen(n->text), 0xFF002266U, col_bg, TRUE);
+                if (g_rx_theme.win_pattern > 0) {
+                    gfx_draw_pattern_rect(rp, n->x + 10, n->y, tw + 8, 12, g_rx_theme.win_pattern, g_rx_theme.pat_c0, g_rx_theme.pat_c1);
+                } else {
+                    gfx_fill_rect_argb(rp, n->x + 10, n->y, tw + 8, 12, col_bg);
+                }
+                rx_draw_label_text(rp, n->x + 14, n->y + 10, n->text, (LONG)wb_strlen(n->text), col_hdr, col_bg, col_hi);
             }
         }
         for (int i = 0; i < n->child_cnt; i++) {
@@ -376,94 +463,133 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
     }
 
     if (n->kind == RXK_LABEL) {
-        gfx_draw_text_argb(rp, n->x + 2, n->y + n->h / 2 + 4, n->text, (LONG)wb_strlen(n->text), col_tx, col_bg, FALSE);
+        rx_draw_label_text(rp, n->x + 2, n->y + n->h / 2 + 4, n->text, (LONG)wb_strlen(n->text), col_tx, col_bg, col_hi);
         return;
     }
     if (n->kind == RXK_BUTTON || n->kind == RXK_SPEEDBAR) {
-        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, n->selected ? col_acc : 0xFFBBBBCCU);
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, n->selected, col_hi, col_sh);
+        ULONG base = n->selected ? col_acc : gfx_argb_shade(col_bg, dark_theme ? 18 : 16);
+        if (g_rx_theme.style == 1 && g_rx_theme.title_gradient) {
+            ULONG top = n->selected ? gfx_argb_shade(base, -14) : gfx_argb_shade(base, 18);
+            ULONG bot = n->selected ? gfx_argb_shade(base, 18) : gfx_argb_shade(base, -14);
+            gfx_fill_gradient_v_argb(rp, n->x, n->y, n->w, n->h, top, bot);
+        } else {
+            gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, base);
+        }
+        rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, n->selected, col_hi,
+                             (g_rx_theme.style == 2 && n->selected) ? col_acc : col_sh);
         LONG tl = (LONG)wb_strlen(n->text);
         WORD tw = (WORD)TextLength(rp, n->text, (ULONG)tl);
         WORD tx = (WORD)(n->x + (n->w - tw) / 2);
         if (tx < n->x + 4) tx = (WORD)(n->x + 4);
-        gfx_draw_text_argb(rp, tx, n->y + n->h / 2 + 4, n->text, tl, n->selected ? 0xFFFFFFFFU : col_tx, 0, FALSE);
+        ULONG btx = n->selected ? col_acc_tx : rx_contrast_text(base, col_tx);
+        gfx_draw_text_argb(rp, tx, n->y + n->h / 2 + 4, n->text, tl, btx, 0, FALSE);
         return;
     }
     if (n->kind == RXK_CHECKBOX) {
         WORD bx = n->x + 2, by = (WORD)(n->y + (n->h - 16) / 2);
-        gfx_fill_rect_argb(rp, bx, by, 18, 16, 0xFFDDDDDDU);
-        gfx_draw_bevel(rp, bx, by, 18, 16, TRUE, col_hi, col_sh);
+        gfx_fill_rect_argb(rp, bx, by, 18, 16, field_bg);
+        rx_draw_themed_bevel(rp, bx, by, 18, 16, TRUE, col_hi, col_sh);
         if (n->selected) {
-            gfx_fill_rect_argb(rp, bx + 4, by + 4, 10, 8, 0xFF225599U);
-            gfx_draw_text_argb(rp, bx + 5, by + 12, "X", 1, 0xFFFFFFFFU, 0, FALSE);
+            gfx_fill_rect_argb(rp, bx + 4, by + 4, 10, 8, col_acc);
+            if (g_rx_theme.glyph == 0) {
+                gfx_draw_text_argb(rp, bx + 5, by + 12, "X", 1, col_acc_tx, 0, FALSE);
+            }
         }
         if (n->text[0]) {
-            gfx_draw_text_argb(rp, bx + 26, n->y + n->h / 2 + 4, n->text, (LONG)wb_strlen(n->text), col_tx, col_bg, FALSE);
+            rx_draw_label_text(rp, bx + 26, n->y + n->h / 2 + 4, n->text, (LONG)wb_strlen(n->text), col_tx, col_bg, col_hi);
         }
         return;
     }
     if (n->kind == RXK_STRING || n->kind == RXK_INTEGER || n->kind == RXK_GETFILE || n->kind == RXK_GETFONT || n->kind == RXK_GETSCREENMODE) {
         BOOL focused = (g_rx_draw_active && g_rx_draw_active == n->obj);
-        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, 0xFFFFFFFFU);
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, focused ? 0xFF0055AAU : col_sh);
-        if (focused) gfx_draw_bevel(rp, n->x + 1, n->y + 1, n->w - 2, n->h - 2, TRUE, 0xFF6699CCU, 0xFF0055AAU);
+        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, field_bg);
+        rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, focused ? col_acc : col_sh);
+        if (focused && n->w > 4 && n->h > 4) {
+            gfx_draw_bevel(rp, n->x + 1, n->y + 1, n->w - 2, n->h - 2, TRUE, gfx_argb_shade(col_acc, 36), col_acc);
+        }
         char buf[128];
         if (n->kind == RXK_INTEGER) wb_snprintf(buf, sizeof(buf), "%ld", (long)n->level);
         else { wb_strncpy(buf, n->text, sizeof(buf) - 1); buf[sizeof(buf) - 1] = '\0'; }
-        gfx_draw_text_argb(rp, n->x + 6, n->y + n->h / 2 + 4, buf, (LONG)wb_strlen(buf), col_tx, 0, FALSE);
+        gfx_draw_text_argb(rp, n->x + 6, n->y + n->h / 2 + 4, buf, (LONG)wb_strlen(buf), field_tx, 0, FALSE);
         if (focused) {
             WORD cw = (WORD)TextLength(rp, buf, (ULONG)wb_strlen(buf));
             LONG cx = n->x + 7 + cw;
-            if (cx < n->x + n->w - 4) gfx_fill_rect_argb(rp, cx, n->y + 4, 2, n->h - 8, 0xFF0055AAU);
+            if (cx < n->x + n->w - 4) gfx_fill_rect_argb(rp, cx, n->y + 4, 2, n->h - 8, col_acc);
         }
         return;
     }
     if (n->kind == RXK_FUELGAUGE) {
-        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, 0xFF333333U);
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, col_sh);
+        ULONG track = gfx_argb_shade(col_bg, dark_theme ? -40 : -72);
+        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, track);
+        rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, col_sh);
         LONG span = n->max_val - n->min_val;
         LONG rel = n->level - n->min_val;
         if (span <= 0) span = 100;
         if (rel < 0) rel = 0;
         if (rel > span) rel = span;
         WORD fw = (WORD)(((LONG)(n->w - 4) * rel) / span);
-        if (fw > 0) gfx_fill_rect_argb(rp, n->x + 2, n->y + 2, fw, n->h - 4, 0xFF4477BBU);
+        if (fw > 0) {
+            if (g_rx_theme.style == 1 && g_rx_theme.title_gradient) {
+                gfx_fill_gradient_v_argb(rp, n->x + 2, n->y + 2, fw, n->h - 4,
+                                         gfx_argb_shade(col_acc, 28), gfx_argb_shade(col_acc, -18));
+            } else {
+                gfx_fill_rect_argb(rp, n->x + 2, n->y + 2, fw, n->h - 4, col_acc);
+            }
+        }
         if (n->show_percent) {
             char pct[32];
             wb_snprintf(pct, sizeof(pct), "%ld%%", (long)((rel * 100L) / span));
             WORD tw = (WORD)TextLength(rp, pct, (ULONG)wb_strlen(pct));
-            gfx_draw_text_argb(rp, n->x + (n->w - tw) / 2, n->y + n->h / 2 + 4, pct, (LONG)wb_strlen(pct), 0xFFFFFFFFU, 0, FALSE);
+            ULONG ptx = (fw > n->w / 2) ? col_acc_tx : rx_contrast_text(track, 0xFFFFFFFFU);
+            gfx_draw_text_argb(rp, n->x + (n->w - tw) / 2, n->y + n->h / 2 + 4, pct, (LONG)wb_strlen(pct), ptx, 0, FALSE);
         }
         return;
     }
     if (n->kind == RXK_SLIDER || n->kind == RXK_SCROLLER) {
-        gfx_fill_rect_argb(rp, n->x, n->y + 4, n->w, n->h - 8, 0xFF888888U);
-        gfx_draw_bevel(rp, n->x, n->y + 4, n->w, n->h - 8, TRUE, col_hi, col_sh);
+        ULONG track = gfx_argb_shade(col_bg, -28);
+        gfx_fill_rect_argb(rp, n->x, n->y + 4, n->w, n->h - 8, track);
+        rx_draw_themed_bevel(rp, n->x, n->y + 4, n->w, n->h - 8, TRUE, col_hi, col_sh);
         LONG span = n->max_val - n->min_val;
         if (span <= 0) span = 100;
         LONG rel = n->level - n->min_val;
         if (rel < 0) rel = 0;
         if (rel > span) rel = span;
         WORD kx = (WORD)(n->x + 2 + (((LONG)(n->w - 20) * rel) / span));
-        gfx_fill_rect_argb(rp, kx, n->y + 2, 16, n->h - 4, 0xFFBBBBCCU);
-        gfx_draw_bevel(rp, kx, n->y + 2, 16, n->h - 4, FALSE, col_hi, col_sh);
+        ULONG kcol = g_rx_theme.prop_3d ? gfx_argb_shade(col_bg, 20) : col_acc;
+        if (g_rx_theme.style == 1 && g_rx_theme.title_gradient && g_rx_theme.prop_3d) {
+            gfx_fill_gradient_v_argb(rp, kx, n->y + 2, 16, n->h - 4,
+                                     gfx_argb_shade(kcol, 16), gfx_argb_shade(kcol, -16));
+        } else {
+            gfx_fill_rect_argb(rp, kx, n->y + 2, 16, n->h - 4, kcol);
+        }
+        rx_draw_themed_bevel(rp, kx, n->y + 2, 16, n->h - 4, FALSE, col_hi, col_sh);
+        if (g_rx_theme.prop_3d && n->h >= 12) {
+            gfx_fill_rect_argb(rp, kx + 6, n->y + 5, 1, n->h - 10, col_sh);
+            gfx_fill_rect_argb(rp, kx + 9, n->y + 5, 1, n->h - 10, col_sh);
+        }
         return;
     }
     if (n->kind == RXK_LISTBROWSER || n->kind == RXK_TEXTEDITOR) {
-        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, 0xFFFFFFFFU);
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, col_sh);
-        if (n->text[0]) gfx_draw_text_argb(rp, n->x + 6, n->y + 16, n->text, (LONG)wb_strlen(n->text), col_tx, 0, FALSE);
+        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, field_bg);
+        rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, col_sh);
+        if (n->text[0]) gfx_draw_text_argb(rp, n->x + 6, n->y + 16, n->text, (LONG)wb_strlen(n->text), field_tx, 0, FALSE);
         return;
     }
     if (n->kind == RXK_CHOOSER || n->kind == RXK_CLICKTAB || n->kind == RXK_RADIOBUTTON) {
-        gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, 0xFFCCCCCCU);
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, FALSE, col_hi, col_sh);
+        ULONG base = gfx_argb_shade(col_bg, 22);
+        if (g_rx_theme.style == 1 && g_rx_theme.title_gradient) {
+            gfx_fill_gradient_v_argb(rp, n->x, n->y, n->w, n->h,
+                                     gfx_argb_shade(base, 14), gfx_argb_shade(base, -14));
+        } else {
+            gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, base);
+        }
+        rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, FALSE, col_hi, col_sh);
         const char *lbl = n->text[0] ? n->text : "Option";
-        gfx_draw_text_argb(rp, n->x + 8, n->y + n->h / 2 + 4, lbl, (LONG)wb_strlen(lbl), col_tx, 0, FALSE);
+        gfx_draw_text_argb(rp, n->x + 8, n->y + n->h / 2 + 4, lbl, (LONG)wb_strlen(lbl), rx_contrast_text(base, col_tx), 0, FALSE);
         return;
     }
     if (n->kind == RXK_BEVEL) {
-        gfx_draw_bevel(rp, n->x, n->y, n->w, n->h, FALSE, col_hi, col_sh);
+        rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, FALSE, col_hi, col_sh);
     }
 }
 
@@ -492,11 +618,17 @@ static void rx_win_redraw(struct Window *win, struct RastPort *rp) {
     WORD iy = 0;
     WORD iw = (WORD)(win->Width - win->BorderLeft - win->BorderRight);
     WORD ih = (WORD)(win->Height - win->BorderTop - win->BorderBottom);
-    gfx_fill_rect_argb(rp, ix, iy, iw, ih, 0xFFAAAAAAU);
+    if (g_rx_theme.win_pattern > 0) {
+        gfx_draw_pattern_rect(rp, ix, iy, iw, ih, g_rx_theme.win_pattern, g_rx_theme.pat_c0, g_rx_theme.pat_c1);
+    } else {
+        gfx_fill_rect_argb(rp, ix, iy, iw, ih, gfx_pen_to_argb(rp, 0));
+    }
     if (wn->root_layout) {
         rx_node_t *rl = rx_find(wn->root_layout);
         if (rl) {
-            rx_layout_tree(rl, (WORD)(ix + 6), (WORD)(iy + 6), (WORD)(iw - 12), (WORD)(ih - 12));
+            WORD pad = (WORD)(4 + (g_rx_theme.spacing <= 8 ? g_rx_theme.spacing : 2));
+            rx_layout_tree(rl, (WORD)(ix + pad), (WORD)(iy + pad),
+                           (WORD)(iw - pad * 2), (WORD)(ih - pad * 2));
             g_rx_draw_active = wn->active_str;
             rx_draw_node(rp, rl);
             g_rx_draw_active = NULL;

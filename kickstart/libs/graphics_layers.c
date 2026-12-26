@@ -936,6 +936,47 @@ void gfx_draw_bevel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, BOOL re
     gfx_fill_rect_argb(rp, x + w - 1, y, 1, h, bot);
 }
 
+static inline ULONG clamp_u8_int(int v) {
+    if (v < 0) return 0U;
+    if (v > 255) return 255U;
+    return (ULONG)v;
+}
+
+ULONG gfx_argb_shade(ULONG argb, int delta) {
+    int r = (int)((argb >> 16) & 0xFFU) + delta;
+    int g = (int)((argb >> 8)  & 0xFFU) + delta;
+    int b = (int)(argb & 0xFFU) + delta;
+    return 0xFF000000U | (clamp_u8_int(r) << 16) | (clamp_u8_int(g) << 8) | clamp_u8_int(b);
+}
+
+int gfx_argb_luma(ULONG argb) {
+    int r = (int)((argb >> 16) & 0xFFU);
+    int g = (int)((argb >> 8)  & 0xFFU);
+    int b = (int)(argb & 0xFFU);
+    return (r * 3 + g * 6 + b) / 10;
+}
+
+void gfx_fill_gradient_v_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG top_argb, ULONG bot_argb) {
+    if (!rp || w <= 0 || h <= 0) return;
+    if (h == 1 || (top_argb & 0x00FFFFFFU) == (bot_argb & 0x00FFFFFFU)) {
+        gfx_fill_rect_argb(rp, x, y, w, h, top_argb | 0xFF000000U);
+        return;
+    }
+    int r0 = (int)((top_argb >> 16) & 0xFFU);
+    int g0 = (int)((top_argb >> 8)  & 0xFFU);
+    int b0 = (int)(top_argb & 0xFFU);
+    int dr = (int)((bot_argb >> 16) & 0xFFU) - r0;
+    int dg = (int)((bot_argb >> 8)  & 0xFFU) - g0;
+    int db = (int)(bot_argb & 0xFFU) - b0;
+    LONG denom = h - 1;
+    for (LONG row = 0; row < h; row++) {
+        ULONG r = clamp_u8_int(r0 + (dr * (int)row) / (int)denom);
+        ULONG g = clamp_u8_int(g0 + (dg * (int)row) / (int)denom);
+        ULONG b = clamp_u8_int(b0 + (db * (int)row) / (int)denom);
+        gfx_fill_rect_argb(rp, x, y + row, w, 1, 0xFF000000U | (r << 16) | (g << 8) | b);
+    }
+}
+
 void gfx_draw_rect_xor(LONG x, LONG y, LONG w, LONG h) {
     struct RastPort rp; InitRastPort(&rp);
     SetDrMd(&rp, COMPLEMENT);

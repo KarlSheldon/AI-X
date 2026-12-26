@@ -1370,7 +1370,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
             }
         }
         wb_prefs_apply_all();
-        if (wb_desktop_is_running()) wb_desktop_apply_prefs();
+        if (wb_desktop_is_running()) { wb_desktop_apply_prefs(); wb_desktop_redraw_all(); }
         return 0;
     }
     if (k68_stricmp(cmd, "FONT") == 0 || k68_stricmp(cmd, "PALETTE") == 0 ||

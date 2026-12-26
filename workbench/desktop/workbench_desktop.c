@@ -356,20 +356,43 @@ void wb_desktop_apply_prefs(void) {
     if (!g_wb_scr) return;
     gfx_set_palette_preset(g_wb_prefs.palette_preset);
     for (int i = 0; i < 8; i++) g_wb_scr->RastPort.ColorMap->ColorTable[i] = g_wb_prefs.palette[i];
+    ULONG pat_c0 = g_wb_prefs.wb_pat_c0 ? g_wb_prefs.wb_pat_c0 : g_wb_prefs.palette[0];
+    ULONG pat_c1 = gfx_argb_shade(pat_c0, gfx_argb_luma(pat_c0) < 110 ? 22 : -18);
     g_wb_scr->WBPatternID = g_wb_prefs.wb_pattern;
-    g_wb_scr->WBPatternC0 = g_wb_prefs.wb_pat_c0;
-    g_wb_scr->WBPatternC1 = g_wb_prefs.wb_pat_c1;
+    g_wb_scr->WBPatternC0 = pat_c0;
+    g_wb_scr->WBPatternC1 = pat_c1;
     g_wb_scr->WinPatternID = g_wb_prefs.win_pattern;
     g_wb_scr->OpaqueDrag = g_wb_prefs.opaque_drag;
     intuition_set_pointer_preset(g_wb_prefs.pointer_preset);
     intuition_set_mouse_speed(g_wb_prefs.mouse_speed);
     intuition_set_dblclick_ms(g_wb_prefs.dblclick_ms);
 
+    /* Push unified live theme to Intuition & ReAction */
+    {
+        rx_theme_t th;
+        th.style = g_wb_prefs.reaction_style;
+        th.bevel = g_wb_prefs.reac_bevel;
+        th.glyph = g_wb_prefs.reac_glyph;
+        th.spacing = g_wb_prefs.reac_spacing;
+        th.title_gradient = g_wb_prefs.title_gradient;
+        th.prop_3d = g_wb_prefs.reac_3d_prop;
+        th.label_3d = g_wb_prefs.reac_3d_label;
+        th.look_3d = g_wb_prefs.reac_3d_look;
+        th.simple_refresh = g_wb_prefs.reac_simple_refresh;
+        th.wb_borderless = g_wb_prefs.wb_borderless;
+        th.win_pattern = g_wb_prefs.win_pattern;
+        th.pat_c0 = g_wb_prefs.palette[0];
+        th.pat_c1 = gfx_argb_shade(th.pat_c0, gfx_argb_luma(th.pat_c0) < 110 ? 22 : -18);
+        for (int i = 0; i < 8; i++) th.palette[i] = g_wb_prefs.palette[i];
+        rx_set_theme(&th);
+    }
+
     if (g_icon_tf) CloseFont(g_icon_tf);
     struct TextAttr ita = { g_wb_prefs.icon_font_name, g_wb_prefs.icon_font_size, g_wb_prefs.icon_font_style, 0 };
     g_icon_tf = OpenDiskFont(&ita);
     if (!g_icon_tf) g_icon_tf = font_builtin_topaz(8);
 
+    struct TextFont *prev_scr_tf = g_scr_tf;
     if (g_scr_tf) CloseFont(g_scr_tf);
     struct TextAttr sta = { g_wb_prefs.scr_font_name, g_wb_prefs.scr_font_size, 0, 0 };
     g_scr_tf = OpenDiskFont(&sta);
@@ -378,12 +401,27 @@ void wb_desktop_apply_prefs(void) {
     if (g_scr_tf) {
         g_wb_scr->sc_TextAttr.ta_YSize = g_scr_tf->tf_YSize;
         g_wb_scr->Font = &g_wb_scr->sc_TextAttr;
+        SetFont(&g_wb_scr->RastPort, g_scr_tf);
     }
 
     if (g_shell_tf) CloseFont(g_shell_tf);
     struct TextAttr syta = { g_wb_prefs.sys_font_name, g_wb_prefs.sys_font_size, 0, 0 };
     g_shell_tf = OpenDiskFont(&syta);
     if (!g_shell_tf) g_shell_tf = font_builtin_topaz(8);
+
+    /* Propagate live screen font to open standard windows */
+    if (g_scr_tf) {
+        struct Window *wins[64];
+        int nw = intuition_get_window_list(wins, 64);
+        for (int i = 0; i < nw; i++) {
+            struct Window *w = wins[i];
+            if (!w) continue;
+            if (w->IFont == NULL || w->IFont == prev_scr_tf) {
+                w->IFont = g_scr_tf;
+                if (w->RPort) SetFont(w->RPort, g_scr_tf);
+            }
+        }
+    }
 
     ULONG mid = 0, mw = 0, mh = 0, mf = 0; UBYTE md = 32; WORD ox = 0, oy = 0;
     gfx_get_active_mode(&mid, &mw, &mh, &md, &mf, &ox, &oy);
@@ -589,16 +627,28 @@ static void draw_icon_with_label(struct RastPort *rp, const struct DiskObject *d
     ULONG *px = selected ? (dob->do_ARGBSelected ? dob->do_ARGBSelected : dob->do_ARGBNormal) : dob->do_ARGBNormal;
     int iw = dob->do_ImgW ? dob->do_ImgW : 40;
     int ih = dob->do_ImgH ? dob->do_ImgH : 36;
+    ULONG bg = gfx_pen_to_argb(rp, 0);
+    ULONG acc = gfx_pen_to_argb(rp, 3);
+    int bg_luma = gfx_argb_luma(bg);
+    if (!g_wb_prefs.wb_borderless) {
+        ULONG shine = 0, shadow = 0;
+        intuition_theme_bevel_colors(bg, &shine, &shadow);
+        gfx_fill_rect_argb(rp, x - 3, y - 3, iw + 6, ih + 6, gfx_argb_shade(bg, bg_luma < 110 ? 18 : 10));
+        gfx_draw_bevel(rp, x - 3, y - 3, iw + 6, ih + 6, selected, shine, shadow);
+    }
     if (px) gfx_blit_argb_alpha(rp, x, y, iw, ih, px, iw);
     if (label && label[0]) {
         struct TextFont *old = rp->Font;
         SetFont(rp, g_icon_tf ? g_icon_tf : old);
         WORD lw = TextLength(rp, label, (ULONG)wb_strlen(label));
         LONG lx = x + (iw - lw) / 2;
-        LONG ly = y + ih + (rp->TxBaseline ? rp->TxBaseline : 9) + 2;
-        if (selected) gfx_fill_rect_argb(rp, lx - 2, ly - rp->TxBaseline - 1, lw + 4, rp->TxHeight + 2, 0xFF0055AAU);
-        else gfx_draw_text_argb(rp, lx + 1, ly + 1, label, -1, 0x55000000U, 0, FALSE);
-        gfx_draw_text_argb(rp, lx, ly, label, -1, selected ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+        LONG ly = y + ih + (rp->TxBaseline ? rp->TxBaseline : 9) + (g_wb_prefs.wb_borderless ? 2 : 6);
+        ULONG sel_fg = (gfx_argb_luma(acc) < 140) ? 0xFFFFFFFFU : 0xFF000000U;
+        ULONG lbl_fg = (bg_luma < 115) ? 0xFFFFFFFFU : 0xFF000000U;
+        ULONG sh_col = (bg_luma < 115) ? 0x88000000U : 0x55FFFFFFU;
+        if (selected) gfx_fill_rect_argb(rp, lx - 2, ly - rp->TxBaseline - 1, lw + 4, rp->TxHeight + 2, acc);
+        else gfx_draw_text_argb(rp, lx + 1, ly + 1, label, -1, sh_col, 0, FALSE);
+        gfx_draw_text_argb(rp, lx, ly, label, -1, selected ? sel_fg : lbl_fg, 0, FALSE);
         SetFont(rp, old);
     }
 }
@@ -759,8 +809,7 @@ static void drawer_redraw(struct Window *w, struct RastPort *rp) {
     drawer_win_t *dw = find_drawer_by_win(w);
     if (!dw) return;
     LONG iw = w->Width - w->BorderLeft - w->BorderRight;
-    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
-    gfx_fill_rect_argb(rp, 0, 0, iw, ih, gfx_pen_to_argb(rp, 0));
+    intuition_draw_window_bg(w, rp);
     if (dw->view_mode == 0) {
         for (int i = 0; i < dw->item_cnt; i++) {
             drawer_item_t *it = &dw->items[i];
@@ -768,10 +817,13 @@ static void drawer_redraw(struct Window *w, struct RastPort *rp) {
         }
     } else {
         LONG y = 14 - dw->scroll_y;
+        ULONG acc = gfx_pen_to_argb(rp, 3);
+        ULONG sel_fg = (gfx_argb_luma(acc) < 140) ? 0xFFFFFFFFU : 0xFF000000U;
+        ULONG row_fg = intuition_theme_text_argb(rp);
         SetFont(rp, g_icon_tf ? g_icon_tf : g_wb_scr->sc_TextFont);
         for (int i = 0; i < dw->item_cnt; i++) {
             drawer_item_t *it = &dw->items[i];
-            if (it->selected) gfx_fill_rect_argb(rp, 2, y - 11, iw - 4, 15, 0xFF0055AAU);
+            if (it->selected) gfx_fill_rect_argb(rp, 2, y - 11, iw - 4, 15, acc);
             char row[128];
             if (dw->view_mode == 3) {
                 wb_snprintf(row, sizeof(row), "%-26s %8u  %s", it->name, (unsigned)it->size, it->is_dir ? "Dir" : "File");
@@ -783,7 +835,7 @@ static void drawer_redraw(struct Window *w, struct RastPort *rp) {
             } else {
                 wb_snprintf(row, sizeof(row), "%-28s %s", it->name, it->is_dir ? "[Drawer]" : "[File]");
             }
-            gfx_draw_text_argb(rp, 8 - dw->scroll_x, y, row, -1, it->selected ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
+            gfx_draw_text_argb(rp, 8 - dw->scroll_x, y, row, -1, it->selected ? sel_fg : row_fg, 0, FALSE);
             y += 16;
         }
     }
