@@ -1,103 +1,72 @@
-# Borland Pascal 7.0 with Objects & Free Pascal Guide (MC68060)
+# Borland Pascal 7.0 with Objects & Free Pascal SDK Guide (MC68060)
 
-AmigaOS68k includes a **100% clean-room native MC68060 Pascal toolchain** supporting both classic **Borland Pascal 7.0 with Objects** (`{$MODE TP}`) and modern **Free Pascal** (`{$MODE OBJFPC}{$H+}`), complete with dual execution backends (`-Tamiga` AmigaDOS Hunk and `-Tposix` ELF32), 16 standard/Turbo Vision/AmigaOS units, 4 example programs, and a classic Borland-blue Workbench GUI + VT100 `--tui` IDE (`bp` / `fp`).
+AmigaOS68k includes a **100% clean-room native MC68060 Pascal toolchain and full OS SDK** supporting both classic **Borland Pascal 7.0 with Objects** (`{$MODE TP}`) and modern **Free Pascal** (`{$MODE OBJFPC}{$H+}`), with dual execution backends (`-Tamiga` AmigaDOS Hunk and `-Tposix` ELF32), **44 Pascal units**, **13 `.inc` include headers**, **`libbp7sdk_{amiga,posix}.a`**, **13 example programs**, and a classic Borland-blue Workbench GUI + VT100 `--tui` IDE (`bp` / `fp`).
 
-## Toolchain Components
+## Toolchain & SDK Layout
 
 | Binary / Path | Purpose |
 | --- | --- |
-| `/usr/bin/bpc` (symlinks: `tpc`, `fpc`) | Clean-room native MC68060 Pascal compiler (`pascal/compiler/`) |
+| `/usr/bin/bpc` (symlinks: `tpc`, `fpc`) | Clean-room native MC68060 Pascal compiler (`pascal/compiler/`, `PAS_MAX_UNITS=96`, `-Fi` include path support) |
 | `/usr/bin/bp` (symlink: `fp`, Workbench `BP7IDE`) | Classic Borland-blue Workbench GUI (`768×544` ARGB) + VT100 `--tui` IDE (`pascal/ide/`) |
-| `/usr/share/bp7/lib/libbp7rtl_amiga.a` | Freestanding AmigaDOS Hunk runtime (Exec/DOS LVOs, zero `libgcc` dependencies) |
-| `/usr/share/bp7/lib/libbp7rtl_posix.a` | POSIX / glibc 2.39 ELF32 runtime + `libamiga_elf.a` hybrid bridge |
-| `/usr/share/bp7/units/*.pas` | 16 clean-room Pascal units (BP7, Turbo Vision & AmigaOS) |
-| `/usr/share/bp7/examples/*.pas` | 4 ready-to-compile demonstration programs |
-| `build/linux-full/bpc_host` | Host cross-compiler (`bpc_host -Tamiga` / `-Tposix`) for rapid CI/dev builds |
+| `/usr/share/bp7/lib/libbp7rtl_{amiga,posix}.a` | Core BP7/FPC runtime libraries (freestanding Hunk & glibc ELF32) |
+| `/usr/share/bp7/lib/libbp7sdk_{amiga,posix}.a` | Enhanced SDK runtime (`bp7_sdk_gfx`, `bp7_sdk_gfx2d3d`, `bp7_sdk_audio`, `bp7_sdk_net_rexx`, `bp7_sdk_sys_io`) |
+| `/usr/share/bp7/include/*.inc` | 13 shared constant/type/LVO include headers |
+| `/usr/share/bp7/units/*.pas` | 44 clean-room Pascal units covering BP7, Turbo Vision, Graphics/2D/3D, Audio, Network, ARexx, Print/Scan, USB & System |
+| `/usr/share/bp7/examples/*.pas` | 13 ready-to-compile demonstration programs |
+| `SYS:Libs/*.library` | 18 on-disk Hunk shared libraries including `amigavector`, `warp3d`, `amigasoundfx`, `poseidon`, and upgraded `ptreplay` |
+| `build/linux-full/bpc_host` | Host cross-compiler (`bpc_host -Tamiga` / `-Tposix`) for CI/dev builds |
 
-## Supported Language Features
+## ABI Notes (Dual Target `-Tamiga` & `-Tposix`)
 
-- **Borland Pascal 7.0 (`{$MODE TP}`, default for `bpc`/`tpc`):**
-  - `object` inheritance, VMT dispatch, `virtual` constructors/destructors/methods, `inherited`, `New(P, Init(...))` / `Dispose(P, Done)`
-  - `ShortString` (`String[N]`), `set of Char`, variant `record` (`case ... of`)
-  - Nested procedures/functions with static-link frame access
-  - `inline($xx/$yy)` machine-code bytes and `asm ... end` MC68060 inline assembly blocks
-  - Text file I/O (`Assign`, `Rewrite`, `Reset`, `Append`, `ReadLn`, `WriteLn`, `Close`)
-- **Free Pascal (`{$MODE OBJFPC}{$H+}`, default for `fpc`):**
-  - `class` types, `override`, `property` getters/setters, `is` / `as` RTTI checks
-  - `AnsiString` reference-counted heap strings
-  - Structured exceptions: `try ... except ... finally`, `raise`
-  - `out` parameters, `generic` / `specialize` parameterized types
-- **Preprocessor & Units:** `{$IFDEF}`, `{$IFNDEF}`, `{$ELSE}`, `{$ENDIF}`, `{$I include}`, `unit` / `interface` / `implementation` loader.
-- **Native Codegen:** Direct MC68060 assembly emission (`.s`) with hardware FPU (`fsqrt.x`, `fsin.x`, `fcos.x`, `fetox.x`, `flogn.x`, `fatan.x`), assembled by `as -m68060` and linked either via `amiga_hunk.ld` + `elf2hunk` (`-Tamiga`, `--no-warn-rwx-segments`) or `ld --sysroot=...` (`-Tposix`).
+- **Pointer Return ABI:** m68k GCC returns pointers (`void *`, `char *`) in `%a0` and integers (`uint32_t`, `int32_t`) in `%d0`. All SDK C functions bound to Pascal `: Pointer` or `: PChar` return `void *` / `char *`.
+- **String Parameter ABI:** All `external` Pascal unit string parameters use `ShortString` (`const uint8_t *`), so `-Mtp` (`bpc`) and `-Mobjfpc` (`fpc`) share one exact ABI (with `pas_codegen.c` routing `const ShortString` literals through `emit_as_sstr_ptr`).
+- **Hunk Purity:** `libbp7rtl_amiga.a`, `libbp7sdk_amiga.a`, and all 18 on-disk `SYS:Libs/*.library` files avoid 64-bit integer div/mod helpers, guaranteeing **0 `elf2hunk` warnings**.
+- **Directory Safety:** `file_readable()` checks `S_ISREG(st.st_mode)` via `stat()`, preventing `uses Locale` / `uses Devices` from matching `SYS:Locale` directories on PFS3.
 
-> **Note on Hunk Purity:** `libbp7rtl_amiga.a` avoids 64-bit `libgcc` helpers (`fmt_int_dec()` and `fmt_double()` use pure 32-bit + native MC68060 FPU math), so AmigaDOS Hunk executables never pull `-fPIC` `.got`/`.got.plt` sections from the guest `libgcc.a` and emit zero `elf2hunk` warnings.
+## Complete Unit Catalog (44 `.pas` Units)
 
-## Units (16 Files in `/usr/share/bp7/units/`)
+- **Core RTL & BP7 (6):** `System`, `SysUtils`, `Dos`, `Crt`, `Strings`, `Objects`
+- **Turbo Vision (5):** `Drivers`, `Views`, `Menus`, `Dialogs`, `App`
+- **Graphics, Blitter, Sprites, 2D/Vector & 3D (7):** `Graphics`, `Blitter`, `Sprites`, `Gfx2D`, `VectorGfx`, `Warp3D`, `Gfx3D`
+- **Sound, SFX, MOD, MIDI & Input Sampling (6):** `Audio`, `AHI`, `SoundFX`, `ModPlayer`, `Midi`, `AudioInput`
+- **Network & ARexx (4):** `Network`, `Sana2`, `Internet`, `ARexx`
+- **Native AmigaOS, System, Print/Scan, USB & DriverKit (16):** `Exec`, `AmigaDOS`, `Intuition`, `Workbench`, `SystemExt`, `MuManual`, `HighMem`, `DataTypes`, `Commodities`, `Locale`, `Keymap`, `Devices`, `Printing`, `Scanning`, `USB`, `DriverKit`
 
-- **Core RTL & BP7 Compatibility:** `System`, `SysUtils`, `Dos`, `Crt`, `Strings`, `Objects`
-- **Turbo Vision:** `Drivers`, `Views`, `Menus`, `Dialogs`, `App`
-- **Native AmigaOS68k:** `Exec`, `AmigaDOS`, `Intuition`, `Graphics`, `Workbench`
+## Include Headers (13 `.inc` Files in `/usr/share/bp7/include/`)
 
-## Example Programs (`/usr/share/bp7/examples/`)
+`amiga_types.inc`, `lvo_offsets.inc`, `blitter.inc`, `sprites.inc`, `gfx2d.inc`, `gfx3d.inc`, `audio.inc`, `network.inc`, `arexx.inc`, `printing.inc`, `scanning.inc`, `usb.inc`, `driverkit.inc`.
+
+## Example Programs (13 Files in `/usr/share/bp7/examples/`)
 
 | File | Highlights |
 | --- | --- |
-| `hello_bp7.pas` | `{$MODE TP}` OOP (`TShape`/`TRectObj` VMT, `inherited`), `ShortString`, `set of Char`, variant `record`, nested proc, `inline($4E/$71)`, FPU math (`42.00`, `5.00`), `RAM:` / `/tmp` Text file I/O |
-| `fpc_modern.pas` | `{$MODE OBJFPC}` `class`/`override`/`is`, `try..except..raise`, `generic TBox<T>` property |
+| `hello_bp7.pas` | `{$MODE TP}` OOP (`TShape`/`TRectObj` VMT), `ShortString`, `set of Char`, variant `record`, nested proc, `inline($4E/$71)`, FPU math |
+| `fpc_modern.pas` | `{$MODE OBJFPC}` `class`/`override`/`is`, `try..except..raise`, `generic TBox<T>` |
 | `tv_demo.pas` | Turbo Vision menu bar, status line, modal dialog, window, label & button |
-| `amiga_native.pas` | Native AmigaDOS Hunk calling `PutStr`, `SysBase`/`AvailMem`, and `OpenLibrary('intuition.library')` |
-
-## Command-Line Usage
-
-```sh
-# Check versions
-bpc --version
-fpc --version
-
-# Compile & run BP7 AmigaDOS Hunk executable
-bpc -Tamiga /usr/share/bp7/examples/hello_bp7.pas -o /tmp/hello_bp7
-/tmp/hello_bp7
-
-# Compile & run Free Pascal for both POSIX ELF32 and AmigaDOS Hunk
-fpc -Tposix /usr/share/bp7/examples/fpc_modern.pas -o /tmp/fpc_modern
-/tmp/fpc_modern
-fpc -Tamiga /usr/share/bp7/examples/fpc_modern.pas -o /tmp/fpc_modern_hunk
-/tmp/fpc_modern_hunk
-
-# Compile Turbo Vision & native AmigaOS examples
-bpc -Tamiga /usr/share/bp7/examples/tv_demo.pas -o /tmp/tv_demo
-/tmp/tv_demo --demo
-bpc -Tamiga /usr/share/bp7/examples/amiga_native.pas -o /tmp/amiga_native
-/tmp/amiga_native
-```
-
-Key compiler options: `-Tamiga`, `-Tposix`, `-Mtp | -Mobjfpc | -Mdelphi`, `-Fu<dir>`, `-Fi<dir>`, `-d<SYM>`, `-o <file>`, `-FE<dir>`, `-S`, `-c`, `--use-gcc | -Cg`, `--cc=<bin>`, `-v`, `--version`.
-
-## Classic Borland-Blue IDE (`bp` / `fp` / `BP7IDE`)
-
-- Launches as a `96×34` (`768×544` client ARGB) Borland-blue (`#0000AA`) Workbench window via `amiga_wb_win_open()` using clean-room 8×16 ASCII + CP437 box-drawing glyphs (`bp_font_cp437.h`) with dirty-cell grid caching (`prev_grid`).
-- **Dynamic RAM-scaled editor buffer:** `1024` lines (`LOW`), `4096` lines (`STD`), or `8192` lines (`HIGH`, `HMEM >= 1 GiB`) via `amiga_mem_query()`.
-- **Full 10-menu BP7 bar:** `File`, `Edit`, `Search`, `Run`, `Compile`, `Debug`, `Tools`, `Options`, `Window`, `Help` — all with rendered drop-shadow dropdowns, mouse hit-testing, keyboard navigation, and dialogs (`Open`, `Save As`, `Find`/`Replace`, `Go to Line`, `Parameters`, `Evaluate`, `Watches`, `Call Stack`, `Breakpoints`, `Environment`/`Directories`, `System Memory`, `Help`/`About`).
-- **Complete editor fixes:** visible block caret, `Enter` + auto-indent, `Backspace` line merge, `Delete`, `Tab` (2sp), `Home`/`End`/`PgUp`/`PgDn`, horizontal scroll, block selection (`Ctrl+K B/K`), clipboard (`Cut`/`Copy`/`Paste`/`Clear`), `Undo`, breakpoints (`Ctrl+F8`), error jump-to-line, `Window Zoom` (`F5`), and `Esc` closes menus/dialogs instead of exiting (`Alt+X` exits).
-- **GCC compile backend & visual progress dialog:** `Compile -> Compile via GCC` (`Ctrl+G` or `--use-gcc`) assembles and links via `gcc -m68060`; every build presents a live centered progress dialog (`10% -> 22% -> 48% -> 72% -> 88% -> 100%`) plus `[BP-IDE-PROGRESS]` stage logs.
-- Also supports headless/serial VT100 mode via `--tui` and opening any dropdown via `--open-menu <0..9>`:
-
-```sh
-bp /usr/share/bp7/examples/hello_bp7.pas
-bp --open-menu 4 /usr/share/bp7/examples/hello_bp7.pas
-bpc --use-gcc -Tamiga /usr/share/bp7/examples/hello_bp7.pas -o /tmp/hello_gcc
-fp /usr/share/bp7/examples/fpc_modern.pas
-bp --tui --compile /usr/share/bp7/examples/hello_bp7.pas
-bp --compile --run --hold-ms 4000 /usr/share/bp7/examples/hello_bp7.pas
-```
+| `amiga_native.pas` | Native AmigaDOS Hunk calling `PutStr`, `SysBase`/`AvailMem`, `OpenLibrary('intuition.library')` |
+| `blitter_sprite_demo.pas` | 8 Amiga minterms (`$00`..`$F0`), alpha/colorkey/2× scale, classic + RTG sprite collision (GUI + headless) |
+| `vector_2d_demo.pas` | `amigavector.library`, AA lines, gradients, circles, ellipses, cubic Bezier & affine transforms |
+| `engine_3d_demo.pas` | Z-buffered lit 3D cube, pyramid & sphere + `warp3d.library` driver query alongside 2D vector panel (GUI + headless) |
+| `sound_studio_demo.pas` | `amigasoundfx.library` synth + echo/LPF, `ptreplay.library` 4-ch `PTMixPCM` mixer, MIDI note, AHI playback & capture + RMS |
+| `net_sana2_demo.pas` | IPv4 parse/format, UDP loopback echo, SANA-II query/MAC, URL parse, HTTP GET builder, DNS localhost |
+| `arexx_host_demo.pas` | `rexxsyslib.library`, ARexx host port creation/poll/close, inline `RETURN 6 * 7` → `42` |
+| `driver_template.pas` | Exec device driver RomTag (`0x4AFC`, `NT_DEVICE`) & IO reply skeleton |
+| `library_template.pas` | Shared library RomTag (`0x4AFC`, `NT_LIBRARY`) & `FindTask` skeleton |
+| `print_scan_usb_demo.pas` | `SystemExt`, `MuManual`, `HighMem`, `DataTypes`, `Commodities`, `Locale`, `Keymap`, `Printing`, `Scanning`, `USB` (`poseidon.library`) |
 
 ## Verification Suites
 
 ```sh
-# Host cross-compile check (8/8: all 4 examples x -Tamiga Hunk & -Tposix ELF32)
+# Audit all 44 units, 13 .inc headers, SDK libs, Hunk libs & cross-compile all 13 examples x 2 targets
+python3 scripts/audit_pascal_sdk.py
+
+# Host cross-compile check (26 binaries, zero elf2hunk warnings)
 bash pascal/tests/test_pascal_host.sh
 
-# Live QEMU MC68060 verification (split cleanly under 600s each)
-python3 -u scripts/test_pascal_qemu.sh --mode cli
-python3 -u scripts/test_pascal_qemu.sh --mode gui
+# Live QEMU MC68060 verification suites (sequential, MMU faults=0)
+python3 scripts/test_pascal_gfx_qemu.sh
+python3 scripts/test_pascal_2d3d_qemu.sh
+python3 scripts/test_pascal_audio_qemu.sh
+python3 scripts/test_pascal_net_rexx_qemu.sh
+python3 scripts/test_pascal_io_usb_qemu.sh
 ```

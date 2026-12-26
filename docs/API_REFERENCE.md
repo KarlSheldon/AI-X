@@ -455,3 +455,27 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - CLI flags: `--cli`, `--report <path>` (`RAM:` mapped to `/ram/`), `--selftest`, `--hold-ms <N>`.
   - ARexx port `SYSSPEED` (`SYSSPEED.1`): `PING`, `STATUS`, `RUN [idx|ALL]`, `RESULTS`, `EXPORT <path>`, `QUIT`.
 - **`scripts/audit_arexx.py`:** Expanded to verify **11/11 POSIX ELF app ARexx ports** (adding `AMIDOCK` and `SYSSPEED`).
+
+## Enhanced OS Subsystems & Complete Pascal SDK (Waves 1–6)
+
+- **Unified Blitter & Sprite/GEL Engine (`kickstart/libs/graphics_layers.c`, `kickstart/libs/os32_gfx_ext.c`):**
+  - `BltBitMap()` / `BltBitMapRastPort()` implement full Amiga minterm semantics (`$00` clear, `$30` `~S`, `$50` `~D`, `$60` XOR, `$80` AND, `$C0` copy, `$E0` OR/cookie-cut, `$F0` fill) across planar↔planar, planar→RTG, RTG→planar, and RTG↔RTG.
+  - 32 sprite slots (`0..7` classic + `8..31` extended), classic word-pair & `'SPRD'` ARGB decoding via `AllocSpriteDataA()`, non-destructive GOP compositor hooks, and 32-slot GEL list (`InitGels`, `AddVSprite`, `AddBob`, `SortGList`, `DrawGList`, `DoCollision`, `SetCollision`).
+- **On-Disk Shared Libraries (0 B ROM cost, 18 total in `SYS:Libs/`):**
+  - `amigavector.library` (`ndk/include_ext/libraries/amigavector.h`): 2D vector path, affine transform, Bezier, AA lines, ellipses.
+  - `warp3d.library` (`ndk/include_ext/libraries/warp3d.h`): software 3D context, Z-buffer, flat/Gouraud triangles, wireframe lines.
+  - `amigasoundfx.library` (`ndk/include_ext/libraries/amigasoundfx.h`): sine/square/saw/tri/noise synthesis, envelope, echo, low-pass filter, mixer.
+  - `poseidon.library` (`ndk/include_ext/libraries/poseidon.h`): USB device enumeration, VID/PID/class lookup.
+  - `ptreplay.library`: upgraded with real 4-channel ProTracker `PTMixPCM` software mixer (LVO `-174`) and full sample-length parsing in `PTSetupMod`.
+- **AHI Audio Input Sampling (`m68k_kernel/audio/ahi_device.c`):**
+  - Enabled `m->record = TRUE`, added lazy 32 KiB S16LE capture ring buffer, mirrored playback into capture ring, real `CMD_READ` (with 440 Hz sine fallback), and exported `ahi_play_pcm_s16le()` / `ahi_capture_pcm()`.
+- **New `SYS_AMIGA_LVO` (499) Operations (`m68k_kernel/posix/posix_loaders.c`, `ndk/libamiga/amiga_elf_bridge.c`, `ndk/include_ext/amigaos68k/amiga_lvo.h`):**
+  - Op `32`: `amiga_audio_ctl(subop, buf, len, rate)` — play PCM, capture PCM, MIDI send note, MIDI status.
+  - Op `33`: `amiga_net_ctl(subop, arg1, arg2)` — live IPv4/MAC/link/MTU query, DNS resolve.
+  - Op `34`: `amiga_printer_ctl(subop, out_buf)` — printer status/prefs query, print test page.
+  - Op `35`: `amiga_scanner_ctl(subop, out_buf)` — scanner prefs query, preview pixel count.
+  - Op `36`: `amiga_usb_enum(out_buf, max_devs)` — enumerate xHCI / virtual USB devices (5 devices).
+- **Pascal SDK (`pascal/sdk/`, `pascal/include/`, `pascal/units/`, `pascal/examples/`):**
+  - `libbp7sdk_amiga.a` & `libbp7sdk_posix.a` (5 modules, `-ffunction-sections -fdata-sections`, 0 `elf2hunk` warnings).
+  - **44 `.pas` units**, **13 `.inc` headers**, **13 example programs**, compiler `PAS_MAX_UNITS=96`, `-Fi` default include paths, `%a0` pointer return ABI, `const ShortString` literal conversion, and `S_ISREG()` directory filtering.
+  - Audited by `scripts/audit_pascal_sdk.py`.

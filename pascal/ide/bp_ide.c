@@ -1332,13 +1332,14 @@ static void execute_cmd(ide_t *st, int cmd) {
             break;
         }
         case CMD_OPT_DIRS: {
-            const char *ds[4] = {
-                "BP7 Units : /usr/share/bp7/units",
+            const char *ds[5] = {
+                "BP7 Units : /usr/share/bp7/units (44 units)",
+                "Includes  : /usr/share/bp7/include (13 .inc)",
+                "SDK Libs  : /usr/share/bp7/lib/libbp7sdk_*.a",
                 "NDK Units : /sys/NDK/Pascal/Units",
-                "Examples  : /usr/share/bp7/examples",
-                "Output    : /tmp/bp_ide_out"
+                "Examples  : /usr/share/bp7/examples (13 demos)"
             };
-            show_info_dialog(st, "Directories", 4, ds);
+            show_info_dialog(st, "Directories", 5, ds);
             break;
         }
         case CMD_OPT_SAVE: save_options_file(st); break;
@@ -1365,15 +1366,17 @@ static void execute_cmd(ide_t *st, int cmd) {
 
         case CMD_HELP_CONTENTS:
         case CMD_HELP_TOPIC: {
-            const char *hc[6] = {
+            const char *hc[8] = {
                 "Borland Pascal 7.0 / Free Pascal 3.2.2 IDE (MC68060)",
                 "Compile: bpc/fpc -Tamiga (Hunk) or -Tposix (ELF32)",
-                "GCC Backend: Compile -> Compile via GCC (--use-gcc)",
-                "Selection: Ctrl+K B (start), Ctrl+K K (end), Copy/Paste",
-                "Search: Ctrl+Q F (Find), Ctrl+L (Again), Ctrl+J (Line)",
-                "Exit: File -> Exit or Alt+X (Esc closes menus/dialogs)"
+                "SDK Gfx: Graphics Blitter Sprites Gfx2D VectorGfx Warp3D Gfx3D",
+                "SDK Snd: Audio AHI SoundFX ModPlayer Midi AudioInput",
+                "SDK I/O: Network Sana2 Internet ARexx Printing Scanning USB",
+                "SDK Sys: SystemExt MuManual HighMem DataTypes Locale DriverKit",
+                "Demos  : blitter_sprite engine_3d sound_studio net_sana2 print_scan_usb",
+                "Exit   : File -> Exit or Alt+X (Esc closes menus/dialogs)"
             };
-            show_info_dialog(st, "Help Contents", 6, hc);
+            show_info_dialog(st, "Help Contents", 8, hc);
             break;
         }
         case CMD_HELP_DIRECTIVES: {
