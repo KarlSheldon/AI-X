@@ -3211,6 +3211,77 @@ int main(int argc, char **argv) {
         CHECK(MMU_GetPageSize(NULL) == 4096U && MMU_GetMMUType() == 6U, "mmu.library reports 4KiB 68060 MMU");
     }
 
+    if (assets_dir) {
+        extern APTR loc_parse_catalog_mem(const uint8_t *buf, ULONG len);
+        char ap[512];
+        UBYTE *cb = NULL; ULONG cl = 0;
+
+        /* Localized FORM CTLG catalogs from SYS:Locale/Catalogs/ */
+        snprintf(ap, sizeof(ap), "%s/Locale/Catalogs/deutsch/Sys/workbench.catalog", assets_dir);
+        CHECK(wb_file_read_all(ap, &cb, &cl) == 0 && cb && cl > 12, "read deutsch workbench.catalog");
+        if (cb) {
+            APTR dcat = loc_parse_catalog_mem(cb, cl);
+            CHECK(dcat != NULL &&
+                  strcmp(GetCatalogStr(dcat, 2, "Open"), "\xd6" "ffnen") == 0 &&
+                  strcmp(GetCatalogStr(dcat, 3, "Information"), "Informationen") == 0,
+                  "deutsch workbench.catalog localized strings");
+            if (dcat) CloseCatalog(dcat);
+            wb_free(cb); cb = NULL; cl = 0;
+        }
+
+        snprintf(ap, sizeof(ap), "%s/Locale/Catalogs/francais/Sys/workbench.catalog", assets_dir);
+        CHECK(wb_file_read_all(ap, &cb, &cl) == 0 && cb && cl > 12, "read francais workbench.catalog");
+        if (cb) {
+            APTR fcat = loc_parse_catalog_mem(cb, cl);
+            CHECK(fcat != NULL &&
+                  strcmp(GetCatalogStr(fcat, 2, "Open"), "Ouvrir") == 0 &&
+                  strcmp(GetCatalogStr(fcat, 3, "Information"), "Information") == 0,
+                  "francais workbench.catalog localized strings");
+            if (fcat) CloseCatalog(fcat);
+            wb_free(cb); cb = NULL; cl = 0;
+        }
+
+        /* 5 new classic bitmap font families */
+        static const struct { const char *name; UWORD size; } bm_fonts[5] = {
+            { "emerald.font", 17 }, { "garnet.font", 9 }, { "opal.font", 9 },
+            { "ruby.font", 12 },    { "sapphire.font", 14 },
+        };
+        for (int i = 0; i < 5; i++) {
+            struct TextAttr bta = { (STRPTR)bm_fonts[i].name, bm_fonts[i].size, 0, 0 };
+            struct TextFont *btf = OpenDiskFont(&bta);
+            char msg[64];
+            snprintf(msg, sizeof(msg), "OpenDiskFont %s %u", bm_fonts[i].name, (unsigned)bm_fonts[i].size);
+            CHECK(btf != NULL && btf->tf_YSize == bm_fonts[i].size, msg);
+            if (btf) CloseFont(btf);
+        }
+
+        /* Prefs/Presets ILBM backdrop & 8SVX sound decode via datatypes.library */
+        snprintf(ap, sizeof(ap), "%s/Prefs/Presets/Backdrops/Classic_Grid.ilbm", assets_dir);
+        dt_object_t *dt_bd = NewDTObjectA(ap, NULL);
+        CHECK(dt_bd && dt_bd->dt_GroupID == GID_PICTURE && dt_bd->pic_w == 64 && dt_bd->pic_h == 64 && dt_bd->pic_argb != NULL,
+              "DT decode Classic_Grid.ilbm 64x64");
+        if (dt_bd) DisposeDTObject(dt_bd);
+
+        snprintf(ap, sizeof(ap), "%s/Prefs/Presets/Sounds/Beep.8svx", assets_dir);
+        dt_object_t *dt_sd = NewDTObjectA(ap, NULL);
+        CHECK(dt_sd && dt_sd->dt_GroupID == GID_SOUND && dt_sd->pcm_samples != NULL && dt_sd->pcm_len > 100,
+              "DT decode Beep.8svx");
+        if (dt_sd) DisposeDTObject(dt_sd);
+
+        /* New Workbench disk items */
+        static const char *const new_items[] = {
+            "System/DiskDoctor", "System/FastMemFirst", "Tools/HDBackup",
+            "Tools/DiskImage", "Tools/Commodities/IHelp", "Classes/arexx.class",
+            "Classes/Gadgets/datebrowser.gadget", "Locale/Help/english/DiskDoctor.help",
+        };
+        for (int i = 0; i < (int)(sizeof(new_items) / sizeof(new_items[0])); i++) {
+            snprintf(ap, sizeof(ap), "%s/%s", assets_dir, new_items[i]);
+            char msg[96];
+            snprintf(msg, sizeof(msg), "WB disk item exists: %s", new_items[i]);
+            CHECK(wb_file_exists(ap), msg);
+        }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

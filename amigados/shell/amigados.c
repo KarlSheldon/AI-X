@@ -1058,7 +1058,9 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         k68_stricmp(cmd, "DEFICONS") == 0 || k68_stricmp(cmd, "WORKBENCH") == 0 ||
         k68_stricmp(cmd, "REACTION") == 0 || k68_stricmp(cmd, "LACER") == 0 ||
         k68_stricmp(cmd, "PREPCARD") == 0 || k68_stricmp(cmd, "BLANKER") == 0 ||
-        k68_stricmp(cmd, "FKEY") == 0 || k68_stricmp(cmd, "CROSSDOS") == 0)) {
+        k68_stricmp(cmd, "FKEY") == 0 || k68_stricmp(cmd, "CROSSDOS") == 0 ||
+        k68_stricmp(cmd, "HDBACKUP") == 0 || k68_stricmp(cmd, "DISKIMAGE") == 0 ||
+        k68_stricmp(cmd, "IHELP") == 0)) {
         wb_launch_named_app(cmd, args);
         return 0;
     }
@@ -1246,6 +1248,9 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "HELP") == 0)          return dcmd_help(args);
     if (k68_stricmp(cmd, "DISKCOPY") == 0)      return dcmd_diskcopy(args);
     if (k68_stricmp(cmd, "NOFASTMEM") == 0)     return dcmd_nofastmem(args);
+    if (k68_stricmp(cmd, "FASTMEMFIRST") == 0)  return dcmd_fastmemfirst(args);
+    if (k68_stricmp(cmd, "DISKDOCTOR") == 0)    return dcmd_diskdoctor(args);
+    if (k68_stricmp(cmd, "CRC32") == 0)         return dcmd_crc32(args);
     if (k68_stricmp(cmd, "REXXMAST") == 0)      return dcmd_rexxmast(args);
     if (k68_stricmp(cmd, "UNZIP") == 0)         return dcmd_unzip(args);
     if (k68_stricmp(cmd, "ZIP") == 0)           return dcmd_zip(args);

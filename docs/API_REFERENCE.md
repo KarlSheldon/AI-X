@@ -160,3 +160,24 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - Raised undersized `neg_sz` tables: `intuition=1236`, `utility=468`, `rexxsyslib=528`, `lowlevel=144`, `card=108`, `68060/68040=240`, `mmu=264`.
   - Fixed 10 real register/slot ABI bugs: `graphics GetBitMapAttr` (`-960`: `a0, d1`), `lowlevel QueryKeys` (`-54`: `a0, d1`), `exec CachePreDMA` (`-762`: returns `addr`) / `CachePostDMA` (`-768`: `exec_cache_clear_u()`), `card.resource` (`-78` `DeviceTuple(a0,a1)`, `-84` `IfAmigaXIP(a2)`), and 6 `mathffp.library` trampolines (`SPCmp`/`SPAdd`/`SPSub`/`SPMul`/`SPDiv` `d1, d0`; `SPTst` `d1`), with `ffp_SPSub`/`ffp_SPDiv` implementing exact NDK `D0 - D1` / `D0 / D1` semantics.
   - Fixed `cpu_m68060/fpu/fline_060.c` `FSAVE`/`FRESTORE` NULL-frame size (4 bytes instead of unconditionally popping 12 bytes, preserving `Supervisor()`+`RTE` stack frames used by SAS/C binaries such as Aminet `UnZip 5.52`), `dos_DoPkt` synchronous `NULL` reply port (no dangling stack pointer in `pr_MsgPort`), and `Loc_FormatString` hook dispatch via `CallHookPkt`.
+
+## AmigaOS 3.1 / 3.2 Workbench Disk Completeness
+
+- **Permanent Disk Audit (`scripts/audit_wb_disk.py`):**
+  - Verifies **19 canonical drawers + 34 subdrawers** (all **53** with valid `0xE310` / GlowIcon `.info` files), including `L/FileSystem_Trans`, `Prefs/Presets/{Backdrops,Pointers,Sounds,Palettes}`, `Prefs/Env-Archive/Sys`, `Storage/{Monitors,DOSDrivers,Keymaps,Printers,DataTypes}`, `Classes/{DataTypes,Gadgets,Images}`, `Fonts/{_Bullet,_TrueType,_OpenType}`, `Locale/{Catalogs,Countries,Languages,Help/english}`, `Expansion`, and `Modules`.
+- **New Standard Workbench Applications, Commodity & CLI Commands:**
+  - `SYS:System/DiskDoctor` (`wb_app_diskdoctor`, `dcmd_diskdoctor`): scrollable `480x300` GUI and CLI volume checker (`DiskDoctor [VOL] [CHECK|REPAIR]`), walking drawers recursively and validating `.info` `0xE310` headers.
+  - `SYS:System/FastMemFirst` (`wb_app_fastmemfirst`, `dcmd_fastmemfirst`): prioritizes Fast/HighMem RAM ahead of Chip RAM and reports Exec/POSIX memory availability.
+  - `SYS:Tools/HDBackup` (`wb_app_hdbackup`): `420x230` GUI archive backup/verify wrapper (`Tar cf` / `Tar tf`).
+  - `SYS:Tools/DiskImage` (`wb_app_diskimage`): `460x240` GUI disk image mount/unmount helper (`MountImage` / `Unmount` / `DAControl INFO`).
+  - `SYS:Tools/Commodities/IHelp` & `SYS:WBStartup/IHelp` (`wb_app_ihelp`): 9th registered commodity (`CX_POPKEY=ctrl alt h`) opening a scrollable `440x280` Workbench hotkey reference window.
+  - `SYS:C/CRC32` (`dcmd_crc32`): IEEE 802.3 CRC-32 checksum utility (`0x%08X  %u  %s`).
+  - Expanded `SYS:C/` with `CRC32`, `Devs`, `DiskDoctor`, `FastMemFirst`, `Flush`, `Libs`, `Open`, `Shutdown`, `WBRun` (132 total `C:`/`Rexxc:` commands with valid headers and matching `.help` files).
+  - Updated `wb_app_help()` to resolve `SYS:Locale/Help/english/<topic>.guide`, falling back to `Workbench.guide` and `SYS:Samples/welcome.guide`.
+  - Upgraded `deficons_draw` (`wb_commodities.c`) to allocate 96 `wb_dirent_t` entries with scrolling for all 56 `def_*.info` GlowIcons.
+- **Complete Fonts, Classes, Presets, Locale & DefIcons Assets (`image/build_wb_assets.py`):**
+  - **Fonts (`SYS:Fonts/`):** **10/10** standard Amiga bitmap font families (`topaz`, `courier`, `diamond`, `emerald`, `garnet`, `helvetica`, `opal`, `ruby`, `sapphire`, `times`) + `xen`, **3/3** Intellifont families (`CGTimes`, `CGTriumvirate`, `LetterGothic` with `.font` + `.otag` + `_Bullet/*.type`), **16 TTF**, **4 OTF**, and **1 WOFF**.
+  - **Classes (`SYS:Classes/`):** **39/39** ReAction/BOOPSI classes cross-checked against `g_rx_names[39]` in `m68k_kernel/sched/exec_core.c` and **65** `.datatype` files (including `animation.datatype`).
+  - **System Drawers:** **42** `Libs/*.library`, **12** `Devs/*.device`, **13** `L/` handlers + **2** `L/FileSystem_Trans/` tables (`INTL`/`MAC.crossdos`), **4** `Expansion/` AutoConfig descriptors, `Modules/README.txt`, and all 5 `Storage/` subdrawers populated (`Monitors`: 5, `DOSDrivers`: 12 incl. `DAC0..DAC3`/`NULL`/`QUEUE`, `Keymaps`: 23, `Printers`: 16, `DataTypes`: 4).
+  - **Prefs & DefIcons:** `SYS:Prefs/Presets/` ships **6** real IFF `ILBM` backdrops (`64x64`), **3** real IFF `ILBM` pointers (`32x32`), **3** real IFF `8SVX` sounds (`Beep`, `Chime`, `Boing`), and **4** `.pre` palettes; `ENVARC:Sys/` ships **56** `def_*.info` GlowIcons + `deficons.prefs`.
+  - **Locale & Help:** **29** `.country` files, **15** `.language` files, **60** real IFF `FORM CTLG` catalogs (10 languages × 6 catalogs matching `loc_parse_catalog_mem()`), **9** cross-linked AmigaGuide manuals under `Locale/Help/english/`, and per-command `<Cmd>.help` for all **132** `C:`/`Rexxc:` commands.

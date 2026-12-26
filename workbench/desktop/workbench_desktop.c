@@ -783,6 +783,8 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Intellifont") == 0) { wb_app_intellifont(); return; }
     if (wb_stricmp(base, "DiskCopy") == 0) { wb_app_diskcopy(); return; }
     if (wb_stricmp(base, "NoFastMem") == 0) { wb_app_nofastmem(); return; }
+    if (wb_stricmp(base, "FastMemFirst") == 0) { wb_app_fastmemfirst(); return; }
+    if (wb_stricmp(base, "DiskDoctor") == 0) { wb_app_diskdoctor(NULL); return; }
     if (wb_stricmp(base, "Find") == 0) { wb_app_find(); return; }
     if (wb_stricmp(base, "Help") == 0) { wb_app_help(NULL); return; }
     if (wb_stricmp(base, "UnArc") == 0) { wb_app_unarc(NULL); return; }
@@ -803,11 +805,14 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "InitPrinter") == 0) { wb_app_initprinter(); return; }
     if (wb_stricmp(base, "PrepCard") == 0) { wb_app_prepcard(); return; }
     if (wb_stricmp(base, "Lacer") == 0) { wb_app_lacer(); return; }
+    if (wb_stricmp(base, "HDBackup") == 0) { wb_app_hdbackup(); return; }
+    if (wb_stricmp(base, "DiskImage") == 0) { wb_app_diskimage(); return; }
     if (wb_stricmp(base, "Exchange") == 0) { wb_app_exchange(); return; }
     if (wb_stricmp(base, "Blanker") == 0) { wb_app_blanker_prefs(); return; }
     if (wb_stricmp(base, "FKey") == 0) { wb_app_fkey_prefs(); return; }
     if (wb_stricmp(base, "CrossDOS") == 0) { wb_app_crossdos_prefs(); return; }
     if (wb_stricmp(base, "DefIcons") == 0) { wb_app_deficons_prefs(); return; }
+    if (wb_stricmp(base, "IHelp") == 0) { wb_app_ihelp(); return; }
     if (wb_stricmp(base, "Font") == 0) { wb_app_prefs_font(); return; }
     if (wb_stricmp(base, "Palette") == 0) { wb_app_prefs_palette(); return; }
     if (wb_stricmp(base, "ScreenMode") == 0) { wb_app_prefs_screenmode(); return; }
@@ -1004,6 +1009,11 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "AmigaJSON") == 0) { wb_app_amigajson(arg); return; }
     if (wb_stricmp(app_name, "AmigaPDF") == 0) { wb_app_amigapdf(arg); return; }
     if (wb_stricmp(app_name, "BP7IDE") == 0 || wb_stricmp(app_name, "BP") == 0) { wb_app_bp7ide(arg); return; }
+    if (wb_stricmp(app_name, "DiskDoctor") == 0) { wb_app_diskdoctor(arg); return; }
+    if (wb_stricmp(app_name, "FastMemFirst") == 0) { wb_app_fastmemfirst(); return; }
+    if (wb_stricmp(app_name, "HDBackup") == 0) { wb_app_hdbackup(); return; }
+    if (wb_stricmp(app_name, "DiskImage") == 0) { wb_app_diskimage(); return; }
+    if (wb_stricmp(app_name, "IHelp") == 0) { wb_app_ihelp(); return; }
     wb_desktop_open_file(app_name);
 }
 

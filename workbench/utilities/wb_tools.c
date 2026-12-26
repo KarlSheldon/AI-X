@@ -1679,3 +1679,184 @@ void wb_app_lacer(void) {
 }
 
 void wb_app_colors(void) { wb_app_prefs_palette(); }
+
+/* ==================== HDBackup (SYS:Tools/HDBackup) ==================== */
+typedef struct hdb_st {
+    struct Gadget *glist, *g_src, *g_dst;
+    char status[128];
+    char detail[128];
+} hdb_st_t;
+
+static void hdb_close(struct Window *w) {
+    hdb_st_t *st = (hdb_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void hdb_draw(struct Window *w, struct RastPort *rp) {
+    hdb_st_t *st = (hdb_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 12, 92, w->Width - 40, 74, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 12, 92, w->Width - 40, 74, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    if (!st) return;
+    gfx_draw_text_argb(rp, 18 - w->ScrollX, 114 - w->ScrollY, st->status, -1, 0xFF002255U, 0, FALSE);
+    if (st->detail[0])
+        gfx_draw_text_argb(rp, 18 - w->ScrollX, 134 - w->ScrollY, st->detail, -1, 0xFF000000U, 0, FALSE);
+}
+static void hdb_ev(struct Window *w, struct IntuiMessage *m) {
+    hdb_st_t *st = (hdb_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { hdb_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        const char *src = ((struct StringInfo *)st->g_src->SpecialInfo)->Buffer;
+        const char *dst = ((struct StringInfo *)st->g_dst->SpecialInfo)->Buffer;
+        if (g->GadgetID == 1) {
+            char cmd[224];
+            wb_snprintf(cmd, sizeof(cmd), "Tar cf %s %s", dst, src);
+            int rc = dos_run_command_line(cmd);
+            fs_stat_t fst;
+            if (rc == 0 && vfs_stat(dst, &fst) == 0) {
+                wb_snprintf(st->status, sizeof(st->status), "Backup OK: %s", dst);
+                wb_snprintf(st->detail, sizeof(st->detail), "Source: %s  |  Archive size: %u bytes", src, (unsigned)fst.size);
+            } else {
+                wb_snprintf(st->status, sizeof(st->status), "Backup finished (rc=%d)", rc);
+                wb_snprintf(st->detail, sizeof(st->detail), "Check source path '%s' and target '%s'.", src, dst);
+            }
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 2) {
+            fs_stat_t fst;
+            if (vfs_stat(dst, &fst) == 0 && fst.size > 0) {
+                char cmd[192];
+                wb_snprintf(cmd, sizeof(cmd), "Tar tf %s", dst);
+                int rc = dos_run_command_line(cmd);
+                wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Verify OK: %s" : "Verify returned rc=%d", dst, rc);
+                wb_snprintf(st->detail, sizeof(st->detail), "Archive size: %u bytes", (unsigned)fst.size);
+            } else {
+                wb_snprintf(st->status, sizeof(st->status), "Archive not found: %s", dst);
+                wb_strcpy(st->detail, "Run Backup first to create the archive.");
+            }
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 3) hdb_close(w);
+    }
+}
+void wb_app_hdbackup(void) {
+    hdb_st_t *st = (hdb_st_t *)wb_zalloc(sizeof(hdb_st_t));
+    if (!st) return;
+    wb_strcpy(st->status, "Ready to back up drawer/volume to TAR archive.");
+    wb_strcpy(st->detail, "Select Source and Archive paths, then click Backup.");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 82, 26, 300, 22, (STRPTR)"Source:", NULL, 10, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"SYS:S" }, { GTST_MaxChars, 95 }, { TAG_DONE, 0 } };
+    st->g_src = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 82, 54, 300, 22, (STRPTR)"Archive:", NULL, 11, 0, NULL, NULL };
+    struct TagItem t2[] = { { GTST_String, (IPTR)"RAM:backup.tar" }, { GTST_MaxChars, 95 }, { TAG_DONE, 0 } };
+    st->g_dst = g = CreateGadgetA(STRING_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 14, 182, 92, 22, (STRPTR)"Backup", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 116, 182, 92, 22, (STRPTR)"Verify", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 296, 182, 86, 22, (STRPTR)"Close", NULL, 3, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 420 }, { WA_Height, 230 },
+        { WA_Title, (IPTR)"HDBackup - Hard Disk Backup" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = hdb_draw; w->OnEvent = hdb_ev; w->OnClose = hdb_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== DiskImage (SYS:Tools/DiskImage) ==================== */
+typedef struct dimg_st {
+    struct Gadget *glist, *g_img;
+    char status[128];
+    char detail[128];
+} dimg_st_t;
+
+static void dimg_close(struct Window *w) {
+    dimg_st_t *st = (dimg_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void dimg_draw(struct Window *w, struct RastPort *rp) {
+    dimg_st_t *st = (dimg_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 12, 68, w->Width - 40, 108, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 12, 68, w->Width - 40, 108, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    if (!st) return;
+    gfx_draw_text_argb(rp, 18 - w->ScrollX, 92 - w->ScrollY, st->status, -1, 0xFF002255U, 0, FALSE);
+    if (st->detail[0])
+        gfx_draw_text_argb(rp, 18 - w->ScrollX, 114 - w->ScrollY, st->detail, -1, 0xFF000000U, 0, FALSE);
+    gfx_draw_text_argb(rp, 18 - w->ScrollX, 144 - w->ScrollY, "Supported: ADF, ADZ, HDF, ISO, BIN/CUE, IMG (trackfile.device v2.4)", -1, 0xFF444444U, 0, FALSE);
+}
+static void dimg_ev(struct Window *w, struct IntuiMessage *m) {
+    dimg_st_t *st = (dimg_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { dimg_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        const char *img = ((struct StringInfo *)st->g_img->SpecialInfo)->Buffer;
+        char cmd[224];
+        if (g->GadgetID == 1) {
+            wb_snprintf(cmd, sizeof(cmd), "MountImage %s", img);
+            int rc = dos_run_command_line(cmd);
+            wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Mounted: %s" : "MountImage failed (rc=%d)", img, rc);
+            wb_strcpy(st->detail, rc == 0 ? "Check Workbench desktop or Shell 'Info' for volume." : "Verify image path exists.");
+            wb_desktop_refresh_volumes();
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 2) {
+            wb_snprintf(cmd, sizeof(cmd), "Unmount %s", img);
+            int rc = dos_run_command_line(cmd);
+            wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Unmounted: %s" : "Unmount returned rc=%d", img, rc);
+            wb_strcpy(st->detail, "Image released from virtual drive unit.");
+            wb_desktop_refresh_volumes();
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 3) {
+            int rc = dos_run_command_line("DAControl INFO");
+            wb_snprintf(st->status, sizeof(st->status), "DAControl INFO completed (rc=%d)", rc);
+            wb_strcpy(st->detail, "Active virtual units printed to AmigaShell.");
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 4) dimg_close(w);
+    }
+}
+void wb_app_diskimage(void) {
+    dimg_st_t *st = (dimg_st_t *)wb_zalloc(sizeof(dimg_st_t));
+    if (!st) return;
+    wb_strcpy(st->status, "Mount ADF/HDF/ISO/IMG disk images via trackfile.device.");
+    wb_strcpy(st->detail, "Click Mount to attach, Eject to unmount, or Info for status.");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 72, 28, 350, 22, (STRPTR)"Image:", NULL, 10, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"SYS:Samples/floppy_demo.adf" }, { GTST_MaxChars, 127 }, { TAG_DONE, 0 } };
+    st->g_img = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 14, 192, 82, 22, (STRPTR)"Mount", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 104, 192, 114, 22, (STRPTR)"Eject/Unmount", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 226, 192, 68, 22, (STRPTR)"Info", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    struct NewGadget n5 = { 340, 192, 82, 22, (STRPTR)"Close", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n5, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 220 }, { WA_Top, 150 }, { WA_Width, 460 }, { WA_Height, 240 },
+        { WA_Title, (IPTR)"DiskImage - ADF/HDF/ISO Mount Tool" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = dimg_draw; w->OnEvent = dimg_ev; w->OnClose = dimg_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}

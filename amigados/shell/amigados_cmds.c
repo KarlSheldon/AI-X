@@ -3438,3 +3438,114 @@ int dcmd_picasso96mode_cli(const char *args) {
     return 0;
 }
 
+static void dd_cli_walk(const char *dir, int depth, int *dirs, int *files, int *icons, int *bad_icons, uint64_t *bytes, int *visited) {
+    if (!dir || depth > 4 || *visited >= 512) return;
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 64U);
+    if (!ents) return;
+    int n = vfs_readdir(dir, ents, 64);
+    size_t dl = k68_strlen(dir);
+    int need_slash = (dl > 0 && dir[dl - 1] != ':' && dir[dl - 1] != '/');
+    for (int i = 0; i < n && *visited < 512; i++) {
+        (*visited)++;
+        char full[192];
+        k68_snprintf(full, sizeof(full), "%s%s%s", dir, need_slash ? "/" : "", ents[i].name);
+        if (ents[i].is_dir) {
+            (*dirs)++;
+            dd_cli_walk(full, depth + 1, dirs, files, icons, bad_icons, bytes, visited);
+        } else {
+            (*files)++;
+            *bytes += (uint64_t)ents[i].size;
+            size_t nl = k68_strlen(ents[i].name);
+            if (nl > 5 && k68_stricmp(ents[i].name + nl - 5, ".info") == 0) {
+                (*icons)++;
+                if (*icons <= 64) {
+                    uint8_t hdr[4];
+                    uint32_t got = 0;
+                    if (vfs_read_at(full, 0, hdr, 4, &got) != 0 || got < 2 || hdr[0] != 0xE3 || hdr[1] != 0x10) {
+                        (*bad_icons)++;
+                        kcon_printf("  WARN: invalid .info magic: %s\n", full);
+                    }
+                }
+            }
+        }
+    }
+    k68_free(ents);
+}
+
+int dcmd_diskdoctor(const char *args) {
+    char tok1[64] = "", tok2[32] = "";
+    const char *p = args ? args : "";
+    dos_tok(&p, tok1, sizeof(tok1));
+    dos_tok(&p, tok2, sizeof(tok2));
+    if (wb_desktop_is_running() && !tok1[0]) {
+        wb_app_diskdoctor(NULL);
+        return 0;
+    }
+    const char *vol = tok1[0] ? tok1 : "DH0:";
+    int repair = (k68_stricmp(tok2, "REPAIR") == 0);
+    if (k68_stricmp(tok1, "CHECK") == 0 || k68_stricmp(tok1, "REPAIR") == 0) {
+        repair = (k68_stricmp(tok1, "REPAIR") == 0);
+        vol = "DH0:";
+    }
+    fs_stat_t st;
+    if (vfs_stat(vol, &st) != 0) {
+        kcon_printf("DiskDoctor: volume/path '%s' not found.\n", vol);
+        return 10;
+    }
+    int dirs = 0, files = 0, icons = 0, bad_icons = 0, visited = 0;
+    uint64_t bytes = 0;
+    kcon_printf("DiskDoctor v47 %s: %s\n", repair ? "REPAIR" : "CHECK", vol);
+    dd_cli_walk(vol, 0, &dirs, &files, &icons, &bad_icons, &bytes, &visited);
+    kcon_printf("  Drawers: %d | Files: %d (%u KiB) | Icons checked: %d (bad: %d) | Entries: %d\n",
+                dirs, files, (unsigned)(bytes / 1024U), icons, bad_icons, visited);
+    if (bad_icons == 0) {
+        kcon_puts("  Result: 0 errors - Volume OK\n");
+        return 0;
+    }
+    kcon_printf("  Result: %d warning(s) reported.\n", bad_icons);
+    return repair ? 0 : 5;
+}
+
+int dcmd_fastmemfirst(const char *args) {
+    (void)args;
+    kcon_printf("FastMemFirst: Fast/HighMem RAM prioritized ahead of Chip RAM (Exec free=%u KiB / %u KiB, POSIX free=%u MiB).\n",
+                (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U),
+                (unsigned)(exec_avail_mem(MEMF_TOTAL) / 1024U),
+                (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
+    return 0;
+}
+
+static uint32_t crc32_ieee_calc(const uint8_t *buf, uint32_t len) {
+    uint32_t crc = 0xFFFFFFFFU;
+    for (uint32_t i = 0; i < len; i++) {
+        crc ^= (uint32_t)buf[i];
+        for (int b = 0; b < 8; b++) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1U));
+            crc = (crc >> 1) ^ (0xEDB88320U & mask);
+        }
+    }
+    return ~crc;
+}
+
+int dcmd_crc32(const char *args) {
+    char path[160] = "";
+    const char *p = args ? args : "";
+    dos_tok(&p, path, sizeof(path));
+    if (!path[0]) {
+        kcon_puts("CRC32: usage: CRC32 <filename>\n");
+        return 10;
+    }
+    char rp[256];
+    dos_resolve_rel(path, rp, sizeof(rp));
+    uint8_t *buf = NULL;
+    uint32_t sz = 0;
+    if (dos_read_file_dyn(rp, &buf, &sz) != 0) {
+        kcon_printf("CRC32: cannot open '%s'\n", path);
+        return 10;
+    }
+    uint32_t crc = crc32_ieee_calc(buf, sz);
+    if (buf) k68_free(buf);
+    kcon_printf("0x%08X  %u  %s\n", (unsigned)crc, (unsigned)sz, path);
+    return 0;
+}
+

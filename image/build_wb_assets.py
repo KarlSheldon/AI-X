@@ -691,12 +691,13 @@ def build_demo_midi(path):
 def main():
     sys_dir = sys.argv[1]
     dirs = [
-        "C", "S", "L", "Libs", "Libs/Picasso96", "Rexxc", "Expansion",
+        "C", "S", "L", "L/FileSystem_Trans", "Libs", "Libs/Picasso96", "Rexxc", "Expansion",
         "Fonts", "Fonts/_Bullet", "Fonts/_TrueType", "Fonts/_OpenType",
-        "Prefs", "Prefs/Presets", "Prefs/Env-Archive/Sys",
+        "Prefs", "Prefs/Presets", "Prefs/Presets/Backdrops", "Prefs/Presets/Pointers",
+        "Prefs/Presets/Sounds", "Prefs/Presets/Palettes", "Prefs/Env-Archive/Sys",
         "System", "Tools", "Tools/Commodities", "Utilities", "WBStartup",
         "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes", "Devs/MIDI", "Devs/Scanners",
-        "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers",
+        "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers", "Storage/DataTypes",
         "Classes", "Classes/DataTypes", "Classes/Gadgets", "Classes/Images",
         "Modules",
         "Locale", "Locale/Catalogs", "Locale/Countries", "Locale/Languages", "Locale/Help/english",
@@ -758,13 +759,18 @@ def main():
         with open(os.path.join(sys_dir, "Fonts", "LomaWOFF.otag"), "wb") as f:
             f.write(build_otag("opentype", "LomaWOFF", "SYS:Fonts/_OpenType/Loma.woff", space_w=278, is_fixed=False))
 
-    # 2. ISO-8859-1 Clean-room Amiga Bitmap .font + AMBF size files
+    # 2. ISO-8859-1 Clean-room Amiga Bitmap .font + AMBF size files (10/10 standard families + xen)
     bmp_specs = [
-        ("topaz",     [8, 9, 11, 16],   "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
-        ("courier",   [11, 13, 15],     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
-        ("helvetica", [11, 13, 15, 18], "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
-        ("times",     [11, 13, 15, 18], "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",    False),
-        ("xen",       [9, 11, 13],      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("topaz",     [8, 9, 11, 16],          "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
+        ("courier",   [11, 13, 15, 18, 24],    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
+        ("emerald",   [17, 20],                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("garnet",    [9, 16],                 "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
+        ("helvetica", [9, 11, 13, 15, 18, 24], "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("opal",      [9, 12],                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("ruby",      [8, 12, 15],             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
+        ("sapphire",  [14, 19],                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",    False),
+        ("times",     [11, 13, 15, 18, 24],    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",    False),
+        ("xen",       [9, 11, 13],             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     False),
     ]
     for name, sizes, pil_src, mono in bmp_specs:
         fd = os.path.join(sys_dir, "Fonts", name)
@@ -775,19 +781,19 @@ def main():
             with open(os.path.join(fd, str(sz)), "wb") as f:
                 f.write(build_ambf_from_pil(pil_src, sz, mono=mono))
 
-    # Authentic AmigaOS Hunk DiskFontHeader (0x000003F3 / DFH_ID 0x0F80) for diamond/12, diamond/18
+    # Authentic AmigaOS Hunk DiskFontHeader (0x000003F3 / DFH_ID 0x0F80) for diamond/12,18,20
     dia_dir = os.path.join(sys_dir, "Fonts", "diamond")
     os.makedirs(dia_dir, exist_ok=True)
     with open(os.path.join(sys_dir, "Fonts", "diamond.font"), "wb") as f:
-        f.write(build_fch("diamond", [12, 18]))
+        f.write(build_fch("diamond", [12, 18, 20]))
     dia_src = "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
     if not os.path.exists(dia_src):
         dia_src = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
-    for sz in [12, 18]:
+    for sz in [12, 18, 20]:
         with open(os.path.join(dia_dir, str(sz)), "wb") as f:
             f.write(build_hunk_diskfont_from_pil("diamond", dia_src, sz, mono=False))
 
-    # 3. Clean-room Smooth Bezier Compugraphic Intellifont (.otag + CGI2 v2 .type with kern)
+    # 3. Clean-room Smooth Bezier Compugraphic Intellifont (.otag + .font + CGI2 v2 .type with kern)
     cgi_specs = [
         ("CGTimes",       "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", False),
         ("CGTriumvirate", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",  False),
@@ -800,23 +806,26 @@ def main():
         with open(os.path.join(sys_dir, "Fonts", f"{fam}.otag"), "wb") as f:
             f.write(build_otag("bullet", fam, f"SYS:Fonts/_Bullet/{fam}.type",
                                space_w=600 if is_fixed else 250, is_fixed=is_fixed))
+        with open(os.path.join(sys_dir, "Fonts", f"{fam}.font"), "wb") as f:
+            f.write(build_fch(fam, [12, 18, 24]))
 
     # 4. Canonical AmigaOS 3.1/3.2 SYS:C/ & SYS:Rexxc/ Command Descriptors
     c_cmds = [
         "AddBuffers", "AddDataTypes", "Alias", "Ask", "Assign", "Avail",
         "BindDrivers", "Break", "CD", "ChangeTaskPri", "ConClip", "Copy",
-        "CPU", "CPUCheck", "DAControl", "Date", "Delete", "Dir", "DiskChange",
-        "Echo", "Ed", "Edit", "Else", "EndCLI", "EndIf", "EndShell", "EndSkip",
-        "Eval", "Execute", "FailAt", "Fault", "FileNote", "FixFonts", "Get",
+        "CPU", "CPUCheck", "CRC32", "DAControl", "Date", "Delete", "Devs", "Dir",
+        "DiskChange", "DiskDoctor", "Echo", "Ed", "Edit", "Else", "EndCLI",
+        "EndIf", "EndShell", "EndSkip", "Eval", "Execute", "FailAt",
+        "FastMemFirst", "Fault", "FileNote", "FixFonts", "Flush", "Get",
         "GetEnv", "Group", "Help", "IconX", "If", "Info", "Install", "IPrefs",
-        "Join", "Lab", "List", "LoadModule", "LoadMonDrvs", "LoadResource",
+        "Join", "Lab", "Libs", "List", "LoadModule", "LoadMonDrvs", "LoadResource",
         "LoadWB", "Lock", "MagTape", "MakeDir", "MakeLink", "Mount", "NewCLI",
-        "NewShell", "Owner", "Path", "Prompt", "Protect", "Quit", "Reboot",
+        "NewShell", "Open", "Owner", "Path", "Prompt", "Protect", "Quit", "Reboot",
         "Relabel", "RemRAD", "Rename", "RequestChoice", "RequestFile",
         "RequestString", "Resident", "Run", "Search", "Set", "SetClock",
         "SetDate", "SetEnv", "SetFont", "SetKeyboard", "SetMap", "SetPatch",
-        "Skip", "Sort", "Stack", "Status", "Type", "UnAlias", "UnSet",
-        "UnSetEnv", "Version", "Wait", "Which", "Why",
+        "Shutdown", "Skip", "Sort", "Stack", "Status", "Type", "UnAlias", "UnSet",
+        "UnSetEnv", "Version", "Wait", "WBRun", "Which", "Why",
         "Zip", "UnZip", "7z", "LHA", "DTInfo",
         "MountImage", "Unmount", "Dismount", "Rar", "UnRar",
         "GZip", "GunZip", "BZip2", "BunZip2", "XZ", "UnXZ",
@@ -825,14 +834,14 @@ def main():
     for cn in c_cmds:
         cp = os.path.join(sys_dir, "C", cn)
         with open(cp, "w") as f:
-            f.write(f"#!AMIGACMD {cn}\n$VER: {cn} 47.1 (20.12.2026) AmigaOS68k Clean-Room\n")
+            f.write(f"#!AMIGACMD {cn}\n$VER: {cn} 47.1 (25.12.2026) AmigaOS68k Clean-Room\n")
         os.chmod(cp, 0o755)
 
     rexxc_cmds = ["RX", "RXC", "RXLIB", "RXSET", "TCO", "TCC", "TE", "TS", "HI", "WaitForPort"]
     for rn in rexxc_cmds:
         rp = os.path.join(sys_dir, "Rexxc", rn)
         with open(rp, "w") as f:
-            f.write(f"#!AMIGACMD {rn}\n$VER: {rn} 36.23 (20.12.2026) AmigaOS68k Clean-Room\n")
+            f.write(f"#!AMIGACMD {rn}\n$VER: {rn} 36.23 (25.12.2026) AmigaOS68k Clean-Room\n")
         os.chmod(rp, 0o755)
 
     # 5. DataType descriptors in SYS:Devs/DataTypes/
@@ -992,39 +1001,52 @@ def main():
                      ("CON", "L:Con-Handler", "CON:"), ("RAW", "L:Con-Handler", "RAW:")]),
         ("Storage", [("PC1", "L:CrossDOSFileSystem", "FAT32"), ("DF0", "DEVS:trackdisk.device", "OFS/FFS"),
                      ("DF1", "DEVS:trackdisk.device", "OFS/FFS"), ("PRT", "DEVS:printer.device", "PDF"),
-                     ("SER", "DEVS:serial.device", "UART"), ("PAR", "DEVS:parallel.device", "LPT")]),
+                     ("SER", "DEVS:serial.device", "UART"), ("PAR", "DEVS:parallel.device", "LPT"),
+                     ("DAC0", "DEVS:trackfile.device", "ADF/HDF Unit 0"), ("DAC1", "DEVS:trackfile.device", "ADF/HDF Unit 1"),
+                     ("DAC2", "DEVS:trackfile.device", "ADF/HDF Unit 2"), ("DAC3", "DEVS:trackfile.device", "ADF/HDF Unit 3"),
+                     ("NULL", "L:Queue-Handler", "NULL:"), ("QUEUE", "L:Queue-Handler", "QUEUE:")]),
     ]:
         for dname, handler, desc in drv_list:
             dp = os.path.join(sys_dir, folder, "DOSDrivers", dname)
+            extra = ""
+            if dname.startswith("DAC") and dname[3:].isdigit():
+                extra = f"Unit = {dname[3:]}\n"
             with open(dp, "w") as f:
-                f.write(f"/* {dname} DOSDriver ({desc}) */\nHandler = {handler}\nStackSize = 8192\nPriority = 5\nGlobVec = -1\nACTIVATE = 1\n")
+                f.write(f"/* {dname} DOSDriver ({desc}) */\nHandler = {handler}\n{extra}StackSize = 8192\nPriority = 5\nGlobVec = -1\nACTIVATE = 1\n")
             with open(dp + ".info", "wb") as f:
                 f.write(build_info_bytes(4, (105, 130, 165), default_tool="C:Mount"))
+
+    for sdt in ["PCX", "TIFF", "MacPaint", "SunRaster"]:
+        sp = os.path.join(sys_dir, "Storage", "DataTypes", sdt)
+        with open(sp, "w") as f:
+            f.write(f"DATATYPE={sdt}\nVERSION=47.1\n$VER: {sdt} 47.1 (25.12.2026) Storage DataType\n")
+        with open(sp + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (100, 140, 200)))
 
     with open(os.path.join(sys_dir, "Devs", "MountList"), "w") as f:
         f.write("/* AmigaOS68k MountList */\nPIPE:\n  Handler = L:Port-Handler\n  StackSize = 4096\n  Priority = 5\n  GlobVec = -1\n#\nRAD:\n  Device = ramdrive.device\n  Unit = 0\n  Buffers = 10\n#\n")
     with open(os.path.join(sys_dir, "Devs", "NSDPatch.cfg"), "w") as f:
-        f.write("; AmigaOS68k NSD64 configuration\nDEVICE scsi.device 0..7 64BIT\nDEVICE pcblk.device 0..7 64BIT\n")
+        f.write("; AmigaOS68k NSD64 configuration\nDEVICE scsi.device 0..7 64BIT\nDEVICE pcblk.device 0..7 64BIT\nDEVICE trackfile.device 0..7 64BIT\n")
     with open(os.path.join(sys_dir, "Devs", "system-configuration"), "wb") as f:
         f.write(b"SYSCONF47\x00")
 
     for km in ["usa1", "usa2", "gb", "d", "f", "i", "e", "s", "dk", "n", "ch1", "ch2", "cdn"]:
         kp = os.path.join(sys_dir, "Devs", "Keymaps", km)
         with open(kp, "w") as f:
-            f.write(f"$VER: {km} 40.4 (20.12.2026) AmigaOS68k Keymap\nKEYMAP={km}\n")
+            f.write(f"$VER: {km} 40.4 (25.12.2026) AmigaOS68k Keymap\nKEYMAP={km}\n")
         with open(kp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (130, 100, 175)))
-    for km in ["be", "po", "pl", "usa0"]:
+    for km in ["be", "ch1", "ch2", "cz", "dk", "e", "f", "fi", "gb", "gr", "hu", "i", "is", "n", "nl", "pl", "po", "pt", "ru", "s", "si", "tr", "usa0"]:
         kp = os.path.join(sys_dir, "Storage", "Keymaps", km)
         with open(kp, "w") as f:
-            f.write(f"$VER: {km} 40.4 (20.12.2026) AmigaOS68k Keymap\nKEYMAP={km}\n")
+            f.write(f"$VER: {km} 40.4 (25.12.2026) AmigaOS68k Keymap\nKEYMAP={km}\n")
         with open(kp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (130, 100, 175)))
 
     for pn in ["GraphicsPDF", "Generic", "PostScript", "EpsonQ", "EpsonX", "HP_LaserJet", "HP_DeskJet"]:
         pp = os.path.join(sys_dir, "Devs", "Printers", pn)
         with open(pp, "w") as f:
-            f.write(f"$VER: {pn} 47.1 (20.12.2026) AmigaOS68k Printer Driver\nPRINTER={pn}\nCOLOR=YES\n")
+            f.write(f"$VER: {pn} 47.1 (25.12.2026) AmigaOS68k Printer Driver\nPRINTER={pn}\nCOLOR=YES\n")
         with open(pp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (135, 145, 160)))
     vendor_printers = [
@@ -1039,80 +1061,277 @@ def main():
         pp = os.path.join(sys_dir, "Devs", "Printers", pn)
         with open(pp, "w") as f:
             f.write(
-                f"$VER: {pn} 47.2 (21.12.2026) AmigaOS68k Vendor Printer Driver\n"
+                f"$VER: {pn} 47.2 (25.12.2026) AmigaOS68k Vendor Printer Driver\n"
                 f"PRINTER={pn}\nVENDOR={vnd}\nPDL={pdl}\nTRANSPORT={trans}\nCOLOR=YES\n"
             )
         with open(pp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (115, 145, 180)))
-    for pn in ["CanonBJ", "Epson_Stylus", "OKI_92"]:
+    for pn in [
+        "Brother_HR-15XL", "CalComp_ColorMaster", "CanonBJ", "CBM_MPS1000",
+        "Diablo_630", "Diablo_Advantage_D25", "Epson_Stylus", "HP_DeskJet_500C",
+        "HP_LaserJet_4", "HP_PaintJet", "IBM_Proprinter", "NEC_Pinwriter",
+        "OKI_92", "Okidata_293I", "Qume_LetterPro_20", "Toshiba_P351C",
+    ]:
         pp = os.path.join(sys_dir, "Storage", "Printers", pn)
         with open(pp, "w") as f:
-            f.write(f"$VER: {pn} 47.1 (20.12.2026) AmigaOS68k Printer Driver\nPRINTER={pn}\n")
+            f.write(f"$VER: {pn} 47.1 (25.12.2026) AmigaOS68k Printer Driver\nPRINTER={pn}\n")
         with open(pp + ".info", "wb") as f:
             f.write(build_info_bytes(4, (135, 145, 160)))
 
-    # 5d. Locale, Classes, L:, Libs:, Expansion:, Prefs/Env-Archive/Sys/ DefIcons
-    for ctry in ["usa", "united_kingdom", "germany", "france", "spain", "italy"]:
+    # 5d. Locale (27 Countries, 15 Languages, 60 IFF FORM CTLG Catalogs, 9 Guides + per-command .help)
+    countries = [
+        "australia", "austria", "belgium", "brazil", "canada", "czech_republic",
+        "denmark", "finland", "france", "germany", "greece", "hungary",
+        "iceland", "ireland", "italy", "japan", "netherlands", "new_zealand",
+        "norway", "poland", "portugal", "russia", "slovenia", "spain",
+        "sweden", "switzerland", "turkey", "united_kingdom", "usa",
+    ]
+    for ctry in countries:
         with open(os.path.join(sys_dir, "Locale", "Countries", f"{ctry}.country"), "w") as f:
-            f.write(f"$VER: {ctry}.country 40.4 (20.12.2026)\nCOUNTRY={ctry}\n")
-    for lang in ["english", "deutsch", "francais", "espanol", "italiano"]:
+            f.write(f"$VER: {ctry}.country 47.1 (25.12.2026)\nCOUNTRY={ctry}\n")
+    languages = [
+        "english", "deutsch", "francais", "espanol", "italiano",
+        "svenska", "nederlands", "polski", "dansk", "norsk",
+        "portugues", "suomi", "czech", "magyar", "greek",
+    ]
+    for lang in languages:
         with open(os.path.join(sys_dir, "Locale", "Languages", f"{lang}.language"), "w") as f:
-            f.write(f"$VER: {lang}.language 40.4 (20.12.2026)\nLANGUAGE={lang}\n")
-    with open(os.path.join(sys_dir, "Locale", "Help", "english", "AmigaDOS.guide"), "w") as f:
-        f.write("@database AmigaDOS.guide\n@node MAIN \"AmigaDOS 3.1/3.2 Reference\"\nAll C: commands reside in SYS:C/ and Rexxc:.\n@endnode\n")
-    with open(os.path.join(sys_dir, "Locale", "Help", "english", "Workbench.guide"), "w") as f:
-        f.write("@database Workbench.guide\n@node MAIN \"Workbench 3.2 Reference\"\nUse ScreenMode Prefs and DEVS:Monitors/ to switch display modes.\n@endnode\n")
+            f.write(f"$VER: {lang}.language 47.1 (25.12.2026)\nLANGUAGE={lang}\n")
 
+    def build_ctlg_iff(lang, ver_str, entries):
+        def chunk(cid, payload):
+            pad = b"\x00" if (len(payload) & 1) else b""
+            return cid + wbe32(len(payload)) + payload + pad
+        fver = (ver_str + "\x00").encode("latin1", errors="replace")
+        lgb = (lang + "\x00").encode("latin1", errors="replace")
+        strs = bytearray()
+        for sid, text in entries:
+            tb = text.encode("latin1", errors="replace") + b"\x00"
+            pad_len = ((len(tb) + 3) & ~3) - len(tb)
+            strs += wbe32(sid) + wbe32(len(tb)) + tb + (b"\x00" * pad_len)
+        body = chunk(b"FVER", fver) + chunk(b"LANG", lgb) + chunk(b"STRS", bytes(strs))
+        return b"FORM" + wbe32(4 + len(body)) + b"CTLG" + body
+
+    cat_translations = {
+        "deutsch":    {"wb_menu": "Workbench", "wb_open": "Öffnen", "wb_info": "Informationen", "save": "Speichern", "use": "Benutzen", "cancel": "Abbrechen", "ok": "OK", "err": "Fehler"},
+        "francais":   {"wb_menu": "Workbench", "wb_open": "Ouvrir", "wb_info": "Information", "save": "Sauver", "use": "Utiliser", "cancel": "Annuler", "ok": "OK", "err": "Erreur"},
+        "espanol":    {"wb_menu": "Workbench", "wb_open": "Abrir", "wb_info": "Información", "save": "Guardar", "use": "Usar", "cancel": "Cancelar", "ok": "Aceptar", "err": "Error"},
+        "italiano":   {"wb_menu": "Workbench", "wb_open": "Apri", "wb_info": "Informazioni", "save": "Salva", "use": "Usa", "cancel": "Annulla", "ok": "OK", "err": "Errore"},
+        "svenska":    {"wb_menu": "Workbench", "wb_open": "Öppna", "wb_info": "Information", "save": "Spara", "use": "Använd", "cancel": "Avbryt", "ok": "OK", "err": "Fel"},
+        "nederlands": {"wb_menu": "Workbench", "wb_open": "Openen", "wb_info": "Informatie", "save": "Bewaar", "use": "Gebruik", "cancel": "Annuleer", "ok": "OK", "err": "Fout"},
+        "polski":     {"wb_menu": "Workbench", "wb_open": "Otwórz", "wb_info": "Informacje", "save": "Zapisz", "use": "Użyj", "cancel": "Anuluj", "ok": "OK", "err": "Błąd"},
+        "dansk":      {"wb_menu": "Workbench", "wb_open": "Åbn", "wb_info": "Information", "save": "Gem", "use": "Brug", "cancel": "Afbryd", "ok": "OK", "err": "Fejl"},
+        "norsk":      {"wb_menu": "Workbench", "wb_open": "Åpne", "wb_info": "Informasjon", "save": "Lagre", "use": "Bruk", "cancel": "Avbryt", "ok": "OK", "err": "Feil"},
+        "portugues":  {"wb_menu": "Workbench", "wb_open": "Abrir", "wb_info": "Informação", "save": "Gravar", "use": "Usar", "cancel": "Cancelar", "ok": "OK", "err": "Erro"},
+    }
+    for clang, tr in cat_translations.items():
+        cdir = os.path.join(sys_dir, "Locale", "Catalogs", clang, "Sys")
+        os.makedirs(cdir, exist_ok=True)
+        specs = [
+            ("workbench.catalog", [(1, tr["wb_menu"]), (2, tr["wb_open"]), (3, tr["wb_info"]), (4, tr["cancel"])]),
+            ("dos.catalog", [(1, tr["err"]), (2, tr["ok"]), (3, f"AmigaDOS ({clang})")]),
+            ("prefs.catalog", [(1, tr["save"]), (2, tr["use"]), (3, tr["cancel"])]),
+            ("utilities.catalog", [(1, tr["wb_open"]), (2, tr["save"]), (3, tr["cancel"])]),
+            ("commodities.catalog", [(1, tr["ok"]), (2, tr["cancel"]), (3, "Exchange")]),
+            ("installer.catalog", [(1, tr["ok"]), (2, tr["cancel"]), (3, f"Installer ({clang})")]),
+        ]
+        for cname, cents in specs:
+            with open(os.path.join(cdir, cname), "wb") as f:
+                f.write(build_ctlg_iff(clang, f"$VER: {cname} 47.1 (25.12.2026)", cents))
+
+    help_dir = os.path.join(sys_dir, "Locale", "Help", "english")
+    guides = {
+        "Workbench.guide": (
+            "@database Workbench.guide\n"
+            "@node MAIN \"AmigaOS 3.2 Workbench Reference\"\n"
+            "Welcome to AmigaOS68k Clean-Room Workbench 3.2 (v47.10).\n\n"
+            "Manuals:\n"
+            "  @{\"AmigaDOS Commands\" link AmigaDOS.guide/MAIN}\n"
+            "  @{\"AmigaShell Guide\" link Shell.guide/MAIN}\n"
+            "  @{\"Preferences\" link Prefs.guide/MAIN}\n"
+            "  @{\"Utilities\" link Utilities.guide/MAIN}\n"
+            "  @{\"Tools\" link Tools.guide/MAIN}\n"
+            "  @{\"Commodities\" link Commodities.guide/MAIN}\n"
+            "  @{\"DiskDoctor\" link DiskDoctor.guide/MAIN}\n"
+            "  @{\"ARexx\" link ARexx.guide/MAIN}\n"
+            "@endnode\n"
+        ),
+        "AmigaDOS.guide": (
+            "@database AmigaDOS.guide\n"
+            "@node MAIN \"AmigaDOS 3.1/3.2 Reference\"\n"
+            "All C: commands reside in SYS:C/ and Rexxc:.\n"
+            "Use 'Help <Command>' in AmigaShell for full per-command usage.\n"
+            "New OS 3.2 utilities: DiskDoctor, FastMemFirst, CRC32, WBRun, Open, Flush.\n"
+            "@endnode\n"
+        ),
+        "Prefs.guide": (
+            "@database Prefs.guide\n"
+            "@node MAIN \"Workbench Preferences\"\n"
+            "Preferences save IFF PREF files to ENV:Sys/ (Use) and ENVARC:Sys/ (Save).\n"
+            "Presets live in SYS:Prefs/Presets/ (Backdrops, Pointers, Sounds, Palettes).\n"
+            "@endnode\n"
+        ),
+        "Utilities.guide": (
+            "@database Utilities.guide\n"
+            "@node MAIN \"Workbench Utilities\"\n"
+            "Includes MultiView, AmigaGuide, More, Clock, Say (Klatt 3-formant), UnArc, Installer.\n"
+            "@endnode\n"
+        ),
+        "Tools.guide": (
+            "@database Tools.guide\n"
+            "@node MAIN \"Workbench Tools\"\n"
+            "Includes Calculator, IconEdit, TextEdit, MEmacs, EditPad, ShowConfig, KeyShow,\n"
+            "FontViewer, HDBackup, DiskImage, PrintFiles, PrintPreview, Scanner, AmigaWeb, BP7IDE.\n"
+            "@endnode\n"
+        ),
+        "Commodities.guide": (
+            "@database Commodities.guide\n"
+            "@node MAIN \"Workbench Commodities\"\n"
+            "Exchange manages active brokers: AutoPoint, ClickToFront, Blanker, MouseBlanker,\n"
+            "NoCapsLock, FKey, CrossDOS, DefIcons, and IHelp (Ctrl+Alt+H).\n"
+            "@endnode\n"
+        ),
+        "DiskDoctor.guide": (
+            "@database DiskDoctor.guide\n"
+            "@node MAIN \"DiskDoctor v47\"\n"
+            "DiskDoctor checks volumes for directory, file, and .info icon integrity.\n"
+            "CLI Usage: DiskDoctor [volume] [CHECK|REPAIR]\n"
+            "GUI Usage: Launch SYS:System/DiskDoctor.\n"
+            "@endnode\n"
+        ),
+        "ARexx.guide": (
+            "@database ARexx.guide\n"
+            "@node MAIN \"ARexx Scripting Reference\"\n"
+            "Start RexxMast, then execute scripts via RX <script.rexx>.\n"
+            "Commands in REXXC: RX, RXC, RXLIB, RXSET, TCO, TCC, TE, TS, HI, WaitForPort.\n"
+            "@endnode\n"
+        ),
+        "Shell.guide": (
+            "@database Shell.guide\n"
+            "@node MAIN \"AmigaShell Guide\"\n"
+            "AmigaShell supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
+            "and vertical/horizontal scrollbars. Type 'Help <cmd>' for command help.\n"
+            "@endnode\n"
+        ),
+    }
+    for gname, gbody in guides.items():
+        gp = os.path.join(help_dir, gname)
+        with open(gp, "w") as f:
+            f.write(gbody)
+        with open(gp + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (210, 165, 50), default_tool="SYS:Utilities/AmigaGuide"))
+
+    cmd_help_extra = {
+        "Copy": ("FROM/A,TO/A,ALL/S,CLONE/S,QUIET/S", "Copies files or entire directory trees.", "Copy S:Startup-Sequence RAM:Backup"),
+        "Dir": ("DIR,ALL/S,FILES/S,DIRS/S", "Displays filenames in a drawer or volume.", "Dir SYS:Tools"),
+        "List": ("DIR,ALL/S,FILES/S,DIRS/S,LFORMAT/K", "Displays detailed file info (size, bits, date).", "List SYS:C"),
+        "DiskDoctor": ("VOL,CHECK/S,REPAIR/S", "Validates volume structure and .info icon headers.", "DiskDoctor DH0: CHECK"),
+        "FastMemFirst": ("", "Prioritizes Fast/HighMem RAM ahead of Chip RAM.", "FastMemFirst"),
+        "CRC32": ("FILE/A", "Computes IEEE 802.3 CRC-32 checksum of a file.", "CRC32 S:Startup-Sequence"),
+        "WBRun": ("APP/A,ARGS/F", "Launches a Workbench application or icon from CLI.", "WBRun SYS:Tools/ReActionDemo"),
+        "Open": ("PATH/A", "Opens a drawer, file, or application on Workbench.", "Open SYS:Samples/welcome.guide"),
+        "Flush": ("", "Expunges unused libraries and devices from RAM.", "Flush"),
+        "Libs": ("", "Lists all loaded Kickstart/Workbench libraries.", "Libs"),
+        "Devs": ("", "Lists all registered devices and resources.", "Devs"),
+        "Shutdown": ("", "Cleanly shuts down AmigaOS68k.", "Shutdown"),
+        "MountGDrive": ("", "Mounts Google Drive as GDRIVE: system disk.", "MountGDrive"),
+        "Help": ("TOPIC", "Displays help text for a shell command or guide.", "Help Copy"),
+    }
+    for hcmd in list(c_cmds) + list(rexxc_cmds) + ["MountGDrive"]:
+        fmt, desc, ex = cmd_help_extra.get(hcmd, ("[ARGS]", f"Standard AmigaOS 3.2 command: {hcmd}.", hcmd))
+        with open(os.path.join(help_dir, f"{hcmd}.help"), "w") as f:
+            f.write(f"NAME\n  {hcmd}\n\nFORMAT\n  {hcmd} {fmt}\n\nDESCRIPTION\n  {desc}\n\nEXAMPLE\n  {ex}\n")
+
+    # 5e. Classes (all 65 DataTypes incl. animation + all 39/39 ReAction/BOOPSI classes)
     for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "webp", "tga", "pnm", "qoi", "ico",
                  "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au", "midi",
-                 "anim", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
+                 "anim", "animation", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
                  "rar", "bzip2", "xz", "lhz", "adf", "adz", "hdf", "iso", "bincue", "diskimg",
                  "html", "css", "js", "json", "xml", "svg", "woff", "woff2", "ogg",
                  "webm", "brotli", "wasm", "mhtml",
                  "markdown", "office", "sqlite", "csv", "yaml",
                  "picture", "sound", "text", "movie", "archive", "diskimage"]:
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
-            ver = "47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml") else "47.2"
+            ver = "47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2"
             f.write(f"$VER: {dt_c}.datatype {ver} (25.12.2026) ROM-resident\n")
-    for gc in ["button", "checkbox", "chooser", "clicktab", "fuelgauge", "getfile", "getfont", "getscreenmode", "integer", "layout", "listbrowser", "string"]:
+    for gc in [
+        "button", "checkbox", "chooser", "clicktab", "colorwheel", "datebrowser",
+        "fuelgauge", "getcolor", "getfile", "getfont", "getscreenmode", "gradientslider",
+        "integer", "layout", "listbrowser", "listview", "page", "palette",
+        "radiobutton", "scroller", "sketchboard", "slider", "space", "speedbar",
+        "string", "tabs", "tapedeck", "texteditor", "virtual",
+    ]:
         with open(os.path.join(sys_dir, "Classes", "Gadgets", f"{gc}.gadget"), "w") as f:
-            f.write(f"$VER: {gc}.gadget 47.1 (20.12.2026) ROM-resident\n")
-    for ic in ["bevel", "bitmap", "glyph", "label"]:
+            f.write(f"$VER: {gc}.gadget 47.10 (25.12.2026) ROM-resident\n")
+    for ic in ["bevel", "bitmap", "drawlist", "glyph", "label", "led", "penmap"]:
         with open(os.path.join(sys_dir, "Classes", "Images", f"{ic}.image"), "w") as f:
-            f.write(f"$VER: {ic}.image 47.1 (20.12.2026) ROM-resident\n")
-    for wc in ["window.class", "requester.class"]:
+            f.write(f"$VER: {ic}.image 47.10 (25.12.2026) ROM-resident\n")
+    for wc in ["window.class", "requester.class", "arexx.class"]:
         with open(os.path.join(sys_dir, "Classes", wc), "w") as f:
-            f.write(f"$VER: {wc} 47.1 (20.12.2026) ROM-resident\n")
+            f.write(f"$VER: {wc} 47.10 (25.12.2026) ROM-resident\n")
 
-    for lf in ["FastFileSystem", "CrossDOSFileSystem", "CDFileSystem", "Port-Handler", "Queue-Handler", "Aux-Handler", "Speak-Handler", "Con-Handler", "Ram-Handler", "Shell-Seg"]:
+    # 5f. L:, Libs:, Devs:, Expansion:, Modules/
+    for lf in [
+        "FastFileSystem", "CrossDOSFileSystem", "CDFileSystem", "Port-Handler",
+        "Queue-Handler", "Aux-Handler", "Speak-Handler", "Con-Handler",
+        "Ram-Handler", "Shell-Seg", "GDrive-Handler", "Disk-Validator", "ProfFileSystem",
+    ]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
-            f.write(f"$VER: {lf} 47.1 (20.12.2026) AmigaOS68k Handler\n")
-    for libf in ["68060.library", "mmu.library", "version.library", "cybergraphics.library", "Picasso96API.library", "rtg.library", "screennotify.library", "icon.library", "diskfont.library", "bullet.library", "datatypes.library", "asl.library", "gadtools.library", "commodities.library", "amigaguide.library", "locale.library", "keymap.library", "iffparse.library", "rexxsyslib.library", "bsdsocket.library", "camd.library"]:
+            f.write(f"$VER: {lf} 47.1 (25.12.2026) AmigaOS68k Handler\n")
+    for xlat in ["INTL.crossdos", "MAC.crossdos"]:
+        with open(os.path.join(sys_dir, "L", "FileSystem_Trans", xlat), "w") as f:
+            f.write(f"$VER: {xlat} 47.1 (25.12.2026) CrossDOS Translation Table\n")
+
+    lib_versions = [
+        ("680x0.library", "40.2"), ("68040.library", "46.15"), ("68060.library", "46.15"),
+        ("mmu.library", "46.15"), ("version.library", "47.3"), ("workbench.library", "47.10"),
+        ("expansion.library", "47.1"), ("dtclass.library", "47.3"), ("resource.library", "47.1"),
+        ("icon.library", "47.4"), ("diskfont.library", "47.3"), ("bullet.library", "47.1"),
+        ("datatypes.library", "47.3"), ("asl.library", "47.2"), ("gadtools.library", "47.2"),
+        ("commodities.library", "47.1"), ("amigaguide.library", "47.1"), ("locale.library", "47.2"),
+        ("keymap.library", "47.1"), ("iffparse.library", "47.1"), ("rexxsyslib.library", "47.1"),
+        ("rexxsupport.library", "34.2"), ("rexxmathlib.library", "1.31"),
+        ("mathffp.library", "47.1"), ("mathtrans.library", "47.1"),
+        ("mathieeesingbas.library", "47.1"), ("mathieeesingtrans.library", "47.1"),
+        ("mathieeedoubbas.library", "47.1"), ("mathieeedoubtrans.library", "47.1"),
+        ("colorwheel.library", "47.1"), ("lowlevel.library", "47.1"),
+        ("nonvolatile.library", "47.1"), ("realtime.library", "47.1"),
+        ("translator.library", "47.1"), ("reqtools.library", "38.1436"),
+        ("openurl.library", "7.11"), ("bsdsocket.library", "4.307"),
+        ("cybergraphics.library", "41.20"), ("Picasso96API.library", "2.40"),
+        ("rtg.library", "40.3994"), ("screennotify.library", "1.0"), ("camd.library", "40.1"),
+    ]
+    for libf, lver in lib_versions:
         with open(os.path.join(sys_dir, "Libs", libf), "w") as f:
-            f.write(f"$VER: {libf} 47.1 (20.12.2026) ROM-resident\n")
+            f.write(f"$VER: {libf} {lver} (25.12.2026) ROM-resident\n")
 
     for p96f, ver in [("rtg.library", "40.3994"), ("emulation.library", "41.400"),
                       ("PicassoIV.card", "7.47"), ("uaegfx.card", "3.10"), ("fastlayers.library", "40.1")]:
         with open(os.path.join(sys_dir, "Libs", "Picasso96", p96f), "w") as f:
-            f.write(f"$VER: {p96f} {ver} (20.12.2026) AmigaOS68k Picasso96 ROM-resident\n")
+            f.write(f"$VER: {p96f} {ver} (25.12.2026) AmigaOS68k Picasso96 ROM-resident\n")
 
-    with open(os.path.join(sys_dir, "Devs", "ahi.device"), "w") as f:
-        f.write("$VER: ahi.device 6.6 (20.12.2026) AmigaOS68k AHI Audio System ROM-resident\n")
+    for devf, dver in [
+        ("ahi.device", "6.6"), ("clipboard.device", "47.1"), ("mfm.device", "47.1"),
+        ("midi.device", "40.1"), ("narrator.device", "37.7"), ("parallel.device", "47.1"),
+        ("printer.device", "47.1"), ("ramdrive.device", "47.1"), ("scanner.device", "40.1"),
+        ("scsi.device", "47.1"), ("serial.device", "47.1"), ("trackfile.device", "2.4"),
+    ]:
+        with open(os.path.join(sys_dir, "Devs", devf), "w") as f:
+            f.write(f"$VER: {devf} {dver} (25.12.2026) AmigaOS68k ROM-resident\n")
+    with open(os.path.join(sys_dir, "Devs", "postscript_init.ps"), "w") as f:
+        f.write("%!PS-Adobe-3.0\n%%Title: AmigaOS68k PostScript Printer Prologue\n%%EndComments\n/amigaInit { initgraphics } def\n")
+
     for ahid in ["intelhda.audio", "filesave.audio"]:
         with open(os.path.join(sys_dir, "Devs", "AHI", ahid), "w") as f:
-            f.write(f"$VER: {ahid} 6.6 (20.12.2026) AmigaOS68k AHIsub driver ROM-resident\n")
-    with open(os.path.join(sys_dir, "Devs", "midi.device"), "w") as f:
-        f.write("$VER: midi.device 40.1 (21.12.2026) AmigaOS68k USB-MIDI 1.0 ROM-resident\n")
+            f.write(f"$VER: {ahid} 6.6 (25.12.2026) AmigaOS68k AHIsub driver ROM-resident\n")
     with open(os.path.join(sys_dir, "Devs", "MIDI", "usbmidi"), "w") as f:
-        f.write("$VER: usbmidi 40.1 (21.12.2026) AmigaOS68k CAMD USB-MIDI Driver\n"
+        f.write("$VER: usbmidi 40.1 (25.12.2026) AmigaOS68k CAMD USB-MIDI Driver\n"
                 "DRIVER=usbmidi\nCLASS=0x01\nSUBCLASS=0x03\n"
                 "CLUSTERS=usbmidi.in.0,usbmidi.out.0,usbmidi.thru.0,in.0,out.0\n"
                 "IN=YES\nOUT=YES\nTHRU=YES\n")
     with open(os.path.join(sys_dir, "Devs", "MIDI", "usbmidi.info"), "wb") as f:
         f.write(build_info_bytes(4, (65, 165, 115)))
 
-    with open(os.path.join(sys_dir, "Devs", "scanner.device"), "w") as f:
-        f.write("$VER: scanner.device 40.1 (21.12.2026) AmigaOS68k Canon/HP/Epson USB+WiFi ROM-resident\n")
     scanner_descs = [
         ("Epson_ESCI",  "Epson", "ESC/I",      "USB",       "0x04B8", "0x0130"),
         ("Epson_eSCL",  "Epson", "eSCL",       "WiFi-eSCL", "0x04B8", "0x0000"),
@@ -1123,11 +1342,47 @@ def main():
     ]
     for sname, smfg, sproto, strans, svid, spid in scanner_descs:
         with open(os.path.join(sys_dir, "Devs", "Scanners", sname), "w") as f:
-            f.write(f"$VER: {sname} 40.1 (21.12.2026) AmigaOS68k Scanner Driver\n"
+            f.write(f"$VER: {sname} 40.1 (25.12.2026) AmigaOS68k Scanner Driver\n"
                     f"VENDOR={smfg}\nPROTOCOL={sproto}\nTRANSPORT={strans}\n"
                     f"USB_VID={svid}\nUSB_PID={spid}\nMODES=COLOUR,GRAY8,BW1\n")
         with open(os.path.join(sys_dir, "Devs", "Scanners", f"{sname}.info"), "wb") as f:
             f.write(build_info_bytes(4, (90, 145, 195)))
+
+    # Expansion AutoConfig descriptors
+    for exp_n, manuf, prod, desc in [
+        ("PicassoIV",      "2167", "24", "PicassoIV RTG-GOP Display Controller"),
+        ("e1000e_Net",     "8086", "10d3", "Intel e1000e Gigabit Ethernet Controller"),
+        ("IntelHDA_Audio", "8086", "2668", "Intel HD Audio (AHI 6.6)"),
+        ("xHCI_USB",       "1b36", "000d", "xHCI USB 3.x Host Controller"),
+    ]:
+        ep = os.path.join(sys_dir, "Expansion", exp_n)
+        with open(ep, "w") as f:
+            f.write(f"$VER: {exp_n} 47.1 (25.12.2026)\nMANUF={manuf}\nPRODUCT={prod}\nDESC={desc}\n")
+        with open(ep + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (115, 125, 145)))
+
+    # Modules README & S: helper scripts (Startup-Sequence/User-Startup written by mkusbimg.py)
+    mod_rm = os.path.join(sys_dir, "Modules", "README.txt")
+    with open(mod_rm, "w") as f:
+        f.write("SYS:Modules/ - Place disk/RAM-loadable Hunk .library/.device modules here.\n"
+                "Run 'LoadModule LIST' or 'LoadModule AUTO' in AmigaShell.\n")
+    with open(mod_rm + ".info", "wb") as f:
+        f.write(build_info_bytes(4, (75, 120, 185), default_tool="SYS:Utilities/More"))
+
+    s_scripts = {
+        "SPat": ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} FILES NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:spat.tmp\nExecute T:spat.tmp\nDelete >NIL: T:spat.tmp\n",
+        "DPat": ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat.tmp\nExecute T:dpat.tmp\nDelete >NIL: T:dpat.tmp\n",
+        "PCD": ".key dir\n.bra {\n.ket }\nSetEnv OLDCD \"`CD`\"\nCD {dir}\n",
+        "Ed-Startup": "; AmigaOS68k Ed Startup\n",
+        "Shell-Startup": "; AmigaShell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
+        "Network-Startup": "; AmigaOS68k Network Startup (DHCP auto-configured by e1000e)\n",
+    }
+    for sname, sbody in s_scripts.items():
+        sp = os.path.join(sys_dir, "S", sname)
+        if not os.path.exists(sp):
+            with open(sp, "w") as f:
+                f.write(sbody)
+            os.chmod(sp, 0o755)
 
     def build_ahim_iff(drv_name, mode_defs):
         def iff_chunk(cid, payload):
@@ -1172,19 +1427,112 @@ def main():
     with open(os.path.join(sys_dir, "Devs", "AudioModes", "FILESAVE"), "wb") as f:
         f.write(filesave_ahim)
 
-    for dfi, wt, col in [("def_disk", 1, (46,105,181)), ("def_RAM", 1, (185,155,40)), ("def_drawer", 2, (95,125,175)),
-                         ("def_tool", 3, (150,150,155)), ("def_project", 4, (70,120,190)), ("def_trashcan", 5, (130,130,135)),
-                         ("def_picture", 4, (200,70,70)), ("def_sound", 4, (65,165,90)), ("def_ascii", 4, (75,120,185)),
-                         ("def_guide", 4, (210,165,50)), ("def_pdf", 4, (190,55,55)), ("def_monitor", 3, (60,120,190)),
-                         ("def_mp3", 4, (60,175,95)), ("def_flac", 4, (45,150,110)), ("def_mp4", 4, (215,115,40)),
-                         ("def_avi", 4, (205,100,45)), ("def_mpg", 4, (195,90,55)), ("def_movie", 4, (215,120,40)),
-                         ("def_gif", 4, (210,75,75)), ("def_webp", 4, (195,65,95)),
-                         ("def_zip", 4, (70,100,175)), ("def_7z", 4, (85,80,170)), ("def_archive", 4, (80,95,165)),
-                         ("def_rar", 4, (110,80,175)), ("def_bzip2", 4, (75,110,170)), ("def_xz", 4, (65,95,160)),
-                         ("def_adf", 4, (45,130,195)), ("def_hdf", 4, (55,115,180)), ("def_iso", 4, (80,145,205)),
-                         ("def_diskimage", 4, (50,125,190))]:
+    # 5g. Prefs/Presets/ (6 ILBM Backdrops, 3 ILBM Pointers, 3 8SVX Sounds, 4 Palettes)
+    def write_ilbm_preset(subdir, name, w, h, fn, nplanes=4):
+        im = Image.new("RGB", (w, h), (150, 150, 155))
+        dr = ImageDraw.Draw(im)
+        fn(im, dr, w, h)
+        p = os.path.join(sys_dir, "Prefs", "Presets", subdir, name)
+        with open(p, "wb") as f:
+            f.write(encode_ilbm_bytes(im, nplanes))
+        with open(p + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (140, 100, 175), default_tool="SYS:Utilities/MultiView"))
+
+    write_ilbm_preset("Backdrops", "Classic_Grid.ilbm", 64, 64, lambda im, dr, w, h: (
+        dr.rectangle([0, 0, w-1, h-1], fill=(160, 160, 165)),
+        [dr.line([(i, 0), (i, h)], fill=(130, 130, 140)) for i in range(0, w, 16)],
+        [dr.line([(0, i), (w, i)], fill=(130, 130, 140)) for i in range(0, h, 16)],
+    ))
+    write_ilbm_preset("Backdrops", "Amiga_Check.ilbm", 64, 64, lambda im, dr, w, h: (
+        [dr.rectangle([x, y, x+7, y+7], fill=(145, 150, 160) if ((x+y)//8)&1 else (175, 180, 188))
+         for y in range(0, h, 8) for x in range(0, w, 8)],
+    ))
+    write_ilbm_preset("Backdrops", "OS32_Slate.ilbm", 64, 64, lambda im, dr, w, h: (
+        [dr.line([(0, y), (w, y)], fill=(110+y//2, 120+y//2, 138+y//2)) for y in range(h)],
+    ))
+    write_ilbm_preset("Backdrops", "Boing_Tile.ilbm", 64, 64, lambda im, dr, w, h: (
+        dr.rectangle([0, 0, w-1, h-1], fill=(145, 145, 150)),
+        dr.ellipse([12, 12, 52, 52], fill=(220, 45, 45), outline=(255, 255, 255)),
+    ))
+    write_ilbm_preset("Backdrops", "Marble.ilbm", 64, 64, lambda im, dr, w, h: (
+        [[im.putpixel((x, y), (165 + int(20*math.sin(x*0.2 + y*0.15)), 165 + int(20*math.sin(x*0.2 + y*0.15)), 172 + int(18*math.sin(x*0.2 + y*0.15))))
+          for x in range(w)] for y in range(h)],
+    ))
+    write_ilbm_preset("Backdrops", "Blueprint.ilbm", 64, 64, lambda im, dr, w, h: (
+        dr.rectangle([0, 0, w-1, h-1], fill=(35, 75, 135)),
+        [dr.line([(i, 0), (i, h)], fill=(70, 120, 185)) for i in range(0, w, 16)],
+        [dr.line([(0, i), (w, i)], fill=(70, 120, 185)) for i in range(0, h, 16)],
+    ))
+    for pname, col1, col2 in [
+        ("Classic_OS31.ilbm", (220, 60, 40), (20, 20, 20)),
+        ("Modern_OS32.ilbm",  (60, 130, 220), (255, 255, 255)),
+        ("HighContrast.ilbm", (255, 230, 0), (0, 0, 0)),
+    ]:
+        write_ilbm_preset("Pointers", pname, 32, 32, lambda im, dr, w, h, c1=col1, c2=col2: (
+            dr.rectangle([0, 0, w-1, h-1], fill=(170, 170, 170)),
+            dr.polygon([(4, 2), (4, 24), (10, 18), (15, 28), (19, 26), (14, 16), (22, 16)], fill=c1, outline=c2),
+        ), nplanes=3)
+
+    def write_8svx_freq(path, freqs, dur_s=0.35):
+        rate = 8000
+        n = int(rate * dur_s)
+        samples = bytearray()
+        for i in range(n):
+            t = i / rate
+            env = max(0.0, 1.0 - t / dur_s)
+            v = sum(math.sin(2*math.pi*fr*t) for fr in freqs) * (80.0 / len(freqs)) * env
+            samples.append(int(max(-127, min(127, v))) & 0xFF)
+        vhdr = wbe32(n) + wbe32(0) + wbe32(0) + wbe16(rate) + bytes([1, 0]) + wbe32(0x10000)
+        chunks = b"VHDR" + wbe32(len(vhdr)) + vhdr + b"BODY" + wbe32(len(samples)) + bytes(samples)
+        with open(path, "wb") as f:
+            f.write(b"FORM" + wbe32(4 + len(chunks)) + b"8SVX" + chunks)
+        with open(path + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (65, 165, 90), default_tool="SYS:Utilities/MultiView"))
+
+    write_8svx_freq(os.path.join(sys_dir, "Prefs", "Presets", "Sounds", "Beep.8svx"), [880.0], 0.2)
+    write_8svx_freq(os.path.join(sys_dir, "Prefs", "Presets", "Sounds", "Chime.8svx"), [440.0, 554.37, 659.25], 0.45)
+    write_8svx_freq(os.path.join(sys_dir, "Prefs", "Presets", "Sounds", "Boing.8svx"), [220.0, 330.0], 0.35)
+
+    for pal_n, colors in [
+        ("OS31_4Color.pre",   ["#AAAAAA", "#000000", "#FFFFFF", "#6688BB"]),
+        ("MagicWB_8Color.pre",["#959595", "#000000", "#FFFFFF", "#3B67A2", "#7B7B7B", "#AFAFAF", "#AA907C", "#FFA997"]),
+        ("OS32_Glow.pre",     ["#BBBBBC", "#111111", "#FFFFFF", "#4477BB", "#888899", "#CCCCCC", "#EEAA44", "#55AA77"]),
+        ("Classic_13.pre",    ["#0055AA", "#FFFFFF", "#000022", "#FF8800"]),
+    ]:
+        pp = os.path.join(sys_dir, "Prefs", "Presets", "Palettes", pal_n)
+        with open(pp, "w") as f:
+            f.write(f"$VER: {pal_n} 47.1 (25.12.2026)\nPALETTE={','.join(colors)}\n")
+        with open(pp + ".info", "wb") as f:
+            f.write(build_info_bytes(4, (220, 90, 70)))
+
+    # 5h. Prefs/Env-Archive/Sys/ DefIcons (56 GlowIcons + deficons.prefs)
+    for dfi, wt, col in [
+        ("def_disk", 1, (46,105,181)), ("def_RAM", 1, (185,155,40)), ("def_drawer", 2, (95,125,175)),
+        ("def_tool", 3, (150,150,155)), ("def_project", 4, (70,120,190)), ("def_trashcan", 5, (130,130,135)),
+        ("def_picture", 4, (200,70,70)), ("def_sound", 4, (65,165,90)), ("def_ascii", 4, (75,120,185)),
+        ("def_text", 4, (75,120,185)), ("def_guide", 4, (210,165,50)), ("def_amigaguide", 4, (210,165,50)),
+        ("def_pdf", 4, (190,55,55)), ("def_monitor", 3, (60,120,190)),
+        ("def_ilbm", 4, (210,60,60)), ("def_png", 4, (200,70,90)), ("def_jpeg", 4, (195,80,75)),
+        ("def_bmp", 4, (210,110,40)), ("def_gif", 4, (210,75,75)), ("def_webp", 4, (195,65,95)),
+        ("def_8svx", 4, (60,170,90)), ("def_wav", 4, (60,170,105)), ("def_midi", 4, (65,165,115)),
+        ("def_mp3", 4, (60,175,95)), ("def_flac", 4, (45,150,110)),
+        ("def_anim", 4, (215,110,45)), ("def_mp4", 4, (215,115,40)), ("def_avi", 4, (205,100,45)),
+        ("def_mpg", 4, (195,90,55)), ("def_movie", 4, (215,120,40)),
+        ("def_zip", 4, (70,100,175)), ("def_7z", 4, (85,80,170)), ("def_archive", 4, (80,95,165)),
+        ("def_rar", 4, (110,80,175)), ("def_bzip2", 4, (75,110,170)), ("def_xz", 4, (65,95,160)),
+        ("def_lha", 4, (85,95,155)), ("def_tar", 4, (75,105,160)), ("def_gzip", 4, (70,105,170)),
+        ("def_adf", 4, (45,130,195)), ("def_hdf", 4, (55,115,180)), ("def_iso", 4, (80,145,205)),
+        ("def_diskimage", 4, (50,125,190)),
+        ("def_html", 4, (35,120,210)), ("def_rexx", 4, (145,95,155)), ("def_script", 4, (130,120,80)),
+        ("def_c", 4, (60,130,180)), ("def_h", 4, (80,140,190)), ("def_font", 4, (110,110,190)),
+        ("def_keymap", 4, (130,100,175)), ("def_prefs", 4, (185,65,65)), ("def_kickstart", 4, (165,75,150)),
+        ("def_cd0", 1, (80,145,205)), ("def_df0", 1, (45,130,195)), ("def_pc0", 1, (70,150,110)),
+        ("def_rad", 1, (185,155,40)),
+    ]:
         with open(os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys", f"{dfi}.info"), "wb") as f:
             f.write(build_info_bytes(wt, col))
+    with open(os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys", "deficons.prefs"), "w") as f:
+        f.write("$VER: deficons.prefs 47.1 (25.12.2026)\nMODE=DATATYPE_MATCH\nCOUNT=56\n")
 
     # 6. Authentic Sample Media Files (Colour + Monochrome)
     samp = os.path.join(sys_dir, "Samples")
@@ -1971,14 +2319,24 @@ def main():
     drawer_defs = [
         ("System", (60,110,175)), ("Utilities", (60,145,110)), ("Tools", (185,115,45)),
         ("Tools/Commodities", (155,75,160)), ("Prefs", (185,65,65)), ("Prefs/Presets", (175,90,90)),
-        ("Fonts", (110,110,190)), ("Samples", (60,150,170)), ("Samples/Web", (45,130,195)), ("Downloads", (45,125,215)), ("Trashcan", (130,130,135)),
+        ("Prefs/Presets/Backdrops", (140,100,175)), ("Prefs/Presets/Pointers", (220,90,70)),
+        ("Prefs/Presets/Sounds", (65,165,90)), ("Prefs/Presets/Palettes", (215,130,50)),
+        ("Prefs/Env-Archive/Sys", (165,85,120)),
+        ("Fonts", (110,110,190)), ("Fonts/_Bullet", (130,115,195)),
+        ("Fonts/_TrueType", (120,125,205)), ("Fonts/_OpenType", (105,130,210)),
+        ("Samples", (60,150,170)), ("Samples/Web", (45,130,195)), ("Downloads", (45,125,215)), ("Trashcan", (130,130,135)),
         ("WBStartup", (80,160,120)), ("Devs", (95,120,165)), ("Devs/Monitors", (60,120,195)),
         ("Devs/DOSDrivers", (105,130,165)), ("Devs/Keymaps", (130,100,175)), ("Devs/Printers", (135,145,160)),
         ("Devs/AHI", (65,165,135)), ("Devs/AudioModes", (75,155,120)), ("Devs/MIDI", (65,165,115)), ("Devs/Scanners", (90,145,195)), ("Libs/Picasso96", (55,115,205)),
         ("Devs/DataTypes", (100,140,200)), ("Storage", (115,125,135)), ("Storage/Monitors", (85,115,160)),
         ("Storage/DOSDrivers", (110,125,150)), ("Storage/Keymaps", (125,100,155)), ("Storage/Printers", (130,135,145)),
-        ("Locale", (60,145,100)), ("Classes", (125,95,150)), ("Expansion", (115,115,125)),
-        ("C", (75,110,150)), ("S", (130,120,80)), ("L", (90,110,140)), ("Libs", (100,105,165)), ("Rexxc", (145,95,155)),
+        ("Storage/DataTypes", (100,140,200)),
+        ("Locale", (60,145,100)), ("Locale/Catalogs", (70,155,105)), ("Locale/Countries", (75,150,115)),
+        ("Locale/Languages", (80,145,120)), ("Locale/Help", (210,165,50)), ("Locale/Help/english", (210,165,50)),
+        ("Classes", (125,95,150)), ("Classes/DataTypes", (100,140,200)), ("Classes/Gadgets", (135,105,165)),
+        ("Classes/Images", (150,115,175)), ("Expansion", (115,115,125)), ("Modules", (125,140,160)),
+        ("C", (75,110,150)), ("S", (130,120,80)), ("L", (90,110,140)), ("L/FileSystem_Trans", (95,120,145)),
+        ("Libs", (100,105,165)), ("Rexxc", (145,95,155)),
         ("NDK", (200,160,50)), ("MUI", (105,75,180)), ("MUI/Libs", (100,105,165)),
         ("MUI/Libs/mui", (120,85,185)), ("MUI/Demos", (75,145,195)), ("MUI/Docs", (205,165,65)),
     ]
@@ -1993,7 +2351,8 @@ def main():
         "System": [
             ("Shell",(43,76,126)), ("CLI",(43,76,126)), ("Format",(180,80,40)), ("HDToolBox",(110,110,120)),
             ("FixFonts",(180,140,40)), ("Intellifont",(200,150,40)), ("RexxMast",(80,130,180)),
-            ("DiskCopy",(160,100,60)), ("NoFastMem",(130,90,90)), ("Find",(70,140,170)), ("Help",(70,160,120)),
+            ("DiskCopy",(160,100,60)), ("NoFastMem",(130,90,90)), ("FastMemFirst",(80,155,110)),
+            ("DiskDoctor",(195,95,55)), ("Find",(70,140,170)), ("Help",(70,160,120)),
         ],
         "Utilities": [
             ("MultiView",(200,65,65)), ("Clock",(70,130,200)), ("More",(120,140,160)),
@@ -2003,6 +2362,7 @@ def main():
             ("Calculator",(68,170,85)), ("IconEdit",(200,100,60)), ("TextEdit",(70,120,190)),
             ("MEmacs",(70,120,190)), ("EditPad",(80,130,185)), ("Colors",(210,95,85)),
             ("ShowConfig",(120,120,140)), ("KeyShow",(140,100,180)), ("FontViewer",(220,170,40)),
+            ("HDBackup",(145,115,65)), ("DiskImage",(55,130,195)),
             ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("BP7IDE",(20,50,175)), ("CMD",(150,150,155)),
             ("AmigaWebIRC",(40,145,195)), ("AmiTelnet",(55,105,155)), ("AmigaFTP60",(65,155,115)), ("AmiJS",(205,165,45)),
             ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
@@ -2012,6 +2372,7 @@ def main():
             ("Exchange",(150,70,170)), ("AutoPoint",(90,140,190)), ("ClickToFront",(90,140,190)),
             ("Blanker",(50,60,120)), ("MouseBlanker",(80,90,120)), ("NoCapsLock",(180,90,80)),
             ("FKey",(200,140,40)), ("CrossDOS",(70,150,110)), ("DefIcons",(145,120,190)),
+            ("IHelp",(65,140,210)),
         ],
         "Prefs": [
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
@@ -2024,6 +2385,14 @@ def main():
             ("MUI",(105,75,180)), ("PSI",(85,125,195)),
         ],
     }
+    app_tooltypes = {
+        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/AmigaShell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
+        ("Utilities", "Clock"): ["DIGITAL=NO", "SECONDS=YES"],
+        ("Utilities", "MultiView"): ["WINDOW=YES", "CLIPUNIT=0"],
+        ("Utilities", "More"): ["WINDOW=YES"],
+        ("Utilities", "AmigaGuide"): ["PUBSCREEN=Workbench"],
+        ("Tools/Commodities", "IHelp"): ["CX_POPUP=YES", "CX_POPKEY=ctrl alt h"],
+    }
     for sub, items in apps.items():
         os.makedirs(os.path.join(sys_dir, sub), exist_ok=True)
         for nm, col in items:
@@ -2035,7 +2404,8 @@ def main():
             elif sub == "Prefs" and nm == "Memory": wbapp = "MemPrefs"
             else: wbapp = nm
             with open(p, "w") as f: f.write(f"WBAPP={wbapp}\n")
-            with open(p + ".info", "wb") as f: f.write(build_info_bytes(3, col))
+            with open(p + ".info", "wb") as f:
+                f.write(build_info_bytes(3, col, tooltypes=app_tooltypes.get((sub, nm))))
     os.makedirs(os.path.join(sys_dir, "MUI", "Demos"), exist_ok=True)
     with open(os.path.join(sys_dir, "MUI", "Demos", "MUIShowcase.info"), "wb") as f:
         f.write(build_info_bytes(3, (75, 145, 195)))
@@ -2060,7 +2430,7 @@ def main():
         f.write(build_info_bytes(1, (66, 133, 244), tooltypes=["ACTIVATE=1"]))
     mgd = os.path.join(sys_dir, "C", "MountGDrive")
     with open(mgd, "w") as f:
-        f.write("#!AMIGACMD\nMountGDrive\n")
+        f.write("#!AMIGACMD MountGDrive\n$VER: MountGDrive 47.1 (25.12.2026) AmigaOS68k Clean-Room\n")
     os.chmod(mgd, 0o755)
     gd_env = os.path.join(sys_dir, "Prefs", "Env-Archive", "GDrive")
     os.makedirs(gd_env, exist_ok=True)
@@ -2090,6 +2460,7 @@ def main():
         ("FKey",         (200,140,40), -5),
         ("CrossDOS",     (70,150,110), -6),
         ("DefIcons",     (145,120,190),-7),
+        ("IHelp",        (65,140,210), -8),
     ]
     for nm, col, pri in wbstartup_items:
         p = os.path.join(sys_dir, "WBStartup", nm)

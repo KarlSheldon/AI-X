@@ -36,6 +36,8 @@ void wb_app_help(const char *topic);
 void wb_app_nofastmem(void);
 void wb_app_unarc(const char *path);
 void wb_app_installer(const char *script);
+void wb_app_diskdoctor(const char *vol);
+void wb_app_fastmemfirst(void);
 
 /* Tools (SYS:Tools/) */
 void wb_app_calculator(void);
@@ -57,6 +59,8 @@ void wb_app_scanner_ex(int mode_override, int cx, int cy, int cw, int ch, int sw
 void wb_app_prepcard(void);
 void wb_app_lacer(void);
 void wb_app_colors(void);
+void wb_app_hdbackup(void);
+void wb_app_diskimage(void);
 
 /* Commodities (SYS:Tools/Commodities/) */
 void wb_commodities_register_defaults(void);
@@ -65,6 +69,7 @@ void wb_app_blanker_prefs(void);
 void wb_app_fkey_prefs(void);
 void wb_app_crossdos_prefs(void);
 void wb_app_deficons_prefs(void);
+void wb_app_ihelp(void);
 
 /* Prefs (SYS:Prefs/) */
 void wb_prefs_apply_all(void);

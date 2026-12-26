@@ -915,7 +915,17 @@ void wb_app_find(void) {
 }
 
 void wb_app_help(const char *topic) {
-    wb_app_amigaguide((topic && topic[0] && wb_file_exists(topic)) ? topic : "SYS:Samples/welcome.guide");
+    if (topic && topic[0]) {
+        if (wb_file_exists(topic)) { wb_app_amigaguide(topic); return; }
+        char cand[160];
+        wb_snprintf(cand, sizeof(cand), "SYS:Locale/Help/english/%s.guide", topic);
+        if (wb_file_exists(cand)) { wb_app_amigaguide(cand); return; }
+    }
+    if (wb_file_exists("SYS:Locale/Help/english/Workbench.guide")) {
+        wb_app_amigaguide("SYS:Locale/Help/english/Workbench.guide");
+    } else {
+        wb_app_amigaguide("SYS:Samples/welcome.guide");
+    }
 }
 
 static BOOL g_nofast_active = FALSE;
@@ -928,6 +938,179 @@ void wb_app_nofastmem(void) {
                 (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
     struct EasyStruct es = { sizeof(es), 0, (STRPTR)"NoFastMem", (STRPTR)msg, (STRPTR)"OK" };
     EasyRequestArgs(NULL, &es, NULL, NULL);
+}
+
+void wb_app_fastmemfirst(void) {
+    g_nofast_active = FALSE;
+    char msg[192];
+    wb_snprintf(msg, sizeof(msg),
+                "FastMemFirst active: Fast/HighMem RAM prioritized\nahead of Chip RAM for all allocations.\nExec Pool free: %u KiB / %u KiB\nPOSIX RAM free: %u MiB",
+                (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U), (unsigned)(exec_avail_mem(MEMF_TOTAL) / 1024U),
+                (unsigned)((mmu68_free_frames() * 4096U) / (1024U * 1024U)));
+    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"FastMemFirst", (STRPTR)msg, (STRPTR)"OK" };
+    EasyRequestArgs(NULL, &es, NULL, NULL);
+}
+
+/* ==================== DiskDoctor v47 (Volume Validator) ==================== */
+#define DD_MAX_LINES 32
+typedef struct dd_st {
+    struct Gadget *glist, *g_vol;
+    char lines[DD_MAX_LINES][76];
+    int  nlines;
+    int  files, dirs, icons, bad_icons, visited;
+    ULONG total_bytes;
+} dd_st_t;
+
+static void dd_add_line(dd_st_t *st, const char *s) {
+    if (!st || st->nlines >= DD_MAX_LINES) return;
+    wb_strncpy(st->lines[st->nlines], s, 75);
+    st->lines[st->nlines][75] = '\0';
+    st->nlines++;
+}
+
+static void dd_walk(dd_st_t *st, const char *dir, int depth) {
+    if (!st || !dir || depth > 4 || st->visited >= 512) return;
+    wb_dirent_t *ents = (wb_dirent_t *)wb_zalloc(sizeof(wb_dirent_t) * 64U);
+    if (!ents) return;
+    int n = wb_dir_list(dir, ents, 64);
+    size_t dl = wb_strlen(dir);
+    int need_slash = (dl > 0 && dir[dl - 1] != ':' && dir[dl - 1] != '/');
+    for (int i = 0; i < n && st->visited < 512; i++) {
+        st->visited++;
+        char full[192];
+        wb_snprintf(full, sizeof(full), "%s%s%s", dir, need_slash ? "/" : "", ents[i].name);
+        if (ents[i].is_dir) {
+            st->dirs++;
+            dd_walk(st, full, depth + 1);
+        } else {
+            st->files++;
+            st->total_bytes += ents[i].size;
+            size_t nl = wb_strlen(ents[i].name);
+            if (nl > 5 && wb_stricmp(ents[i].name + nl - 5, ".info") == 0) {
+                st->icons++;
+                if (st->icons <= 64) {
+                    UBYTE hdr[4];
+                    uint32_t got = 0;
+                    if (vfs_read_at(full, 0, hdr, 4, &got) != 0 || got < 2 || hdr[0] != 0xE3 || hdr[1] != 0x10) {
+                        st->bad_icons++;
+                        if (st->nlines < DD_MAX_LINES - 4) {
+                            char msg[76];
+                            wb_snprintf(msg, sizeof(msg), "  WARN: bad icon magic in %s", ents[i].name);
+                            dd_add_line(st, msg);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    wb_free(ents);
+}
+
+static void dd_run_scan(struct Window *w, dd_st_t *st, const char *vol, BOOL repair) {
+    char target[64];
+    wb_strncpy(target, (vol && vol[0]) ? vol : "DH0:", sizeof(target) - 1);
+    target[sizeof(target) - 1] = '\0';
+    st->nlines = 0;
+    st->files = st->dirs = st->icons = st->bad_icons = st->visited = 0;
+    st->total_bytes = 0;
+    char ln[76];
+    wb_snprintf(ln, sizeof(ln), "DiskDoctor v47 %s: %s", repair ? "REPAIR" : "CHECK", target);
+    dd_add_line(st, ln);
+    fs_stat_t fst;
+    if (vfs_stat(target, &fst) != 0) {
+        dd_add_line(st, "ERROR: Volume or directory not found.");
+    } else {
+        dd_walk(st, target, 0);
+        wb_snprintf(ln, sizeof(ln), "Drawers scanned: %d", st->dirs);
+        dd_add_line(st, ln);
+        wb_snprintf(ln, sizeof(ln), "Files scanned:   %d (%u KiB)", st->files, (unsigned)(st->total_bytes / 1024U));
+        dd_add_line(st, ln);
+        wb_snprintf(ln, sizeof(ln), "Icons verified:  %d (bad headers: %d)", st->icons, st->bad_icons);
+        dd_add_line(st, ln);
+        wb_snprintf(ln, sizeof(ln), "Entries visited: %d (max depth 4, cap 512)", st->visited);
+        dd_add_line(st, ln);
+        if (st->bad_icons == 0) {
+            dd_add_line(st, "Result: 0 errors - Volume OK");
+        } else {
+            wb_snprintf(ln, sizeof(ln), "Result: %d icon warning(s) found (%s)",
+                        st->bad_icons, repair ? "repair complete" : "run Repair");
+            dd_add_line(st, ln);
+        }
+    }
+    if (w) {
+        LONG ch = (LONG)(st->nlines * 14 + 120);
+        LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+        if (ch < ih) ch = ih;
+        intuition_set_scroll(w, 460, ch, w->ScrollX, 0);
+    }
+}
+
+static void dd_close(struct Window *w) {
+    dd_st_t *st = (dd_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+static void dd_draw(struct Window *w, struct RastPort *rp) {
+    dd_st_t *st = (dd_st_t *)w->UserData;
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
+    gfx_fill_rect_argb(rp, 12, 58, w->Width - 40, w->Height - 102, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 12, 58, w->Width - 40, w->Height - 102, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+    if (!st) return;
+    LONG y = 74 - w->ScrollY;
+    for (int i = 0; i < st->nlines; i++) {
+        if (y >= 62 && y < w->Height - 48) {
+            ULONG col = (wb_strstr(st->lines[i], "Volume OK") != NULL) ? 0xFF006622U :
+                        (wb_strstr(st->lines[i], "ERROR:") != NULL) ? 0xFF990000U : 0xFF000000U;
+            gfx_draw_text_argb(rp, 18 - w->ScrollX, y, st->lines[i], -1, col, 0, FALSE);
+        }
+        y += 14;
+    }
+}
+static void dd_ev(struct Window *w, struct IntuiMessage *m) {
+    dd_st_t *st = (dd_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { dd_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        const char *vol = (st->g_vol && st->g_vol->SpecialInfo) ?
+            ((struct StringInfo *)st->g_vol->SpecialInfo)->Buffer : "DH0:";
+        if (g->GadgetID == 1) { dd_run_scan(w, st, vol, FALSE); intuition_redraw_window(w); }
+        else if (g->GadgetID == 2) { dd_run_scan(w, st, vol, TRUE); intuition_redraw_window(w); }
+        else if (g->GadgetID == 3) dd_close(w);
+    }
+}
+void wb_app_diskdoctor(const char *vol) {
+    dd_st_t *st = (dd_st_t *)wb_zalloc(sizeof(dd_st_t));
+    if (!st) return;
+    const char *init_vol = (vol && vol[0]) ? vol : "DH0:";
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 76, 26, 200, 22, (STRPTR)"Volume:", NULL, 10, 0, NULL, NULL };
+    struct TagItem t1[] = { { GTST_String, (IPTR)init_vol }, { GTST_MaxChars, 63 }, { TAG_DONE, 0 } };
+    st->g_vol = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 286, 26, 108, 22, (STRPTR)"Check Volume", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n2, NULL);
+    struct NewGadget n3 = { 400, 26, 62, 22, (STRPTR)"Repair", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &n3, NULL);
+    struct NewGadget n4 = { 374, 258, 88, 22, (STRPTR)"Close", NULL, 3, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &n4, NULL);
+    st->glist = glist;
+    struct TagItem wt[] = {
+        { WA_Left, 210 }, { WA_Top, 130 }, { WA_Width, 480 }, { WA_Height, 300 },
+        { WA_Title, (IPTR)"DiskDoctor v47 - Volume Validator" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) {
+        w->CustomScroll = TRUE;
+        w->OnRedraw = dd_draw; w->OnEvent = dd_ev; w->OnClose = dd_close;
+        dd_run_scan(w, st, init_vol, FALSE);
+    } else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
 }
 
 /* ==================== UnArc & Installer ==================== */

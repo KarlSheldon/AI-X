@@ -103,6 +103,7 @@ static void blanker_cmd(LONG cmd)  { if (cmd == CXCMD_APPEAR) wb_app_blanker_pre
 static void fkey_cmd(LONG cmd)     { if (cmd == CXCMD_APPEAR) wb_app_fkey_prefs(); }
 static void crossdos_cmd(LONG cmd) { if (cmd == CXCMD_APPEAR) wb_app_crossdos_prefs(); }
 static void deficons_cmd(LONG cmd) { if (cmd == CXCMD_APPEAR) wb_app_deficons_prefs(); }
+static void ihelp_cmd(LONG cmd)    { if (cmd == CXCMD_APPEAR) wb_app_ihelp(); }
 
 void wb_commodities_register_defaults(void) {
     if (cx_broker_count() > 0) return;
@@ -121,9 +122,10 @@ void wb_commodities_register_defaults(void) {
         { "FKey",         "FKey v40",         "Shift+F1..F4 hotkeys",                   COF_SHOW_HIDE, TRUE,  fkey_cmd },
         { "CrossDOS",     "CrossDOS v40",     "PC/FAT volume & CR/LF toggle",           COF_SHOW_HIDE, TRUE,  crossdos_cmd },
         { "DefIcons",     "DefIcons v40",     "Default file-type icon associations",    COF_SHOW_HIDE, TRUE,  deficons_cmd },
+        { "IHelp",        "IHelp v47",        "Workbench & Intuition hotkey help",      COF_SHOW_HIDE, TRUE,  ihelp_cmd },
     };
     LONG err = 0;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         struct NewBroker nb = { 5, 0, defs[i].name, defs[i].title, defs[i].descr, 0, defs[i].flags, 0, 0, NULL, 0 };
         struct CxObj *b = CxBroker(&nb, &err);
         if (!b) continue;
@@ -371,13 +373,23 @@ void wb_app_crossdos_prefs(void) {
 static void deficons_draw(struct Window *w, struct RastPort *rp) {
     gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFBBBBBCU);
     gfx_draw_text_argb(rp, 12, 18, "Default Icon Associations (ENVARC:Sys/):", -1, 0xFF002255U, 0, FALSE);
-    wb_dirent_t *ents = (wb_dirent_t *)wb_zalloc(sizeof(wb_dirent_t) * 32U);
+    wb_dirent_t *ents = (wb_dirent_t *)wb_zalloc(sizeof(wb_dirent_t) * 96U);
     if (!ents) return;
-    int n = wb_dir_list("ENVARC:Sys", ents, 32);
-    LONG y = 38;
-    for (int i = 0; i < n && y < w->Height - 36; i++) {
+    int n = wb_dir_list("ENVARC:Sys", ents, 96);
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        if (wb_strnicmp(ents[i].name, "def_", 4) == 0) count++;
+    }
+    LONG total_h = (LONG)(count * 15 + 48);
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    if (total_h < ih) total_h = ih;
+    intuition_set_scroll(w, 320, total_h, w->ScrollX, w->ScrollY);
+    LONG y = 38 - w->ScrollY;
+    for (int i = 0; i < n; i++) {
         if (wb_strnicmp(ents[i].name, "def_", 4) == 0) {
-            gfx_draw_text_argb(rp, 18, y, ents[i].name, -1, 0xFF000000U, 0, FALSE);
+            if (y >= 28 && y < w->Height - 18) {
+                gfx_draw_text_argb(rp, 18 - w->ScrollX, y, ents[i].name, -1, 0xFF000000U, 0, FALSE);
+            }
             y += 15;
         }
     }
@@ -391,6 +403,82 @@ void wb_app_deficons_prefs(void) {
         { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) w->OnRedraw = deficons_draw;
+    if (w) {
+        w->CustomScroll = TRUE;
+        w->OnRedraw = deficons_draw;
+        intuition_set_scroll(w, 320, 900, 0, 0);
+    }
+    intuition_redraw_all();
+}
+
+/* ==================== IHelp (SYS:Tools/Commodities/IHelp) ==================== */
+static const char *const g_ihelp_lines[] = {
+    "AmigaOS 3.2 / Workbench Hotkey Reference (IHelp v47)",
+    "----------------------------------------------------",
+    "Workbench & Menus:",
+    "  Right-Mouse Button       Open / select screen menu bar",
+    "  Amiga + N                Open Workbench Shell / CLI",
+    "  Amiga + O                Open selected icon / drawer",
+    "  Amiga + I                Show icon Information window",
+    "  Amiga + A                Select all icons in active drawer",
+    "  Amiga + E                Execute Command requester",
+    "  Amiga + R                Redraw / refresh active drawer",
+    "  Amiga + W                Close active drawer window",
+    "  Double-Click Icon        Launch app or open project",
+    "",
+    "Intuition Windows & Gadgets:",
+    "  Titlebar Drag            Move window",
+    "  Close Gadget (Top-Left)  Close window",
+    "  Depth Gadget (Top-Right) Cycle window front / back",
+    "  Zoom Gadget              Toggle alternate window size",
+    "  Size Gadget (Bot-Right)  Resize window dynamically",
+    "  V/H Scrollbars           Arrow step, page track, drag knob",
+    "",
+    "AmigaShell & CLI:",
+    "  Ctrl + C                 Break running command / app",
+    "  Up / Down Arrow          Command history recall",
+    "  Help <command>           Show OS 3.2 command documentation",
+    "  WBRun <app>              Launch Workbench app from CLI",
+    "",
+    "Commodities (SYS:Tools/Commodities/):",
+    "  Ctrl + Alt + H           Open IHelp window",
+    "  Shift + F1..F4           FKey user hotkeys",
+    "  Double-Click Window      ClickToFront depth raise",
+    "  Exchange                 Enable/disable active brokers",
+    NULL
+};
+
+static void ihelp_draw(struct Window *w, struct RastPort *rp) {
+    gfx_fill_rect_argb(rp, 0, 0, w->Width, w->Height, 0xFFFFFFFFU);
+    int cnt = 0;
+    while (g_ihelp_lines[cnt]) cnt++;
+    LONG total_h = (LONG)(cnt * 15 + 32);
+    LONG ih = w->Height - w->BorderTop - w->BorderBottom;
+    if (total_h < ih) total_h = ih;
+    intuition_set_scroll(w, 420, total_h, w->ScrollX, w->ScrollY);
+    LONG y = 18 - w->ScrollY;
+    for (int i = 0; i < cnt; i++) {
+        if (y >= 6 && y < w->Height - 16) {
+            ULONG col = (i == 0) ? 0xFF003388U :
+                        (g_ihelp_lines[i][0] != ' ' && g_ihelp_lines[i][0] != '\0' && i > 1) ? 0xFF114488U : 0xFF000000U;
+            gfx_draw_text_argb(rp, 12 - w->ScrollX, y, g_ihelp_lines[i], -1, col, 0, FALSE);
+        }
+        y += 15;
+    }
+}
+
+void wb_app_ihelp(void) {
+    struct TagItem wt[] = {
+        { WA_Left, 260 }, { WA_Top, 130 }, { WA_Width, 440 }, { WA_Height, 280 },
+        { WA_Title, (IPTR)"IHelp - Workbench Hotkeys" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
+        { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) {
+        w->CustomScroll = TRUE;
+        w->OnRedraw = ihelp_draw;
+        intuition_set_scroll(w, 420, 520, 0, 0);
+    }
     intuition_redraw_all();
 }

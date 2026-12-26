@@ -181,4 +181,17 @@ SYS:Tools/ReActionDemo --selftest --hold 3
 # Audit 100% NDK 3.2R4 public LVO coverage, neg_sz tables, and register ABI signatures
 python3 scripts/audit_ndk32_lvos.py --fd-dir /path/to/NDK3.2R4/FD
 python3 scripts/test_amiga_libs_qemu.sh   # runs live m68k Hunk LVO checks (incl. OS 3.2 blocks 12a..12h)
+
+# Audit AmigaOS 3.1/3.2 Workbench disk contents (drawers, .info, 10/10 fonts, 39/39 ReAction, 60 CTLG catalogs, Help, Presets)
+python3 scripts/audit_wb_disk.py
+
+# New standard Workbench utilities, commodity & CLI commands
+Help Copy                                 # per-command help from SYS:Locale/Help/english/Copy.help
+Help DiskDoctor                           # help for DiskDoctor
+DiskDoctor DH0: CHECK                     # CLI volume & .info check (or omit args for GUI window)
+FastMemFirst                              # prioritize Fast/HighMem RAM & print Exec/POSIX free memory
+CRC32 S:Startup-Sequence                  # IEEE 802.3 CRC-32 checksum
+HDBackup                                  # launch HDBackup GUI (Tar cf / Tar tf)
+DiskImage                                 # launch DiskImage GUI (MountImage / Unmount / DAControl INFO)
+IHelp                                     # launch IHelp hotkey reference commodity (Ctrl+Alt+H)
 ```

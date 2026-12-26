@@ -139,5 +139,8 @@ int dcmd_unarc_cli(const char *args);
 int dcmd_open(const char *args);
 int dcmd_wbrun(const char *args);
 int dcmd_flush(const char *args);
+int dcmd_diskdoctor(const char *args);
+int dcmd_fastmemfirst(const char *args);
+int dcmd_crc32(const char *args);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */
