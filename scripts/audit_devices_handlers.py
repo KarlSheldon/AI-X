@@ -34,11 +34,14 @@ DEVICES_23 = [
     "ahi.device", "narrator.device", "midi.device", "printer.device",
     "scanner.device", "serial.device", "parallel.device", "clipboard.device",
     "cd.device", "mfm.device", "carddisk.device",
+    "ahci.device", "nvme.device", "usbscsi.device", "usbhid.device",
+    "lpr.device", "nullmodem.device", "telser.device",
 ]
 
 HANDLERS_11 = [
     "NIL:", "NULL:", "CON:", "RAW:", "PIPE:", "QUEUE:",
     "AUX:", "SER:", "PRT:", "PAR:", "SPEAK:",
+    "FIFO:", "ZERO:", "RANDOM:", "CLIP:", "AUDIO:", "TCP:", "HTTP:",
 ]
 
 

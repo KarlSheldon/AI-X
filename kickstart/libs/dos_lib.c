@@ -6,6 +6,7 @@
 #include "k68_kernel.h"
 #include "utility/date.h"
 #include "devices/narrator_synth.h"
+#include "k68_net.h"
 
 #define DOS_MAX_FHS     48
 #define DOS_MAX_LOCKS   48
@@ -89,7 +90,22 @@ typedef struct dos_fh {
     int      unget_ch;
     int      eof;
     int      owns_close;
+    uint8_t  dev_kind;     /* 1=ZERO, 2=RANDOM, 3=CLIP, 4=AUDIO, 5=TCP, 6=HTTP */
+    uint8_t  clip_unit;
+    uint8_t  aud_bits;
+    uint8_t  aud_ch;
+    uint32_t aud_rate;
+    int      sock_fd;
 } dos_fh_t;
+
+static uint32_t g_dos_rng_state = 0xA5A55A5AU;
+static uint32_t dos_rng_next(void) {
+    if (g_dos_rng_state == 0U) g_dos_rng_state = k68_uptime_ms() ^ 0xA5A55A5AU;
+    uint32_t x = g_dos_rng_state;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    g_dos_rng_state = x;
+    return x;
+}
 
 #define DOS_MAX_PIPES 16
 #define DOS_PIPE_CAP  8192U
@@ -301,15 +317,17 @@ BPTR dos_Open(const char *name, LONG mode) {
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
-    if (k68_strnicmp(name, "PIPE:", 5) == 0 || k68_strnicmp(name, "QUEUE:", 6) == 0) {
+    if (k68_strnicmp(name, "PIPE:", 5) == 0 || k68_strnicmp(name, "QUEUE:", 6) == 0 || k68_strnicmp(name, "FIFO:", 5) == 0) {
         int is_q = (k68_strnicmp(name, "QUEUE:", 6) == 0);
+        int is_f = (k68_strnicmp(name, "FIFO:", 5) == 0);
         const char *raw_p = is_q ? (name + 6) : (name + 5);
         char pname[48];
         size_t pi = 0;
         if (is_q) { pname[pi++] = 'q'; pname[pi++] = ':'; }
+        else if (is_f) { pname[pi++] = 'f'; pname[pi++] = ':'; }
         while (*raw_p && *raw_p != '/' && pi + 1 < sizeof(pname)) pname[pi++] = *raw_p++;
         pname[pi] = '\0';
-        if ((is_q && pi == 2) || (!is_q && pi == 0)) k68_strcat(pname, "default");
+        if ((is_q && pi == 2) || (is_f && pi == 2) || (!is_q && !is_f && pi == 0)) k68_strcat(pname, "default");
         int pid = dos_pipe_find_or_alloc(pname, 1);
         if (pid < 0) { fh->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return 0; }
         fh->is_pipe = is_q ? 0 : 1;
@@ -326,6 +344,107 @@ BPTR dos_Open(const char *name, LONG mode) {
             g_pipes[pid].readers++;
         }
         k68_strncpy(fh->path, name, sizeof(fh->path) - 1);
+        dos_set_ioerr(0);
+        return MKBADDR(fh);
+    }
+    if (k68_strnicmp(name, "ZERO:", 5) == 0 || k68_strnicmp(name, "RANDOM:", 7) == 0) {
+        fh->dev_kind = (k68_strnicmp(name, "ZERO:", 5) == 0) ? 1U : 2U;
+        if (fh->dev_kind == 2U && g_dos_rng_state == 0U) g_dos_rng_state = k68_uptime_ms() ^ 0xA5A55A5AU;
+        fh->fh_Port = NULL;
+        fh->fh_Type = NULL;
+        dos_set_ioerr(0);
+        return MKBADDR(fh);
+    }
+    if (k68_strnicmp(name, "CLIP:", 5) == 0) {
+        fh->dev_kind = 3U;
+        const char *up = name + 5;
+        fh->clip_unit = (up[0] >= '0' && up[0] <= '3') ? (uint8_t)(up[0] - '0') : 0U;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
+        dos_set_ioerr(0);
+        return MKBADDR(fh);
+    }
+    if (k68_strnicmp(name, "AUDIO:", 6) == 0) {
+        fh->dev_kind = 4U;
+        fh->aud_rate = NARRATOR_SAMPLE_RATE;
+        fh->aud_bits = 16U;
+        fh->aud_ch = 1U;
+        const char *opt = name + 6;
+        while (*opt) {
+            if (k68_strnicmp(opt, "FREQUENCY/", 10) == 0) {
+                opt += 10; uint32_t v = 0;
+                while (*opt >= '0' && *opt <= '9') v = v * 10U + (uint32_t)(*opt++ - '0');
+                if (v >= 4000U && v <= 48000U) fh->aud_rate = v;
+            } else if (k68_strnicmp(opt, "BITS/", 5) == 0) {
+                opt += 5;
+                fh->aud_bits = (opt[0] == '8') ? 8U : 16U;
+            } else if (k68_strnicmp(opt, "CHANNELS/", 9) == 0) {
+                opt += 9;
+                fh->aud_ch = (opt[0] == '2') ? 2U : 1U;
+            } else opt++;
+        }
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
+        dos_set_ioerr(0);
+        return MKBADDR(fh);
+    }
+    if (k68_strnicmp(name, "TCP:", 4) == 0) {
+        const char *hp = name + 4;
+        char host[96]; size_t hi = 0;
+        while (*hp && *hp != '/' && *hp != ':' && hi + 1 < sizeof(host)) host[hi++] = *hp++;
+        host[hi] = '\0';
+        uint32_t port = 0U;
+        if (*hp == '/' || *hp == ':') {
+            hp++;
+            while (*hp >= '0' && *hp <= '9') port = port * 10U + (uint32_t)(*hp++ - '0');
+        }
+        if (!host[0] || port == 0U || port > 65535U) {
+            fh->in_use = 0; dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0;
+        }
+        uint32_t ip_be = 0U;
+        if (net_dns_resolve(host, &ip_be) != 0) {
+            fh->in_use = 0; dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0;
+        }
+        int s = bsd_socket(2, 1, 0);
+        if (s < 0) { fh->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return 0; }
+        k68_sockaddr_in_t sa;
+        k68_memset(&sa, 0, sizeof(sa));
+        sa.sin_family = 2;
+        sa.sin_port = (uint16_t)(((port & 0xFFU) << 8) | ((port >> 8) & 0xFFU));
+        sa.sin_addr = ip_be;
+        if (bsd_connect(s, &sa, sizeof(sa)) != 0) {
+            bsd_close_socket(s);
+            fh->in_use = 0; dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0;
+        }
+        fh->dev_kind = 5U;
+        fh->sock_fd = s;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
+        dos_set_ioerr(0);
+        return MKBADDR(fh);
+    }
+    if (k68_strnicmp(name, "HTTP:", 5) == 0) {
+        char url[224];
+        const char *hp = name + 5;
+        if (hp[0] == '/' && hp[1] == '/') hp += 2;
+        k68_snprintf(url, sizeof(url), "http://%s", hp);
+        uint32_t cap = 65536U;
+        uint8_t *buf = (uint8_t *)exec_alloc_mem(cap, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!buf) { fh->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return 0; }
+        uint32_t got_len = 0U;
+        int status = 0;
+        int hrc = net_http_get(url, (char *)buf, cap - 1U, &got_len, &status);
+        if (hrc != 0 || got_len == 0U) {
+            exec_free_mem(buf, cap);
+            fh->in_use = 0; dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0;
+        }
+        fh->dev_kind = 6U;
+        fh->spool_buf = buf;
+        fh->spool_len = got_len;
+        fh->spool_cap = cap;
+        fh->size = got_len;
+        fh->fh_Port = NULL;
+        fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
@@ -386,6 +505,29 @@ BPTR dos_Open(const char *name, LONG mode) {
     k68_strncpy(fh->path, px, sizeof(fh->path) - 1);
     fs_stat_t st;
     int exists = (vfs_stat(px, &st) == 0);
+    /* Lazy ENV: -> ENVARC: fallback */
+    if (!exists && mode == MODE_OLDFILE && k68_strnicmp(name, "ENV:", 4) == 0) {
+        char arc[192];
+        k68_snprintf(arc, sizeof(arc), "/sys/Prefs/Env-Archive/%s", name + 4);
+        fs_stat_t ast;
+        if (vfs_stat(arc, &ast) == 0 && !(ast.mode & FS_MODE_IFDIR) && ast.size <= 65536U) {
+            uint8_t *tmp = (uint8_t *)k68_malloc(ast.size ? ast.size : 1U);
+            if (tmp) {
+                uint32_t got_n = 0U;
+                if (vfs_read_all(arc, tmp, ast.size, &got_n) == 0) {
+                    /* Create parent directory under /ram/ENV/ if present */
+                    char pdir[192];
+                    k68_strncpy(pdir, px, sizeof(pdir) - 1);
+                    char *sl = NULL;
+                    for (char *q = pdir; *q; q++) if (*q == '/') sl = q;
+                    if (sl && sl != pdir) { *sl = '\0'; (void)vfs_mkdir(pdir); }
+                    (void)vfs_write_all(px, tmp, got_n);
+                    exists = (vfs_stat(px, &st) == 0);
+                }
+                k68_free(tmp);
+            }
+        }
+    }
     if (mode == MODE_OLDFILE) {
         if (!exists) {
             fh->in_use = 0; dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0;
@@ -460,6 +602,27 @@ BOOL dos_Close(BPTR fh_b) {
         kcon_printf("[SPEAK:] %s\n", ph);
         exec_free_mem(fh->spool_buf, fh->spool_cap);
         fh->spool_buf = NULL; fh->spool_len = 0; fh->spool_cap = 0;
+    } else if (fh->dev_kind == 3U && fh->spool_buf && fh->spool_len > 0) {
+        (void)sys_clip_write((int)fh->clip_unit, 0, fh->spool_buf, fh->spool_len);
+    } else if (fh->dev_kind == 4U && fh->spool_buf && fh->spool_len > 0) {
+        ULONG cap_s = 16000U;
+        ULONG n_s = 0U;
+        int16_t *pcm = (int16_t *)k68_malloc(cap_s * sizeof(int16_t));
+        if (pcm) {
+            ULONG step = (fh->aud_bits == 8U ? 1U : 2U) * (fh->aud_ch == 2U ? 2U : 1U);
+            for (ULONG off = 0; off + step <= fh->spool_len && n_s < cap_s; off += step) {
+                if (fh->aud_bits == 8U) {
+                    pcm[n_s++] = (int16_t)(((int)fh->spool_buf[off] - 128) << 8);
+                } else {
+                    pcm[n_s++] = (int16_t)(((uint16_t)fh->spool_buf[off] << 8) | fh->spool_buf[off + 1]);
+                }
+            }
+            if (n_s > 0U) narrator_play_pcm16(pcm, n_s, fh->aud_rate ? fh->aud_rate : NARRATOR_SAMPLE_RATE);
+            k68_free(pcm);
+        }
+    } else if (fh->dev_kind == 5U && fh->sock_fd >= 0) {
+        (void)bsd_close_socket(fh->sock_fd);
+        fh->sock_fd = -1;
     }
     if (fh->spool_buf) {
         exec_free_mem(fh->spool_buf, fh->spool_cap);
@@ -474,8 +637,32 @@ LONG dos_Read(BPTR fh_b, APTR buf, LONG len) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh || !buf || len < 0) { dos_set_ioerr(ERR_OBJECT_WRONG_TYPE); return -1; }
     if (len == 0) return 0;
-    if (fh->is_nil || fh->is_prt || fh->is_par || fh->is_speak) { fh->eof = 1; return 0; }
+    if (fh->is_nil || fh->is_prt || fh->is_par || fh->is_speak || fh->dev_kind == 4U) { fh->eof = 1; return 0; }
     uint8_t *dst = (uint8_t *)buf;
+    if (fh->dev_kind == 1U) { k68_memset(dst, 0, (size_t)len); dos_set_ioerr(0); return len; }
+    if (fh->dev_kind == 2U) {
+        for (LONG i = 0; i < len; i++) dst[i] = (uint8_t)(dos_rng_next() & 0xFFU);
+        dos_set_ioerr(0); return len;
+    }
+    if (fh->dev_kind == 3U) {
+        ULONG n = sys_clip_read((int)fh->clip_unit, (ULONG)fh->pos, dst, (ULONG)len);
+        fh->pos += n;
+        if (n == 0U) fh->eof = 1;
+        dos_set_ioerr(0); return (LONG)n;
+    }
+    if (fh->dev_kind == 5U) {
+        int r = bsd_recv(fh->sock_fd, dst, (uint32_t)len, 0);
+        if (r <= 0) { fh->eof = 1; return (r < 0) ? -1 : 0; }
+        dos_set_ioerr(0); return (LONG)r;
+    }
+    if (fh->dev_kind == 6U) {
+        if (!fh->spool_buf || fh->pos >= fh->spool_len) { fh->eof = 1; return 0; }
+        ULONG avail = fh->spool_len - (ULONG)fh->pos;
+        ULONG take = ((ULONG)len < avail) ? (ULONG)len : avail;
+        k68_memcpy(dst, fh->spool_buf + fh->pos, take);
+        fh->pos += take;
+        dos_set_ioerr(0); return (LONG)take;
+    }
     LONG got = 0;
     if (fh->unget_ch >= 0) {
         dst[got++] = (uint8_t)fh->unget_ch;
@@ -541,8 +728,22 @@ LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh || !buf || len < 0) { dos_set_ioerr(ERR_OBJECT_WRONG_TYPE); return -1; }
     if (len == 0) return 0;
-    if (fh->is_nil) return len;
+    if (fh->is_nil || fh->dev_kind == 1U) return len;
     const uint8_t *src = (const uint8_t *)buf;
+    if (fh->dev_kind == 2U) {
+        for (LONG i = 0; i < len; i++) g_dos_rng_state = (g_dos_rng_state * 16777619U) ^ src[i];
+        dos_set_ioerr(0); return len;
+    }
+    if (fh->dev_kind == 3U || fh->dev_kind == 4U) {
+        if (fh->dev_kind == 4U && fh->spool_len >= 32768U) return len;
+        dos_spool_append(fh, src, len);
+        dos_set_ioerr(0); return len;
+    }
+    if (fh->dev_kind == 5U) {
+        int s = bsd_send(fh->sock_fd, src, (uint32_t)len, 0);
+        return (s < 0) ? -1 : (LONG)s;
+    }
+    if (fh->dev_kind == 6U) { dos_set_ioerr(ERR_FILE_PROTECTED); return -1; }
     if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
         dos_pipe_t *p = &g_pipes[fh->pipe_id];
         LONG wr = 0;
@@ -591,7 +792,8 @@ LONG dos_Seek(BPTR fh_b, LONG pos, LONG mode) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh) { dos_set_ioerr(ERR_INVALID_LOCK); return -1; }
     if (fh->is_console || fh->is_nil || fh->is_pipe || fh->is_queue ||
-        fh->is_ser || fh->is_aux || fh->is_prt || fh->is_par || fh->is_speak) return 0;
+        fh->is_ser || fh->is_aux || fh->is_prt || fh->is_par || fh->is_speak ||
+        (fh->dev_kind >= 1U && fh->dev_kind <= 5U)) return 0;
     LONG old = (LONG)fh->pos;
     int64_t np = old;
     if (mode == OFFSET_BEGINNING) np = pos;
@@ -2361,7 +2563,10 @@ BOOL dos_IsFileSystem(const char *name) {
         k68_strnicmp(name, "PIPE:", 5) == 0 || k68_strnicmp(name, "QUEUE:", 6) == 0 ||
         k68_strnicmp(name, "SER:", 4) == 0 || k68_strnicmp(name, "PRT:", 4) == 0 ||
         k68_strnicmp(name, "PAR:", 4) == 0 || k68_strnicmp(name, "AUX:", 4) == 0 ||
-        k68_strnicmp(name, "SPEAK:", 6) == 0) {
+        k68_strnicmp(name, "SPEAK:", 6) == 0 || k68_strnicmp(name, "FIFO:", 5) == 0 ||
+        k68_strnicmp(name, "ZERO:", 5) == 0 || k68_strnicmp(name, "RANDOM:", 7) == 0 ||
+        k68_strnicmp(name, "CLIP:", 5) == 0 || k68_strnicmp(name, "AUDIO:", 6) == 0 ||
+        k68_strnicmp(name, "TCP:", 4) == 0 || k68_strnicmp(name, "HTTP:", 5) == 0) {
         return FALSE;
     }
     return TRUE;

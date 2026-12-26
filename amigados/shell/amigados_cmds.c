@@ -593,7 +593,7 @@ int dcmd_assign(const char *args) {
             k68_mount_t *mt = vfs_get_mount(i);
             kcon_printf("  %s:\n", mt->dev_name);
         }
-        kcon_puts("  RAM:  CON:  RAW:  NIL:  NULL:  PIPE:  QUEUE:  AUX:  SER:  PRT:  PAR:  SPEAK:\n");
+        kcon_puts("  RAM:  CON:  RAW:  NIL:  NULL:  PIPE:  QUEUE:  FIFO:  AUX:  SER:  PRT:  PAR:  SPEAK:  ZERO:  RANDOM:  CLIP:  AUDIO:  TCP:  HTTP:\n");
         int mc = dos_mounted_dev_count();
         if (mc > 0) {
             kcon_puts("  DOSDrivers:");
@@ -1062,7 +1062,33 @@ static void type_emit_buf(const uint8_t *buf, uint32_t sz, int hex, int num, int
 }
 
 static int type_one_file(const char *path, uint8_t *buf, int hex, int num) {
+    extern BOOL dos_IsFileSystem(const char *name);
+    extern BPTR dos_Open(const char *name, LONG mode);
+    extern LONG dos_Read(BPTR fh_b, APTR b, LONG len);
+    extern BOOL dos_Close(BPTR fh_b);
     int lno = 1; uint32_t off = 0;
+    if (!dos_IsFileSystem(path)) {
+        BPTR fh = dos_Open(path, 1005 /* MODE_OLDFILE */);
+        if (!fh) {
+            kcon_printf("Type: cannot open '%s'\n", path);
+            g_ioerr = 205;
+            return 10;
+        }
+        uint8_t last_byte = '\n';
+        uint32_t total = 0;
+        while (total < 65536U) {
+            LONG got = dos_Read(fh, buf, 4096);
+            if (got <= 0) break;
+            last_byte = buf[got - 1];
+            uint32_t prev = off;
+            type_emit_buf(buf, (uint32_t)got, hex, num, &lno, &off);
+            if (off == prev) off += (uint32_t)got;
+            total += (uint32_t)got;
+        }
+        dos_Close(fh);
+        if (!hex && total > 0 && last_byte != '\n') kcon_putc('\n');
+        return 0;
+    }
     fs_stat_t st;
     if (vfs_stat(path, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
         kcon_printf("Type: cannot open '%s'\n", path);

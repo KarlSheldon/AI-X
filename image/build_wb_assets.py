@@ -1015,8 +1015,15 @@ def main():
             ("PRT",   "L:Port-Handler",  "PRT: printer spooler"),
             ("SER",   "L:Port-Handler",  "SER: raw UART serial"),
             ("PAR",   "L:Port-Handler",  "PAR: parallel port"),
-            ("NULL",  "L:Null-Handler",  "NULL: bit-bucket sink"),
-            ("QUEUE", "L:Queue-Handler", "QUEUE: buffered FIFO queue"),
+            ("NULL",   "L:Null-Handler",   "NULL: bit-bucket sink"),
+            ("QUEUE",  "L:Queue-Handler",  "QUEUE: buffered FIFO queue"),
+            ("TCP",    "L:TCP-Handler",    "TCP: raw TCP stream socket"),
+            ("HTTP",   "L:HTTP-Handler",   "HTTP: HTTP/1.0 GET handler"),
+            ("CLIP",   "L:CLIP-Handler",   "CLIP: shared system clipboard"),
+            ("FIFO",   "L:FIFO-Handler",   "FIFO: isolated named FIFO pipe"),
+            ("AUDIO",  "L:AUDIO-Handler",  "AUDIO: PCM audio playback"),
+            ("RANDOM", "L:RANDOM-Handler", "RANDOM: PRNG byte stream"),
+            ("ZERO",   "L:ZERO-Handler",   "ZERO: infinite zero stream"),
         ],
     }
     block_drivers = {
@@ -1407,6 +1414,8 @@ def main():
         "Queue-Handler", "Aux-Handler", "Speak-Handler", "Con-Handler",
         "Null-Handler", "Ram-Handler", "Shell-Seg", "GDrive-Handler",
         "Disk-Validator", "ProfFileSystem",
+        "TCP-Handler", "HTTP-Handler", "CLIP-Handler", "FIFO-Handler",
+        "AUDIO-Handler", "RANDOM-Handler", "ZERO-Handler", "ENV-Handler",
     ]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
             f.write(f"$VER: {lf} 47.1 (25.12.2026) AmigaOS68k Handler\n")
@@ -1448,6 +1457,9 @@ def main():
         ("midi.device", "40.1"), ("narrator.device", "37.7"), ("parallel.device", "47.1"),
         ("printer.device", "47.1"), ("ramdrive.device", "47.1"), ("scanner.device", "40.1"),
         ("scsi.device", "47.1"), ("serial.device", "47.1"), ("trackfile.device", "2.4"),
+        ("ahci.device", "47.1"), ("nvme.device", "47.1"), ("usbscsi.device", "47.1"),
+        ("usbhid.device", "47.1"), ("lpr.device", "47.1"), ("nullmodem.device", "47.1"),
+        ("telser.device", "47.1"),
     ]:
         with open(os.path.join(sys_dir, "Devs", devf), "w") as f:
             f.write(f"$VER: {devf} {dver} (25.12.2026) AmigaOS68k ROM-resident\n")

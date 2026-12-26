@@ -3229,6 +3229,13 @@ void kickstart_register_all_modules(void) {
     exec_register_device("cd.device",        40, 1, "cd 40.1 (ISO9660/CDDA)");
     exec_register_device("mfm.device",       47, 1, "mfm 47.1 (CrossDOS PC Floppy)");
     exec_register_device("carddisk.device",  40, 1, "carddisk 40.1 (PCMCIA SRAM Disk)");
+    exec_register_device("ahci.device",      47, 1, "ahci 47.1 (SATA AHCI TD64/NSD64)");
+    exec_register_device("nvme.device",      47, 1, "nvme 47.1 (PCIe NVMe TD64/NSD64)");
+    exec_register_device("usbscsi.device",   47, 1, "usbscsi 47.1 (USB Mass Storage TD64/NSD64)");
+    exec_register_device("usbhid.device",    47, 1, "usbhid 47.1 (USB HID Keyboard/Mouse/Pad)");
+    exec_register_device("lpr.device",       47, 1, "lpr 47.1 (Network LPR/RAW-9100 Printer)");
+    exec_register_device("nullmodem.device", 47, 1, "nullmodem 47.1 (Virtual Loopback Serial)");
+    exec_register_device("telser.device",    47, 1, "telser 47.1 (Virtual Hayes AT TCP Modem)");
 
     exec_register_resource("battclock.resource",  40, 1, "battclock 40.1");
     exec_register_resource("battmem.resource",    40, 1, "battmem 40.1");

@@ -13,6 +13,7 @@
 #include "devices/ahi_api.h"
 #include "devices/narrator_synth.h"
 #include "rtg/rtg_api.h"
+#include "k68_net.h"
 
 /* ==================== Shared Clipboard Storage (clipboard.device + iffparse) ==================== */
 #define CLIP_MAX_UNITS 4
@@ -879,7 +880,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
 
     if (k68_stricmp(devName, "scsi.device") == 0 ||
         k68_stricmp(devName, "pcblk.device") == 0 ||
-        k68_stricmp(devName, "trackdisk.device") == 0) {
+        k68_stricmp(devName, "trackdisk.device") == 0 ||
+        k68_stricmp(devName, "ahci.device") == 0 ||
+        k68_stricmp(devName, "nvme.device") == 0 ||
+        k68_stricmp(devName, "usbscsi.device") == 0) {
         static ULONG g_td_motor[8];
         static ULONG g_td_chgnum[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
         int unit = (int)(uintptr_t)ior->io_Unit;
@@ -1330,10 +1334,14 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
 
     if (k68_stricmp(devName, "amiganet.device") == 0) {
         static BOOL g_s2_online = TRUE;
+        static ULONG g_s2_tx_pkts = 0, g_s2_rx_pkts = 0, g_s2_reconfigs = 0;
         switch (raw_cmd) {
             case CMD_RESET:
             case CMD_FLUSH:
             case 11U /* S2_CONFIGINTERFACE */:
+                g_s2_online = TRUE;
+                g_s2_reconfigs++;
+                return 0;
             case 23U /* S2_ONLINE */:
                 g_s2_online = TRUE;
                 return 0;
@@ -1347,7 +1355,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     if (avail >= 30U) {
                         fs_wr32be(q + 4, 30U);         /* SizeSupplied */
                         fs_wr32be(q + 8, 0U);          /* DevQueryFormat */
-                        fs_wr32be(q + 12, 0U);         /* DeviceLevel */
+                        fs_wr32be(q + 12, 2U);         /* DeviceLevel = SANA-II v2 */
                         fs_wr16be(q + 16, 48U);        /* AddrFieldSize (bits) */
                         fs_wr32be(q + 18, 1500U);      /* MTU */
                         fs_wr32be(q + 22, 100000000U); /* BPS (100 Mbps) */
@@ -1375,18 +1383,34 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case 16U /* S2_UNTRACKTYPE */:
             case 24U /* S2_ONEVENT */:
             case 25U /* S2_READORPHAN */:
+            case 0xC004U /* S2_SANA2HOOK */:
                 return 0;
             case 17U /* S2_GETTYPESTATS */:
-            case 18U /* S2_GETGLOBALSTATS */:
             case 19U /* S2_GETSPECIALSTATS */:
                 if (io->io_Data) {
                     k68_memset(io->io_Data, 0, io->io_Length ? io->io_Length : 64U);
+                }
+                return 0;
+            case 18U /* S2_GETGLOBALSTATS */:
+            case 0xC005U /* S2_GETEXTENDEDGLOBALSTATS */:
+                if (io->io_Data) {
+                    uint32_t sz = io->io_Length ? io->io_Length : 64U;
+                    uint8_t *st = (uint8_t *)io->io_Data;
+                    k68_memset(st, 0, sz);
+                    k68_net_info_t ni;
+                    net_get_info(&ni);
+                    if (sz >= 24U) {
+                        fs_wr32be(st + 0,  ni.rx_pkts + g_s2_rx_pkts);
+                        fs_wr32be(st + 4,  ni.tx_pkts + g_s2_tx_pkts);
+                        fs_wr32be(st + 20, g_s2_reconfigs);
+                    }
                 }
                 return 0;
             case CMD_WRITE:
             case 26U /* S2_BROADCAST */:
             case 27U /* S2_MULTICAST */:
                 if (!g_s2_online) { ior->io_Error = 1; return 1; }
+                g_s2_tx_pkts++;
                 io->io_Actual = io->io_Length;
                 return 0;
             case CMD_READ:
@@ -1396,9 +1420,191 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 static const UWORD cmds[] = {
                     CMD_RESET, CMD_READ, CMD_WRITE, CMD_FLUSH,
                     9U, 10U, 11U, 12U, 13U, 15U, 16U, 17U, 18U, 19U, 22U, 23U, 24U, 25U, 26U, 27U,
-                    NSCMD_DEVICEQUERY, 0
+                    0xC004U, 0xC005U, NSCMD_DEVICEQUERY, 0
                 };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_SANA2, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "usbhid.device") == 0) {
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+                return 0;
+            case CMD_READ:
+                io->io_Actual = 0;
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = { CMD_RESET, CMD_READ, CMD_CLEAR, CMD_FLUSH, NSCMD_DEVICEQUERY, 0 };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_INPUT, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "lpr.device") == 0) {
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_FLUSH:
+                return 0;
+            case CMD_WRITE:
+                if (io->io_Data && io->io_Length > 0) {
+                    char msg[96];
+                    (void)prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
+                    io->io_Actual = io->io_Length;
+                }
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = { CMD_RESET, CMD_WRITE, CMD_FLUSH, NSCMD_DEVICEQUERY, 0 };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_PRINTER, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "nullmodem.device") == 0) {
+        static uint8_t  g_nm_buf[2][1024];
+        static uint32_t g_nm_r[2], g_nm_w[2], g_nm_cnt[2];
+        uint32_t u = ((ULONG)(uintptr_t)ior->io_Unit) & 1U;
+        uint32_t peer = u ^ 1U;
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+                g_nm_r[u] = g_nm_w[u] = g_nm_cnt[u] = 0U;
+                return 0;
+            case CMD_WRITE:
+                if (io->io_Data && io->io_Length > 0) {
+                    const uint8_t *src = (const uint8_t *)io->io_Data;
+                    ULONG wr = 0U;
+                    while (wr < io->io_Length && g_nm_cnt[peer] < sizeof(g_nm_buf[0])) {
+                        g_nm_buf[peer][g_nm_w[peer]] = src[wr++];
+                        g_nm_w[peer] = (g_nm_w[peer] + 1U) % sizeof(g_nm_buf[0]);
+                        g_nm_cnt[peer]++;
+                    }
+                    io->io_Actual = wr;
+                }
+                return 0;
+            case CMD_READ:
+                if (io->io_Data && io->io_Length > 0) {
+                    uint8_t *dst = (uint8_t *)io->io_Data;
+                    ULONG rd = 0U;
+                    while (rd < io->io_Length && g_nm_cnt[u] > 0U) {
+                        dst[rd++] = g_nm_buf[u][g_nm_r[u]];
+                        g_nm_r[u] = (g_nm_r[u] + 1U) % sizeof(g_nm_buf[0]);
+                        g_nm_cnt[u]--;
+                    }
+                    io->io_Actual = rd;
+                }
+                return 0;
+            case 9U /* SDCMD_QUERY */:
+                io->io_Actual = g_nm_cnt[u];
+                if (ior->io_Message.mn_Length >= 82U) {
+                    ((uint8_t *)ior)[80] = 0; ((uint8_t *)ior)[81] = 0;
+                }
+                return 0;
+            case 11U /* SDCMD_SETPARAMS */:
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = { CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_FLUSH, 9U, 11U, NSCMD_DEVICEQUERY, 0 };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_SERIAL, 0, cmds);
+            }
+            default:
+                ior->io_Error = (BYTE)IOERR_NOCMD;
+                return IOERR_NOCMD;
+        }
+    }
+
+    if (k68_stricmp(devName, "telser.device") == 0) {
+        static uint8_t  g_ts_buf[512];
+        static uint32_t g_ts_r = 0, g_ts_w = 0, g_ts_cnt = 0;
+        static int      g_ts_sock = -1;
+        switch (raw_cmd) {
+            case CMD_RESET:
+            case CMD_CLEAR:
+            case CMD_FLUSH:
+                if (g_ts_sock >= 0) { (void)bsd_close_socket(g_ts_sock); g_ts_sock = -1; }
+                g_ts_r = g_ts_w = g_ts_cnt = 0U;
+                return 0;
+            case CMD_WRITE:
+                if (io->io_Data && io->io_Length > 0) {
+                    const uint8_t *src = (const uint8_t *)io->io_Data;
+                    if (g_ts_sock >= 0) {
+                        int s = bsd_send(g_ts_sock, src, io->io_Length, 0);
+                        io->io_Actual = (s > 0) ? (ULONG)s : 0U;
+                        return (s >= 0) ? 0 : 1;
+                    }
+                    char cmdbuf[128];
+                    ULONG cl = (io->io_Length < sizeof(cmdbuf) - 1U) ? io->io_Length : (sizeof(cmdbuf) - 1U);
+                    k68_memcpy(cmdbuf, src, cl);
+                    cmdbuf[cl] = '\0';
+                    const char *rep = "\r\nOK\r\n";
+                    if (k68_strnicmp(cmdbuf, "ATI", 3) == 0) rep = "\r\nAmigaOS68k Telser 47.1\r\nOK\r\n";
+                    else if (k68_strnicmp(cmdbuf, "ATDT", 4) == 0) {
+                        const char *hp = cmdbuf + 4;
+                        while (*hp == ' ' || *hp == '\t') hp++;
+                        char host[64]; size_t hi = 0;
+                        while (*hp && *hp != ':' && *hp != '\r' && *hp != '\n' && *hp != ' ' && hi + 1 < sizeof(host)) host[hi++] = *hp++;
+                        host[hi] = '\0';
+                        uint32_t port = 23U;
+                        if (*hp == ':') { hp++; port = 0; while (*hp >= '0' && *hp <= '9') port = port * 10U + (uint32_t)(*hp++ - '0'); }
+                        uint32_t ip_be = 0U;
+                        int ok = 0;
+                        if (host[0] && port > 0U && port <= 65535U && net_dns_resolve(host, &ip_be) == 0) {
+                            int s = bsd_socket(2, 1, 0);
+                            if (s >= 0) {
+                                k68_sockaddr_in_t sa; k68_memset(&sa, 0, sizeof(sa));
+                                sa.sin_family = 2;
+                                sa.sin_port = (uint16_t)(((port & 0xFFU) << 8) | ((port >> 8) & 0xFFU));
+                                sa.sin_addr = ip_be;
+                                if (bsd_connect(s, &sa, sizeof(sa)) == 0) { g_ts_sock = s; ok = 1; }
+                                else bsd_close_socket(s);
+                            }
+                        }
+                        rep = ok ? "\r\nCONNECT 115200\r\n" : "\r\nNO CARRIER\r\n";
+                    }
+                    for (const char *p = rep; *p && g_ts_cnt < sizeof(g_ts_buf); p++) {
+                        g_ts_buf[g_ts_w] = (uint8_t)*p;
+                        g_ts_w = (g_ts_w + 1U) % sizeof(g_ts_buf);
+                        g_ts_cnt++;
+                    }
+                    io->io_Actual = io->io_Length;
+                }
+                return 0;
+            case CMD_READ:
+                if (io->io_Data && io->io_Length > 0) {
+                    uint8_t *dst = (uint8_t *)io->io_Data;
+                    if (g_ts_sock >= 0 && g_ts_cnt == 0U) {
+                        int r = bsd_recv(g_ts_sock, dst, io->io_Length, 0);
+                        io->io_Actual = (r > 0) ? (ULONG)r : 0U;
+                        return (r >= 0) ? 0 : 1;
+                    }
+                    ULONG rd = 0U;
+                    while (rd < io->io_Length && g_ts_cnt > 0U) {
+                        dst[rd++] = g_ts_buf[g_ts_r];
+                        g_ts_r = (g_ts_r + 1U) % sizeof(g_ts_buf);
+                        g_ts_cnt--;
+                    }
+                    io->io_Actual = rd;
+                }
+                return 0;
+            case 9U /* SDCMD_QUERY */:
+                io->io_Actual = g_ts_cnt;
+                return 0;
+            case 11U /* SDCMD_SETPARAMS */:
+                return 0;
+            case NSCMD_DEVICEQUERY: {
+                static const UWORD cmds[] = { CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_FLUSH, 9U, 11U, NSCMD_DEVICEQUERY, 0 };
+                return fill_nsd_query(io, (UWORD)NSDEVTYPE_SERIAL, 0, cmds);
             }
             default:
                 ior->io_Error = (BYTE)IOERR_NOCMD;

@@ -400,3 +400,16 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
 
 
 
+
+## Wave 3: 7 New DOS Mount Handlers, Lazy `ENV:`, 7 New Exec Devices (30/30) & SANA-II v2
+
+- **7 New DOS Mount Handlers (`kickstart/libs/dos_lib.c`, `amigados/shell/amigados_cmds.c`, `image/build_wb_assets.py`):**
+  - `ZERO:` (infinite zero stream / sink), `RANDOM:` (PRNG byte stream), `FIFO:` (named FIFO streams backed by `"f:"` prefix in `g_pipes`), `CLIP:` (clipboard unit I/O via `sys_clip_read()`/`sys_clip_write()`), `AUDIO:` (PCM playback via `narrator_play_pcm16()`, capped at 16,000 samples), `TCP:` (socket stream via `net_dns_resolve()`/`bsd_socket()`/`bsd_connect()`/`bsd_send()`/`bsd_recv()`/`bsd_close_socket()`), `HTTP:` (read-only `net_http_get()` into 64 KiB spool buffer; writes fail with `ERR_FILE_PROTECTED`).
+  - Lazy `ENV:` → `ENVARC:` fallback in `dos_Open()`.
+  - `Type` (`type_one_file()`) routes `!dos_IsFileSystem(path)` through `dos_Open`/`dos_Read`/`dos_Close` (64 KiB cap).
+  - Assets added in `Storage/DOSDrivers/` (7), `L/*-Handler` (8 incl. `ENV-Handler`), and `Devs/*.device` (7).
+- **7 New Exec Devices (`m68k_kernel/sched/exec_core.c`, `kickstart/libs/sys_libs_devices.c` — 30/30 total):**
+  - `ahci.device`, `nvme.device`, `usbscsi.device` (routed to `scsi.device` TD64/NSD64/`HD_SCSICMD` dispatcher).
+  - `usbhid.device` (`NSDEVTYPE_INPUT`), `lpr.device` (`NSDEVTYPE_PRINTER` → `prn_write_job()`), `nullmodem.device` (2-unit loopback ring buffers), `telser.device` (Hayes AT `ATI`/`ATZ`/`ATDT <host>[:<port>]` over `bsd_socket()`).
+- **SANA-II v2 Upgrade (`amiganet.device`):**
+  - `DeviceLevel=2`, live statistics via `net_get_info()`, `S2_SANA2HOOK` (`0xC004`), and `S2_GETEXTENDEDGLOBALSTATS` (`0xC005`).
