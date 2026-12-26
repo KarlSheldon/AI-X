@@ -1,5 +1,7 @@
 # Toolchain, FlexCat & Testing Guide
 
+> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+
 ## GNU GCC 13.3.0 (`m68k-linux-gnu-gcc`) + `ndk-gcc`
 
 Classic Amiga NDK 3.2R4 `inline/*.h` headers relied on Bebbo's GCC 6 `__asm("reg")` function-pointer casts, which upstream GCC 13.3.0 rejects (and `%a6` is reserved as frame pointer). AmigaOS68k regenerates all `Include_H/inline/*.h`, `proto/*.h`, and `Include_I/lvo/*_lib.i` directly from `SFD/*.sfd` to call our clean-room MC68060 assembly trampoline `__amiga_lvo_call()`.

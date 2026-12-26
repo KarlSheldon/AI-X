@@ -61,7 +61,7 @@ static struct Screen *g_wb_scr = NULL;
 static struct Menu *g_wb_menu = NULL;
 static struct TextFont *g_icon_tf = NULL;
 static struct TextFont *g_scr_tf = NULL;
-static char g_last_msg[96] = "Amiga Workbench 3.2 ready.";
+static char g_last_msg[96] = "Ai XBench 64 v0.7 ready.";
 
 /* Desktop volume/left-out icons */
 #define MAX_DESK_ICONS 24
@@ -334,7 +334,7 @@ void wb_shell_open(void) {
     struct TagItem tags[] = {
         { WA_Left, 150 }, { WA_Top, 38 }, { WA_Width, 680 }, { WA_Height, 330 },
         { WA_MinWidth, 240 }, { WA_MinHeight, 120 },
-        { WA_Title, (ULONG)(uintptr_t)"AmigaShell (MC68060 / AmigaDOS 3.1 / POSIX glibc 2.39)" },
+        { WA_Title, (ULONG)(uintptr_t)"Ai X Shell (MC68060 / POSIX glibc 2.39)" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { TAG_DONE, 0 }
     };
@@ -1475,10 +1475,10 @@ static void open_arexx_dialog(void) {
 
 static void open_about_dialog(void) {
     struct EasyStruct es = {
-        sizeof(struct EasyStruct), 0, "About Workbench",
-        "AmigaOS68k Clean-Room Workbench 3.2 (v47.10)\n"
-        "Kickstart 40.68  |  MC68060 + FPU + MMU\n"
-        "POSIX + glibc 2.39  |  Native GCC 13.3.0\n"
+        sizeof(struct EasyStruct), 0, "About Ai XBench 64 v0.7",
+        "Ai XBench 64 v0.7 (compat. Workbench 3.1/3.2 v47.10)\n"
+        "Ai X Rom v.07 (compat. Kickstart 40.68) | MC68060+FPU+MMU\n"
+        "Ai X Shell | POSIX + glibc 2.39 | Native GCC 13.3.0\n"
         "Fonts: Amiga Bitmap, Intellifont, TTF, OTF",
         "OK"
     };
@@ -1617,7 +1617,7 @@ void wb_handle_menu_pick(UWORD code) {
                 if (g_wb_prefs.backdrop) g_wb_menu->FirstItem->Flags |= CHECKED;
                 else g_wb_menu->FirstItem->Flags &= (UWORD)~CHECKED;
             }
-            wb_desktop_set_status(g_wb_prefs.backdrop ? "Workbench Backdrop enabled." : "Workbench Backdrop disabled.");
+            wb_desktop_set_status(g_wb_prefs.backdrop ? "Ai XBench 64 v0.7 Backdrop enabled." : "Ai XBench 64 v0.7 Backdrop disabled.");
             wb_desktop_redraw_all();
         } else if (it == 1) open_execute_dialog();
         else if (it == 2 || it == 3) { populate_desktop_icons(); intuition_redraw_all(); }
@@ -1710,7 +1710,7 @@ void wb_handle_menu_pick(UWORD code) {
             if (bd) wb_free(bd);
             populate_desktop_icons();
             intuition_redraw_all();
-            wb_desktop_set_status("Icon left out on Workbench.");
+            wb_desktop_set_status("Icon left out on Ai XBench 64 v0.7.");
         } else if (it == 4 && sel_path) { /* Put Away <- SYS:.backdrop */
             UBYTE *bd = NULL; ULONG bd_len = 0;
             if (wb_file_read_all("SYS:.backdrop", &bd, &bd_len) == 0 && bd) {
@@ -1731,7 +1731,7 @@ void wb_handle_menu_pick(UWORD code) {
             }
             populate_desktop_icons();
             intuition_redraw_all();
-            wb_desktop_set_status("Icon put away from Workbench.");
+            wb_desktop_set_status("Icon put away from Ai XBench 64 v0.7.");
         } else if (it == 6) {
             wb_empty_trash();
         }
@@ -1877,7 +1877,7 @@ int wb_desktop_run(void) {
     workbench_lib_init();
 
     struct TagItem st[] = {
-        { SA_Title, (ULONG)(uintptr_t)"Amiga Workbench 3.2 (Release 47.10)" },
+        { SA_Title, (ULONG)(uintptr_t)"Ai XBench 64 v0.7" },
         { TAG_DONE, 0 }
     };
     g_wb_scr = OpenScreenTagList(NULL, st);
@@ -1898,7 +1898,7 @@ int wb_desktop_run(void) {
     wb_shell_open();
     kcon_set_gui_sink(wb_shell_putc, wb_shell_clear, shell_try_getc);
 
-    kcon_puts("Amiga Workbench 3.2 (v47.10) active! Fonts: Bitmap/Intellifont/TTF/OTF.\n");
+    kcon_puts("Ai XBench 64 v0.7 active! Fonts: Bitmap/Intellifont/TTF/OTF.\n");
     kcon_puts("Right-click top bar for menus, double-click icons, or type commands here.\n");
     shell_print_prompt();
 
@@ -1953,6 +1953,6 @@ int wb_desktop_run(void) {
     CloseScreen(g_wb_scr); g_wb_scr = NULL;
     g_wb_running = FALSE;
     kcon_clear();
-    kcon_puts("Returned to AmigaDOS 3.1 CLI. Type 'LoadWB' to relaunch Workbench.\n");
+    kcon_puts("Returned to Ai X Shell. Type 'LoadWB' to relaunch Ai XBench 64 v0.7.\n");
     return 0;
 }

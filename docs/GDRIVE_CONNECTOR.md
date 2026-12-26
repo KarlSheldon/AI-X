@@ -1,12 +1,14 @@
 # AmigaOS68k Google Drive System Disk Connector
 
+> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+
 Clean-room Google Drive system disk integration mounting a Google Drive account as a live AmigaDOS volume (`GDRIVE:` / `GD0:`) and POSIX mount point (`/mnt/gdrive`) backed by strict-TLS OAuth 2.0 + Google Drive v3 REST.
 
 ## Architecture
 
 ```
 +----------------------------------------------------------------------+
-|  Workbench 3.2 Desktop / AmigaShell / POSIX Applications             |
+|  Workbench 3.2 Desktop / Ai X Shell / POSIX Applications             |
 |   - Cloud Disk icon ("GDRIVE:", show_all = TRUE via DefIcons)        |
 |   - GDrivePrefs Workbench GUI (SYS:Prefs/GDrive) & MountGDrive CLI   |
 |   - Standard AmigaDOS (Dir, List, Type, Copy, MakeDir, Rename, Del)  |

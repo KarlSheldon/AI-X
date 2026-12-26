@@ -1419,11 +1419,11 @@ def main():
     guides = {
         "Workbench.guide": (
             "@database Workbench.guide\n"
-            "@node MAIN \"AmigaOS 3.2 Workbench Reference\"\n"
-            "Welcome to AmigaOS68k Clean-Room Workbench 3.2 (v47.10).\n\n"
+            "@node MAIN \"Ai XBench 64 v0.7 Reference\"\n"
+            "Welcome to Ai XBench 64 v0.7 (compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, AmigaDOS).\n\n"
             "Manuals:\n"
             "  @{\"AmigaDOS Commands\" link AmigaDOS.guide/MAIN}\n"
-            "  @{\"AmigaShell Guide\" link Shell.guide/MAIN}\n"
+            "  @{\"Ai X Shell Guide\" link Shell.guide/MAIN}\n"
             "  @{\"Preferences\" link Prefs.guide/MAIN}\n"
             "  @{\"Utilities\" link Utilities.guide/MAIN}\n"
             "  @{\"Tools\" link Tools.guide/MAIN}\n"
@@ -1434,9 +1434,9 @@ def main():
         ),
         "AmigaDOS.guide": (
             "@database AmigaDOS.guide\n"
-            "@node MAIN \"AmigaDOS 3.1/3.2 Reference\"\n"
+            "@node MAIN \"Ai X Shell / AmigaDOS 3.1/3.2 Reference\"\n"
             "All C: commands reside in SYS:C/ and Rexxc:.\n"
-            "Use 'Help <Command>' in AmigaShell for full per-command usage.\n"
+            "Use 'Help <Command>' in Ai X Shell for full per-command usage.\n"
             "New OS 3.2 utilities: DiskDoctor, FastMemFirst, CRC32, WBRun, Open, Flush.\n"
             "@endnode\n"
         ),
@@ -1516,8 +1516,8 @@ def main():
         ),
         "Shell.guide": (
             "@database Shell.guide\n"
-            "@node MAIN \"AmigaShell Guide\"\n"
-            "AmigaShell supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
+            "@node MAIN \"Ai X Shell Guide\"\n"
+            "Ai X Shell (AmigaDOS compatible) supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
             "and vertical/horizontal scrollbars. Type 'Help <cmd>' for command help.\n"
             "@endnode\n"
         ),
@@ -1548,7 +1548,7 @@ def main():
         "MD5Sum": ("FILE/M/A", "Computes RFC 1321 MD5 checksum(s) of file(s).", "MD5Sum S:Startup-Sequence"),
         "Compare": ("FILE1/A,FILE2/A,QUIET/S", "Compares two files byte-for-byte (RC=0 equal, RC=5 differ).", "Compare RAM:a.txt RAM:b.txt"),
         "Touch": ("FILE/M/A", "Updates timestamp or creates empty file(s).", "Touch RAM:stamp.txt"),
-        "Cls": ("", "Clears the AmigaShell console screen.", "Cls"),
+        "Cls": ("", "Clears the Ai X Shell console screen.", "Cls"),
         "History": ("CLEAR/S", "Displays or clears interactive command history (!! / !<n>).", "History"),
         "SetEcho": ("ON/S,OFF/S", "Enables or disables command tracing during Execute scripts.", "SetEcho ON"),
         "Execute": ("FILE/A,ARGS/F", "Executes an AmigaDOS script (.KEY/.BRA/.KET/.DEF/.DOL/.DOT).", "Execute S:SPat Echo SYS:C/#?"),
@@ -1708,7 +1708,7 @@ def main():
     mod_rm = os.path.join(sys_dir, "Modules", "README.txt")
     with open(mod_rm, "w") as f:
         f.write("SYS:Modules/ - Place disk/RAM-loadable Hunk .library/.device modules here.\n"
-                "Run 'LoadModule LIST' or 'LoadModule AUTO' in AmigaShell.\n")
+                "Run 'LoadModule LIST' or 'LoadModule AUTO' in Ai X Shell.\n")
     with open(mod_rm + ".info", "wb") as f:
         f.write(build_info_bytes(4, (75, 120, 185), default_tool="SYS:Utilities/More"))
 
@@ -1717,7 +1717,7 @@ def main():
         "DPat": ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat_{$$}.tmp\nExecute T:dpat_{$$}.tmp\nDelete >NIL: T:dpat_{$$}.tmp\n",
         "PCD": ".key dir\n.bra {\n.ket }\nSet _pcd_cur \"`CD`\"\nIf \"{dir}\" EQ \"\"\n  If EXISTS ENV:OLDCD\n    CD \"$OLDCD\"\n  EndIf\nElse\n  CD \"{dir}\"\nEndIf\nSetEnv OLDCD \"$_pcd_cur\"\nUnSet _pcd_cur\n",
         "Ed-Startup": "; AmigaOS68k Ed Startup\n",
-        "Shell-Startup": "; AmigaShell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
+        "Shell-Startup": "; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
         "Network-Startup": "; AmigaOS68k Network Startup (DHCP auto-configured by e1000e)\n",
     }
     for sname, sbody in s_scripts.items():
@@ -2120,7 +2120,7 @@ def main():
     with open(os.path.join(samp, "bounce.anim"), "wb") as f:
         f.write(b"FORM" + wbe32(4 + len(anim_body)) + b"ANIM" + anim_body)
     with open(os.path.join(samp, "readme.txt"), "w") as f:
-        f.write("Welcome to AmigaOS68k Clean-Room Workbench 3.2!\n"
+        f.write("Welcome to Ai XBench 64 v0.7 (Workbench 3.1/3.2 compatible)!\n"
                 "All Kickstart/Workbench libraries, Intuition, Font engines\n"
                 "(Bitmap, Intellifont, TrueType, OpenType CFF), Icons, Datatypes,\n"
                 "Monitors (RTG_GOP, PAL, NTSC, Multiscan, DblPAL, A2024, Euro36/72),\n"
@@ -2129,7 +2129,7 @@ def main():
         f.write(
             "@database AmigaOS68k\n"
             "@node MAIN \"Welcome to AmigaOS68k Workbench 3.2\"\n"
-            "Clean-Room Kickstart 40.68 / Workbench 47.10 on MC68060\n"
+            "Ai X Rom v.07 / Ai XBench 64 v0.7 (compat. Kickstart 40.68 / Workbench 47.10) on MC68060\n"
             "Explore topics:\n"
             "  @{\"Font Engines\" link FONTS}  @{\"Datatypes\" link DT}  @{\"GNU & POSIX\" link GNU}\n"
             "@endnode\n"
@@ -2148,7 +2148,7 @@ def main():
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
             "@node GNU \"POSIX + glibc 2.39 + Native GCC 13.3\"\n"
-            "Full native compilation inside AmigaShell: gcc, g++, make, bash, coreutils.\n"
+            "Full native compilation inside Ai X Shell: gcc, g++, make, bash, coreutils.\n"
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
         )
@@ -3121,7 +3121,7 @@ def main():
         ],
     }
     app_tooltypes = {
-        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/AmigaShell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
+        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/Ai X Shell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
         ("Utilities", "Clock"): ["DIGITAL=NO", "SECONDS=YES"],
         ("Utilities", "MultiView"): ["WINDOW=YES", "CLIPUNIT=0"],
         ("Utilities", "More"): ["WINDOW=YES"],

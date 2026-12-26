@@ -1,5 +1,7 @@
 # Building AmigaOS68k in Visual Studio 2022 / 2026 on Windows 11
 
+> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+
 ## Prerequisites
 1. **Visual Studio 2022 (17.8+) or Visual Studio 2026** with workloads:
    - *Desktop development with C++*

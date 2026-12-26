@@ -1379,7 +1379,7 @@ void wb_app_prefs_workbench(void) {
     st->glist = glist;
     struct TagItem wt[] = {
         { WA_Left, 384 }, { WA_Top, 42 }, { WA_Width, 376 }, { WA_Height, 214 },
-        { WA_Title, (IPTR)"Workbench Preferences" },
+        { WA_Title, (IPTR)"Ai XBench 64 v0.7 Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };

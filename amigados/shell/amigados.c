@@ -1742,7 +1742,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         return 0;
     }
     if (k68_stricmp(cmd, "LIBS") == 0) {
-        kcon_puts("=== Kickstart 3.1/3.2 (v40-v47) Libraries ===\n");
+        kcon_puts("=== Ai X Rom v.07 Libraries (KS 3.1/3.2 compat v40-v47) ===\n");
         for (struct Node *n = g_sysbase->LibList.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
             struct Library *lib = (struct Library *)n;
             kcon_printf("  %-26s v%u.%u\n", n->ln_Name, lib->lib_Version, lib->lib_Revision);
@@ -1750,10 +1750,10 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         return 0;
     }
     if (k68_stricmp(cmd, "DEVS") == 0) {
-        kcon_puts("=== Kickstart 3.1/3.2 (v40-v47) Devices ===\n");
+        kcon_puts("=== Ai X Rom v.07 Devices (KS 3.1/3.2 compat v40-v47) ===\n");
         for (struct Node *n = g_sysbase->DeviceList.lh_Head; n && n->ln_Succ; n = n->ln_Succ)
             kcon_printf("  %s\n", n->ln_Name);
-        kcon_puts("=== Kickstart 3.1/3.2 (v40-v47) Resources ===\n");
+        kcon_puts("=== Ai X Rom v.07 Resources (KS 3.1/3.2 compat v40-v47) ===\n");
         for (struct Node *n = g_sysbase->ResourceList.lh_Head; n && n->ln_Succ; n = n->ln_Succ)
             kcon_printf("  %s\n", n->ln_Name);
         return 0;
@@ -2086,7 +2086,7 @@ static int run_single_stage(const char *raw_stage) {
                     const char *hp = hdr + 6;
                     char aname[48]; dos_tok(&hp, aname, sizeof(aname));
                     if (wb_desktop_is_running()) { wb_launch_named_app(aname, args); rc = 0; }
-                    else { rc = dos_dispatch_builtin_cmd(aname, args); if (rc == -999) { kcon_printf("%s requires Workbench\n", cmd); rc = 10; } }
+                    else { rc = dos_dispatch_builtin_cmd(aname, args); if (rc == -999) { kcon_printf("%s requires Ai XBench 64 v0.7\n", cmd); rc = 10; } }
                 }
             }
             if (rc == -999) {

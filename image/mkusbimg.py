@@ -137,7 +137,7 @@ def main():
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(
-                "; AmigaOS68k Clean-Room Startup-Sequence (AmigaDOS 3.1 + Workbench 3.2 + POSIX + NDK)\n"
+                "; Ai XBench 64 v0.7 / Ai X Rom v.07 Startup-Sequence (Kickstart/Workbench 3.1/3.2 + AmigaDOS compatible)\n"
                 "SetPatch QUIET\n"
                 "If NOT EXISTS RAM:T\n  MakeDir RAM:T\nEndIf\n"
                 "If NOT EXISTS RAM:Clipboards\n  MakeDir RAM:Clipboards\nEndIf\n"
@@ -166,7 +166,7 @@ def main():
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
             f.write("; User-Startup\n")
         with open(os.path.join(sys_dir, "S", "Shell-Startup"), "w") as f:
-            f.write("; AmigaShell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
+            f.write("; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
             f.write("; AmigaOS68k Ed Startup\n")
         for sname, sbody in [

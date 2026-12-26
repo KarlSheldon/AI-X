@@ -1682,8 +1682,8 @@ int dcmd_version(const char *args) {
     int full = arr[4] ? 1 : 0;
     int has_req = (arr[1] || arr[2]);
     if (!name) {
-        kcon_puts("Kickstart version 40.68, Workbench version 40.42 (AmigaOS68k Clean-Room v47)\n");
-        if (full) kcon_puts("Copyright (C) AmigaOS68k Clean-Room Project. 68060 POSIX+Exec Edition.\n");
+        kcon_puts("Kickstart version 40.68, Workbench version 40.42 (Ai X Rom v.07 / Ai XBench 64 v0.7)\n");
+        if (full) kcon_puts("Ai XBench 64 v0.7 / Ai X Rom v.07 / Ai X Shell (compatible with Kickstart/Workbench 3.1/3.2 & AmigaDOS).\n");
         dos_free_args(ra);
         return (!has_req || 40 > req_ver || (40 == req_ver && 68 >= req_rev)) ? 0 : 5;
     }
@@ -2627,7 +2627,7 @@ int dcmd_diskchange(const char *args) {
 
 int dcmd_ed(const char *args) {
     if (wb_desktop_is_running()) { wb_launch_named_app("TextEdit", args); return 0; }
-    if (!args || !args[0]) { kcon_puts("Ed: usage: Ed <file> (Workbench launches TextEdit)\n"); return 5; }
+    if (!args || !args[0]) { kcon_puts("Ed: usage: Ed <file> (Ai XBench 64 v0.7 launches TextEdit)\n"); return 5; }
     return dcmd_more_cli(args);
 }
 
@@ -2640,7 +2640,7 @@ int dcmd_install(const char *args) {
     APTR ra = parse_cmd_args("DRIVE/A,NOBOOT/S,CHECK/S", arr, 3, args);
     if (!ra) { kcon_puts("INSTALL: usage: Install <drive:> [CHECK|NOBOOT]\n"); return 10; }
     const char *drv = (const char *)(uintptr_t)arr[0];
-    if (arr[2]) kcon_printf("Install: %s bootblock appears valid (AmigaOS68k PFS3/FFS).\n", drv);
+    if (arr[2]) kcon_printf("Install: %s bootblock appears valid (Ai X Rom v.07 PFS3/FFS).\n", drv);
     else if (arr[1]) kcon_printf("Install: %s bootblock marked non-bootable.\n", drv);
     else kcon_printf("Install: %s bootblock verified/ready.\n", drv);
     dos_free_args(ra);
@@ -2671,7 +2671,7 @@ int dcmd_magtape(const char *args) {
 int dcmd_newcli(const char *args) {
     (void)args;
     if (wb_desktop_is_running()) { wb_shell_open(); return 0; }
-    kcon_puts("NewShell: interactive console already active (use LoadWB for multi-window Shells).\n");
+    kcon_puts("NewShell: interactive Ai X Shell already active (use LoadWB for multi-window Ai X Shell).\n");
     return 0;
 }
 
@@ -2753,7 +2753,7 @@ int dcmd_setkeyboard(const char *args) {
 
 int dcmd_setpatch(const char *args) {
     if (!k68_strstr(args, "QUIET") && !k68_strstr(args, "quiet")) {
-        kcon_puts("SetPatch 47.1 installed clean-room 68060 & Kickstart 40.68 patches.\n");
+        kcon_puts("SetPatch 47.1 installed 68060 & Ai X Rom v.07 patches (KS 40.68 compat).\n");
     }
     return 0;
 }
@@ -3296,7 +3296,7 @@ int dcmd_help(const char *args) {
             kcon_puts((const char *)buf); kcon_putc('\n'); k68_free(buf); return 0;
         }
     }
-    kcon_puts("AmigaOS68k Clean-Room v47 Shell Commands:\n");
+    kcon_puts("Ai X Shell Commands (AmigaDOS 3.1/3.2 compatible):\n");
     kcon_puts("  Files:   Dir List CD Assign MakeDir MakePath Delete Copy Rename MakeLink Protect FileNote SetDate Touch Type Search Sort Join Compare MD5Sum CRC32 Find\n");
     kcon_puts("  System:  Date Version CPU CPUCheck Avail Info Status Break ChangeTaskPri AddBuffers Relabel Lock Install SetClock DiskDoctor FastMemFirst Cls\n");
     kcon_puts("  Env/Scr: Set Get Unset SetEnv GetEnv UnsetEnv Path Resident Alias Which Fault Why Wait If Execute Skip EndSkip Lab Ask Quit SetEcho History Echo Eval\n");
@@ -3327,8 +3327,8 @@ int dcmd_nofastmem(const char *args) {
 
 int dcmd_showconfig_cli(const char *args) {
     (void)args;
-    kcon_puts("=== AmigaOS68k Clean-Room v47 System Configuration ===\n");
-    kcon_puts("CPU: 68060 / 68060FPU / 68060MMU (Kickstart 40.68, Workbench 40.42)\n");
+    kcon_puts("=== Ai XBench 64 v0.7 / Ai X Rom v.07 System Configuration ===\n");
+    kcon_puts("CPU: 68060 / 68060FPU / 68060MMU (compat. Kickstart 40.68, Workbench 40.42)\n");
     kcon_printf("ExecBase: 0x%08X | AttnFlags: 0x%04X | RAM Free: %u KB\n",
                 (unsigned)(uintptr_t)g_sysbase, (unsigned)g_sysbase->AttnFlags,
                 (unsigned)(exec_avail_mem(MEMF_ANY) / 1024U));

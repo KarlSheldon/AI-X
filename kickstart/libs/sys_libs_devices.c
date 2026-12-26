@@ -1905,7 +1905,7 @@ struct FileSysResource *sys_get_filesysres(void) {
     if (!g_fsr.fsr_Creator) {
         g_fsr.fsr_Node.ln_Type = NT_RESOURCE;
         g_fsr.fsr_Node.ln_Name = "FileSystem.resource";
-        g_fsr.fsr_Creator = "AmigaOS68k Clean-Room ROM 40.68";
+        g_fsr.fsr_Creator = "Ai X Rom v.07 (KS 40.68 compat)";
         exec_new_list(&g_fsr.fsr_FileSysEntries, NT_RESOURCE);
     }
     return &g_fsr;

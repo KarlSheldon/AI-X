@@ -1,5 +1,7 @@
 # AmigaOS68k API Reference
 
+> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+
 ## Core Kickstart & Workbench Libraries (ROM-Resident)
 
 All NDK headers in `NDK:Include_H/proto/*.h` work with upstream `m68k-linux-gnu-gcc` 13.3.0 via the `__amiga_lvo_call()` trampoline (no Bebbo register-asm pointer casts required).
@@ -130,7 +132,7 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - Extended `struct Window` strictly past its 136-byte NDK 3.2R4 prefix with `ContentW`, `ContentH`, `ScrollX`, `ScrollY`, and `CustomScroll`.
   - `intuition_set_scroll(win, content_w, content_h, scroll_x, scroll_y)` computes proportional `VertBody`/`VertPot` and `HorizBody`/`HorizPot` clamped cleanly to content bounds; `intuition_sync_auto_scroll()` maintains bounds automatically across `OpenWindowTagList()` and `SizeWindow()` for auto-scroll windows.
   - Scrollbar input supports proportional arrow stepping, track paging (above/below/left/right of knob), zero-jump knob dragging (`g_scroll_grab_off`), and inner-window clipping without altering classic non-scroll 3rd-party window borders.
-  - All Workbench Drawers, `AmigaShell`, `MultiView`/`More`/`AmigaGuide`, `TextEdit`, `Find` (64 hits), `UnArc`, `HDToolBox`, `ShowConfig`, `FontViewer`, Tools, Utilities, Scanner, Commodities, and Prefs windows expose working vertical & horizontal scrollbars.
+  - All Workbench Drawers, `Ai X Shell`, `MultiView`/`More`/`AmigaGuide`, `TextEdit`, `Find` (64 hits), `UnArc`, `HDToolBox`, `ShowConfig`, `FontViewer`, Tools, Utilities, Scanner, Commodities, and Prefs windows expose working vertical & horizontal scrollbars.
 - **ReAction Interactive Windows (`reaction_classes.c`, NDK Example 13):**
   - `window.class` `WM_OPEN` supplies `WA_IDCMP` (`CLOSEWINDOW | MOUSEBUTTONS | VANILLAKEY | RAWKEY | NEWSIZE`), `WFLG_HASZOOM | WFLG_SIZEGADGET`, and `MinWidth`/`MinHeight`; `RXK_STRING`/`RXK_INTEGER` support focus bevel, caret rendering, and inline keyboard editing.
   - `SYS:Tools/ReActionDemo` runs an interactive `Wait(sigmask | SIGBREAKF_CTRL_C)` + `WM_HANDLEINPUT` loop (interactive `OK` fuelgauge update, checkbox status, `Close` / `Esc` / close-gadget / `Ctrl-C` exit). Pass `--selftest [--hold N]` (CLI) or `SELFTEST` (WBStartup) for automated non-interactive runs.
@@ -294,7 +296,7 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - `TitleClock`: configurable Workbench titlebar formatter (`wb_titleclock_format()` — date, seconds, 12h/24h, free Exec/POSIX memory).
   - `MouseAccel`: neutral-default (`thresh=0`, `1x`, normal buttons) acceleration threshold/multiplier and left/right button swap.
 - **Desktop & Asset Integration:** `workbench_desktop.c` registers all 16 commodities, parses `CX_PRIORITY=` and `CX_POPKEY=` in `wb_run_wbstartup()`, dispatches all 16 UIs, and invokes `wb_titleclock_format()` in the screen bar; `build_wb_assets.py` ships all 16 items + ToolTypes + GlowIcons in `SYS:Tools/Commodities/` and `SYS:WBStartup/` and bumps `commodities.library` to `47.2`.
-- **Verification:** `test_workbench_subsystems` (**898 / 898** checks passing, +69 new Commodities v47.2 tests across all 28 functions), `ctest` (**5 / 5**), permanent live MC68060 QEMU test `scripts/test_commodities_qemu.sh` (cross-compiled NDK 3.2R4 Hunk binary testing all LVOs incl. `-186/-192/-198`, `InvertKeyMap('A')+AddIEvents()` typing live into AmigaShell, all 16 commodities verified in `SYS:Tools/Commodities/`, `MMU faults=0`, screenshots `commodities_exchange_v47.png` & `commodities_aminet_suite.png`).
+- **Verification:** `test_workbench_subsystems` (**898 / 898** checks passing, +69 new Commodities v47.2 tests across all 28 functions), `ctest` (**5 / 5**), permanent live MC68060 QEMU test `scripts/test_commodities_qemu.sh` (cross-compiled NDK 3.2R4 Hunk binary testing all LVOs incl. `-186/-192/-198`, `InvertKeyMap('A')+AddIEvents()` typing live into Ai X Shell, all 16 commodities verified in `SYS:Tools/Commodities/`, `MMU faults=0`, screenshots `commodities_exchange_v47.png` & `commodities_aminet_suite.png`).
 
 ## SYS:Prefs & `ENVARC:Sys` IFF `FORM PREF` (All 19 Apps / 17 Canonical Formats — NDK 3.2R4)
 
