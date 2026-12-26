@@ -1276,8 +1276,21 @@ def main():
         "ARexx.guide": (
             "@database ARexx.guide\n"
             "@node MAIN \"ARexx Scripting Reference\"\n"
-            "Start RexxMast, then execute scripts via RX <script.rexx>.\n"
+            "ARexx 1.15 System-Wide Scripting Reference (AmigaOS 68k)\n"
+            "\n"
             "Commands in REXXC: RX, RXC, RXLIB, RXSET, TCO, TCC, TE, TS, HI, WaitForPort.\n"
+            "Sample Scripts in REXX: test_ipc, sysinfo, theme_switch, commodity_ctl, browser_open.\n"
+            "\n"
+            "Resident System Ports (17):\n"
+            "  REXX, COMMAND, WORKBENCH, PRINTER, MULTIVIEW.1, AMIGAGUIDE.1,\n"
+            "  TEXTEDIT.1, CALCULATOR.1, PREFS, COMMODITIES, EXCHANGE, AUDIO,\n"
+            "  MIDI, SCANNER, HIGHMEM, GDRIVE, DATATYPES.\n"
+            "\n"
+            "Dynamic App & Class Ports:\n"
+            "  AMIGAWEB.1 (OPENURL/GETURL/GETTITLE/BACK/FORWARD/RELOAD/MEMORY/QUIT)\n"
+            "  BPIDE.1    (GETFILE/LINES/COMPILE/COMPILEGCC/VERSION/QUIT)\n"
+            "  arexx.class (OM_NEW/OM_GET/OM_DISPOSE/AM_HANDLEEVENT/AM_EXECUTE/AM_FLUSH)\n"
+            "  rexxsyslib.library v45+ (CreateRexxHostPort, Get/SetRexxVarFromMsg, LaunchRexxScript)\n"
             "@endnode\n"
         ),
         "Shell.guide": (

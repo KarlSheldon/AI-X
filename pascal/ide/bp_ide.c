@@ -1838,9 +1838,55 @@ int main(int argc, char **argv) {
         st->dirty = true;
     }
 
+    char rx_port_name[32];
+    rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("BPIDE", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) {
+        printf("[BP-IDE-AREXX] port='%s'\n", rx_port_name);
+        fflush(stdout);
+    }
+
     uint32_t t0 = now_ms();
     bool printed = false;
     while (st->running) {
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                char verb[32]; size_t vi = 0; const char *rp = rx_cmd;
+                while (*rp == ' ' || *rp == '\t') rp++;
+                while (*rp && *rp != ' ' && *rp != '\t' && vi + 1 < sizeof(verb)) verb[vi++] = *rp++;
+                verb[vi] = '\0';
+                while (*rp == ' ' || *rp == '\t') rp++;
+                char rres[256]; rres[0] = '\0';
+                int rrc = 0;
+                if (strcasecmp(verb, "GETFILE") == 0) {
+                    snprintf(rres, sizeof(rres), "%s", st->file_path);
+                } else if (strcasecmp(verb, "LINES") == 0) {
+                    snprintf(rres, sizeof(rres), "%d", st->line_cnt);
+                } else if (strcasecmp(verb, "COMPILE") == 0) {
+                    do_compile_ext(st, false, false);
+                    snprintf(rres, sizeof(rres), "RC=%d", st->last_rc);
+                    rrc = st->last_rc ? 10 : 0;
+                } else if (strcasecmp(verb, "COMPILEGCC") == 0) {
+                    do_compile_ext(st, false, true);
+                    snprintf(rres, sizeof(rres), "RC=%d", st->last_rc);
+                    rrc = st->last_rc ? 10 : 0;
+                } else if (strcasecmp(verb, "VERSION") == 0) {
+                    snprintf(rres, sizeof(rres), "BP7 IDE 7.0 (AmigaOS68k)");
+                } else if (strcasecmp(verb, "QUIT") == 0) {
+                    st->running = false;
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcasecmp(verb, "HELP") == 0) {
+                    snprintf(rres, sizeof(rres), "GETFILE LINES COMPILE COMPILEGCC VERSION QUIT HELP");
+                } else {
+                    snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb);
+                    rrc = 10;
+                }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+                st->dirty = true;
+            }
+        }
         if (st->dirty) {
             compose_screen(st);
             render_fb(st);
@@ -1862,6 +1908,7 @@ int main(int argc, char **argv) {
         if (st->hold_ms > 0 && (int)(now_ms() - t0) >= st->hold_ms) st->running = false;
     }
 
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
     amiga_wb_win_close(st->wb_win);
     int ret = (st->last_rc == 0) ? 0 : 1;
     free(st->clip);

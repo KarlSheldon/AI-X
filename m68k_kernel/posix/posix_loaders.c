@@ -6,6 +6,13 @@
 #include "workbench_apps.h"
 #include "gdrive_ipc.h"
 #include "k68_hmem.h"
+#include "rexx/storage.h"
+
+extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
+extern void            exec_delete_port(struct MsgPort *mp);
+extern struct MsgPort *exec_find_port(const char *name);
+extern struct Message *exec_get_msg(struct MsgPort *mp);
+extern void            exec_reply_msg(struct Message *msg);
 
 /* Clean-room Multi-Process MC68060 User-Mode POSIX Runtime, Streaming ELF32 +
  * PT_INTERP (/lib/ld.so.1) + #! Loader, Complete Linux/m68k unistd_32.h Syscall
@@ -850,6 +857,10 @@ static uint64_t k68_now_ms(void) {
     uint32_t lo2 = pv_r32(KPV_RTC_BASE + 0x08);
     if (lo2 < lo) hi = pv_r32(KPV_RTC_BASE + 0x0C);
     return ((uint64_t)hi << 32) | (uint64_t)lo2;
+}
+
+uint64_t k68_uptime_ms(void) {
+    return k68_now_ms();
 }
 
 /* Clean-room 20-round ChaCha20 CSPRNG */
@@ -5302,10 +5313,58 @@ static void wb_ext_win_close_slot(int h) {
     k68_memset(ew, 0, sizeof(*ew));
 }
 
+#define MAX_POSIX_REXX_PORTS 8
+typedef struct {
+    int             in_use;
+    uint32_t        owner_pid;
+    struct MsgPort *mp;
+    APTR            pending[4];
+    uint32_t        pending_ids[4];
+    uint32_t        next_id;
+    char            name[32];
+} posix_rexx_port_t;
+
+static posix_rexx_port_t g_posix_rx_ports[MAX_POSIX_REXX_PORTS];
+
+static void posix_rexx_port_close_slot(int h) {
+    if (h < 0 || h >= MAX_POSIX_REXX_PORTS || !g_posix_rx_ports[h].in_use) return;
+    posix_rexx_port_t *rp = &g_posix_rx_ports[h];
+    for (int k = 0; k < 4; k++) {
+        if (rp->pending[k]) {
+            struct RexxMsg *rm = (struct RexxMsg *)rp->pending[k];
+            rm->rm_Result1 = 10;
+            rm->rm_Result2 = 0;
+            exec_reply_msg(&rm->rm_Node);
+            rp->pending[k] = NULL;
+            rp->pending_ids[k] = 0;
+        }
+    }
+    if (rp->mp) {
+        struct Message *m;
+        while ((m = exec_get_msg(rp->mp)) != NULL) {
+            if (rxs_IsRexxMsg((struct RexxMsg *)m)) {
+                struct RexxMsg *rm = (struct RexxMsg *)m;
+                rm->rm_Result1 = 10;
+                rm->rm_Result2 = 0;
+            }
+            exec_reply_msg(m);
+        }
+        arexx_unregister_async_port(rp->mp);
+        exec_delete_port(rp->mp);
+        rp->mp = NULL;
+    }
+    k68_memset(rp, 0, sizeof(*rp));
+}
+
 static void wb_ext_win_close_owner(uint32_t owner_pid) {
     for (int i = 0; i < MAX_EXT_WINS; i++) {
         if (g_ext_wins[i].used && g_ext_wins[i].owner_pid == owner_pid) {
             wb_ext_win_close_slot(i);
+        }
+    }
+    for (int i = 0; i < MAX_POSIX_REXX_PORTS; i++) {
+        if (g_posix_rx_ports[i].in_use && g_posix_rx_ports[i].owner_pid == owner_pid) {
+            posix_rexx_port_close_slot(i);
         }
     }
 }
@@ -8870,6 +8929,144 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     wb_app_print_requester(path, NULL, 0, 0, NULL, NULL, FALSE, FALSE);
                     gfx_present();
                     res = 0;
+                }
+            } else if (d1 == 27) {
+                /* AMIGA_LVO_REXX_SEND(port_name, cmd, res_out, res_cap) */
+                char pname[48], cmd[256], rbuf[256];
+                if (!d2 || !d3 ||
+                    u_copy_str(p, pname, d2, sizeof(pname)) < 0 ||
+                    u_copy_str(p, cmd, d3, sizeof(cmd)) < 0) { res = -EFAULT; break; }
+                rbuf[0] = '\0';
+                int want_res = (d4 && d5 > 0) ? 1 : 0;
+                int rrc = arexx_send_to_port_ex(pname, cmd, want_res, rbuf, sizeof(rbuf));
+                if (want_res) {
+                    size_t rl = k68_strlen(rbuf);
+                    if (rl >= (size_t)d5) rl = (size_t)d5 - 1U;
+                    char z = '\0';
+                    if (rl > 0 && u_copy_to(p, d4, rbuf, rl) != 0) { res = -EFAULT; break; }
+                    if (u_copy_to(p, d4 + rl, &z, 1) != 0) { res = -EFAULT; break; }
+                }
+                res = rrc;
+            } else if (d1 == 28) {
+                /* AMIGA_LVO_REXX_EXEC(script_or_path, argstr, res_out, flags) */
+                char *src = (char *)k68_malloc(4096U);
+                char arg[256], rbuf[256];
+                if (!src) { res = -ENOMEM; break; }
+                src[0] = arg[0] = rbuf[0] = '\0';
+                if (!d2 || u_copy_str(p, src, d2, 4096U) < 0) { k68_free(src); res = -EFAULT; break; }
+                if (d3 && u_copy_str(p, arg, d3, sizeof(arg)) < 0) { k68_free(src); res = -EFAULT; break; }
+                int is_file = (d5 & 0x80000000U) ? 1 : 0;
+                uint32_t cap = d5 & 0xFFFFU;
+                int rrc = is_file ? arexx_exec_file(src, arg, rbuf, sizeof(rbuf))
+                                  : arexx_exec_string(src, arg, rbuf, sizeof(rbuf));
+                k68_free(src);
+                if (d4 && cap > 0) {
+                    size_t rl = k68_strlen(rbuf);
+                    if (rl >= (size_t)cap) rl = (size_t)cap - 1U;
+                    char z = '\0';
+                    if (rl > 0 && u_copy_to(p, d4, rbuf, rl) != 0) { res = -EFAULT; break; }
+                    if (u_copy_to(p, d4 + rl, &z, 1) != 0) { res = -EFAULT; break; }
+                }
+                res = rrc;
+            } else if (d1 == 29) {
+                /* AMIGA_LVO_REXX_PORT_CTL: d2!=0 open(base, out, cap), d2==0 close(handle) */
+                if (d2 == 0) {
+                    int h = (int)(int32_t)d3;
+                    if (h < 0 || h >= MAX_POSIX_REXX_PORTS || !g_posix_rx_ports[h].in_use) { res = -EBADF; break; }
+                    if (g_posix_rx_ports[h].owner_pid != p->tgid) { res = -EPERM; break; }
+                    posix_rexx_port_close_slot(h);
+                    res = 0;
+                } else {
+                    char base[28];
+                    if (u_copy_str(p, base, d2, sizeof(base)) < 0) { res = -EFAULT; break; }
+                    int slot = -1;
+                    for (int i = 0; i < MAX_POSIX_REXX_PORTS; i++) {
+                        if (!g_posix_rx_ports[i].in_use) { slot = i; break; }
+                    }
+                    if (slot < 0) { res = -EMFILE; break; }
+                    posix_rexx_port_t *rp = &g_posix_rx_ports[slot];
+                    k68_memset(rp, 0, sizeof(*rp));
+                    char up[28];
+                    size_t ui = 0;
+                    while (base[ui] && ui + 1U < sizeof(up)) {
+                        char c = base[ui];
+                        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+                        up[ui++] = c;
+                    }
+                    up[ui] = '\0';
+                    int ok = 0;
+                    for (int n = 1; n <= 99; n++) {
+                        k68_snprintf(rp->name, sizeof(rp->name), "%s.%d", up, n);
+                        if (!exec_find_port(rp->name)) { ok = 1; break; }
+                    }
+                    if (!ok) { res = -EEXIST; break; }
+                    rp->mp = exec_create_port(rp->name, 0);
+                    if (!rp->mp) { res = -ENOMEM; break; }
+                    rp->in_use = 1;
+                    rp->owner_pid = p->tgid;
+                    (void)arexx_register_async_port(rp->mp);
+                    if (d3 && d4 > 0) {
+                        size_t nl = k68_strlen(rp->name);
+                        if (nl >= (size_t)d4) nl = (size_t)d4 - 1U;
+                        char z = '\0';
+                        (void)u_copy_to(p, d3, rp->name, nl);
+                        (void)u_copy_to(p, d3 + nl, &z, 1);
+                    }
+                    res = slot;
+                }
+            } else if (d1 == 30) {
+                /* AMIGA_LVO_REXX_PORT_IO: d5==0 poll(h, cmd_out, cap), d5!=0 reply(h, res_str, 0, tag) */
+                int h = (int)(int32_t)d2;
+                if (h < 0 || h >= MAX_POSIX_REXX_PORTS || !g_posix_rx_ports[h].in_use) { res = -EBADF; break; }
+                posix_rexx_port_t *rp = &g_posix_rx_ports[h];
+                if (rp->owner_pid != p->tgid) { res = -EPERM; break; }
+                if (d5 == 0) {
+                    struct Message *m = rp->mp ? exec_get_msg(rp->mp) : NULL;
+                    if (!m) { res = 0; break; }
+                    struct RexxMsg *rm = (struct RexxMsg *)m;
+                    if (!rxs_IsRexxMsg(rm)) { exec_reply_msg(m); res = 0; break; }
+                    int ps = -1;
+                    for (int k = 0; k < 4; k++) if (!rp->pending[k]) { ps = k; break; }
+                    if (ps < 0) {
+                        rm->rm_Result1 = 10; rm->rm_Result2 = 0;
+                        exec_reply_msg(&rm->rm_Node);
+                        res = 0; break;
+                    }
+                    rp->next_id = (rp->next_id & 0x7FFFU) + 1U;
+                    rp->pending[ps] = rm;
+                    rp->pending_ids[ps] = rp->next_id;
+                    const char *cmd = rm->rm_Args[0] ? (const char *)rm->rm_Args[0] : "";
+                    if (d3 && d4 > 0) {
+                        size_t cl = k68_strlen(cmd);
+                        if (cl >= (size_t)d4) cl = (size_t)d4 - 1U;
+                        char z = '\0';
+                        (void)u_copy_to(p, d3, cmd, cl);
+                        (void)u_copy_to(p, d3 + cl, &z, 1);
+                    }
+                    res = (int32_t)rp->next_id;
+                } else {
+                    uint32_t mid = (d5 >> 16) & 0xFFFFU;
+                    int16_t  rrc = (int16_t)(d5 & 0xFFFFU);
+                    char rbuf[256]; rbuf[0] = '\0';
+                    if (d3 && u_copy_str(p, rbuf, d3, sizeof(rbuf)) < 0) { res = -EFAULT; break; }
+                    int found = 0;
+                    for (int k = 0; k < 4; k++) {
+                        if (rp->pending[k] && rp->pending_ids[k] == mid) {
+                            struct RexxMsg *rm = (struct RexxMsg *)rp->pending[k];
+                            rm->rm_Result1 = (LONG)rrc;
+                            rm->rm_Result2 = 0;
+                            if ((rm->rm_Action & RXFF_RESULT) && rbuf[0]) {
+                                rm->rm_Result2 = (LONG)(uintptr_t)rxs_CreateArgstring(rbuf, (ULONG)k68_strlen(rbuf));
+                            }
+                            rm->rm_Node.mn_Node.ln_Type = 7;
+                            exec_reply_msg(&rm->rm_Node);
+                            rp->pending[k] = NULL;
+                            rp->pending_ids[k] = 0;
+                            found = 1;
+                            break;
+                        }
+                    }
+                    res = found ? 0 : -ENOENT;
                 }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;

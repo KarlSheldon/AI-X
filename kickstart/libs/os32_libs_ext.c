@@ -322,59 +322,221 @@ BOOL RemoveAppWindowDropZone(APTR aw, APTR dropZone) {
     return TRUE;
 }
 
-/* ==================== rexxsyslib.library (7 remaining LVOs) ==================== */
+/* ==================== rexxsyslib.library (7 remaining LVOs, v45+) ==================== */
 #ifdef PFS3_FREESTANDING
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
 extern void exec_delete_port(struct MsgPort *mp);
+extern struct MsgPort *exec_find_port(const char *name);
+extern void exec_put_msg(struct MsgPort *mp, struct Message *msg);
+extern struct Message *exec_get_msg(struct MsgPort *mp);
+extern void exec_reply_msg(struct Message *msg);
 extern void exec_free_mem(APTR ptr, ULONG byteSize);
 extern APTR exec_alloc_mem(ULONG byteSize, ULONG flags);
+extern APTR rxs_CreateRexxMsg(struct MsgPort *port, const char *extension, const char *host);
+extern STRPTR rxs_CreateArgstring(const char *str, ULONG length);
 extern void rxs_DeleteRexxMsg(APTR msg);
+extern int arexx_get_active_var(const char *name, char *out, size_t osz);
+extern int arexx_set_active_var(const char *name, const char *val);
+extern int arexx_exec_string(const char *script, const char *argstr, char *result_out, size_t res_sz);
+extern int arexx_exec_file(const char *path, const char *argstr, char *result_out, size_t res_sz);
 extern LONG dos_GetVar(const char *name, char *buf, LONG size, LONG flags);
 extern LONG dos_SetVar(const char *name, const char *buf, LONG size, LONG flags);
 #endif
 
+static void rxs_v45_fmt_slot(char *dst, size_t dsz, const char *base, int slot) {
+    size_t i = 0;
+    while (base[i] && i + 5 < dsz) {
+        char c = base[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        dst[i++] = c;
+    }
+    dst[i++] = '.';
+    if (slot >= 10) dst[i++] = (char)('0' + (slot / 10));
+    dst[i++] = (char)('0' + (slot % 10));
+    dst[i] = '\0';
+}
+
+#ifndef PFS3_FREESTANDING
+typedef struct {
+    char name[48];
+    char val[256];
+    int  used;
+} rx_host_var_t;
+static rx_host_var_t g_rx_host_vars[16];
+static char g_rx_host_port_names[8][48];
+static struct MsgPort *g_rx_host_port_ptrs[8];
+#endif
+
 struct MsgPort *CreateRexxHostPort(const char *basename) {
+    const char *base = (basename && basename[0]) ? basename : "REXXHOST";
+    int has_dot = 0;
+    for (const char *p = base; *p; p++) if (*p == '.') { has_dot = 1; break; }
 #ifdef PFS3_FREESTANDING
-    return exec_create_port(basename ? basename : "REXXHOST", 0);
+    char chosen[48];
+    if (has_dot) {
+        size_t i = 0;
+        while (base[i] && i + 1 < sizeof(chosen)) { chosen[i] = base[i]; i++; }
+        chosen[i] = '\0';
+        if (exec_find_port(chosen)) return NULL;
+    } else {
+        int found = 0;
+        for (int s = 1; s <= 99; s++) {
+            rxs_v45_fmt_slot(chosen, sizeof(chosen), base, s);
+            if (!exec_find_port(chosen)) { found = 1; break; }
+        }
+        if (!found) return NULL;
+    }
+    size_t nlen = wb_strlen(chosen);
+    char *pname = (char *)wb_zalloc(nlen + 1U);
+    if (!pname) return NULL;
+    wb_memcpy(pname, chosen, nlen + 1U);
+    struct MsgPort *mp = exec_create_port(pname, 0);
+    if (!mp) { wb_free(pname); return NULL; }
+    return mp;
 #else
-    (void)basename;
-    return (struct MsgPort *)wb_zalloc(sizeof(struct MsgPort));
+    int slot = -1;
+    for (int i = 0; i < 8; i++) if (!g_rx_host_port_ptrs[i]) { slot = i; break; }
+    if (slot < 0) return NULL;
+    char chosen[48];
+    if (has_dot) {
+        size_t i = 0;
+        while (base[i] && i + 1 < sizeof(chosen)) { chosen[i] = base[i]; i++; }
+        chosen[i] = '\0';
+    } else {
+        int num = 1;
+        for (; num <= 99; num++) {
+            rxs_v45_fmt_slot(chosen, sizeof(chosen), base, num);
+            int taken = 0;
+            for (int j = 0; j < 8; j++) {
+                if (g_rx_host_port_ptrs[j] && wb_stricmp(g_rx_host_port_names[j], chosen) == 0) {
+                    taken = 1; break;
+                }
+            }
+            if (!taken) break;
+        }
+        if (num > 99) return NULL;
+    }
+    struct MsgPort *mp = (struct MsgPort *)wb_zalloc(sizeof(struct MsgPort));
+    if (!mp) return NULL;
+    wb_memcpy(g_rx_host_port_names[slot], chosen, sizeof(chosen));
+    mp->mp_Node.ln_Name = g_rx_host_port_names[slot];
+    g_rx_host_port_ptrs[slot] = mp;
+    return mp;
 #endif
 }
+
 void DeleteRexxHostPort(struct MsgPort *port) {
+    if (!port) return;
 #ifdef PFS3_FREESTANDING
+    struct Message *m;
+    while ((m = exec_get_msg(port)) != NULL) {
+        exec_reply_msg(m);
+    }
+    char *pname = port->mp_Node.ln_Name;
     exec_delete_port(port);
+    if (pname) wb_free(pname);
 #else
-    if (port) wb_free(port);
+    for (int i = 0; i < 8; i++) {
+        if (g_rx_host_port_ptrs[i] == port) {
+            g_rx_host_port_ptrs[i] = NULL;
+            g_rx_host_port_names[i][0] = '\0';
+            break;
+        }
+    }
+    wb_free(port);
 #endif
 }
+
 LONG GetRexxVarFromMsg(const char *var, APTR msgptr, char **value) {
     (void)msgptr;
     if (!var || !value) return 10;
     *value = NULL;
-#ifdef PFS3_FREESTANDING
     static char rvar_buf[256];
+    rvar_buf[0] = '\0';
+#ifdef PFS3_FREESTANDING
+    if (arexx_get_active_var(var, rvar_buf, sizeof(rvar_buf))) {
+        *value = rvar_buf;
+        return 0;
+    }
     if (dos_GetVar(var, rvar_buf, sizeof(rvar_buf), 0) >= 0) {
         *value = rvar_buf;
         return 0;
     }
+#else
+    for (int i = 0; i < 16; i++) {
+        if (g_rx_host_vars[i].used && wb_stricmp(g_rx_host_vars[i].name, var) == 0) {
+            wb_strncpy(rvar_buf, g_rx_host_vars[i].val, sizeof(rvar_buf));
+            *value = rvar_buf;
+            return 0;
+        }
+    }
 #endif
     return 0;
 }
+
 LONG SetRexxVarFromMsg(const char *var, APTR msgptr, const char *value) {
     (void)msgptr;
     if (!var) return 10;
+    const char *v = value ? value : "";
 #ifdef PFS3_FREESTANDING
-    return (dos_SetVar(var, value ? value : "", -1, 0) != 0) ? 0 : 10;
+    if (arexx_set_active_var(var, v)) {
+        return 0;
+    }
+    return (dos_SetVar(var, v, -1, 0) != 0) ? 0 : 10;
 #else
-    (void)value;
+    int slot = -1;
+    for (int i = 0; i < 16; i++) {
+        if (g_rx_host_vars[i].used && wb_stricmp(g_rx_host_vars[i].name, var) == 0) { slot = i; break; }
+        if (!g_rx_host_vars[i].used && slot < 0) slot = i;
+    }
+    if (slot < 0) return 10;
+    g_rx_host_vars[slot].used = 1;
+    wb_strncpy(g_rx_host_vars[slot].name, var, sizeof(g_rx_host_vars[slot].name) - 1U);
+    wb_strncpy(g_rx_host_vars[slot].val, v, sizeof(g_rx_host_vars[slot].val) - 1U);
     return 0;
 #endif
 }
+
 LONG LaunchRexxScript(const char *script, struct MsgPort *replyport, const char *ext, BPTR in, BPTR out) {
-    (void)script; (void)replyport; (void)ext; (void)in; (void)out;
-    return 0;
+    (void)in; (void)out;
+    if (!script || !script[0]) return 0;
+#ifdef PFS3_FREESTANDING
+    char res[256];
+    res[0] = '\0';
+    int inline_code = (script[0] == '/' && script[1] == '*') || (wb_strchr(script, ';') != NULL);
+    int rc = 0;
+    if (inline_code) {
+        rc = arexx_exec_string(script, "", res, sizeof(res));
+    } else {
+        rc = arexx_exec_file(script, "", res, sizeof(res));
+        if (rc == 10 && !res[0] && wb_strchr(script, ' ') != NULL) {
+            rc = arexx_exec_string(script, "", res, sizeof(res));
+        }
+    }
+    /* Allocate a RexxMsg carrying result1/result2 and deliver to replyport if supplied */
+    struct {
+        struct Message rm_Node;
+        APTR rm_TaskBlock;
+        APTR rm_LibBase;
+        LONG rm_Action;
+        LONG rm_Result1;
+        LONG rm_Result2;
+    } *rm = rxs_CreateRexxMsg(replyport, (ext && ext[0]) ? ext : "rexx", "REXX");
+    if (!rm) return 0;
+    rm->rm_Action = 0x01000000L; /* RXCOMM */
+    rm->rm_Result1 = (LONG)rc;
+    rm->rm_Result2 = res[0] ? (LONG)(uintptr_t)rxs_CreateArgstring(res, (ULONG)wb_strlen(res)) : 0;
+    if (replyport) {
+        rm->rm_Node.mn_Node.ln_Type = 7; /* NT_REPLYMSG */
+        exec_put_msg(replyport, &rm->rm_Node);
+    }
+    return (LONG)(uintptr_t)rm;
+#else
+    (void)replyport; (void)ext;
+    return 1;
+#endif
 }
+
 void FreeRexxMsg_v45(APTR msgptr) {
 #ifdef PFS3_FREESTANDING
     rxs_DeleteRexxMsg(msgptr);
@@ -382,6 +544,7 @@ void FreeRexxMsg_v45(APTR msgptr) {
     (void)msgptr;
 #endif
 }
+
 LONG GetRexxBufferFromMsg(const char *var, APTR msgptr, STRPTR buffer, ULONG buffer_size) {
     if (!buffer || buffer_size == 0) return 10;
     buffer[0] = '\0';

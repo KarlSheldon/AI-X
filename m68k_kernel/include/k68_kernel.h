@@ -368,7 +368,8 @@ typedef struct __attribute__((packed)) {
 } trapframe_t;
 
 void sched68_init(void);
-void k68_timer_tick(void);
+void     k68_timer_tick(void);
+uint64_t k68_uptime_ms(void);
 void k68_save_fpu(uint8_t *buf);
 void k68_restore_fpu(const uint8_t *buf);
 trapframe_t *posix_syscall_trap(trapframe_t *tf);

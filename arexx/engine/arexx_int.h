@@ -103,6 +103,7 @@ typedef struct rx_ctx {
     int          sig_syn_pc;
     char         file_path[128];
     int          step_budget;
+    uint32_t     elapsed_t0_ms;
 } rx_ctx_t;
 
 /* Shared ClipList / LibList / Queue / Files / Trace state (in rexxsyslib.c) */
@@ -126,6 +127,7 @@ void        rx_drop_var(rx_ctx_t *ctx, const char *raw_name);
 void        rx_eval_expr(rx_ctx_t *ctx, const char *expr, char *out, size_t osz);
 int         rx_exec_string_in_ctx(rx_ctx_t *ctx, const char *code, char *out, size_t osz);
 int         rx_call_user_func(rx_ctx_t *ctx, const char *name, int argc, char **argv, char *out, size_t osz);
+int         rx_call_external_rexx(rx_ctx_t *ctx, const char *name, int argc, char **argv, char *out, size_t osz);
 int         rx_eval_math_standalone(const char *expr, char *out, size_t osz);
 
 /* BIFs & external ARexx libraries (arexx_bifs.c) */
@@ -136,7 +138,7 @@ int  rx_queue_pull(char *out, size_t osz);
 int  rx_queue_count(void);
 void rx_files_reset(void);
 
-/* ClipList / LibList / Host-Port IPC (rexxsyslib.c) */
+/* ClipList / LibList / Host-Port IPC (rexxsyslib.c + arexx_ports.c) */
 int         rx_clip_get(const char *name, char *out, size_t osz);
 int         rx_clip_set(const char *name, const char *val);
 int         rx_clip_del(const char *name);
@@ -146,6 +148,8 @@ int         rx_lib_rem(const char *name);
 int         rx_lib_exists(const char *name);
 void        rx_lib_list(char *out, size_t osz);
 int         arexx_send_to_port_ex(const char *port_name, const char *cmd, int want_res, char *res_out, size_t rsz);
+void        arexx_register_system_ports(void);
+void        rxs_split_cmd_pub(const char *line, char *verb, size_t vsz, const char **rest);
 
 struct MsgPort *exec_find_port(const char *name);
 struct MsgPort *exec_create_msgport(void);

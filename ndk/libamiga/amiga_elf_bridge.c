@@ -120,3 +120,33 @@ int amiga_wb_print_window(int handle, const char *job_title, unsigned long y_off
 int amiga_wb_print_file(const char *path) {
     return (int)amiga_sys5(26, -1L, (long)(uintptr_t)path, 0, 0);
 }
+
+int amiga_rexx_send(const char *port_name, const char *cmd, char *res_out, unsigned long res_cap) {
+    return (int)amiga_sys5(27, (long)(uintptr_t)port_name, (long)(uintptr_t)cmd,
+                           (long)(uintptr_t)res_out, (long)res_cap);
+}
+
+int amiga_rexx_exec(const char *script_or_path, int is_file, const char *argstr, char *res_out, unsigned long res_cap) {
+    unsigned long flags = (is_file ? 0x80000000UL : 0UL) | (res_cap & 0xFFFFUL);
+    return (int)amiga_sys5(28, (long)(uintptr_t)script_or_path, (long)(uintptr_t)argstr,
+                           (long)(uintptr_t)res_out, (long)flags);
+}
+
+int amiga_rexx_port_open(const char *base_name, char *out_port_name, unsigned long cap) {
+    return (int)amiga_sys5(29, (long)(uintptr_t)base_name, (long)(uintptr_t)out_port_name,
+                           (long)cap, 0);
+}
+
+int amiga_rexx_port_close(int handle) {
+    return (int)amiga_sys5(29, 0, (long)handle, 0, 0);
+}
+
+int amiga_rexx_port_poll(int handle, char *cmd_out, unsigned long cmd_cap) {
+    return (int)amiga_sys5(30, (long)handle, (long)(uintptr_t)cmd_out, (long)cmd_cap, 0);
+}
+
+int amiga_rexx_port_reply(int handle, int msg_id, int rc, const char *result_str) {
+    unsigned long tag = (((unsigned long)(msg_id & 0xFFFF)) << 16) | ((unsigned long)(rc & 0xFFFF));
+    if (tag == 0) return -1;
+    return (int)amiga_sys5(30, (long)handle, (long)(uintptr_t)result_str, 0, (long)tag);
+}

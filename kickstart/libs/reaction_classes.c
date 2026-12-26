@@ -113,9 +113,30 @@
 #define RX_SLIDER_MAX          (RX_SLIDER_DUMMY + 2U)
 #define RX_SLIDER_LEVEL        (RX_SLIDER_DUMMY + 3U)
 
+/* Authentic NDK 3.2R4 arexx.class constants (REACTION_Dummy = TAG_USER + 0x05000000) */
+#define RX_AREXX_DUMMY         (RX_REACTION_DUMMY + 0x30000U)
+#define RX_AREXX_HOSTNAME      (RX_AREXX_DUMMY + 1U)
+#define RX_AREXX_DEFEXTENSION  (RX_AREXX_DUMMY + 2U)
+#define RX_AREXX_COMMANDS      (RX_AREXX_DUMMY + 3U)
+#define RX_AREXX_ERRORCODE     (RX_AREXX_DUMMY + 4U)
+#define RX_AREXX_SIGMASK       (RX_AREXX_DUMMY + 5U)
+#define RX_AREXX_NOSLOT        (RX_AREXX_DUMMY + 6U)
+#define RX_AREXX_REPLYHOOK     (RX_AREXX_DUMMY + 7U)
+#define RX_AREXX_MSGPORT       (RX_AREXX_DUMMY + 8U)
+
+#define RX_RXERR_NO_CMDS       1U
+#define RX_RXERR_NO_NAME       2U
+#define RX_RXERR_EXISTS        3U
+#define RX_RXERR_OOM           4U
+
+#define RX_AM_HANDLEEVENT      0x00590001U
+#define RX_AM_EXECUTE          0x00590002U
+#define RX_AM_FLUSH            0x00590003U
+
 #define RX_MAX_WIDGETS         192
 #define RX_MAX_CHILDREN        24
 #define RX_MAX_EVQ             16
+#define RX_MAX_AREXX_OBJS      8
 
 enum {
     RXK_WINDOW = 0, RXK_REQUESTER, RXK_LAYOUT, RXK_BUTTON, RXK_STRING, RXK_CHECKBOX,
@@ -703,10 +724,427 @@ static void rx_win_close_cb(struct Window *win) {
 }
 #endif
 
+/* ==================== NDK 3.2R4 arexx.class Implementation ==================== */
+#ifdef PFS3_FREESTANDING
+extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
+extern void            exec_delete_port(struct MsgPort *mp);
+extern struct MsgPort *exec_find_port(const char *name);
+extern struct Message *exec_get_msg(struct MsgPort *mp);
+extern void            exec_reply_msg(struct Message *msg);
+extern int             arexx_register_async_port(struct MsgPort *mp);
+extern void            arexx_unregister_async_port(struct MsgPort *mp);
+extern int             arexx_exec_string(const char *script, const char *argstr, char *res_out, size_t res_sz);
+extern int             arexx_exec_file(const char *path, const char *argstr, char *res_out, size_t res_sz);
+extern int             arexx_send_to_port_ex(const char *port_name, const char *cmd, int want_res, char *res_out, size_t rsz);
+extern STRPTR          rxs_CreateArgstring(const char *str, ULONG length);
+extern BOOL            rxs_IsRexxMsg(const APTR msgptr);
+#endif
+
+typedef struct rx_arexx_cmd {
+    STRPTR ac_Name;
+    UWORD  ac_ID;
+    void (*ac_Func)(void);
+    STRPTR ac_ArgTemplate;
+    ULONG  ac_Flags;
+    ULONG *ac_ArgList;
+    LONG   ac_RC;
+    LONG   ac_RC2;
+    STRPTR ac_Result;
+} rx_arexx_cmd_t;
+
+typedef struct rx_ap_execute {
+    ULONG   MethodID;
+    STRPTR  ape_CommandString;
+    STRPTR  ape_PortName;
+    LONG   *ape_RC;
+    LONG   *ape_RC2;
+    STRPTR *ape_Result;
+    BPTR    ape_IO;
+} rx_ap_execute_t;
+
+typedef struct rx_rexx_msg_hdr {
+    struct Message  rm_Node;
+    APTR            rm_TaskBlock;
+    APTR            rm_LibBase;
+    LONG            rm_Action;
+    LONG            rm_Result1;
+    LONG            rm_Result2;
+    STRPTR          rm_Args[16];
+} rx_rexx_msg_hdr_t;
+
+typedef struct {
+    APTR            obj;
+    struct MsgPort *port;
+    char            host_name[48];
+    char            def_ext[24];
+    rx_arexx_cmd_t *cmds;
+    APTR            reply_hook;
+    BOOL            no_slot;
+    BOOL            in_use;
+    char            last_result[256];
+#ifndef PFS3_FREESTANDING
+    char            host_q[4][128];
+    int             q_head, q_tail;
+#endif
+} rx_arexx_state_t;
+
+static rx_arexx_state_t g_rx_arexx[RX_MAX_AREXX_OBJS];
+
+static rx_arexx_state_t *rx_arx_find(APTR obj) {
+    for (int i = 0; i < RX_MAX_AREXX_OBJS; i++) {
+        if (g_rx_arexx[i].in_use && g_rx_arexx[i].obj == obj) return &g_rx_arexx[i];
+    }
+    return NULL;
+}
+
+static void rx_arx_upcopy(char *dst, size_t dsz, const char *src) {
+    size_t i = 0;
+    while (src && src[i] && i + 1U < dsz) {
+        char c = src[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        dst[i++] = c;
+    }
+    dst[i] = '\0';
+}
+
+static void rx_arx_call_cb(rx_arexx_cmd_t *cmd, APTR rm) {
+    if (!cmd || !cmd->ac_Func) return;
+#if defined(PFS3_FREESTANDING) && defined(__m68k__)
+    /* Support both NDK register ABI (A0=cmd, A1=rm) and C stack ABI (cmd, rm) */
+    void (*fn)(void) = cmd->ac_Func;
+    __asm__ volatile(
+        "move.l %1, -(%%sp)\n\t"
+        "move.l %0, -(%%sp)\n\t"
+        "move.l %0, %%a0\n\t"
+        "move.l %1, %%a1\n\t"
+        "jsr    (%2)\n\t"
+        "addq.l #8, %%sp\n\t"
+        :
+        : "a"(cmd), "a"(rm), "a"(fn)
+        : "d0", "d1", "a0", "a1", "cc", "memory"
+    );
+#else
+    typedef void (*arx_cb_t)(rx_arexx_cmd_t *, APTR);
+    ((arx_cb_t)cmd->ac_Func)(cmd, rm);
+#endif
+}
+
+static void rx_arx_parse_args(const char *tmpl, const char *args, ULONG out_list[16],
+                              char str_pool[8][128], LONG num_pool[8]) {
+    wb_memset(out_list, 0, sizeof(ULONG) * 16U);
+    if (!tmpl || !tmpl[0]) return;
+    if (!args) args = "";
+    const char *tp = tmpl;
+    const char *ap = args;
+    int idx = 0, si = 0, ni = 0;
+    while (*tp && idx < 16) {
+        while (*tp == ' ' || *tp == ',') tp++;
+        if (!*tp) break;
+        char spec[48];
+        size_t sl = 0;
+        while (*tp && *tp != ',' && sl + 1U < sizeof(spec)) spec[sl++] = *tp++;
+        spec[sl] = '\0';
+        int is_num = 0, is_sw = 0, is_f = 0;
+        for (size_t k = 0; k < sl; k++) {
+            if (spec[k] == '/' && k + 1U < sl) {
+                char mod = spec[k + 1U];
+                if (mod >= 'a' && mod <= 'z') mod = (char)(mod - 'a' + 'A');
+                if (mod == 'N') is_num = 1;
+                else if (mod == 'S') is_sw = 1;
+                else if (mod == 'F') is_f = 1;
+            }
+        }
+        while (*ap == ' ' || *ap == '\t') ap++;
+        if (!*ap) { idx++; continue; }
+        if (is_sw) {
+            out_list[idx] = 1U;
+        } else if (is_f && si < 8) {
+            wb_strncpy(str_pool[si], ap, 127U);
+            str_pool[si][127] = '\0';
+            out_list[idx] = (ULONG)(uintptr_t)str_pool[si];
+            si++;
+            while (*ap) ap++;
+        } else if (is_num && ni < 8) {
+            int neg = 0;
+            if (*ap == '-') { neg = 1; ap++; }
+            LONG v = 0;
+            while (*ap >= '0' && *ap <= '9') { v = v * 10 + (LONG)(*ap - '0'); ap++; }
+            num_pool[ni] = neg ? -v : v;
+            out_list[idx] = (ULONG)(uintptr_t)&num_pool[ni];
+            ni++;
+        } else if (si < 8) {
+            size_t pi = 0;
+            char q = (*ap == '"') ? *ap++ : 0;
+            while (*ap && ((q && *ap != q) || (!q && *ap != ' ' && *ap != '\t')) && pi + 1U < 128U) {
+                str_pool[si][pi++] = *ap++;
+            }
+            if (q && *ap == q) ap++;
+            str_pool[si][pi] = '\0';
+            out_list[idx] = (ULONG)(uintptr_t)str_pool[si];
+            si++;
+        }
+        idx++;
+    }
+}
+
+static LONG rx_arx_run_cmd_line(rx_arexx_state_t *st, const char *cmdline, APTR rm,
+                                char *res_out, size_t rsz) {
+    if (res_out && rsz) res_out[0] = '\0';
+    if (!st || !st->cmds || !cmdline) return 10;
+    while (*cmdline == ' ' || *cmdline == '\t') cmdline++;
+    char verb[48];
+    size_t vi = 0;
+    while (*cmdline && *cmdline != ' ' && *cmdline != '\t' && vi + 1U < sizeof(verb)) {
+        verb[vi++] = *cmdline++;
+    }
+    verb[vi] = '\0';
+    while (*cmdline == ' ' || *cmdline == '\t') cmdline++;
+    for (int i = 0; st->cmds[i].ac_Name != NULL; i++) {
+        if (wb_stricmp(st->cmds[i].ac_Name, verb) == 0) {
+            rx_arexx_cmd_t *c = &st->cmds[i];
+            ULONG arglist[16];
+            char str_pool[8][128];
+            LONG num_pool[8];
+            rx_arx_parse_args(c->ac_ArgTemplate, cmdline, arglist, str_pool, num_pool);
+            c->ac_ArgList = arglist;
+            c->ac_RC = 0;
+            c->ac_RC2 = 0;
+            c->ac_Result = NULL;
+            rx_arx_call_cb(c, rm);
+            c->ac_ArgList = NULL;
+            if (c->ac_Result && res_out && rsz) {
+                wb_strncpy(res_out, c->ac_Result, rsz - 1U);
+                res_out[rsz - 1U] = '\0';
+            }
+            return c->ac_RC;
+        }
+    }
+    return 10;
+}
+
+static void rx_arx_flush_state(rx_arexx_state_t *st) {
+    if (!st) return;
+#ifdef PFS3_FREESTANDING
+    if (st->port) {
+        struct Message *m;
+        while ((m = exec_get_msg(st->port)) != NULL) {
+            if (rxs_IsRexxMsg((APTR)m)) {
+                rx_rexx_msg_hdr_t *rm = (rx_rexx_msg_hdr_t *)m;
+                rm->rm_Result1 = 10;
+                rm->rm_Result2 = 0;
+            }
+            exec_reply_msg(m);
+        }
+    }
+#else
+    st->q_head = st->q_tail = 0;
+#endif
+}
+
+static IPTR rx_arx_dispatch(struct IClass *cl, APTR obj, Msg msg) {
+    ULONG mid = msg[0];
+    if (mid == OM_NEW) {
+        struct opSet *os = (struct opSet *)msg;
+        const char *hname = NULL;
+        const char *defext = "rexx";
+        rx_arexx_cmd_t *cmds = NULL;
+        ULONG *errp = NULL;
+        APTR rhook = NULL;
+        BOOL noslot = FALSE;
+        for (const struct TagItem *ti = os->ops_AttrList; ti; ti++) {
+            if (ti->ti_Tag == TAG_DONE) break;
+            if (ti->ti_Tag == TAG_IGNORE) continue;
+            if (ti->ti_Tag == TAG_MORE) { ti = (const struct TagItem *)(uintptr_t)ti->ti_Data; if (!ti) break; ti--; continue; }
+            if (ti->ti_Tag == RX_AREXX_HOSTNAME) hname = (const char *)(uintptr_t)ti->ti_Data;
+            else if (ti->ti_Tag == RX_AREXX_DEFEXTENSION && ti->ti_Data) defext = (const char *)(uintptr_t)ti->ti_Data;
+            else if (ti->ti_Tag == RX_AREXX_COMMANDS) cmds = (rx_arexx_cmd_t *)(uintptr_t)ti->ti_Data;
+            else if (ti->ti_Tag == RX_AREXX_ERRORCODE) errp = (ULONG *)(uintptr_t)ti->ti_Data;
+            else if (ti->ti_Tag == RX_AREXX_NOSLOT) noslot = ti->ti_Data ? TRUE : FALSE;
+            else if (ti->ti_Tag == RX_AREXX_REPLYHOOK) rhook = (APTR)(uintptr_t)ti->ti_Data;
+        }
+        if (errp) *errp = 0;
+        if (!cmds) { if (errp) *errp = RX_RXERR_NO_CMDS; return 0; }
+        if (!hname || !hname[0]) { if (errp) *errp = RX_RXERR_NO_NAME; return 0; }
+        int slot = -1;
+        for (int i = 0; i < RX_MAX_AREXX_OBJS; i++) {
+            if (!g_rx_arexx[i].in_use) { slot = i; break; }
+        }
+        if (slot < 0) { if (errp) *errp = RX_RXERR_OOM; return 0; }
+
+        char chosen[48];
+        if (noslot) {
+            rx_arx_upcopy(chosen, sizeof(chosen), hname);
+            int dup = 0;
+#ifdef PFS3_FREESTANDING
+            if (exec_find_port(chosen)) dup = 1;
+#endif
+            for (int i = 0; i < RX_MAX_AREXX_OBJS; i++) {
+                if (g_rx_arexx[i].in_use && wb_stricmp(g_rx_arexx[i].host_name, chosen) == 0) dup = 1;
+            }
+            if (dup) { if (errp) *errp = RX_RXERR_EXISTS; return 0; }
+        } else {
+            int ok = 0;
+            char base[40];
+            rx_arx_upcopy(base, sizeof(base), hname);
+            for (int n = 1; n <= 99; n++) {
+                size_t bl = wb_strlen(base);
+                if (bl > 40) bl = 40;
+                wb_memcpy(chosen, base, bl);
+                chosen[bl] = '.';
+                if (n >= 10) { chosen[bl + 1] = (char)('0' + n / 10); chosen[bl + 2] = (char)('0' + n % 10); chosen[bl + 3] = '\0'; }
+                else { chosen[bl + 1] = (char)('0' + n); chosen[bl + 2] = '\0'; }
+                int dup = 0;
+#ifdef PFS3_FREESTANDING
+                if (exec_find_port(chosen)) dup = 1;
+#endif
+                for (int i = 0; i < RX_MAX_AREXX_OBJS; i++) {
+                    if (g_rx_arexx[i].in_use && wb_stricmp(g_rx_arexx[i].host_name, chosen) == 0) dup = 1;
+                }
+                if (!dup) { ok = 1; break; }
+            }
+            if (!ok) { if (errp) *errp = RX_RXERR_EXISTS; return 0; }
+        }
+
+        IPTR new_obj = boopsi_do_super(cl, obj, msg);
+        if (!new_obj) { if (errp) *errp = RX_RXERR_OOM; return 0; }
+        rx_arexx_state_t *st = &g_rx_arexx[slot];
+        wb_memset(st, 0, sizeof(*st));
+        st->in_use = TRUE;
+        st->obj = (APTR)new_obj;
+        wb_strncpy(st->host_name, chosen, sizeof(st->host_name) - 1U);
+        wb_strncpy(st->def_ext, defext, sizeof(st->def_ext) - 1U);
+        st->cmds = cmds;
+        st->reply_hook = rhook;
+        st->no_slot = noslot;
+#ifdef PFS3_FREESTANDING
+        st->port = exec_create_port(st->host_name, 0);
+        if (!st->port) {
+            st->in_use = FALSE;
+            if (errp) *errp = RX_RXERR_OOM;
+            return 0;
+        }
+        (void)arexx_register_async_port(st->port);
+#else
+        st->port = (struct MsgPort *)wb_zalloc(sizeof(struct MsgPort));
+        if (st->port) { st->port->mp_Node.ln_Name = st->host_name; st->port->mp_SigBit = 16; }
+#endif
+        return new_obj;
+    }
+
+    rx_arexx_state_t *st = rx_arx_find(obj);
+    if (mid == OM_DISPOSE) {
+        if (st) {
+            rx_arx_flush_state(st);
+#ifdef PFS3_FREESTANDING
+            if (st->port) {
+                arexx_unregister_async_port(st->port);
+                exec_delete_port(st->port);
+                st->port = NULL;
+            }
+#else
+            if (st->port) { wb_free(st->port); st->port = NULL; }
+#endif
+            st->in_use = FALSE;
+            st->obj = NULL;
+        }
+        return boopsi_do_super(cl, obj, msg);
+    }
+    if (mid == OM_GET) {
+        struct opGet *og = (struct opGet *)msg;
+        if (st && og->opg_Storage) {
+            Tag t = og->opg_AttrID;
+            if (t == RX_AREXX_HOSTNAME) { *og->opg_Storage = (IPTR)st->host_name; return 1; }
+            if (t == RX_AREXX_DEFEXTENSION) { *og->opg_Storage = (IPTR)st->def_ext; return 1; }
+            if (t == RX_AREXX_MSGPORT) { *og->opg_Storage = (IPTR)st->port; return 1; }
+            if (t == RX_AREXX_SIGMASK) {
+                *og->opg_Storage = st->port ? (IPTR)(1UL << st->port->mp_SigBit) : 0U;
+                return 1;
+            }
+            if (t == RX_AREXX_COMMANDS) { *og->opg_Storage = (IPTR)st->cmds; return 1; }
+            if (t == RX_AREXX_NOSLOT) { *og->opg_Storage = (IPTR)(st->no_slot ? 1U : 0U); return 1; }
+        }
+        return boopsi_do_super(cl, obj, msg);
+    }
+    if (mid == RX_AM_HANDLEEVENT && st) {
+        ULONG handled = 0;
+#ifdef PFS3_FREESTANDING
+        if (st->port) {
+            struct Message *m;
+            while ((m = exec_get_msg(st->port)) != NULL) {
+                if (rxs_IsRexxMsg((APTR)m)) {
+                    rx_rexx_msg_hdr_t *rm = (rx_rexx_msg_hdr_t *)m;
+                    const char *cmd = rm->rm_Args[0] ? (const char *)rm->rm_Args[0] : "";
+                    char res[256];
+                    res[0] = '\0';
+                    LONG rc = rx_arx_run_cmd_line(st, cmd, (APTR)rm, res, sizeof(res));
+                    rm->rm_Result1 = rc;
+                    if ((rm->rm_Action & (1L << 17)) && res[0]) {
+                        rm->rm_Result2 = (LONG)(uintptr_t)rxs_CreateArgstring(res, (ULONG)wb_strlen(res));
+                    } else {
+                        rm->rm_Result2 = 0;
+                    }
+                    handled++;
+                }
+                exec_reply_msg(m);
+            }
+        }
+#else
+        while (st->q_head != st->q_tail) {
+            char cmd[128];
+            wb_strncpy(cmd, st->host_q[st->q_head], sizeof(cmd));
+            st->q_head = (st->q_head + 1) % 4;
+            char res[256];
+            (void)rx_arx_run_cmd_line(st, cmd, NULL, res, sizeof(res));
+            wb_strncpy(st->last_result, res, sizeof(st->last_result));
+            handled++;
+        }
+#endif
+        return (IPTR)handled;
+    }
+    if (mid == RX_AM_EXECUTE && st) {
+        rx_ap_execute_t *ape = (rx_ap_execute_t *)msg;
+        const char *cstr = ape->ape_CommandString ? (const char *)ape->ape_CommandString : "";
+        char res[256];
+        res[0] = '\0';
+        LONG rc = 0;
+#ifdef PFS3_FREESTANDING
+        if (ape->ape_PortName && ape->ape_PortName[0] && wb_stricmp(ape->ape_PortName, "REXX") != 0) {
+            rc = (LONG)arexx_send_to_port_ex(ape->ape_PortName, cstr, ape->ape_Result != NULL, res, sizeof(res));
+        } else if ((cstr[0] == '/' && cstr[1] == '*') || wb_strchr(cstr, ';') != NULL) {
+            rc = (LONG)arexx_exec_string(cstr, "", res, sizeof(res));
+        } else {
+            rc = (LONG)arexx_exec_file(cstr, "", res, sizeof(res));
+            if (rc == 10 && !res[0] && wb_strchr(cstr, ' ') != NULL) {
+                rc = (LONG)arexx_exec_string(cstr, "", res, sizeof(res));
+            }
+        }
+#else
+        rc = rx_arx_run_cmd_line(st, cstr, NULL, res, sizeof(res));
+#endif
+        wb_strncpy(st->last_result, res, sizeof(st->last_result));
+        if (ape->ape_RC) *ape->ape_RC = rc;
+        if (ape->ape_RC2) *ape->ape_RC2 = 0;
+        if (ape->ape_Result) {
+#ifdef PFS3_FREESTANDING
+            *ape->ape_Result = res[0] ? rxs_CreateArgstring(res, (ULONG)wb_strlen(res)) : NULL;
+#else
+            *ape->ape_Result = res[0] ? (STRPTR)st->last_result : NULL;
+#endif
+        }
+        return (IPTR)(rc == 0 ? 1 : 0);
+    }
+    if (mid == RX_AM_FLUSH && st) {
+        rx_arx_flush_state(st);
+        return 1;
+    }
+    return boopsi_do_super(cl, obj, msg);
+}
+
 static IPTR rx_dispatch(struct IClass *cl, APTR obj, Msg msg) {
     if (!msg) return 0;
     ULONG mid = msg[0];
     int kind = rx_class_kind(cl);
+    if (kind == RXK_AREXX) return rx_arx_dispatch(cl, obj, msg);
 
     if (mid == OM_NEW) {
         IPTR new_obj = boopsi_do_super(cl, obj, msg);

@@ -830,42 +830,104 @@ static int bif_sys_support(rx_ctx_t *ctx, const char *fn, int argc, char **argv,
         k68_strncpy(out, (idx >= 1 && idx <= fr->nargs) ? fr->arg_strs[idx - 1] : "", osz); return 1;
     }
     if (k68_strcmp(fn, "DATE") == 0) {
+        static const char *const mon_short[12] = {
+            "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"
+        };
+        static const char *const mon_full[12] = {
+            "January","February","March","April","May","June",
+            "July","August","September","October","November","December"
+        };
+        static const char *const wdays[7] = {
+            "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"
+        };
+        static const uint16_t mdays[12] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
         uint32_t sec = k68_rtc_now_sec();
-        uint32_t days = sec / 86400U;
+        int32_t z = (int32_t)(sec / 86400U) + 719468;
+        int32_t era = (z >= 0 ? z : z - 146096) / 146097;
+        uint32_t doe = (uint32_t)(z - era * 146097);
+        uint32_t yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+        int32_t yr = (int32_t)yoe + era * 400;
+        uint32_t doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+        uint32_t mp = (5U * doy + 2U) / 153U;
+        uint32_t dd = doy - (153U * mp + 2U) / 5U + 1U;
+        uint32_t mm = (mp < 10U) ? (mp + 3U) : (mp - 9U);
+        if (mm <= 2U) yr += 1;
+        uint32_t wday = (uint32_t)(((sec / 86400U) + 4U) % 7U);
+        uint32_t leap = ((yr % 400 == 0) || ((yr % 4 == 0) && (yr % 100 != 0))) ? 1U : 0U;
+        uint32_t jday = dd;
+        for (uint32_t k = 0; k + 1U < mm; k++) jday += mdays[k] + (k == 1U ? leap : 0U);
+        uint32_t bdays = (uint32_t)(sec / 86400U) + 719162U;
+        uint32_t adays = (sec >= 252460800U) ? ((sec - 252460800U) / 86400U) : 0U;
         char opt = (argc >= 1 && a0[0]) ? to_up(a0[0]) : 'N';
-        if (opt == 'I') k68_snprintf(out, osz, "%u", (unsigned)days);
-        else if (opt == 'S') k68_snprintf(out, osz, "20261220");
-        else if (opt == 'U') k68_snprintf(out, osz, "12/20/26");
-        else if (opt == 'E') k68_snprintf(out, osz, "20/12/26");
-        else k68_snprintf(out, osz, "20 Dec 2026");
+        if (opt == 'S') k68_snprintf(out, osz, "%04d%02u%02u", yr, (unsigned)mm, (unsigned)dd);
+        else if (opt == 'U') k68_snprintf(out, osz, "%02u/%02u/%02d", (unsigned)mm, (unsigned)dd, yr % 100);
+        else if (opt == 'E' || opt == 'O') k68_snprintf(out, osz, "%02u/%02u/%02d", (unsigned)dd, (unsigned)mm, yr % 100);
+        else if (opt == 'I') k68_snprintf(out, osz, "%04d-%02u-%02u", yr, (unsigned)mm, (unsigned)dd);
+        else if (opt == 'B') k68_snprintf(out, osz, "%u", (unsigned)bdays);
+        else if (opt == 'C') k68_snprintf(out, osz, "%u", (unsigned)adays);
+        else if (opt == 'D') k68_snprintf(out, osz, "%u", (unsigned)jday);
+        else if (opt == 'M') k68_snprintf(out, osz, "%s", mon_full[mm - 1U]);
+        else if (opt == 'W') k68_snprintf(out, osz, "%s", wdays[wday]);
+        else k68_snprintf(out, osz, "%u %s %04d", (unsigned)dd, mon_short[mm - 1U], yr);
         return 1;
     }
     if (k68_strcmp(fn, "TIME") == 0) {
         uint32_t sec = k68_rtc_now_sec();
+        uint64_t up_ms = k68_uptime_ms();
         uint32_t tod = sec % 86400U;
         uint32_t hh = tod / 3600U, mm = (tod % 3600U) / 60U, ss = tod % 60U;
         char opt = (argc >= 1 && a0[0]) ? to_up(a0[0]) : 'N';
         if (opt == 'S') k68_snprintf(out, osz, "%u", (unsigned)tod);
         else if (opt == 'M') k68_snprintf(out, osz, "%u", (unsigned)(tod / 60U));
         else if (opt == 'H') k68_snprintf(out, osz, "%u", (unsigned)hh);
-        else k68_snprintf(out, osz, "%02u:%02u:%02u", (unsigned)hh, (unsigned)mm, (unsigned)ss);
+        else if (opt == 'C') {
+            uint32_t ch = hh % 12U; if (ch == 0U) ch = 12U;
+            k68_snprintf(out, osz, "%u:%02u%s", (unsigned)ch, (unsigned)mm, hh >= 12U ? "pm" : "am");
+        } else if (opt == 'L') {
+            k68_snprintf(out, osz, "%02u:%02u:%02u.%03u000", (unsigned)hh, (unsigned)mm, (unsigned)ss, (unsigned)(up_ms % 1000U));
+        } else if (opt == 'E' || opt == 'R') {
+            uint32_t cur = (uint32_t)up_ms;
+            uint32_t t0 = ctx ? ctx->elapsed_t0_ms : 0U;
+            uint32_t dms = cur - t0;
+            if (opt == 'R' && ctx) ctx->elapsed_t0_ms = cur;
+            k68_snprintf(out, osz, "%u.%03u", (unsigned)(dms / 1000U), (unsigned)(dms % 1000U));
+        } else {
+            k68_snprintf(out, osz, "%02u:%02u:%02u", (unsigned)hh, (unsigned)mm, (unsigned)ss);
+        }
         return 1;
     }
     if (k68_strcmp(fn, "ERRORTEXT") == 0) {
+        static const struct { int c; const char *m; } et[] = {
+            {0,"No error"},{1,"Program not found"},{2,"Execution halted"},
+            {3,"Insufficient memory"},{4,"Invalid character"},{5,"Unmatched quote"},
+            {6,"Unterminated comment"},{7,"Clause too long"},{8,"Invalid token"},
+            {9,"Symbol or string too long"},{10,"Invalid message packet"},{11,"Command string error"},
+            {12,"Error return from function"},{13,"Host environment not found"},
+            {14,"Requested library not found"},{15,"Function not found"},
+            {16,"No return value"},{17,"Wrong number of arguments"},
+            {18,"Invalid argument to function"},{19,"Invalid PROCEDURE"},
+            {20,"Unexpected THEN/WHEN"},{21,"Unexpected ELSE/OTHERWISE"},
+            {22,"Unexpected BREAK/LEAVE/ITERATE"},{23,"Invalid statement in SELECT"},
+            {24,"Missing or multiple THEN"},{25,"Missing OTHERWISE"},
+            {26,"Missing or unexpected END"},{27,"Symbol mismatch on END"},
+            {28,"Invalid DO syntax"},{29,"Incomplete DO/IF/SELECT"},
+            {30,"Label not found"},{31,"Symbol expected"},{32,"String or symbol expected"},
+            {33,"Invalid sub-keyword"},{34,"Required keyword missing"},
+            {35,"Extraneous characters"},{36,"Sub-keyword conflict"},
+            {37,"Invalid template"},{38,"Invalid TRACE request"},
+            {39,"Uninitialized variable"},{40,"Invalid variable name"},
+            {41,"Invalid expression"},{42,"Unbalanced parentheses"},
+            {43,"Expression nesting limit exceeded"},{44,"Invalid expression result"},
+            {45,"Expression required"},{46,"Boolean value not 0 or 1"},
+            {47,"Arithmetic conversion error"},{48,"Invalid operand"}
+        };
         int code = (int)arg_int(argc, argv, 0, 0);
-        switch (code) {
-            case 0:  k68_strcpy(out, "No error"); break;
-            case 10: k68_strcpy(out, "Command returned error"); break;
-            case 13: k68_strcpy(out, "Host environment not found"); break;
-            case 14: k68_strcpy(out, "Requested library not found"); break;
-            case 15: k68_strcpy(out, "Function not found"); break;
-            case 18: k68_strcpy(out, "Invalid argument to function"); break;
-            case 35: k68_strcpy(out, "Syntax error"); break;
-            case 41: k68_strcpy(out, "Bad arithmetic conversion"); break;
-            case 42: k68_strcpy(out, "Arithmetic overflow/underflow"); break;
-            case 44: k68_strcpy(out, "Function did not return data"); break;
-            default: k68_snprintf(out, osz, "ARexx error %d", code); break;
+        const char *msg = NULL;
+        for (size_t i = 0; i < sizeof(et) / sizeof(et[0]); i++) {
+            if (et[i].c == code) { msg = et[i].m; break; }
         }
+        if (msg) k68_strncpy(out, msg, osz);
+        else k68_snprintf(out, osz, "ARexx error %d", code);
         return 1;
     }
     if (k68_strcmp(fn, "GETCLIP") == 0) { rx_clip_get(a0, out, osz); return 1; }
@@ -949,11 +1011,124 @@ static int bif_sys_support(rx_ctx_t *ctx, const char *fn, int argc, char **argv,
         k68_snprintf(out, osz, "%u", (unsigned)exec_avail_mem(MEMF_ANY));
         return 1;
     }
-    if (k68_strcmp(fn, "EXPORT") == 0 || k68_strcmp(fn, "IMPORT") == 0) {
-        k68_strcpy(out, "0"); return 1;
+    if (k68_strcmp(fn, "EXPORT") == 0) {
+        uintptr_t addr = (uintptr_t)k68_strtol(a0, NULL, 16);
+        int len = (argc >= 3 && a2[0]) ? (int)arg_int(argc, argv, 2, 0) : (int)k68_strlen(a1);
+        char pad = (argc >= 4 && argv[3][0]) ? argv[3][0] : ' ';
+        if (!addr || len < 0 || len >= RX_VAL_SZ) { k68_strcpy(out, "0"); return 1; }
+        uint8_t *dst = (uint8_t *)addr;
+        int sl = (int)k68_strlen(a1);
+        for (int i = 0; i < len; i++) dst[i] = (uint8_t)(i < sl ? a1[i] : pad);
+        k68_snprintf(out, osz, "%d", len);
+        return 1;
+    }
+    if (k68_strcmp(fn, "IMPORT") == 0) {
+        uintptr_t addr = (uintptr_t)k68_strtol(a0, NULL, 16);
+        int len = (argc >= 2 && a1[0]) ? (int)arg_int(argc, argv, 1, 0) : -1;
+        if (!addr || addr < 0x1000U) { out[0] = '\0'; return 1; }
+        const char *src = (const char *)addr;
+        size_t i = 0;
+        if (len < 0) {
+            while (i + 1U < osz && src[i]) { out[i] = src[i]; i++; }
+        } else {
+            size_t lim = (size_t)len; if (lim >= osz) lim = osz - 1U;
+            while (i < lim) { out[i] = src[i]; i++; }
+        }
+        out[i] = '\0';
+        return 1;
+    }
+    if (k68_strcmp(fn, "XRANGE") == 0) {
+        unsigned start = (argc >= 1 && a0[0]) ? (unsigned)(uint8_t)a0[0] : 0U;
+        unsigned end   = (argc >= 2 && a1[0]) ? (unsigned)(uint8_t)a1[0] : 255U;
+        size_t oi = 0;
+        unsigned cur = start;
+        while (oi + 1U < osz) {
+            out[oi++] = (char)cur;
+            if (cur == end) break;
+            cur = (cur + 1U) & 0xFFU;
+        }
+        out[oi] = '\0';
+        return 1;
+    }
+    if (k68_strcmp(fn, "FORMAT") == 0) {
+        double v = arg_num(argc, argv, 0, 0.0);
+        int before = (argc >= 2 && a1[0]) ? (int)arg_int(argc, argv, 1, 0) : 0;
+        int after  = (argc >= 3 && a2[0]) ? (int)arg_int(argc, argv, 2, -1) : -1;
+        if (after < 0) {
+            char tmp[RX_VAL_SZ];
+            rx_fmt_num(v, ctx ? ctx->digits : 9, tmp, sizeof(tmp));
+            int tl = (int)k68_strlen(tmp);
+            const char *dot = k68_strchr(tmp, '.');
+            int ilen = dot ? (int)(dot - tmp) : tl;
+            size_t oi = 0;
+            for (int p = ilen; p < before && oi + 1U < osz; p++) out[oi++] = ' ';
+            for (int i = 0; i < tl && oi + 1U < osz; i++) out[oi++] = tmp[i];
+            out[oi] = '\0';
+        } else {
+            if (after > 9) after = 9;
+            int neg = (v < 0.0) ? 1 : 0;
+            if (neg) v = -v;
+            uint32_t scale = 1U;
+            for (int i = 0; i < after; i++) scale *= 10U;
+            int64_t scaled = (int64_t)(v * (double)scale + 0.5);
+            uint64_t ip = (uint64_t)scaled / scale;
+            uint64_t fp = (uint64_t)scaled % scale;
+            char ibuf[48];
+            k68_snprintf(ibuf, sizeof(ibuf), "%s%u", neg ? "-" : "", (unsigned)ip);
+            int ilen = (int)k68_strlen(ibuf);
+            size_t oi = 0;
+            for (int p = ilen; p < before && oi + 1U < osz; p++) out[oi++] = ' ';
+            for (int i = 0; i < ilen && oi + 1U < osz; i++) out[oi++] = ibuf[i];
+            if (after > 0 && oi + 2U < osz) {
+                out[oi++] = '.';
+                char tmp[16];
+                uint64_t f = fp;
+                for (int i = after - 1; i >= 0; i--) {
+                    tmp[i] = (char)('0' + (f % 10U));
+                    f /= 10U;
+                }
+                for (int i = 0; i < after && oi + 1U < osz; i++) out[oi++] = tmp[i];
+            }
+            out[oi] = '\0';
+        }
+        return 1;
     }
     /* rexxsupport.library functions */
     if (!rx_lib_exists("rexxsupport.library")) return 0;
+    if (k68_strcmp(fn, "ALLOCMEM") == 0 || k68_strcmp(fn, "GETSPACE") == 0) {
+        long sz = arg_int(argc, argv, 0, 0);
+        if (sz <= 0 || sz > 65536) { k68_strcpy(out, "00000000"); return 1; }
+        APTR mem = exec_alloc_mem((ULONG)sz, MEMF_CLEAR);
+        k68_snprintf(out, osz, "%08X", (unsigned)(uintptr_t)mem);
+        return 1;
+    }
+    if (k68_strcmp(fn, "FREEMEM") == 0 || k68_strcmp(fn, "FREESPACE") == 0) {
+        uintptr_t p = (uintptr_t)k68_strtol(a0, NULL, 16);
+        long sz = arg_int(argc, argv, 1, 0);
+        if (p && sz > 0) exec_free_mem((APTR)p, (ULONG)sz);
+        k68_strcpy(out, "1");
+        return 1;
+    }
+    if (k68_strcmp(fn, "WAITPKT") == 0) {
+        struct MsgPort *mp = exec_find_port(a0);
+        if (!mp) { k68_strcpy(out, "0"); return 1; }
+        uint64_t t0 = k68_uptime_ms();
+        while (mp->mp_MsgList.lh_Head == (struct Node *)&mp->mp_MsgList.lh_Tail) {
+            if ((k68_uptime_ms() - t0) >= 2000ULL) { k68_strcpy(out, "0"); return 1; }
+            (void)exec_yield();
+        }
+        k68_strcpy(out, "1");
+        return 1;
+    }
+    if (k68_strcmp(fn, "GETARG") == 0) {
+        uintptr_t p = (uintptr_t)k68_strtol(a0, NULL, 16);
+        int idx = (argc >= 2 && a1[0]) ? (int)arg_int(argc, argv, 1, 0) : 0;
+        if (!p || idx < 0 || idx >= 16) { out[0] = '\0'; return 1; }
+        struct RexxMsg *rm = (struct RexxMsg *)p;
+        if (rm->rm_Args[idx]) k68_strncpy(out, (const char *)rm->rm_Args[idx], osz);
+        else out[0] = '\0';
+        return 1;
+    }
     if (k68_strcmp(fn, "SHOWDIR") == 0) {
         fs_dirent_t ents[32];
         int n = vfs_readdir(a0[0] ? a0 : g_cwd, ents, 32);

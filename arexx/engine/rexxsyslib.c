@@ -21,11 +21,17 @@ static rx_clip_t g_rx_clips[RX_MAX_CLIPS];
 static ULONG     g_rxs_lock_cnt = 0;
 static int       g_dispatch_depth = 0;
 
-static struct MsgPort *g_host_ports[8];
-static const char *const g_host_port_names[8] = {
-    "REXX", "COMMAND", "WORKBENCH", "PRINTER",
-    "MULTIVIEW.1", "AMIGAGUIDE.1", "TEXTEDIT.1", "CALCULATOR.1"
-};
+#define MAX_AREXX_HOSTS 32
+typedef struct {
+    char                  name[40];
+    struct MsgPort       *mp;
+    arexx_port_handler_fn fn;
+    void                 *user_data;
+    int                   is_async;
+    int                   used;
+} rx_host_entry_t;
+
+static rx_host_entry_t g_rx_hosts[MAX_AREXX_HOSTS];
 
 /* Stateful backing for resident Workbench app ports */
 static char  g_mv_path[128];
@@ -57,6 +63,10 @@ static void rxs_split_cmd(const char *line, char *verb, size_t vsz, const char *
     verb[i] = '\0';
     while (*line == ' ' || *line == '\t') line++;
     *rest = line;
+}
+
+void rxs_split_cmd_pub(const char *line, char *verb, size_t vsz, const char **rest) {
+    rxs_split_cmd(line, verb, vsz, rest);
 }
 
 static struct Library *rxs_lib_base(void) {
@@ -316,8 +326,13 @@ static int dispatch_workbench(const char *cmd, char *res, size_t rsz) {
         return 0;
     }
     if (k68_stricmp(verb, "HELP") == 0) {
-        k68_snprintf(res, rsz, "VERSION STATUS OPEN INFO SETTEXT RUN DRAWERS QUIT HELP");
+        k68_snprintf(res, rsz, "VERSION STATUS OPEN INFO SETTEXT RUN DRAWERS WINDOWS WINDOW GETATTR THEME NEWDRAWER DELETE RENAME FAULT QUIT HELP");
         return 0;
+    }
+    {
+        extern int arexx_wb_ext(const char *verb, const char *rest, char *res, size_t rsz);
+        int ext_rc = arexx_wb_ext(verb, rest, res, rsz);
+        if (ext_rc >= 0) return ext_rc;
     }
     k68_snprintf(res, rsz, "ERR unknown WORKBENCH command: %s", verb);
     return 10;
@@ -419,8 +434,31 @@ static int dispatch_printer(const char *cmd, char *res, size_t rsz) {
         k68_snprintf(res, rsz, "%s", path[0] ? path : "NONE");
         return 0;
     }
+    if (k68_stricmp(verb, "VENDORS") == 0) {
+        k68_snprintf(res, rsz, "PDF ESCP2 PS RAW");
+        return 0;
+    }
+    if (k68_stricmp(verb, "VENDOR") == 0 && rest[0]) {
+        k68_prn_prefs_t p; prn_get_prefs(&p);
+        if (k68_stricmp(rest, "PDF") == 0) p.driver_mode = PRN_DRV_PDF;
+        else if (k68_stricmp(rest, "EPSON") == 0 || k68_stricmp(rest, "ESCP2") == 0) p.driver_mode = PRN_DRV_ESCP2;
+        else if (k68_stricmp(rest, "PS") == 0 || k68_stricmp(rest, "POSTSCRIPT") == 0) p.driver_mode = PRN_DRV_PS;
+        else p.driver_mode = PRN_DRV_RAW;
+        prn_set_prefs(&p);
+        k68_snprintf(res, rsz, "OK %s", prn_drv_name(p.driver_mode));
+        return 0;
+    }
+    if (k68_stricmp(verb, "PREVIEW") == 0) {
+        k68_prn_prefs_t p; prn_get_prefs(&p);
+        if (rest[0]) {
+            p.preview = (k68_stricmp(rest, "ON") == 0 || k68_stricmp(rest, "1") == 0) ? 1 : 0;
+            prn_set_prefs(&p);
+        }
+        k68_snprintf(res, rsz, "%s", p.preview ? "ON" : "OFF");
+        return 0;
+    }
     if (k68_stricmp(verb, "HELP") == 0) {
-        k68_snprintf(res, rsz, "GET SET PRINT TESTPAGE RESET LASTJOB HELP");
+        k68_snprintf(res, rsz, "GET SET PRINT TESTPAGE RESET LASTJOB VENDORS VENDOR PREVIEW HELP");
         return 0;
     }
     k68_snprintf(res, rsz, "ERR unknown PRINTER command: %s", verb);
@@ -581,12 +619,80 @@ static int dispatch_textedit(const char *cmd, char *res, size_t rsz) {
         k68_snprintf(res, rsz, "%d", lc);
         return 0;
     }
+    if (k68_stricmp(verb, "FIND") == 0 && rest[0]) {
+        int line = 1;
+        size_t nlen = k68_strlen(rest);
+        for (int i = 0; i < g_te_len; i++) {
+            if (g_te_buf[i] == '\n') { line++; continue; }
+            if (i + (int)nlen <= g_te_len && k68_strnicmp(g_te_buf + i, rest, nlen) == 0) {
+                k68_snprintf(res, rsz, "%d", line);
+                return 0;
+            }
+        }
+        k68_strcpy(res, "0");
+        return 0;
+    }
+    if (k68_stricmp(verb, "REPLACE") == 0 && rest[0]) {
+        char old_s[64];
+        const char *new_s;
+        rxs_split_cmd(rest, old_s, sizeof(old_s), &new_s);
+        size_t olen = k68_strlen(old_s), rlen = k68_strlen(new_s);
+        if (olen == 0) { k68_strcpy(res, "0"); return 0; }
+        int count = 0;
+        for (int i = 0; i + (int)olen <= g_te_len; ) {
+            if (k68_strnicmp(g_te_buf + i, old_s, olen) == 0 &&
+                g_te_len - (int)olen + (int)rlen < TE_BUF_CAP - 1) {
+                int tail = g_te_len - (i + (int)olen);
+                if (tail > 0) {
+                    char *dst = g_te_buf + i + rlen, *src = g_te_buf + i + olen;
+                    if (dst < src) { for (int k = 0; k < tail; k++) dst[k] = src[k]; }
+                    else if (dst > src) { for (int k = tail - 1; k >= 0; k--) dst[k] = src[k]; }
+                }
+                if (rlen > 0) k68_memcpy(g_te_buf + i, new_s, rlen);
+                g_te_len = g_te_len - (int)olen + (int)rlen;
+                g_te_buf[g_te_len] = '\0';
+                i += (int)(rlen ? rlen : 1);
+                count++;
+            } else {
+                i++;
+            }
+        }
+        k68_snprintf(res, rsz, "%d", count);
+        return 0;
+    }
+    if (k68_stricmp(verb, "DELETE") == 0) {
+        int target = k68_atoi(rest);
+        if (target < 1) { k68_strcpy(res, "ERR bad line"); return 10; }
+        int cur = 1, start = 0;
+        while (start < g_te_len && cur < target) {
+            if (g_te_buf[start] == '\n') cur++;
+            start++;
+        }
+        if (start >= g_te_len) { k68_strcpy(res, "0"); return 0; }
+        int end = start;
+        while (end < g_te_len && g_te_buf[end] != '\n') end++;
+        if (end < g_te_len) end++;
+        int tail = g_te_len - end;
+        if (tail > 0) {
+            char *dst = g_te_buf + start, *src = g_te_buf + end;
+            for (int k = 0; k < tail; k++) dst[k] = src[k];
+        }
+        g_te_len -= (end - start);
+        g_te_buf[g_te_len] = '\0';
+        k68_strcpy(res, "OK");
+        return 0;
+    }
+    if (k68_stricmp(verb, "SHOW") == 0) {
+        if (wb_desktop_is_running()) wb_app_textedit(g_te_path[0] ? g_te_path : NULL);
+        k68_strcpy(res, "OK");
+        return 0;
+    }
     if (k68_stricmp(verb, "VERSION") == 0) {
         k68_snprintf(res, rsz, "TextEdit 47.3");
         return 0;
     }
     if (k68_stricmp(verb, "HELP") == 0) {
-        k68_snprintf(res, rsz, "NEW CLEAR OPEN SAVE INSERT TEXT GET GETLINE LENGTH LINES VERSION HELP");
+        k68_snprintf(res, rsz, "NEW CLEAR OPEN SAVE INSERT TEXT GET GETLINE LENGTH LINES FIND REPLACE DELETE SHOW VERSION HELP");
         return 0;
     }
     k68_snprintf(res, rsz, "ERR unknown TEXTEDIT command: %s", verb);
@@ -651,34 +757,136 @@ static int dispatch_rexx_port(const char *cmd, char *res, size_t rsz) {
     return arexx_exec_string(trimmed, "", res, rsz);
 }
 
+static int find_host_slot_by_name(const char *name) {
+    if (!name || !name[0]) return -1;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (g_rx_hosts[i].used && !g_rx_hosts[i].is_async &&
+            k68_stricmp(g_rx_hosts[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+struct MsgPort *arexx_register_port(const char *name, arexx_port_handler_fn fn, void *user_data) {
+    if (!name || !name[0] || !fn) return NULL;
+    int existing = find_host_slot_by_name(name);
+    if (existing >= 0) {
+        g_rx_hosts[existing].fn = fn;
+        g_rx_hosts[existing].user_data = user_data;
+        return g_rx_hosts[existing].mp;
+    }
+    int slot = -1;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (!g_rx_hosts[i].used) { slot = i; break; }
+    }
+    if (slot < 0) return NULL;
+    k68_strncpy(g_rx_hosts[slot].name, name, sizeof(g_rx_hosts[slot].name) - 1U);
+    g_rx_hosts[slot].name[sizeof(g_rx_hosts[slot].name) - 1U] = '\0';
+    g_rx_hosts[slot].mp = exec_create_port(g_rx_hosts[slot].name, 0);
+    g_rx_hosts[slot].fn = fn;
+    g_rx_hosts[slot].user_data = user_data;
+    g_rx_hosts[slot].is_async = 0;
+    g_rx_hosts[slot].used = 1;
+    return g_rx_hosts[slot].mp;
+}
+
+void arexx_unregister_port(const char *name) {
+    int slot = find_host_slot_by_name(name);
+    if (slot < 0) return;
+    if (g_rx_hosts[slot].mp) exec_delete_port(g_rx_hosts[slot].mp);
+    k68_memset(&g_rx_hosts[slot], 0, sizeof(g_rx_hosts[slot]));
+}
+
+int arexx_register_async_port(struct MsgPort *mp) {
+    if (!mp) return 0;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (g_rx_hosts[i].used && g_rx_hosts[i].is_async && g_rx_hosts[i].mp == mp) return 1;
+    }
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (!g_rx_hosts[i].used) {
+            g_rx_hosts[i].used = 1;
+            g_rx_hosts[i].is_async = 1;
+            g_rx_hosts[i].mp = mp;
+            if (mp->mp_Node.ln_Name) {
+                k68_strncpy(g_rx_hosts[i].name, mp->mp_Node.ln_Name, sizeof(g_rx_hosts[i].name) - 1U);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void arexx_unregister_async_port(struct MsgPort *mp) {
+    if (!mp) return;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (g_rx_hosts[i].used && g_rx_hosts[i].is_async && g_rx_hosts[i].mp == mp) {
+            k68_memset(&g_rx_hosts[i], 0, sizeof(g_rx_hosts[i]));
+            return;
+        }
+    }
+}
+
+int arexx_is_async_port(const struct MsgPort *mp) {
+    if (!mp) return 0;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (g_rx_hosts[i].used && g_rx_hosts[i].is_async && g_rx_hosts[i].mp == mp) return 1;
+    }
+    return 0;
+}
+
+int arexx_host_port_count(void) {
+    int c = 0;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (g_rx_hosts[i].used) c++;
+    }
+    return c;
+}
+
+static int wrap_workbench(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_workbench(cmd, res, rsz);
+}
+static int wrap_printer(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_printer(cmd, res, rsz);
+}
+static int wrap_multiview(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_multiview(cmd, res, rsz);
+}
+static int wrap_amigaguide(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_amigaguide(cmd, res, rsz);
+}
+static int wrap_textedit(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_textedit(cmd, res, rsz);
+}
+static int wrap_calculator(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_calculator(cmd, res, rsz);
+}
+static int wrap_rexx(const char *pn, const char *cmd, int wr, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)wr; (void)ud; return dispatch_rexx_port(cmd, res, rsz);
+}
+static int wrap_command(const char *pn, const char *cmd, int want_res, char *res, size_t rsz, void *ud) {
+    (void)pn; (void)ud;
+    int rc;
+    if (want_res && res && rsz > 1) {
+        size_t cap_len = 0;
+        kcon_capture_push(res, rsz, &cap_len, 0);
+        rc = dos_run_command_line(cmd);
+        kcon_capture_pop();
+        if (cap_len >= rsz) cap_len = rsz - 1;
+        res[cap_len] = '\0';
+        while (cap_len > 0 && (res[cap_len - 1] == '\n' || res[cap_len - 1] == '\r')) {
+            res[--cap_len] = '\0';
+        }
+    } else {
+        rc = dos_run_command_line(cmd);
+    }
+    return rc;
+}
+
 static int dispatch_named_port(const char *pname, const char *cmd, int want_res, char *res, size_t rsz) {
     if (res && rsz) res[0] = '\0';
-    if (k68_stricmp(pname, "REXX") == 0) {
-        return dispatch_rexx_port(cmd, res, rsz);
+    int slot = find_host_slot_by_name(pname);
+    if (slot >= 0 && g_rx_hosts[slot].fn) {
+        return g_rx_hosts[slot].fn(pname, cmd, want_res, res, rsz, g_rx_hosts[slot].user_data);
     }
-    if (k68_stricmp(pname, "COMMAND") == 0) {
-        int rc;
-        if (want_res && res && rsz > 1) {
-            size_t cap_len = 0;
-            kcon_capture_push(res, rsz, &cap_len, 0);
-            rc = dos_run_command_line(cmd);
-            kcon_capture_pop();
-            if (cap_len >= rsz) cap_len = rsz - 1;
-            res[cap_len] = '\0';
-            while (cap_len > 0 && (res[cap_len - 1] == '\n' || res[cap_len - 1] == '\r')) {
-                res[--cap_len] = '\0';
-            }
-        } else {
-            rc = dos_run_command_line(cmd);
-        }
-        return rc;
-    }
-    if (k68_stricmp(pname, "WORKBENCH") == 0)    return dispatch_workbench(cmd, res, rsz);
-    if (k68_stricmp(pname, "PRINTER") == 0)      return dispatch_printer(cmd, res, rsz);
-    if (k68_stricmp(pname, "MULTIVIEW.1") == 0)  return dispatch_multiview(cmd, res, rsz);
-    if (k68_stricmp(pname, "AMIGAGUIDE.1") == 0) return dispatch_amigaguide(cmd, res, rsz);
-    if (k68_stricmp(pname, "TEXTEDIT.1") == 0)   return dispatch_textedit(cmd, res, rsz);
-    if (k68_stricmp(pname, "CALCULATOR.1") == 0) return dispatch_calculator(cmd, res, rsz);
     {
         extern int mui_arexx_dispatch(const char *port_name, const char *cmd, int want_res, char *res, size_t rsz);
         extern int mui_arexx_has_port(const char *port_name);
@@ -689,8 +897,10 @@ static int dispatch_named_port(const char *pname, const char *cmd, int want_res,
 
 static int is_resident_host_port(const struct MsgPort *mp) {
     if (!mp || !mp->mp_Node.ln_Name) return 0;
-    for (int i = 0; i < 8; i++) {
-        if (mp == g_host_ports[i] || k68_stricmp(mp->mp_Node.ln_Name, g_host_port_names[i]) == 0) return 1;
+    for (int i = 0; i < MAX_AREXX_HOSTS; i++) {
+        if (g_rx_hosts[i].used && !g_rx_hosts[i].is_async) {
+            if (mp == g_rx_hosts[i].mp || k68_stricmp(mp->mp_Node.ln_Name, g_rx_hosts[i].name) == 0) return 1;
+        }
     }
     {
         extern int mui_arexx_has_port(const char *port_name);
@@ -747,6 +957,13 @@ int arexx_send_to_port_ex(const char *port_name, const char *cmd, int want_res, 
 
     /* Retrieve replied RexxMsg from reply_mp (synchronous for resident host ports) */
     struct RexxMsg *got = (struct RexxMsg *)exec_get_msg(reply_mp);
+    if (!got && arexx_is_async_port(target)) {
+        uint64_t t0 = k68_uptime_ms();
+        while (!got && (k68_uptime_ms() - t0) < 5000ULL) {
+            (void)exec_yield();
+            got = (struct RexxMsg *)exec_get_msg(reply_mp);
+        }
+    }
     int rc = 10;
     if (got) {
         rc = (int)got->rm_Result1;
@@ -781,6 +998,7 @@ void arexx_init(void) {
     g_rxs_lock_cnt = 0;
     g_dispatch_depth = 0;
     k68_memset(g_rx_clips, 0, sizeof(g_rx_clips));
+    k68_memset(g_rx_hosts, 0, sizeof(g_rx_hosts));
     g_mv_path[0] = g_ag_path[0] = g_ag_node[0] = g_te_path[0] = '\0';
     g_te_len = 0;
     if (g_te_buf) g_te_buf[0] = '\0';
@@ -789,9 +1007,15 @@ void arexx_init(void) {
     rx_lib_add("rexxsupport.library");
     rx_lib_add("rexxmathlib.library");
 
-    for (int i = 0; i < 8; i++) {
-        g_host_ports[i] = exec_create_port(g_host_port_names[i], 0);
-    }
+    arexx_register_port("REXX",         wrap_rexx,       NULL);
+    arexx_register_port("COMMAND",      wrap_command,    NULL);
+    arexx_register_port("WORKBENCH",    wrap_workbench,  NULL);
+    arexx_register_port("PRINTER",      wrap_printer,    NULL);
+    arexx_register_port("MULTIVIEW.1",  wrap_multiview,  NULL);
+    arexx_register_port("AMIGAGUIDE.1", wrap_amigaguide, NULL);
+    arexx_register_port("TEXTEDIT.1",   wrap_textedit,   NULL);
+    arexx_register_port("CALCULATOR.1", wrap_calculator, NULL);
+    arexx_register_system_ports();
 }
 
 /* ==================== SYS:Rexxc CLI Tools ==================== */

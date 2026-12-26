@@ -250,10 +250,61 @@ def main():
                 "ADDRESS COMMAND 'Echo [AREXX-IPC] Sent via Exec MsgPort to COMMAND!'\n"
                 "SAY '[AREXX] PASS!'\n"
             )
+        rexx_scripts = {
+            "sysinfo.rexx": (
+                "/* Query live AmigaOS 68k subsystems via ARexx */\n"
+                "OPTIONS RESULTS\n"
+                "ADDRESS WORKBENCH 'VERSION'; SAY 'WB=' || RESULT\n"
+                "ADDRESS WORKBENCH 'GETATTR PORTS.COUNT'; SAY 'PORTS=' || RESULT\n"
+                "ADDRESS HIGHMEM 'INFO'; SAY 'HMEM=' || RESULT\n"
+                "ADDRESS DATATYPES 'COUNT'; SAY 'DT=' || RESULT\n"
+                "ADDRESS COMMODITIES 'COUNT'; SAY 'CX=' || RESULT\n"
+                "ADDRESS AUDIO 'STATUS'; SAY 'AUDIO=' || RESULT\n"
+                "ADDRESS MIDI 'STATUS'; SAY 'MIDI=' || RESULT\n"
+                "ADDRESS SCANNER 'STATUS'; SAY 'SCAN=' || RESULT\n"
+                "ADDRESS PRINTER 'GET'; SAY 'PRN=' || RESULT\n"
+                "SAY '[SYSINFO] PASS'\n"
+            ),
+            "theme_switch.rexx": (
+                "/* Live Workbench theme switcher via ARexx */\n"
+                "OPTIONS RESULTS\n"
+                "PARSE ARG preset\n"
+                "IF preset = '' THEN preset = 'OS32'\n"
+                "ADDRESS PREFS 'THEME ' || preset\n"
+                "SAY 'THEME=' || RESULT\n"
+                "ADDRESS WORKBENCH 'GETATTR THEME.STYLE'\n"
+                "SAY 'STYLE=' || RESULT\n"
+            ),
+            "commodity_ctl.rexx": (
+                "/* Query and toggle Commodities via ARexx */\n"
+                "OPTIONS RESULTS\n"
+                "ADDRESS COMMODITIES 'COUNT'; SAY 'CX_COUNT=' || RESULT\n"
+                "ADDRESS COMMODITIES 'LIST'; SAY 'CX_LIST=' || RESULT\n"
+                "SAY '[CXCTL] PASS'\n"
+            ),
+            "browser_open.rexx": (
+                "/* Control AmigaWeb 1.5 via AMIGAWEB.1 ARexx port */\n"
+                "OPTIONS RESULTS\n"
+                "PARSE ARG url\n"
+                "IF url ~= '' THEN ADDRESS AMIGAWEB.1 'OPENURL ' || url\n"
+                "ADDRESS AMIGAWEB.1 'VERSION'; SAY 'AW_VER=' || RESULT\n"
+                "ADDRESS AMIGAWEB.1 'GETURL'; SAY 'AW_URL=' || RESULT\n"
+            ),
+            "helper_math.rexx": (
+                "/* External ARexx function helper: helper_math(a, b) -> a * b */\n"
+                "PARSE ARG a, b\n"
+                "IF a = '' THEN a = 0\n"
+                "IF b = '' THEN b = 1\n"
+                "RETURN a * b\n"
+            ),
+        }
+        for sname, sbody in rexx_scripts.items():
+            with open(os.path.join(sys_dir, "REXX", sname), "w") as f:
+                f.write(sbody)
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))

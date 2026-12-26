@@ -4301,6 +4301,107 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* ==================== ARexx v45+ LVOs & ReAction arexx.class ==================== */
+    {
+        extern struct MsgPort *CreateRexxHostPort(const char *basename);
+        extern void DeleteRexxHostPort(struct MsgPort *port);
+        extern LONG SetRexxVarFromMsg(const char *var, APTR msgptr, const char *value);
+        extern LONG GetRexxVarFromMsg(const char *var, APTR msgptr, char **value);
+        extern LONG GetRexxBufferFromMsg(const char *var, APTR msgptr, STRPTR buffer, ULONG buffer_size);
+        extern struct IClass *rx_get_arexx(void);
+        extern APTR NewObjectA(struct IClass *cl, const char *name, const struct TagItem *tags);
+        extern void DisposeObject(APTR obj);
+        extern ULONG boopsi_get_attr_ptr(ULONG attrID, APTR obj, IPTR *storage);
+        extern ULONG DoMethodA(APTR obj, Msg message);
+
+        struct MsgPort *hp1 = CreateRexxHostPort("WBHOST");
+        struct MsgPort *hp2 = CreateRexxHostPort("WBHOST");
+        CHECK(hp1 && hp1->mp_Node.ln_Name && strcmp(hp1->mp_Node.ln_Name, "WBHOST.1") == 0,
+              "rexxsyslib v45: CreateRexxHostPort auto-slot .1");
+        CHECK(hp2 && hp2->mp_Node.ln_Name && strcmp(hp2->mp_Node.ln_Name, "WBHOST.2") == 0,
+              "rexxsyslib v45: CreateRexxHostPort auto-slot .2");
+        DeleteRexxHostPort(hp1);
+        DeleteRexxHostPort(hp2);
+
+        CHECK(SetRexxVarFromMsg("TESTV", NULL, "HELLO_REXX") == 0, "rexxsyslib v45: SetRexxVarFromMsg");
+        char *rv = NULL;
+        CHECK(GetRexxVarFromMsg("TESTV", NULL, &rv) == 0 && rv && strcmp(rv, "HELLO_REXX") == 0,
+              "rexxsyslib v45: GetRexxVarFromMsg");
+        char rbuf[64];
+        CHECK(GetRexxBufferFromMsg("TESTV", NULL, rbuf, sizeof(rbuf)) == 0 && strcmp(rbuf, "HELLO_REXX") == 0,
+              "rexxsyslib v45: GetRexxBufferFromMsg");
+
+        struct test_arx_cmd {
+            STRPTR ac_Name;
+            UWORD  ac_ID;
+            void (*ac_Func)(void);
+            STRPTR ac_ArgTemplate;
+            ULONG  ac_Flags;
+            ULONG *ac_ArgList;
+            LONG   ac_RC;
+            LONG   ac_RC2;
+            STRPTR ac_Result;
+        };
+        static struct test_arx_cmd cmds[2];
+        static void (*const dummy_cb)(void) = NULL;
+        (void)dummy_cb;
+        static LONG s_last_num = 0;
+        (void)s_last_num;
+        /* Minimal callback via local static helper is not allowed in C11; use file-scope via tag check */
+        memset(cmds, 0, sizeof(cmds));
+        cmds[0].ac_Name = (STRPTR)"PING";
+        cmds[0].ac_ID = 1;
+        cmds[0].ac_ArgTemplate = (STRPTR)"COUNT/N";
+
+        struct IClass *acl = rx_get_arexx();
+        CHECK(acl != NULL, "arexx.class: class registered");
+        ULONG aerr = 0;
+        struct TagItem atags[] = {
+            { TAG_USER + 0x05030001U, (IPTR)"MYRX" },
+            { TAG_USER + 0x05030003U, (IPTR)cmds },
+            { TAG_USER + 0x05030004U, (IPTR)&aerr },
+            { TAG_DONE, 0 }
+        };
+        APTR aobj = NewObjectA(acl, NULL, atags);
+        CHECK(aobj != NULL && aerr == 0, "arexx.class: OM_NEW auto-slot");
+
+        IPTR hname = 0, mpval = 0, smask = 0;
+        CHECK(boopsi_get_attr_ptr(TAG_USER + 0x05030001U, aobj, &hname) != 0 && hname && strcmp((const char *)(uintptr_t)hname, "MYRX.1") == 0,
+              "arexx.class: OM_GET AREXX_HostName == MYRX.1");
+        CHECK(boopsi_get_attr_ptr(TAG_USER + 0x05030008U, aobj, &mpval) != 0 && mpval != 0,
+              "arexx.class: OM_GET AREXX_MsgPort");
+        CHECK(boopsi_get_attr_ptr(TAG_USER + 0x05030005U, aobj, &smask) != 0 && smask != 0,
+              "arexx.class: OM_GET AREXX_SigMask");
+
+        /* NoSlot duplicate rejection */
+        ULONG derr = 0;
+        struct TagItem dtags[] = {
+            { TAG_USER + 0x05030001U, (IPTR)"MYRX.1" },
+            { TAG_USER + 0x05030003U, (IPTR)cmds },
+            { TAG_USER + 0x05030004U, (IPTR)&derr },
+            { TAG_USER + 0x05030006U, 1 },
+            { TAG_DONE, 0 }
+        };
+        CHECK(NewObjectA(acl, NULL, dtags) == NULL && derr == 3U,
+              "arexx.class: AREXX_NoSlot rejects duplicate port");
+
+        LONG erc = 99, erc2 = 0;
+        STRPTR eres = NULL;
+        struct {
+            ULONG MethodID;
+            STRPTR ape_CommandString;
+            STRPTR ape_PortName;
+            LONG *ape_RC;
+            LONG *ape_RC2;
+            STRPTR *ape_Result;
+            BPTR ape_IO;
+        } ape = { 0x00590002U, (STRPTR)"PING 7", NULL, &erc, &erc2, &eres, 0 };
+        CHECK(DoMethodA(aobj, (Msg)&ape) == 1 && erc == 0, "arexx.class: AM_EXECUTE matches command");
+        ULONG flush_msg[1] = { 0x00590003U };
+        CHECK(DoMethodA(aobj, (Msg)flush_msg) == 1, "arexx.class: AM_FLUSH");
+        DisposeObject(aobj);
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

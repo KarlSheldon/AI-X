@@ -332,3 +332,30 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - 44 hardcoded window background clears across `wb_prefs.c`, `wb_commodities.c`, `wb_commodities_ext.c`, `wb_scanner.c`, `wb_tools.c`, and `wb_utilities.c` now call `intuition_draw_window_bg(w, rp)`.
 - **Verification:** `test_workbench_subsystems` (**945 / 945**), `scripts/test_theming_qemu.sh` (live 3-theme switch across open `SYS:Prefs`, `Palette`, `ReAction`, `Font`, and `ReActionDemo` windows, `MMU faults=0`, screenshots `theme_os32_bevel_live.png`, `theme_magicwb_pattern_live.png`, `theme_retro13_flat_live.png`).
 
+## System-Wide ARexx 1.15, `arexx.class` & Hybrid POSIX Bridge
+
+- **Dynamic ARexx Host Port Registry (`kickstart/include/rexx/storage.h`, `arexx/engine/rexxsyslib.c`):**
+  - Replaced the hardcoded 8-port array with a 32-slot dynamic registry: `arexx_register_port(name, fn, user_data)`, `arexx_unregister_port(name)`, `arexx_register_async_port(mp)`, `arexx_unregister_async_port(mp)`, `arexx_is_async_port(mp)`, `arexx_host_port_count()`.
+  - `arexx_send_to_port_ex()` cooperatively yields (up to 5,000 ms via `k68_uptime_ms()` / `exec_yield()`) when targeting async ports (e.g., `arexx.class` apps, `AMIGAWEB.1`, `BPIDE.1`).
+- **`rexxsyslib.library` v45+ LVOs (`kickstart/libs/os32_libs_ext.c`):**
+  - `CreateRexxHostPort(basename)` (`-480`) auto-numbers slots (`BASENAME.1`..`.99`); `DeleteRexxHostPort(port)` (`-486`) drains/replies queued messages and frees port name.
+  - `GetRexxVarFromMsg` (`-492`), `SetRexxVarFromMsg` (`-498`), `GetRexxBufferFromMsg` (`-516`) inspect and update the active ARexx script context (`arexx_get_active_var` / `arexx_set_active_var`) with `ENV:` / host fallback.
+  - `LaunchRexxScript(script, replyport, ext, in, out)` (`-504`) executes inline or file scripts and replies a `RexxMsg` (`rm_Result1`/`rm_Result2`) onto `replyport` when provided.
+- **Full NDK 3.2R4 ReAction `arexx.class` (`kickstart/libs/reaction_classes.c`):**
+  - Implements `AREXX_HostName`, `AREXX_DefExtension`, `AREXX_Commands`, `AREXX_ErrorCode`, `AREXX_SigMask`, `AREXX_NoSlot`, `AREXX_ReplyHook`, `AREXX_MsgPort` across `OM_NEW`, `OM_GET`, and `OM_DISPOSE`.
+  - Implements `AM_HANDLEEVENT` (`0x00590001`), `AM_EXECUTE` (`0x00590002`, `struct apExecute`), and `AM_FLUSH` (`0x00590003`) with DOS-style template parsing (`/N`, `/S`, `/F`, strings) and dual m68k register/stack callback dispatch (`A0=cmd, A1=rm`).
+- **ARexx 1.15 Engine & `rexxsupport.library` BIFs (`arexx/engine/arexx.c`, `arexx/engine/arexx_bifs.c`):**
+  - Live RTC `DATE()` (`N/S/U/E/O/I/B/C/D/M/W`) and `TIME()` (`N/S/M/H/C/L/E/R` backed by `k68_uptime_ms()`).
+  - Full ARexx `ERRORTEXT(0..48)` table, `XRANGE`, `FORMAT` (fixed-point integer rounding), `ALLOCMEM`/`FREEMEM` (`GETSPACE`/`FREESPACE`), bounded safe `EXPORT`/`IMPORT`, `WAITPKT`, `GETARG`.
+  - External ARexx script function lookup (`REXX:<fn>.rexx` / `<fn>.rexx`) in both expression calls and `CALL`.
+- **17 Resident System ARexx Ports (`arexx/engine/rexxsyslib.c`, `arexx/engine/arexx_ports.c`):**
+  - Original 8 (expanded): `REXX`, `COMMAND`, `WORKBENCH` (`WINDOWS`, `WINDOW`, `GETATTR`, `THEME`, `NEWDRAWER`, `DELETE`, `RENAME`, `FAULT`), `PRINTER` (`VENDORS`, `VENDOR`, `PREVIEW`), `MULTIVIEW.1`, `AMIGAGUIDE.1`, `TEXTEDIT.1` (`FIND`, `REPLACE`, `DELETE`, `SHOW`), `CALCULATOR.1`.
+  - New 9 subsystem ports: `PREFS`, `COMMODITIES`, `EXCHANGE`, `AUDIO` (AHI + Klatt `SAY`/`BEEP`), `MIDI` (USB-MIDI/CAMD), `SCANNER` (Canon/HP/Epson), `HIGHMEM` (2 GiB banks + `RADLIST`), `GDRIVE`, `DATATYPES` (113 formats).
+- **Hybrid POSIX ↔ ARexx Bridge (`m68k_kernel/posix/posix_loaders.c`, `ndk/include_ext/amigaos68k/amiga_lvo.h`, `ndk/libamiga/amiga_elf_bridge.c`):**
+  - `SYS_AMIGA_LVO` ops `27..30`: `amiga_rexx_send()`, `amiga_rexx_exec()`, `amiga_rexx_port_open()`/`close()`, `amiga_rexx_port_poll()`/`reply()` with automatic process-exit cleanup.
+  - Wired `AMIGAWEB.1` into `browser/amigaweb/aw_main.c` (`OPENURL`, `GETURL`, `GETTITLE`, `BACK`, `FORWARD`, `RELOAD`, `NEWTAB`, `CLOSETAB`, `PRINT`, `SAVE`, `MEMORY`, `VERSION`, `QUIT`, `HELP`) and `BPIDE.1` into `pascal/ide/bp_ide.c` (`GETFILE`, `LINES`, `COMPILE`, `COMPILEGCC`, `VERSION`, `QUIT`, `HELP`).
+- **Disk Scripts & Guide (`image/mkusbimg.py`, `image/build_wb_assets.py`):**
+  - Added `SYS:REXX/sysinfo.rexx`, `theme_switch.rexx`, `commodity_ctl.rexx`, `browser_open.rexx`, `helper_math.rexx` and expanded `ARexx.guide`.
+- **Verification:** `test_msvc_compat.sh` PASS, `ctest` (5/5), `test_workbench_subsystems` (**958 / 958**), `scripts/test_arexx_qemu.sh` (9/9 phases including `SYS:Tests/rexx_lvo_test`, `SYS:Tests/rexx_class_test`, all 17 resident ports, `AMIGAWEB.1`, `MMU faults=0`, screenshot `arexx_workbench_automation.png`), ROM `.extrom = 977,832 B` / `.text = 386,388 B`.
+
+

@@ -2,6 +2,9 @@
 
 /* Clean-room Built-In ARexx / REXX 1.15 Interpreter */
 
+static rx_ctx_t *g_rx_active_ctx = NULL;
+static int       g_ext_fn_depth = 0;
+
 extern uint64_t idt_IEEEDPPow(uint32_t eh, uint32_t el, uint32_t bh, uint32_t bl);
 
 static double rx_pow(double b, double e) {
@@ -411,6 +414,7 @@ static void psr_call(rx_psr_t *ps, const char *fn_up, char *out, size_t osz) {
        in ARexx internal labels shadow BIFs unless function name is quoted! */
     if (rx_call_user_func(ps->ctx, fn_up, argc, argv, out, osz)) return;
     if (rx_call_bif(ps->ctx, fn_up, argc, argv, out, osz)) return;
+    if (rx_call_external_rexx(ps->ctx, fn_up, argc, argv, out, osz)) return;
     out[0] = '\0';
 }
 
@@ -1524,7 +1528,8 @@ static void rx_exec_unit(rx_ctx_t *ctx) {
             }
         } else {
             char res[RX_VAL_SZ]; res[0] = '\0';
-            if (rx_call_bif(ctx, fn, argc, argv, res, sizeof(res))) {
+            if (rx_call_bif(ctx, fn, argc, argv, res, sizeof(res)) ||
+                rx_call_external_rexx(ctx, fn, argc, argv, res, sizeof(res))) {
                 rx_set_var(ctx, "RESULT", res);
             }
         }
@@ -1604,15 +1609,20 @@ int rx_exec_string_in_ctx(rx_ctx_t *parent, const char *code, char *out, size_t 
     sub->opt_results = parent->opt_results;
     sub->opt_failat = parent->opt_failat;
     sub->trace_on = parent->trace_on;
+    sub->elapsed_t0_ms = parent->elapsed_t0_ms;
     k68_strcpy(sub->address, parent->address);
     k68_strcpy(sub->prev_address, parent->prev_address);
     sub->sig_err_pc = sub->sig_novalue_pc = sub->sig_halt_pc = sub->sig_syn_pc = -1;
     rx_compile(sub, code, 0);
+    rx_ctx_t *saved_ctx = g_rx_active_ctx;
+    g_rx_active_ctx = sub;
     while (!sub->stopped && sub->pc < sub->nclauses) rx_exec_unit(sub);
+    g_rx_active_ctx = saved_ctx;
     parent->digits = sub->digits;
     parent->opt_results = sub->opt_results;
     parent->opt_failat = sub->opt_failat;
     parent->trace_on = sub->trace_on;
+    parent->elapsed_t0_ms = sub->elapsed_t0_ms;
     k68_strcpy(parent->address, sub->address);
     k68_strcpy(parent->prev_address, sub->prev_address);
     if (out && osz) k68_strncpy(out, sub->ret_val, osz);
@@ -1627,7 +1637,8 @@ int rx_exec_string_in_ctx(rx_ctx_t *parent, const char *code, char *out, size_t 
     return rc;
 }
 
-static int rx_run_script(const char *script, const char *argstr, const char *file_path, char *result_out, size_t res_sz) {
+static int rx_run_script_ex(const char *script, int argc, char **argv, const char *argstr,
+                            const char *file_path, char *result_out, size_t res_sz) {
     if (result_out && res_sz) result_out[0] = '\0';
     if (!script) return 10;
 
@@ -1639,12 +1650,18 @@ static int rx_run_script(const char *script, const char *argstr, const char *fil
     ctx->fp = 0;
     root->parent_frame = -1;
     root->is_proc = 1;
-    if (argstr && argstr[0]) {
+    if (argc > 0 && argv) {
+        root->nargs = argc < 8 ? argc : 8;
+        for (int i = 0; i < root->nargs; i++) {
+            k68_strncpy(root->arg_strs[i], argv[i] ? argv[i] : "", 127);
+        }
+    } else if (argstr && argstr[0]) {
         k68_strncpy(root->arg_strs[0], argstr, 127);
         root->nargs = 1;
     }
     ctx->digits = 9;
     ctx->opt_failat = 1000;
+    ctx->elapsed_t0_ms = (uint32_t)k68_uptime_ms();
     k68_strcpy(ctx->address, "COMMAND");
     k68_strcpy(ctx->prev_address, "COMMAND");
     ctx->sig_err_pc = ctx->sig_novalue_pc = ctx->sig_halt_pc = ctx->sig_syn_pc = -1;
@@ -1653,9 +1670,12 @@ static int rx_run_script(const char *script, const char *argstr, const char *fil
     rx_compile(ctx, script, 1);
     rx_set_var(ctx, "RC", "0");
 
+    rx_ctx_t *saved_ctx = g_rx_active_ctx;
+    g_rx_active_ctx = ctx;
     while (!ctx->stopped && ctx->pc < ctx->nclauses) {
         rx_exec_unit(ctx);
     }
+    g_rx_active_ctx = saved_ctx;
 
     int rc = ctx->stop_rc;
     if (result_out && res_sz && ctx->has_ret_val) {
@@ -1667,6 +1687,67 @@ static int rx_run_script(const char *script, const char *argstr, const char *fil
     if (ctx->src_copy) k68_free(ctx->src_copy);
     k68_free(ctx);
     return rc;
+}
+
+static int rx_run_script(const char *script, const char *argstr, const char *file_path,
+                         char *result_out, size_t res_sz) {
+    return rx_run_script_ex(script, 0, NULL, argstr, file_path, result_out, res_sz);
+}
+
+int rx_call_external_rexx(rx_ctx_t *ctx, const char *name, int argc, char **argv, char *out, size_t osz) {
+    (void)ctx;
+    if (!name || !name[0] || g_ext_fn_depth >= 4) return 0;
+    /* Reject names containing path separators or wildcards */
+    for (const char *p = name; *p; p++) {
+        if (*p == '/' || *p == ':' || *p == '\\' || *p == '*') return 0;
+    }
+    char *buf = (char *)k68_malloc(16384);
+    if (!buf) return 0;
+    uint32_t sz = 0;
+    char lower[64];
+    size_t i = 0;
+    while (name[i] && i + 1 < sizeof(lower)) {
+        char c = name[i];
+        lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+        i++;
+    }
+    lower[i] = '\0';
+
+    char path[128];
+    k68_snprintf(path, sizeof(path), "REXX:%s.rexx", lower);
+    if (vfs_read_all(path, buf, 16383, &sz) != 0) {
+        k68_snprintf(path, sizeof(path), "REXX:%s.rexx", name);
+        if (vfs_read_all(path, buf, 16383, &sz) != 0) {
+            k68_snprintf(path, sizeof(path), "%s.rexx", lower);
+            if (vfs_read_all(path, buf, 16383, &sz) != 0) {
+                k68_snprintf(path, sizeof(path), "REXX:%s.rx", lower);
+                if (vfs_read_all(path, buf, 16383, &sz) != 0) {
+                    k68_free(buf);
+                    return 0;
+                }
+            }
+        }
+    }
+    buf[sz] = '\0';
+    g_ext_fn_depth++;
+    (void)rx_run_script_ex(buf, argc, argv, NULL, path, out, osz);
+    g_ext_fn_depth--;
+    k68_free(buf);
+    return 1;
+}
+
+int arexx_get_active_var(const char *name, char *out, size_t osz) {
+    if (!g_rx_active_ctx || !name || !out || !osz) return 0;
+    char tmp[RX_VAL_SZ];
+    const char *v = rx_get_var(g_rx_active_ctx, name, tmp, sizeof(tmp));
+    k68_strncpy(out, v ? v : "", osz);
+    return 1;
+}
+
+int arexx_set_active_var(const char *name, const char *val) {
+    if (!g_rx_active_ctx || !name || !name[0]) return 0;
+    rx_set_var(g_rx_active_ctx, name, val ? val : "");
+    return 1;
 }
 
 int arexx_exec_string(const char *script, const char *argstr, char *result_out, size_t res_sz) {

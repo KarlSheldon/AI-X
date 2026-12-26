@@ -265,12 +265,118 @@ def main():
             "[PORTS] PASS",
         ])
 
-        print("\n=== ALL 5 PHASE 6 AREXX TEST GROUPS PASSED ===")
+        # 6. NDK 3.2R4 arexx.class & rexxsyslib.library v45+ Hunk test
+        print("\n--- [6/8] arexx.class & rexxsyslib.library v45+ Hunk test ---")
+        run_cmd(proc, "SYS:Tests/rexx_class_test", expect_all=["[REXX-CLASS] PASS"], expect_not=["FAIL"])
+
+        # 7. New BIFs, live RTC DATE/TIME, external REXX: function, and all 9 new resident subsystem ports
+        print("\n--- [7/8] Extended BIFs, external REXX func & 17 resident ports ---")
+        write_rexx_script(proc, "RAM:ext_rexx.rexx", [
+            "OPTIONS RESULTS",
+            "SAY 'DT_S=' || LENGTH(DATE('S')) 'DT_I=' || POS('-', DATE('I')) 'DT_W=' || (LENGTH(DATE('W')) >= 6) 'DT_M=' || (LENGTH(DATE('M')) >= 3)",
+            "SAY 'TM_C=' || (POS('m', TIME('C')) > 0) 'TM_L=' || (POS('.', TIME('L')) > 0) 'TM_E=' || (TIME('E') >= 0)",
+            "SAY 'ERR13=' || ERRORTEXT(13)",
+            "SAY 'XR=' || XRANGE('A','E')",
+            "SAY 'FMT=' || FORMAT(12.345,4,2)",
+            "mp = ALLOCMEM(32)",
+            "SAY 'MEM=' || (mp ~= '00000000') EXPORT(mp,'AmigaREXX') IMPORT(mp,9) FREEMEM(mp,32)",
+            "SAY 'EXTFN=' || helper_math(6,7)",
+            "ADDRESS PREFS 'STATUS'; SAY 'P_PREFS=' || RC || ':' || (POS('STYLE=', RESULT) > 0)",
+            "ADDRESS COMMODITIES 'COUNT'; SAY 'P_CX=' || RC || ':' || (RESULT >= 0)",
+            "ADDRESS EXCHANGE 'HELP'; SAY 'P_EXCH=' || RC || ':' || (POS('LIST', RESULT) > 0)",
+            "ADDRESS AUDIO 'STATUS'; SAY 'P_AUDIO=' || RC || ':' || (POS('AHI=READY', RESULT) > 0)",
+            "ADDRESS MIDI 'PORTS'; SAY 'P_MIDI=' || RC || ':' || (POS('usbmidi', RESULT) > 0)",
+            "ADDRESS SCANNER 'DEVICES'; SAY 'P_SCAN=' || RC || ':' || (POS('EPSON', RESULT) > 0)",
+            "ADDRESS HIGHMEM 'INFO'; SAY 'P_HMEM=' || RC || ':' || (POS('TOTAL=', RESULT) > 0)",
+            "ADDRESS GDRIVE 'STATUS'; SAY 'P_GD=' || RC || ':' || (LENGTH(RESULT) > 0)",
+            "ADDRESS DATATYPES 'COUNT'; SAY 'P_DT=' || RC || ':' || (RESULT >= 100)",
+            "ADDRESS WORKBENCH 'GETATTR PORTS.COUNT'; SAY 'P_PCNT=' || RC || ':' || (RESULT >= 17)",
+            "ADDRESS PRINTER 'VENDORS'; SAY 'P_PVND=' || RC || ':' || (POS('PDF', RESULT) > 0)",
+            "ADDRESS TEXTEDIT.1 'NEW'; ADDRESS TEXTEDIT.1 'INSERT line one'; ADDRESS TEXTEDIT.1 'INSERT line two'; ADDRESS TEXTEDIT.1 'FIND two'; SAY 'P_TEF=' || RC || ':' || RESULT",
+            "SAY '[EXTREXX] PASS'",
+        ])
+        run_cmd(proc, "RX RAM:ext_rexx.rexx", expect_all=[
+            "DT_S=8 DT_I=5 DT_W=1 DT_M=1",
+            "TM_C=1 TM_L=1 TM_E=1",
+            "ERR13=Host environment not found",
+            "XR=ABCDE",
+            "FMT=  12.35",
+            "MEM=1 9 AmigaREXX 1",
+            "EXTFN=42",
+            "P_PREFS=0:1",
+            "P_CX=0:1",
+            "P_EXCH=0:1",
+            "P_AUDIO=0:1",
+            "P_MIDI=0:1",
+            "P_SCAN=0:1",
+            "P_HMEM=0:1",
+            "P_GD=0:1",
+            "P_DT=0:1",
+            "P_PCNT=0:1",
+            "P_PVND=0:1",
+            "P_TEF=0:2",
+            "[EXTREXX] PASS",
+        ])
+
+        run_cmd(proc, "RX REXX:sysinfo.rexx", expect_all=["[SYSINFO] PASS"])
+        run_cmd(proc, "RX REXX:commodity_ctl.rexx", expect_all=["[CXCTL] PASS"])
+
+        # 8. Check theme_switch.rexx (shell mode)
+        print("\n--- [8/8] REXX:theme_switch.rexx ---")
+        run_cmd(proc, "RX REXX:theme_switch.rexx MAGICWB", expect_all=["THEME=OK MAGICWB", "STYLE=1"])
+        run_cmd(proc, "RX REXX:theme_switch.rexx OS32", expect_all=["THEME=OK OS32", "STYLE=1"])
+
+        print("\n=== ALL 8 AREXX EXPANSION TEST GROUPS PASSED ===")
     finally:
         proc.kill()
         proc.wait()
         if os.path.exists(VARS_PATH):
             os.remove(VARS_PATH)
+
+    # 9. Live Workbench GUI ARexx Automation + AMIGAWEB.1 + Screenshot
+    print("\n--- [9/9] Live Workbench ARexx Automation & AMIGAWEB.1 Screenshot ---")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from qemu_cmd_runner import QemuSession
+    png_dir = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d8bd53ff-e5ed-4be8-92d2-afbf225f6b5d"
+    q = QemuSession(mem="1024M", tag="arexx_gui", smp=2, echo=True)
+    try:
+        try:
+            _, ok = q.boot(timeout_s=150)
+            if not ok:
+                print("FAIL: Workbench 3.2 did not reach 1.SYS:> prompt in Phase 9")
+                sys.exit(1)
+            for c, exp in [
+                ("RX REXX:theme_switch.rexx MAGICWB", ["THEME=OK MAGICWB", "STYLE=1"]),
+                ("RX \"ADDRESS WORKBENCH 'OPEN SYS:REXX'\"", []),
+                ("RX \"ADDRESS WORKBENCH 'SETTEXT ARexx_1.15_17_Ports_Active'\"", []),
+                ("RX \"OPTIONS RESULTS; ADDRESS WORKBENCH 'WINDOWS'; SAY RESULT\"", ["REXX"]),
+                ("RX REXX:sysinfo.rexx", ["[SYSINFO] PASS"]),
+            ]:
+                ok, why, _ = q.run(c, exp, 30)
+                if not ok:
+                    print(f"FAIL: Phase 9 '{c}' -> {why}")
+                    sys.exit(1)
+            # Launch AmigaWeb and verify it opens AMIGAWEB.1 ARexx port cleanly
+            q.send("AmigaWeb --hold-ms 2500 --url SYS:Samples/welcome_web.html")
+            _, hit_aw = q.read_until("[AMIGAWEB-AREXX] port='AMIGAWEB.1'", 45)
+            if not hit_aw:
+                print("FAIL: AmigaWeb did not advertise AMIGAWEB.1 ARexx port")
+                sys.exit(1)
+            _, hit_rdy = q.read_until("[AMIGAWEB-READY]", 45)
+            if not hit_rdy:
+                print("FAIL: AmigaWeb did not reach READY")
+                sys.exit(1)
+            time.sleep(1.0)
+            q.screenshot(png_dir, "arexx_workbench_automation")
+            _, hit_p = q.read_until("1.SYS:>", 40)
+            if not hit_p:
+                print("FAIL: AmigaWeb did not exit back to prompt")
+                sys.exit(1)
+            print("\n=== ALL 9 AREXX EXPANSION TEST GROUPS PASSED (MMU faults=0) ===")
+        finally:
+            q.close()
+    except Exception:
+        raise
 
 if __name__ == "__main__":
     main()

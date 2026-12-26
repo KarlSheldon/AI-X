@@ -72,6 +72,14 @@ int   amiga_mem_query(amiga_mem_info_t *out);
 int   amiga_dt_decode_text(const char *path, amiga_dt_info_t *out_info, char *out_text, unsigned long max_bytes);
 int   amiga_wb_print_window(int handle, const char *job_title, unsigned long y_off, unsigned long crop_h);
 int   amiga_wb_print_file(const char *path);
+
+/* Hybrid POSIX <-> ARexx bridge (SYS_AMIGA_LVO ops 27..30) */
+int   amiga_rexx_send(const char *port_name, const char *cmd, char *res_out, unsigned long res_cap);
+int   amiga_rexx_exec(const char *script_or_path, int is_file, const char *argstr, char *res_out, unsigned long res_cap);
+int   amiga_rexx_port_open(const char *base_name, char *out_port_name, unsigned long cap);
+int   amiga_rexx_port_close(int handle);
+int   amiga_rexx_port_poll(int handle, char *cmd_out, unsigned long cmd_cap);
+int   amiga_rexx_port_reply(int handle, int msg_id, int rc, const char *result_str);
 #endif
 
 #ifdef __cplusplus

@@ -1597,10 +1597,80 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[AMIGAWEB-ERR] fb alloc failed\n");
         fflush(stderr);
     }
+    char rx_port_name[32];
+    rx_port_name[0] = '\0';
+    int rx_port = amiga_rexx_port_open("AMIGAWEB", rx_port_name, sizeof(rx_port_name));
+    if (rx_port >= 0) {
+        printf("[AMIGAWEB-AREXX] port='%s'\n", rx_port_name);
+        fflush(stdout);
+    }
+
     uint32_t t_start = g_monotonic_ms();
     bool printed_ready = false;
 
     while (app->running && app->fb) {
+        if (rx_port >= 0) {
+            char rx_cmd[256];
+            int mid = amiga_rexx_port_poll(rx_port, rx_cmd, sizeof(rx_cmd));
+            if (mid > 0) {
+                char verb[32]; size_t vi = 0; const char *rp = rx_cmd;
+                while (*rp == ' ' || *rp == '\t') rp++;
+                while (*rp && *rp != ' ' && *rp != '\t' && vi + 1 < sizeof(verb)) verb[vi++] = *rp++;
+                verb[vi] = '\0';
+                while (*rp == ' ' || *rp == '\t') rp++;
+                aw_tab_t *rt = &app->tabs[app->active_tab];
+                char rres[256]; rres[0] = '\0';
+                int rrc = 0;
+                if (strcasecmp(verb, "OPENURL") == 0 && rp[0]) {
+                    aw_navigate_omnibox(app, rt, rp);
+                    snprintf(rres, sizeof(rres), "OK %s", rt->url);
+                } else if (strcasecmp(verb, "GETURL") == 0) {
+                    snprintf(rres, sizeof(rres), "%s", rt->url);
+                } else if (strcasecmp(verb, "GETTITLE") == 0) {
+                    snprintf(rres, sizeof(rres), "%s", rt->title);
+                } else if (strcasecmp(verb, "BACK") == 0) {
+                    if (rt->hist_pos > 1) { rt->hist_pos--; aw_navigate(app, rt, rt->history[rt->hist_pos - 1], false); }
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcasecmp(verb, "FORWARD") == 0) {
+                    if (rt->hist_pos < rt->hist_len) { aw_navigate(app, rt, rt->history[rt->hist_pos], false); rt->hist_pos++; }
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcasecmp(verb, "RELOAD") == 0) {
+                    aw_navigate(app, rt, rt->url, false);
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcasecmp(verb, "NEWTAB") == 0) {
+                    aw_tab_new(app, rp[0] ? rp : "SYS:Samples/welcome_web.html");
+                    snprintf(rres, sizeof(rres), "OK %d", app->tab_count);
+                } else if (strcasecmp(verb, "CLOSETAB") == 0) {
+                    aw_tab_close(app, app->active_tab);
+                    snprintf(rres, sizeof(rres), "OK %d", app->tab_count);
+                } else if (strcasecmp(verb, "PRINT") == 0) {
+                    aw_print_current_page(app);
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcasecmp(verb, "SAVE") == 0) {
+                    char sp[160]; sp[0] = '\0';
+                    int src = aw_save_current_page(app, sp, sizeof(sp), NULL);
+                    snprintf(rres, sizeof(rres), "%s", src == 0 ? sp : "ERR");
+                    if (src != 0) rrc = 10;
+                } else if (strcasecmp(verb, "MEMORY") == 0) {
+                    aw_mem_stats_t ms; aw_collect_mem_stats(app, &ms);
+                    snprintf(rres, sizeof(rres), "HEAP=%lu IMG=%lu HTTP=%lu",
+                             (unsigned long)ms.heap_used, (unsigned long)ms.img_cache_bytes,
+                             (unsigned long)ms.http_cache_bytes);
+                } else if (strcasecmp(verb, "VERSION") == 0) {
+                    snprintf(rres, sizeof(rres), "AmigaWeb 1.5 (MC68060)");
+                } else if (strcasecmp(verb, "QUIT") == 0) {
+                    app->running = false;
+                    snprintf(rres, sizeof(rres), "OK");
+                } else if (strcasecmp(verb, "HELP") == 0) {
+                    snprintf(rres, sizeof(rres), "OPENURL GETURL GETTITLE BACK FORWARD RELOAD NEWTAB CLOSETAB PRINT SAVE MEMORY VERSION QUIT HELP");
+                } else {
+                    snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb);
+                    rrc = 10;
+                }
+                amiga_rexx_port_reply(rx_port, mid, rrc, rres);
+                app->dirty = true;
+            }
+        }
         if (app->toast_msg[0] && g_monotonic_ms() >= app->toast_until_ms) {
             app->toast_msg[0] = 0;
             app->dirty = true;
@@ -1769,6 +1839,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (rx_port >= 0) amiga_rexx_port_close(rx_port);
     amiga_wb_win_close(app->wb_win);
     free(app->fb);
     for (int i = 0; i < app->tab_count; i++) aw_tab_free_all(&app->tabs[i]);

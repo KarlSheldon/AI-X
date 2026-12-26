@@ -53,7 +53,23 @@ BOOL            rxs_IsRexxMsg(const struct RexxMsg *msgptr);
 ULONG           rxs_LockRexxBase(ULONG resource);
 void            rxs_UnlockRexxBase(ULONG resource);
 
-/* Kernel PutMsg hook for immediate ARexx host-port dispatch */
-int arexx_try_dispatch_port_msg(struct MsgPort *mp, struct Message *msg);
+/* Dynamic ARexx host port handler callback */
+typedef int (*arexx_port_handler_fn)(const char *port_name, const char *cmd, int want_res,
+                                     char *res_out, size_t rsz, void *user_data);
+
+/* Kernel PutMsg hook & dynamic host port registry */
+int             arexx_try_dispatch_port_msg(struct MsgPort *mp, struct Message *msg);
+struct MsgPort *arexx_register_port(const char *name, arexx_port_handler_fn fn, void *user_data);
+void            arexx_unregister_port(const char *name);
+int             arexx_register_async_port(struct MsgPort *mp);
+void            arexx_unregister_async_port(struct MsgPort *mp);
+int             arexx_is_async_port(const struct MsgPort *mp);
+int             arexx_host_port_count(void);
+int             arexx_get_active_var(const char *name, char *out, size_t osz);
+int             arexx_set_active_var(const char *name, const char *val);
+int             arexx_exec_string(const char *script, const char *argstr, char *result_out, size_t res_sz);
+int             arexx_exec_file(const char *path, const char *argstr, char *result_out, size_t res_sz);
+int             arexx_send_to_port_ex(const char *port_name, const char *cmd, int want_res,
+                                      char *res_out, size_t rsz);
 
 #endif /* REXX_STORAGE_H */
