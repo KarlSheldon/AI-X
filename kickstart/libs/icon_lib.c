@@ -636,9 +636,71 @@ STRPTR BumpRevision(STRPTR newname, const char *oldname) {
     return newname;
 }
 
+#define NDK_ICONA_DUMMY          (TAG_USER + 0x9000U)
+#define IC_SetGlobalScreen       (NDK_ICONA_DUMMY + 2U)
+#define IC_GetGlobalScreen       (NDK_ICONA_DUMMY + 3U)
+#define IC_SetGlobalPrecision    (NDK_ICONA_DUMMY + 4U)
+#define IC_GetGlobalPrecision    (NDK_ICONA_DUMMY + 5U)
+#define IC_SetGlobalEmbossRect   (NDK_ICONA_DUMMY + 6U)
+#define IC_GetGlobalEmbossRect   (NDK_ICONA_DUMMY + 7U)
+#define IC_SetGlobalFrameless    (NDK_ICONA_DUMMY + 8U)
+#define IC_GetGlobalFrameless    (NDK_ICONA_DUMMY + 9U)
+#define IC_SetGlobalNewIcons     (NDK_ICONA_DUMMY + 10U)
+#define IC_GetGlobalNewIcons     (NDK_ICONA_DUMMY + 11U)
+#define IC_SetGlobalMaxNameLen   (NDK_ICONA_DUMMY + 67U)
+#define IC_GetGlobalMaxNameLen   (NDK_ICONA_DUMMY + 68U)
+#define IC_SetGlobalColorIcon    (NDK_ICONA_DUMMY + 77U)
+#define IC_GetGlobalColorIcon    (NDK_ICONA_DUMMY + 78U)
+#define IC_GetWidth              (NDK_ICONA_DUMMY + 39U)
+#define IC_GetHeight             (NDK_ICONA_DUMMY + 41U)
+#define IC_GetAspectRatio        (NDK_ICONA_DUMMY + 37U)
+#define IC_IsPaletteMapped       (NDK_ICONA_DUMMY + 42U)
+#define IC_GetScreen             (NDK_ICONA_DUMMY + 43U)
+#define IC_HasRealImage2         (NDK_ICONA_DUMMY + 44U)
+#define IC_IsNewIcon             (NDK_ICONA_DUMMY + 79U)
+#define IC_IsNativeIcon          (NDK_ICONA_DUMMY + 80U)
+#define IG_GetDefaultType        (NDK_ICONA_DUMMY + 45U)
+#define IG_FailIfUnavailable     (NDK_ICONA_DUMMY + 47U)
+#define IG_IsDefaultIcon         (NDK_ICONA_DUMMY + 49U)
+
+static struct Screen *g_ic_global_scr = NULL;
+static LONG g_ic_precision = 16;
+static struct Rectangle g_ic_emboss = { 0, 0, 3, 3 };
+static ULONG g_ic_frameless = 0U;
+static ULONG g_ic_newicons = 1U;
+static ULONG g_ic_coloricons = 1U;
+static ULONG g_ic_max_namelen = 107U;
+
 BOOL IconControlA(struct DiskObject *icon, const struct TagItem *tags) {
-    /* Clean-room ICONCTRLA_* subset: return TRUE safely for recognized queries/sets */
-    (void)icon; (void)tags;
+    if (!tags) return FALSE;
+    struct TagItem *p = (struct TagItem *)tags, *ti;
+    while ((ti = NextTagItem(&p)) != NULL) {
+        switch (ti->ti_Tag) {
+            case IC_SetGlobalScreen:     g_ic_global_scr = (struct Screen *)(uintptr_t)ti->ti_Data; break;
+            case IC_GetGlobalScreen:     if (ti->ti_Data) *(struct Screen **)(uintptr_t)ti->ti_Data = g_ic_global_scr; break;
+            case IC_SetGlobalPrecision:  g_ic_precision = (LONG)ti->ti_Data; break;
+            case IC_GetGlobalPrecision:  if (ti->ti_Data) *(LONG *)(uintptr_t)ti->ti_Data = g_ic_precision; break;
+            case IC_SetGlobalEmbossRect: if (ti->ti_Data) g_ic_emboss = *(const struct Rectangle *)(uintptr_t)ti->ti_Data; break;
+            case IC_GetGlobalEmbossRect: if (ti->ti_Data) *(struct Rectangle *)(uintptr_t)ti->ti_Data = g_ic_emboss; break;
+            case IC_SetGlobalFrameless:  g_ic_frameless = (ULONG)ti->ti_Data; break;
+            case IC_GetGlobalFrameless:  if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = g_ic_frameless; break;
+            case IC_SetGlobalNewIcons:   g_ic_newicons = (ULONG)ti->ti_Data; break;
+            case IC_GetGlobalNewIcons:   if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = g_ic_newicons; break;
+            case IC_SetGlobalColorIcon:  g_ic_coloricons = (ULONG)ti->ti_Data; break;
+            case IC_GetGlobalColorIcon:  if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = g_ic_coloricons; break;
+            case IC_SetGlobalMaxNameLen: if (ti->ti_Data >= 30U && ti->ti_Data <= 255U) g_ic_max_namelen = (ULONG)ti->ti_Data; break;
+            case IC_GetGlobalMaxNameLen: if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = g_ic_max_namelen; break;
+            case IC_GetWidth:            if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = (icon && icon->do_ImgW) ? (ULONG)icon->do_ImgW : 40U; break;
+            case IC_GetHeight:           if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = (icon && icon->do_ImgH) ? (ULONG)icon->do_ImgH : 36U; break;
+            case IC_GetAspectRatio:      if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = 0x00010001U; break;
+            case IC_IsPaletteMapped:     if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = (icon && icon->do_ARGBNormal) ? 1U : 0U; break;
+            case IC_GetScreen:           if (ti->ti_Data) *(struct Screen **)(uintptr_t)ti->ti_Data = g_ic_global_scr; break;
+            case IC_HasRealImage2:       if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = (icon && icon->do_ARGBSelected) ? 1U : 0U; break;
+            case IC_IsNewIcon:           if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = 0U; break;
+            case IC_IsNativeIcon:        if (ti->ti_Data) *(ULONG *)(uintptr_t)ti->ti_Data = 1U; break;
+            default: break;
+        }
+    }
     return TRUE;
 }
 
@@ -685,8 +747,25 @@ BOOL GetIconRectangleA(struct RastPort *rp, const struct DiskObject *icon, const
 }
 
 struct DiskObject *GetIconTagList(const char *name, const struct TagItem *tags) {
-    (void)tags;
-    return GetDiskObjectNew(name);
+    LONG def_type = 0;
+    BOOL fail_unavail = FALSE;
+    ULONG *is_def_out = NULL;
+    if (tags) {
+        struct TagItem *p = (struct TagItem *)tags, *ti;
+        while ((ti = NextTagItem(&p)) != NULL) {
+            if (ti->ti_Tag == IG_GetDefaultType) def_type = (LONG)ti->ti_Data;
+            else if (ti->ti_Tag == IG_FailIfUnavailable) fail_unavail = (ti->ti_Data != 0);
+            else if (ti->ti_Tag == IG_IsDefaultIcon) is_def_out = (ULONG *)(uintptr_t)ti->ti_Data;
+        }
+    }
+    struct DiskObject *dob = name ? GetDiskObject(name) : NULL;
+    if (dob) {
+        if (is_def_out) *is_def_out = 0U;
+        return dob;
+    }
+    if (fail_unavail) return NULL;
+    if (is_def_out) *is_def_out = 1U;
+    return def_type > 0 ? GetDefDiskObject(def_type) : GetDiskObjectNew(name);
 }
 
 BOOL PutIconTagList(const char *name, const struct DiskObject *icon, const struct TagItem *tags) {
@@ -694,12 +773,38 @@ BOOL PutIconTagList(const char *name, const struct DiskObject *icon, const struc
     return PutDiskObject(name, icon);
 }
 
+typedef struct icon_fl_rec {
+    APTR fl_owner;
+    APTR fl_mem;
+    ULONG fl_size;
+    struct icon_fl_rec *next;
+} icon_fl_rec_t;
+static icon_fl_rec_t *g_icon_fl_recs = NULL;
+
 void FreeFreeList(APTR freelist) {
-    (void)freelist;
+    if (!freelist) return;
+    icon_fl_rec_t **pp = &g_icon_fl_recs;
+    while (*pp) {
+        if ((*pp)->fl_owner == freelist) {
+            icon_fl_rec_t *r = *pp;
+            *pp = r->next;
+            if (r->fl_mem) wb_free(r->fl_mem);
+            wb_free(r);
+        } else {
+            pp = &(*pp)->next;
+        }
+    }
 }
 
 BOOL AddFreeList(APTR freelist, APTR mem, ULONG size) {
-    (void)freelist; (void)mem; (void)size;
+    if (!freelist || !mem) return FALSE;
+    icon_fl_rec_t *r = (icon_fl_rec_t *)wb_zalloc(sizeof(*r));
+    if (!r) return FALSE;
+    r->fl_owner = freelist;
+    r->fl_mem = mem;
+    r->fl_size = size;
+    r->next = g_icon_fl_recs;
+    g_icon_fl_recs = r;
     return TRUE;
 }
 

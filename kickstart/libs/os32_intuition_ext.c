@@ -163,21 +163,30 @@ typedef struct {
     UBYTE psn_SigBit;
     UBYTE psn_Pad;
 } wb_pubscr_node_t;
-static wb_pubscr_node_t g_wb_psn;
+#define MAX_PSN_NODES 8
+static wb_pubscr_node_t g_psn_nodes[MAX_PSN_NODES];
+static char g_psn_names[MAX_PSN_NODES][48];
+
 struct List *LockPubScreenList(void) {
     struct Screen *wb = intuition_get_wb_screen();
     wb_memset(&g_pubscr_list, 0, sizeof(g_pubscr_list));
     g_pubscr_list.lh_Head = (struct Node *)&g_pubscr_list.lh_Tail;
     g_pubscr_list.lh_TailPred = (struct Node *)&g_pubscr_list.lh_Head;
-    if (wb) {
-        wb_memset(&g_wb_psn, 0, sizeof(g_wb_psn));
-        g_wb_psn.psn_Node.ln_Succ = (struct Node *)&g_pubscr_list.lh_Tail;
-        g_wb_psn.psn_Node.ln_Pred = (struct Node *)&g_pubscr_list.lh_Head;
-        g_wb_psn.psn_Node.ln_Type = 0;
-        g_wb_psn.psn_Node.ln_Name = g_def_pubscr_name;
-        g_wb_psn.psn_Screen = wb;
-        g_pubscr_list.lh_Head = &g_wb_psn.psn_Node;
-        g_pubscr_list.lh_TailPred = &g_wb_psn.psn_Node;
+    int idx = 0;
+    for (struct Screen *sc = wb; sc && idx < MAX_PSN_NODES; sc = sc->NextScreen) {
+        wb_pubscr_node_t *pn = &g_psn_nodes[idx];
+        wb_memset(pn, 0, sizeof(*pn));
+        const char *nm = (sc == wb) ? g_def_pubscr_name : (sc->Title ? (const char *)sc->Title : "Screen");
+        wb_strncpy(g_psn_names[idx], nm, sizeof(g_psn_names[idx]) - 1);
+        g_psn_names[idx][sizeof(g_psn_names[idx]) - 1] = '\0';
+        pn->psn_Node.ln_Name = g_psn_names[idx];
+        pn->psn_Screen = sc;
+        struct Node *tail = (struct Node *)&g_pubscr_list.lh_Tail;
+        pn->psn_Node.ln_Succ = tail;
+        pn->psn_Node.ln_Pred = g_pubscr_list.lh_TailPred;
+        g_pubscr_list.lh_TailPred->ln_Succ = &pn->psn_Node;
+        g_pubscr_list.lh_TailPred = &pn->psn_Node;
+        idx++;
     }
     return &g_pubscr_list;
 }
@@ -186,11 +195,19 @@ void UnlockPubScreenList(void) { }
 
 struct Screen *NextPubScreen(struct Screen *scr, STRPTR namebuf) {
     struct Screen *wb = intuition_get_wb_screen();
-    if (!scr && wb) {
-        if (namebuf) wb_strcpy(namebuf, g_def_pubscr_name);
-        return wb;
+    struct Screen *next = NULL;
+    if (!scr) {
+        next = wb;
+    } else {
+        for (struct Screen *sc = wb; sc; sc = sc->NextScreen) {
+            if (sc == scr) { next = sc->NextScreen; break; }
+        }
     }
-    return NULL;
+    if (next && namebuf) {
+        const char *nm = (next == wb) ? g_def_pubscr_name : (next->Title ? (const char *)next->Title : "Screen");
+        wb_strcpy(namebuf, nm);
+    }
+    return next;
 }
 
 void SetDefaultPubScreen(const char *name) {
@@ -215,6 +232,15 @@ UWORD PubScreenStatus(struct Screen *scr, UWORD statusFlags) {
 
 struct RastPort *ObtainGIRPort(APTR gInfo) {
     if (!gInfo) return NULL;
+    struct gi_min {
+        struct Screen *gi_Screen;
+        struct Window *gi_Window;
+        APTR           gi_Requester;
+        struct RastPort *gi_RastPort;
+    } *gi = (struct gi_min *)gInfo;
+    if (gi->gi_RastPort) return gi->gi_RastPort;
+    if (gi->gi_Window && gi->gi_Window->RPort) return gi->gi_Window->RPort;
+    if (gi->gi_Screen) return &gi->gi_Screen->RastPort;
     struct Screen *wb = intuition_get_wb_screen();
     return wb ? &wb->RastPort : NULL;
 }
@@ -293,12 +319,49 @@ void ScrollWindowRaster(struct Window *win, LONG dx, LONG dy,
     intuition_redraw_window(win);
 }
 
+static struct Window *g_lent_from[8];
+static struct Window *g_lent_to[8];
+static struct Window *g_help_win[8];
+static ULONG g_help_flags[8];
+
 void LendMenus(struct Window *fromwindow, struct Window *towindow) {
-    (void)fromwindow; (void)towindow;
+    if (!fromwindow) return;
+    for (int i = 0; i < 8; i++) {
+        if (g_lent_from[i] == fromwindow) {
+            g_lent_to[i] = towindow;
+            if (!towindow) g_lent_from[i] = NULL;
+            return;
+        }
+    }
+    if (!towindow) return;
+    for (int i = 0; i < 8; i++) {
+        if (!g_lent_from[i]) { g_lent_from[i] = fromwindow; g_lent_to[i] = towindow; return; }
+    }
+}
+
+struct Window *intuition_get_lent_menus(struct Window *w) {
+    for (int i = 0; i < 8; i++) {
+        if (g_lent_from[i] == w && g_lent_to[i]) return g_lent_to[i];
+    }
+    return NULL;
 }
 
 void HelpControl(struct Window *win, ULONG flags) {
-    (void)win; (void)flags;
+    if (!win) return;
+    for (int i = 0; i < 8; i++) {
+        if (g_help_win[i] == win || !g_help_win[i]) {
+            g_help_win[i] = win;
+            g_help_flags[i] = flags;
+            return;
+        }
+    }
+}
+
+ULONG intuition_get_help_flags(struct Window *win) {
+    for (int i = 0; i < 8; i++) {
+        if (g_help_win[i] == win) return g_help_flags[i];
+    }
+    return 0U;
 }
 
 void ShowWindow_v46(struct Window *win, struct Window *other) {

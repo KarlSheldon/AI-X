@@ -1281,6 +1281,37 @@ static void drawer_event(struct Window *w, struct IntuiMessage *m) {
     }
 }
 
+BOOL wb_desktop_is_drawer_open(const char *path) {
+    if (!path || !path[0]) return FALSE;
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i] && wb_stricmp(g_drawers[i]->path, path) == 0) return TRUE;
+    }
+    return FALSE;
+}
+
+BOOL wb_desktop_close_drawer(const char *path) {
+    if (!path || !path[0]) return FALSE;
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i] && wb_stricmp(g_drawers[i]->path, path) == 0) {
+            drawer_on_close(g_drawers[i]->win);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+int wb_desktop_get_open_drawers(char out[][160], int max_cnt) {
+    int n = 0;
+    for (int i = 0; i < MAX_DRAWERS && n < max_cnt; i++) {
+        if (g_drawers[i] && g_drawers[i]->path[0]) {
+            wb_strncpy(out[n], g_drawers[i]->path, 159);
+            out[n][159] = '\0';
+            n++;
+        }
+    }
+    return n;
+}
+
 void wb_desktop_open_drawer(const char *path) {
     if (!path || !path[0]) return;
     for (int i = 0; i < MAX_DRAWERS; i++) {

@@ -1529,10 +1529,11 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     if (k68_strnicmp(lookup, "DEVS:", 5) == 0) lookup += 5;
     struct Node *n = exec_find_name(&g_sysbase->DeviceList, lookup);
     if (!n) {
-        char probes[2][128];
+        char probes[3][128];
         k68_snprintf(probes[0], sizeof(probes[0]), "DEVS:%s", lookup);
         k68_snprintf(probes[1], sizeof(probes[1]), "SYS:Devs/%s", lookup);
-        for (int pi = 0; pi < 2; pi++) {
+        k68_snprintf(probes[2], sizeof(probes[2]), "PROGDIR:Devs/%s", lookup);
+        for (int pi = 0; pi < 3; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4]; uint32_t mn = 0;
@@ -1588,6 +1589,38 @@ void exec_close_device(struct IORequest *ior) {
     ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
 }
 
+/* Lightweight async timer queue for SendIO/CheckIO/AbortIO/WaitIO compliance */
+#define MAX_ASYNC_TMRS 16
+typedef struct {
+    struct IORequest *ior;
+    uint32_t start_ms;
+    uint32_t dur_ms;
+    uint8_t  active;
+} async_tmr_slot_t;
+static async_tmr_slot_t g_async_tmrs[MAX_ASYNC_TMRS];
+
+static int async_tmr_find(const struct IORequest *ior) {
+    for (int i = 0; i < MAX_ASYNC_TMRS; i++) {
+        if (g_async_tmrs[i].active && g_async_tmrs[i].ior == ior) return i;
+    }
+    return -1;
+}
+
+static void async_tmr_poll_one(int idx) {
+    if (idx < 0 || idx >= MAX_ASYNC_TMRS || !g_async_tmrs[idx].active) return;
+    uint32_t now = pv_r32(KPV_RTC_BASE + 0x08);
+    if ((uint32_t)(now - g_async_tmrs[idx].start_ms) >= g_async_tmrs[idx].dur_ms) {
+        struct IORequest *ior = g_async_tmrs[idx].ior;
+        g_async_tmrs[idx].active = 0;
+        g_async_tmrs[idx].ior = NULL;
+        if (ior) {
+            ior->io_Error = 0;
+            ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+            if (ior->io_Message.mn_ReplyPort) exec_reply_msg(&ior->io_Message);
+        }
+    }
+}
+
 LONG exec_do_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device ||
         ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL ||
@@ -1616,8 +1649,31 @@ void exec_send_io(struct IORequest *ior) {
         ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
         return;
     }
-    if (ior->io_Device->dd_Library.lib_Node.ln_Name) {
-        (void)sys_dev_dispatch(ior->io_Device->dd_Library.lib_Node.ln_Name, ior);
+    const char *dname = ior->io_Device->dd_Library.lib_Node.ln_Name;
+    if (dname && k68_stricmp(dname, "timer.device") == 0 && ior->io_Command == 9U /* TR_ADDREQUEST */) {
+        const uint32_t *tv = (const uint32_t *)((const uint8_t *)ior + sizeof(struct IORequest));
+        uint32_t dur_ms = tv[0] * 1000U + tv[1] / 1000U;
+        if (dur_ms > 10000U) dur_ms = 10000U;
+        if (dur_ms > 0U) {
+            int slot = async_tmr_find(ior);
+            if (slot < 0) {
+                for (int i = 0; i < MAX_ASYNC_TMRS; i++) {
+                    if (!g_async_tmrs[i].active) { slot = i; break; }
+                }
+            }
+            if (slot >= 0) {
+                g_async_tmrs[slot].ior = ior;
+                g_async_tmrs[slot].start_ms = pv_r32(KPV_RTC_BASE + 0x08);
+                g_async_tmrs[slot].dur_ms = dur_ms;
+                g_async_tmrs[slot].active = 1;
+                ior->io_Error = 0;
+                ior->io_Message.mn_Node.ln_Type = NT_MESSAGE;
+                return;
+            }
+        }
+    }
+    if (dname) {
+        (void)sys_dev_dispatch(dname, ior);
     }
     ior->io_Flags &= (UBYTE)~IOF_QUICK;
     ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
@@ -1626,9 +1682,27 @@ void exec_send_io(struct IORequest *ior) {
     }
 }
 
-struct IORequest *exec_check_io(struct IORequest *ior) { return ior; }
+struct IORequest *exec_check_io(struct IORequest *ior) {
+    if (!ior) return NULL;
+    int slot = async_tmr_find(ior);
+    if (slot >= 0) {
+        async_tmr_poll_one(slot);
+        if (g_async_tmrs[slot].active) return NULL;
+    }
+    if (!(ior->io_Flags & IOF_QUICK) && ior->io_Message.mn_Node.ln_Type == NT_MESSAGE) {
+        return NULL;
+    }
+    return ior;
+}
+
 LONG exec_wait_io(struct IORequest *ior) {
     if (!ior) return -1;
+    int slot = async_tmr_find(ior);
+    if (slot >= 0) {
+        while (g_async_tmrs[slot].active) {
+            async_tmr_poll_one(slot);
+        }
+    }
     if (!(ior->io_Flags & IOF_QUICK) && ior->io_Message.mn_ReplyPort) {
         struct MsgPort *rp = ior->io_Message.mn_ReplyPort;
         struct Node *target = &ior->io_Message.mn_Node;
@@ -1641,8 +1715,18 @@ LONG exec_wait_io(struct IORequest *ior) {
     }
     return (LONG)ior->io_Error;
 }
+
 LONG exec_abort_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device) return 0;
+    int slot = async_tmr_find(ior);
+    if (slot >= 0) {
+        g_async_tmrs[slot].active = 0;
+        g_async_tmrs[slot].ior = NULL;
+        ior->io_Error = (BYTE)(-2); /* IOERR_ABORTED */
+        ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+        if (ior->io_Message.mn_ReplyPort) exec_reply_msg(&ior->io_Message);
+        return -2;
+    }
     if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
         return (LONG)(uintptr_t)k68_call_lib_lvo(ior->io_Device, -36, 0, 0, ior);
     }
@@ -3052,32 +3136,54 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     const char *lookup = name;
     if (k68_strnicmp(lookup, "LIBS:", 5) == 0) lookup += 5;
     else if (k68_strnicmp(lookup, "MUI:Libs/", 9) == 0) lookup += 9;
+    else if (k68_strnicmp(lookup, "CLASSES:", 8) == 0) lookup += 8;
+    else if (k68_strnicmp(lookup, "SYS:Classes/", 12) == 0) lookup += 12;
+    else if (k68_strnicmp(lookup, "DEVS:", 5) == 0) lookup += 5;
     const char *base = lookup;
     for (const char *q = lookup; *q; q++) if (*q == '/' || *q == ':') base = q + 1;
     struct Node *n = exec_find_name(&g_sysbase->LibList, lookup);
+    /* ClassAct 2.0/3.3 legacy alias: popcycle.gadget -> chooser.gadget */
+    if (!n && (k68_stricmp(lookup, "gadgets/popcycle.gadget") == 0 || k68_stricmp(base, "popcycle.gadget") == 0)) {
+        n = exec_find_name(&g_sysbase->LibList, "gadgets/chooser.gadget");
+    }
     if (!n && base != lookup) n = exec_find_name(&g_sysbase->LibList, base);
     if (!n && lookup != name) n = exec_find_name(&g_sysbase->LibList, name);
     if (!n) {
+        char alt[96];
+        size_t bl = k68_strlen(base);
+        if (bl > 7 && k68_stricmp(base + bl - 7, ".gadget") == 0) {
+            k68_snprintf(alt, sizeof(alt), "gadgets/%s", base);
+            n = exec_find_name(&g_sysbase->LibList, alt);
+        } else if (bl > 6 && k68_stricmp(base + bl - 6, ".image") == 0) {
+            k68_snprintf(alt, sizeof(alt), "images/%s", base);
+            n = exec_find_name(&g_sysbase->LibList, alt);
+        }
+    }
+    if (!n) {
         /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
-        char probes[9][128];
-        k68_snprintf(probes[0], sizeof(probes[0]), "LIBS:%s", lookup);
-        k68_snprintf(probes[1], sizeof(probes[1]), "LIBS:Compressors/%s", base);
-        k68_snprintf(probes[2], sizeof(probes[2]), "MUI:Libs/%s", lookup);
-        k68_snprintf(probes[3], sizeof(probes[3]), "MUI:Libs/mui/%s", base);
-        k68_snprintf(probes[4], sizeof(probes[4]), "LIBS:mui/%s", base);
-        k68_snprintf(probes[5], sizeof(probes[5]), "SYS:Classes/%s", lookup);
-        k68_snprintf(probes[6], sizeof(probes[6]), "PROGDIR:Libs/%s", lookup);
-        k68_snprintf(probes[7], sizeof(probes[7]), "PROGDIR:%s", lookup);
+        char probes[13][128];
+        k68_snprintf(probes[0],  sizeof(probes[0]),  "LIBS:%s", lookup);
+        k68_snprintf(probes[1],  sizeof(probes[1]),  "LIBS:Compressors/%s", base);
+        k68_snprintf(probes[2],  sizeof(probes[2]),  "MUI:Libs/%s", lookup);
+        k68_snprintf(probes[3],  sizeof(probes[3]),  "MUI:Libs/mui/%s", base);
+        k68_snprintf(probes[4],  sizeof(probes[4]),  "LIBS:mui/%s", base);
+        k68_snprintf(probes[5],  sizeof(probes[5]),  "SYS:Classes/%s", lookup);
+        k68_snprintf(probes[6],  sizeof(probes[6]),  "CLASSES:%s", lookup);
+        k68_snprintf(probes[7],  sizeof(probes[7]),  "SYS:Classes/Gadgets/%s", base);
+        k68_snprintf(probes[8],  sizeof(probes[8]),  "SYS:Classes/Images/%s", base);
+        k68_snprintf(probes[9],  sizeof(probes[9]),  "PROGDIR:Classes/%s", lookup);
+        k68_snprintf(probes[10], sizeof(probes[10]), "PROGDIR:Libs/%s", lookup);
+        k68_snprintf(probes[11], sizeof(probes[11]), "PROGDIR:%s", lookup);
         if (g_cwd[0]) {
             size_t cl = k68_strlen(g_cwd);
             if (cl > 0 && (g_cwd[cl - 1] == '/' || g_cwd[cl - 1] == ':'))
-                k68_snprintf(probes[8], sizeof(probes[8]), "%s%s", g_cwd, lookup);
+                k68_snprintf(probes[12], sizeof(probes[12]), "%s%s", g_cwd, lookup);
             else
-                k68_snprintf(probes[8], sizeof(probes[8]), "%s/%s", g_cwd, lookup);
+                k68_snprintf(probes[12], sizeof(probes[12]), "%s/%s", g_cwd, lookup);
         } else {
-            k68_snprintf(probes[8], sizeof(probes[8]), "%s", lookup);
+            k68_snprintf(probes[12], sizeof(probes[12]), "%s", lookup);
         }
-        for (int pi = 0; pi < 9; pi++) {
+        for (int pi = 0; pi < 13; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4];
@@ -3206,29 +3312,29 @@ void kickstart_register_all_modules(void) {
     exec_register_library("openurl.library",           7,  11, "openurl 7.11 (AmigaWeb)", NULL, 120);
     exec_register_library("resource.library",          47, 1,  "resource 47.1 (OS3.2 ReAction)", NULL, 96);
 
-    exec_register_device("timer.device",     40, 1, "timer 40.1");
-    exec_register_device("scsi.device",      40, 12,"scsi 40.12 (NVMe/SATA/USB TD64)");
-    exec_register_device("pcblk.device",     40, 1, "pcblk 40.1 (Paravirt Block)");
+    exec_register_device("timer.device",     47, 1, "timer 47.1 (OS3.2)");
+    exec_register_device("scsi.device",      47, 12,"scsi 47.12 (NVMe/SATA/USB TD64)");
+    exec_register_device("pcblk.device",     47, 1, "pcblk 47.1 (Paravirt Block)");
     exec_register_device("amiganet.device",  4,  1, "amiganet 4.1 (SANA-II e1000/virtio)");
-    exec_register_device("trackdisk.device", 40, 1, "trackdisk 40.1");
-    exec_register_device("ramdrive.device",  40, 1, "ramdrive 40.1");
+    exec_register_device("trackdisk.device", 47, 1, "trackdisk 47.1 (OS3.2)");
+    exec_register_device("ramdrive.device",  47, 1, "ramdrive 47.1 (OS3.2)");
     exec_register_device("trackfile.device", 2,  4, "trackfile 2.4 (OS3.2 Virtual ADF/HDF)");
-    exec_register_device("console.device",   40, 2, "console 40.2 (GOP+ANSI+Serial)");
-    exec_register_device("input.device",     40, 1, "input 40.1");
-    exec_register_device("keyboard.device",  40, 1, "keyboard 40.1 (USB HID)");
-    exec_register_device("gameport.device",  40, 1, "gameport 40.1 (USB HID Mouse/Pad)");
-    exec_register_device("audio.device",     40, 1, "audio 40.1 (Intel HDA)");
+    exec_register_device("console.device",   47, 2, "console 47.2 (GOP+ANSI+Serial)");
+    exec_register_device("input.device",     47, 1, "input 47.1 (OS3.2)");
+    exec_register_device("keyboard.device",  47, 1, "keyboard 47.1 (USB HID)");
+    exec_register_device("gameport.device",  47, 1, "gameport 47.1 (USB HID Mouse/Pad)");
+    exec_register_device("audio.device",     47, 1, "audio 47.1 (Intel HDA)");
     exec_register_device("ahi.device",       6,  6, "ahi 6.6 (Intel HDA AHIsub)");
     exec_register_device("narrator.device",  37, 7, "narrator 37.7 (Klatt Formant Speech)");
-    exec_register_device("midi.device",      40, 1, "midi 40.1 (USB-MIDI)");
-    exec_register_device("printer.device",   40, 2, "printer 40.2 (PDF/Spooler)");
-    exec_register_device("scanner.device",   40, 1, "scanner 40.1 (Epson/HP/Canon USB+WiFi)");
-    exec_register_device("serial.device",    40, 1, "serial 40.1 (COM1)");
-    exec_register_device("parallel.device",  40, 1, "parallel 40.1");
-    exec_register_device("clipboard.device", 40, 1, "clipboard 40.1");
-    exec_register_device("cd.device",        40, 1, "cd 40.1 (ISO9660/CDDA)");
+    exec_register_device("midi.device",      47, 1, "midi 47.1 (USB-MIDI)");
+    exec_register_device("printer.device",   47, 2, "printer 47.2 (PDF/Spooler)");
+    exec_register_device("scanner.device",   47, 1, "scanner 47.1 (Epson/HP/Canon USB+WiFi)");
+    exec_register_device("serial.device",    47, 1, "serial 47.1 (COM1)");
+    exec_register_device("parallel.device",  47, 1, "parallel 47.1 (OS3.2)");
+    exec_register_device("clipboard.device", 47, 1, "clipboard 47.1 (OS3.2)");
+    exec_register_device("cd.device",        47, 1, "cd 47.1 (ISO9660/CDDA)");
     exec_register_device("mfm.device",       47, 1, "mfm 47.1 (CrossDOS PC Floppy)");
-    exec_register_device("carddisk.device",  40, 1, "carddisk 40.1 (PCMCIA SRAM Disk)");
+    exec_register_device("carddisk.device",  47, 1, "carddisk 47.1 (PCMCIA SRAM Disk)");
     exec_register_device("ahci.device",      47, 1, "ahci 47.1 (SATA AHCI TD64/NSD64)");
     exec_register_device("nvme.device",      47, 1, "nvme 47.1 (PCIe NVMe TD64/NSD64)");
     exec_register_device("usbscsi.device",   47, 1, "usbscsi 47.1 (USB Mass Storage TD64/NSD64)");

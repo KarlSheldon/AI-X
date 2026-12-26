@@ -105,9 +105,24 @@ struct AppMessage {
     ULONG  am_Reserved[8];
 };
 
-#define WBCTRLA_IsOpen              (TAG_USER + 0xA0001U)
-#define WBCTRLA_GetDefaultStackSize (TAG_USER + 0xA0002U)
-#define WBCTRLA_SetDefaultStackSize (TAG_USER + 0xA0003U)
+#define WBA_Dummy                   (TAG_USER + 0xA000U)
+#define WBCTRLA_IsOpen              (WBA_Dummy + 18U)
+#define WBCTRLA_GetDefaultStackSize (WBA_Dummy + 21U)
+#define WBCTRLA_SetDefaultStackSize (WBA_Dummy + 22U)
+#define WBCTRLA_GetProgramList      (WBA_Dummy + 24U)
+#define WBCTRLA_FreeProgramList     (WBA_Dummy + 25U)
+#define WBCTRLA_GetSelectedIconList (WBA_Dummy + 36U)
+#define WBCTRLA_FreeSelectedIconList (WBA_Dummy + 37U)
+#define WBCTRLA_GetOpenDrawerList   (WBA_Dummy + 38U)
+#define WBCTRLA_FreeOpenDrawerList  (WBA_Dummy + 39U)
+#define WBCTRLA_GetHiddenDeviceList (WBA_Dummy + 42U)
+#define WBCTRLA_FreeHiddenDeviceList (WBA_Dummy + 43U)
+#define WBCTRLA_AddHiddenDeviceName (WBA_Dummy + 44U)
+#define WBCTRLA_RemoveHiddenDeviceName (WBA_Dummy + 45U)
+#define WBCTRLA_GetCopyHook         (WBA_Dummy + 69U)
+#define WBCTRLA_SetCopyHook         (WBA_Dummy + 70U)
+#define WBCTRLA_GetDeleteHook       (WBA_Dummy + 71U)
+#define WBCTRLA_SetDeleteHook       (WBA_Dummy + 72U)
 
 /* icon.library API */
 struct DiskObject *GetDiskObject(const char *name);

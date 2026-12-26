@@ -93,13 +93,31 @@ APTR FindTriggerMethod(APTR dtm, const char *command, ULONG method) {
     return NULL;
 }
 ULONG *CopyDTMethods(const ULONG *methods, const ULONG *include, const ULONG *exclude) {
-    (void)include; (void)exclude;
-    if (!methods) return NULL;
-    ULONG n = 0;
-    while (methods[n] != 0U) n++;
-    ULONG *out = (ULONG *)wb_malloc((size_t)(n + 1U) * sizeof(ULONG));
+    if (!methods && !include) return NULL;
+    ULONG cap = 0;
+    if (methods) while (methods[cap] != 0U) cap++;
+    if (include) { ULONG i = 0; while (include[i++] != 0U) cap++; }
+    ULONG *out = (ULONG *)wb_malloc((size_t)(cap + 1U) * sizeof(ULONG));
     if (!out) return NULL;
-    for (ULONG i = 0; i < n; i++) out[i] = methods[i];
+    ULONG n = 0;
+    if (methods) {
+        for (ULONG i = 0; methods[i] != 0U; i++) {
+            ULONG m = methods[i];
+            if (exclude && FindMethod(exclude, m)) continue;
+            BOOL dup = FALSE;
+            for (ULONG k = 0; k < n; k++) if (out[k] == m) { dup = TRUE; break; }
+            if (!dup) out[n++] = m;
+        }
+    }
+    if (include) {
+        for (ULONG i = 0; include[i] != 0U; i++) {
+            ULONG m = include[i];
+            if (exclude && FindMethod(exclude, m)) continue;
+            BOOL dup = FALSE;
+            for (ULONG k = 0; k < n; k++) if (out[k] == m) { dup = TRUE; break; }
+            if (!dup) out[n++] = m;
+        }
+    }
     out[n] = 0U;
     return out;
 }
@@ -158,8 +176,8 @@ void Icon_FreeFree(APTR fl, APTR address) {
     if (address) wb_free(address);
 }
 BOOL LayoutIconA(APTR icon, struct Screen *screen, const struct TagItem *tags) {
-    (void)icon; (void)screen; (void)tags;
-    return TRUE;
+    (void)screen; (void)tags;
+    return icon ? TRUE : FALSE;
 }
 void ChangeToSelectedIconColor(APTR cr) {
     if (!cr) return;
@@ -197,15 +215,32 @@ typedef struct iff_local_item {
 } iff_local_item_t;
 static iff_local_item_t *g_iff_items = NULL;
 
+typedef struct iff_handler_node {
+    struct Hook *hook;
+    APTR object;
+} iff_handler_node_t;
+
+APTR AllocLocalItem(LONG type, LONG id, LONG ident, LONG dataSize);
+APTR LocalItemData(APTR localItem);
+LONG StoreLocalItem(struct IFFHandle *iff, APTR localItem, LONG position);
+
 LONG EntryHandler(struct IFFHandle *iff, LONG type, LONG id, LONG position,
                   struct Hook *handler, APTR object) {
-    (void)iff; (void)type; (void)id; (void)position; (void)handler; (void)object;
-    return 0;
+    if (!iff || !handler) return -1;
+    APTR li = AllocLocalItem(type, id, 0x454E5448L /* ENTH */, (LONG)sizeof(iff_handler_node_t));
+    if (!li) return -1;
+    iff_handler_node_t *hn = (iff_handler_node_t *)LocalItemData(li);
+    if (hn) { hn->hook = handler; hn->object = object; }
+    return StoreLocalItem(iff, li, position);
 }
 LONG ExitHandler(struct IFFHandle *iff, LONG type, LONG id, LONG position,
                  struct Hook *handler, APTR object) {
-    (void)iff; (void)type; (void)id; (void)position; (void)handler; (void)object;
-    return 0;
+    if (!iff || !handler) return -1;
+    APTR li = AllocLocalItem(type, id, 0x45585448L /* EXTH */, (LONG)sizeof(iff_handler_node_t));
+    if (!li) return -1;
+    iff_handler_node_t *hn = (iff_handler_node_t *)LocalItemData(li);
+    if (hn) { hn->hook = handler; hn->object = object; }
+    return StoreLocalItem(iff, li, position);
 }
 struct ContextNode *FindPropContext(struct IFFHandle *iff) {
     (void)iff;

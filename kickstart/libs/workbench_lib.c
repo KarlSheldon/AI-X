@@ -112,7 +112,61 @@ BOOL OpenWorkbenchObjectA(const char *name, const struct TagItem *tags) {
     (void)name; return FALSE;
 #endif
 }
-BOOL CloseWorkbenchObjectA(const char *name, const struct TagItem *tags) { (void)name; (void)tags; return TRUE; }
+static struct List *wb_make_empty_str_list(void) {
+    struct List *l = (struct List *)wb_zalloc(sizeof(struct List));
+    if (!l) return NULL;
+    l->lh_Head = (struct Node *)&l->lh_Tail;
+    l->lh_TailPred = (struct Node *)&l->lh_Head;
+    return l;
+}
+
+static void wb_free_str_list(struct List *l) {
+    if (!l) return;
+    struct Node *n = l->lh_Head;
+    while (n && n->ln_Succ) {
+        struct Node *nx = n->ln_Succ;
+        if (n->ln_Name) wb_free(n->ln_Name);
+        wb_free(n);
+        n = nx;
+    }
+    wb_free(l);
+}
+
+static void wb_add_str_node(struct List *l, const char *s) {
+    if (!l || !s) return;
+    struct Node *n = (struct Node *)wb_zalloc(sizeof(struct Node));
+    if (!n) return;
+    size_t len = wb_strlen(s);
+    char *copy = (char *)wb_malloc(len + 1);
+    if (!copy) { wb_free(n); return; }
+    wb_strcpy(copy, s);
+    n->ln_Name = copy;
+    struct Node *tail = (struct Node *)&l->lh_Tail;
+    n->ln_Succ = tail;
+    n->ln_Pred = l->lh_TailPred;
+    l->lh_TailPred->ln_Succ = n;
+    l->lh_TailPred = n;
+}
+
+#define MAX_WB_HIDDEN_DEVS 16
+static char g_wb_hidden_devs[MAX_WB_HIDDEN_DEVS][48];
+static APTR g_wb_copy_hook = NULL;
+static APTR g_wb_delete_hook = NULL;
+
+extern BOOL wb_desktop_is_drawer_open(const char *path);
+extern BOOL wb_desktop_close_drawer(const char *path);
+extern int  wb_desktop_get_open_drawers(char out[][160], int max_cnt);
+
+BOOL CloseWorkbenchObjectA(const char *name, const struct TagItem *tags) {
+    (void)tags;
+#ifdef PFS3_FREESTANDING
+    if (!name || !name[0]) return FALSE;
+    return wb_desktop_close_drawer(name);
+#else
+    (void)name; return TRUE;
+#endif
+}
+
 void UpdateWorkbench(const char *name, APTR lock, LONG action) {
     (void)name; (void)lock; (void)action;
 #ifdef PFS3_FREESTANDING
@@ -128,27 +182,87 @@ static ULONG g_wb_def_stack = 4096U;
 BOOL WBInfo(BPTR lock, const char *name, struct Screen *screen) {
     (void)lock;
     if (!name || !name[0]) return FALSE;
+    char body[320];
+    ULONG st_sz = g_wb_def_stack;
+    struct DiskObject *dob = GetDiskObject(name);
+    if (dob && dob->do_StackSize) st_sz = dob->do_StackSize;
+    wb_snprintf(body, sizeof(body), "Object: %s\nType: %s | Stack: %u bytes",
+                name, dob ? (dob->do_Type == 2 ? "Drawer" : (dob->do_Type == 1 ? "Disk" : "Tool/Project")) : "File",
+                (unsigned)st_sz);
+    if (dob) FreeDiskObject(dob);
     struct EasyStruct es;
     es.es_StructSize = sizeof(es);
     es.es_Flags = 0;
     es.es_Title = (STRPTR)"Icon Information";
-    es.es_TextFormat = (STRPTR)name;
+    es.es_TextFormat = (STRPTR)body;
     es.es_GadgetFormat = (STRPTR)"OK";
     (void)EasyRequestArgs(screen ? screen->FirstWindow : NULL, &es, NULL, NULL);
     return TRUE;
 }
 
 BOOL WorkbenchControlA(const char *name, const struct TagItem *tags) {
-    (void)name;
     if (!tags) return FALSE;
     struct TagItem *p = (struct TagItem *)tags, *ti;
     while ((ti = NextTagItem(&p)) != NULL) {
         if (ti->ti_Tag == WBCTRLA_IsOpen && ti->ti_Data) {
+#ifdef PFS3_FREESTANDING
+            *(ULONG *)(uintptr_t)ti->ti_Data = (name && wb_desktop_is_drawer_open(name)) ? 1U : 0U;
+#else
             *(ULONG *)(uintptr_t)ti->ti_Data = 0U;
+#endif
         } else if (ti->ti_Tag == WBCTRLA_GetDefaultStackSize && ti->ti_Data) {
             *(ULONG *)(uintptr_t)ti->ti_Data = g_wb_def_stack;
         } else if (ti->ti_Tag == WBCTRLA_SetDefaultStackSize && ti->ti_Data) {
             g_wb_def_stack = (ULONG)ti->ti_Data;
+        } else if (ti->ti_Tag == WBCTRLA_GetOpenDrawerList && ti->ti_Data) {
+            struct List *l = wb_make_empty_str_list();
+#ifdef PFS3_FREESTANDING
+            char paths[12][160];
+            int n = wb_desktop_get_open_drawers(paths, 12);
+            for (int i = 0; i < n; i++) wb_add_str_node(l, paths[i]);
+#endif
+            *(struct List **)(uintptr_t)ti->ti_Data = l;
+        } else if (ti->ti_Tag == WBCTRLA_FreeOpenDrawerList) {
+            wb_free_str_list((struct List *)(uintptr_t)ti->ti_Data);
+        } else if (ti->ti_Tag == WBCTRLA_GetSelectedIconList && ti->ti_Data) {
+            *(struct List **)(uintptr_t)ti->ti_Data = wb_make_empty_str_list();
+        } else if (ti->ti_Tag == WBCTRLA_FreeSelectedIconList) {
+            wb_free_str_list((struct List *)(uintptr_t)ti->ti_Data);
+        } else if (ti->ti_Tag == WBCTRLA_GetProgramList && ti->ti_Data) {
+            *(struct List **)(uintptr_t)ti->ti_Data = wb_make_empty_str_list();
+        } else if (ti->ti_Tag == WBCTRLA_FreeProgramList) {
+            wb_free_str_list((struct List *)(uintptr_t)ti->ti_Data);
+        } else if (ti->ti_Tag == WBCTRLA_GetHiddenDeviceList && ti->ti_Data) {
+            struct List *l = wb_make_empty_str_list();
+            for (int i = 0; i < MAX_WB_HIDDEN_DEVS; i++) {
+                if (g_wb_hidden_devs[i][0]) wb_add_str_node(l, g_wb_hidden_devs[i]);
+            }
+            *(struct List **)(uintptr_t)ti->ti_Data = l;
+        } else if (ti->ti_Tag == WBCTRLA_FreeHiddenDeviceList) {
+            wb_free_str_list((struct List *)(uintptr_t)ti->ti_Data);
+        } else if (ti->ti_Tag == WBCTRLA_AddHiddenDeviceName && ti->ti_Data) {
+            const char *dn = (const char *)(uintptr_t)ti->ti_Data;
+            for (int i = 0; i < MAX_WB_HIDDEN_DEVS; i++) {
+                if (!g_wb_hidden_devs[i][0]) {
+                    wb_strncpy(g_wb_hidden_devs[i], dn, sizeof(g_wb_hidden_devs[i]) - 1);
+                    break;
+                }
+            }
+        } else if (ti->ti_Tag == WBCTRLA_RemoveHiddenDeviceName && ti->ti_Data) {
+            const char *dn = (const char *)(uintptr_t)ti->ti_Data;
+            for (int i = 0; i < MAX_WB_HIDDEN_DEVS; i++) {
+                if (g_wb_hidden_devs[i][0] && wb_stricmp(g_wb_hidden_devs[i], dn) == 0) {
+                    g_wb_hidden_devs[i][0] = '\0';
+                }
+            }
+        } else if (ti->ti_Tag == WBCTRLA_GetCopyHook && ti->ti_Data) {
+            *(APTR *)(uintptr_t)ti->ti_Data = g_wb_copy_hook;
+        } else if (ti->ti_Tag == WBCTRLA_SetCopyHook) {
+            g_wb_copy_hook = (APTR)(uintptr_t)ti->ti_Data;
+        } else if (ti->ti_Tag == WBCTRLA_GetDeleteHook && ti->ti_Data) {
+            *(APTR *)(uintptr_t)ti->ti_Data = g_wb_delete_hook;
+        } else if (ti->ti_Tag == WBCTRLA_SetDeleteHook) {
+            g_wb_delete_hook = (APTR)(uintptr_t)ti->ti_Data;
         }
     }
     return TRUE;
