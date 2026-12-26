@@ -485,7 +485,7 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
     ULONG field_tx = dark_theme ? 0xFFFFFFFFU : 0xFF000000U;
 
     if (n->kind == RXK_LAYOUT || n->kind == RXK_PAGE) {
-        if (n->text[0] || n->space_outer) {
+        if (n->kind == RXK_LAYOUT && (n->text[0] || n->space_outer)) {
             rx_draw_themed_bevel(rp, n->x, n->y + (n->text[0] ? 6 : 0), n->w, n->h - (n->text[0] ? 6 : 0), FALSE, col_hi, col_sh);
             if (n->text[0]) {
                 WORD tw = (WORD)TextLength(rp, n->text, (ULONG)wb_strlen(n->text));
@@ -496,6 +496,15 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
                 }
                 rx_draw_label_text(rp, n->x + 14, n->y + 10, n->text, (LONG)wb_strlen(n->text), col_hdr, col_bg, col_hi);
             }
+        }
+        if (n->kind == RXK_PAGE) {
+            int cur = (int)n->active_idx;
+            if (cur < 0 || cur >= n->child_cnt) cur = 0;
+            if (n->child_cnt > 0) {
+                rx_node_t *c = rx_find(n->children[cur]);
+                if (c) rx_draw_node(rp, c);
+            }
+            return;
         }
         for (int i = 0; i < n->child_cnt; i++) {
             rx_node_t *c = rx_find(n->children[i]);
@@ -508,7 +517,14 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
         rx_draw_label_text(rp, n->x + 2, n->y + n->h / 2 + 4, n->text, (LONG)wb_strlen(n->text), col_tx, col_bg, col_hi);
         return;
     }
-    if (n->kind == RXK_BUTTON || n->kind == RXK_SPEEDBAR) {
+    if (n->kind == RXK_SPEEDBAR) {
+        extern void ca_draw_speedbar(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
+                                     APTR list_ptr, const char *fallback,
+                                     ULONG col_bg, ULONG col_tx, ULONG col_acc, ULONG col_hi, ULONG col_sh);
+        ca_draw_speedbar(rp, n->x, n->y, n->w, n->h, n->list_ptr, n->text, col_bg, col_tx, col_acc, col_hi, col_sh);
+        return;
+    }
+    if (n->kind == RXK_BUTTON) {
         ULONG base = n->selected ? col_acc : gfx_argb_shade(col_bg, dark_theme ? 18 : 16);
         if (g_rx_theme.style == 1 && g_rx_theme.title_gradient) {
             ULONG top = n->selected ? gfx_argb_shade(base, -14) : gfx_argb_shade(base, 18);
@@ -542,7 +558,7 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
         }
         return;
     }
-    if (n->kind == RXK_STRING || n->kind == RXK_INTEGER || n->kind == RXK_GETFILE || n->kind == RXK_GETFONT || n->kind == RXK_GETSCREENMODE) {
+    if (n->kind == RXK_STRING || n->kind == RXK_INTEGER || n->kind == RXK_GETFILE || n->kind == RXK_GETFONT || n->kind == RXK_GETSCREENMODE || n->kind == RXK_GETCOLOR) {
         BOOL focused = (g_rx_draw_active && g_rx_draw_active == n->obj);
         gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, field_bg);
         rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, focused ? col_acc : col_sh);
@@ -553,6 +569,13 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
         if (n->kind == RXK_INTEGER) wb_snprintf(buf, sizeof(buf), "%ld", (long)n->level);
         else { wb_strncpy(buf, n->text, sizeof(buf) - 1); buf[sizeof(buf) - 1] = '\0'; }
         gfx_draw_text_argb(rp, n->x + 6, n->y + n->h / 2 + 4, buf, (LONG)wb_strlen(buf), field_tx, 0, FALSE);
+        if (n->kind == RXK_GETFILE || n->kind == RXK_GETFONT || n->kind == RXK_GETSCREENMODE || n->kind == RXK_GETCOLOR) {
+            if (n->w > 24) {
+                gfx_fill_rect_argb(rp, n->x + n->w - 20, n->y + 1, 19, n->h - 2, gfx_argb_shade(col_bg, 16));
+                gfx_draw_bevel(rp, n->x + n->w - 20, n->y + 1, 19, n->h - 2, FALSE, col_hi, col_sh);
+                gfx_draw_text_argb(rp, n->x + n->w - 14, n->y + n->h / 2 + 4, "?", 1, col_tx, 0, FALSE);
+            }
+        }
         if (focused) {
             WORD cw = (WORD)TextLength(rp, buf, (ULONG)wb_strlen(buf));
             LONG cx = n->x + 7 + cw;
@@ -611,13 +634,51 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
         }
         return;
     }
-    if (n->kind == RXK_LISTBROWSER || n->kind == RXK_TEXTEDITOR) {
+    if (n->kind == RXK_LISTBROWSER || n->kind == RXK_LISTVIEW) {
+        extern void ca_draw_listbrowser(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
+                                        APTR list_ptr, LONG active_idx, const char *fallback,
+                                        ULONG field_bg, ULONG field_tx, ULONG col_acc, ULONG col_hi, ULONG col_sh);
+        ca_draw_listbrowser(rp, n->x, n->y, n->w, n->h, n->list_ptr, n->active_idx, n->text,
+                            field_bg, field_tx, col_acc, col_hi, col_sh);
+        return;
+    }
+    if (n->kind == RXK_TEXTEDITOR) {
         gfx_fill_rect_argb(rp, n->x, n->y, n->w, n->h, field_bg);
         rx_draw_themed_bevel(rp, n->x, n->y, n->w, n->h, TRUE, col_hi, col_sh);
         if (n->text[0]) gfx_draw_text_argb(rp, n->x + 6, n->y + 16, n->text, (LONG)wb_strlen(n->text), field_tx, 0, FALSE);
         return;
     }
-    if (n->kind == RXK_CHOOSER || n->kind == RXK_CLICKTAB || n->kind == RXK_RADIOBUTTON) {
+    if (n->kind == RXK_CLICKTAB || n->kind == RXK_TABS) {
+        extern void ca_draw_clicktab(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
+                                     APTR list_ptr, const char **arr, LONG active_idx, const char *fallback,
+                                     ULONG col_bg, ULONG col_tx, ULONG col_acc, ULONG col_hi, ULONG col_sh);
+        ca_draw_clicktab(rp, n->x, n->y, n->w, n->h, n->list_ptr, n->label_arr, n->active_idx, n->text,
+                         col_bg, col_tx, col_acc, col_hi, col_sh);
+        return;
+    }
+    if (n->kind == RXK_RADIOBUTTON) {
+        extern void ca_draw_radiobutton(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
+                                        APTR list_ptr, const char **arr, LONG active_idx, const char *fallback,
+                                        ULONG col_bg, ULONG col_tx, ULONG col_acc, ULONG col_hi, ULONG col_sh);
+        ca_draw_radiobutton(rp, n->x, n->y, n->w, n->h, n->list_ptr, n->label_arr, n->active_idx, n->text,
+                            col_bg, col_tx, col_acc, col_hi, col_sh);
+        return;
+    }
+    if (n->kind == RXK_PALETTE) {
+        extern void ca_draw_palette(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
+                                    LONG selected_pen, ULONG col_hi, ULONG col_sh);
+        ca_draw_palette(rp, n->x, n->y, n->w, n->h, n->active_idx, col_hi, col_sh);
+        return;
+    }
+    if (n->kind == RXK_DATEBROWSER) {
+        extern void ca_draw_datebrowser(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
+                                        LONG day, LONG month, LONG year,
+                                        ULONG field_bg, ULONG field_tx, ULONG col_acc, ULONG col_hi, ULONG col_sh);
+        ca_draw_datebrowser(rp, n->x, n->y, n->w, n->h, n->level ? n->level : 26, 12, 2026,
+                            field_bg, field_tx, col_acc, col_hi, col_sh);
+        return;
+    }
+    if (n->kind == RXK_CHOOSER) {
         ULONG base = gfx_argb_shade(col_bg, 22);
         if (g_rx_theme.style == 1 && g_rx_theme.title_gradient) {
             gfx_fill_gradient_v_argb(rp, n->x, n->y, n->w, n->h,
@@ -637,7 +698,15 @@ static void rx_draw_node(struct RastPort *rp, rx_node_t *n) {
 
 static rx_node_t *rx_hit_test(rx_node_t *n, WORD mx, WORD my) {
     if (!n || mx < n->x || my < n->y || mx >= n->x + n->w || my >= n->y + n->h) return NULL;
-    if (n->kind == RXK_LAYOUT || n->kind == RXK_PAGE) {
+    if (n->kind == RXK_PAGE) {
+        int cur = (int)n->active_idx;
+        if (cur < 0 || cur >= n->child_cnt) cur = 0;
+        if (n->child_cnt > 0) {
+            return rx_hit_test(rx_find(n->children[cur]), mx, my);
+        }
+        return NULL;
+    }
+    if (n->kind == RXK_LAYOUT) {
         for (int i = n->child_cnt - 1; i >= 0; i--) {
             rx_node_t *c = rx_find(n->children[i]);
             rx_node_t *hit = rx_hit_test(c, mx, my);
@@ -646,8 +715,11 @@ static rx_node_t *rx_hit_test(rx_node_t *n, WORD mx, WORD my) {
         return NULL;
     }
     if (n->kind == RXK_BUTTON || n->kind == RXK_CHECKBOX || n->kind == RXK_SLIDER ||
-        n->kind == RXK_CHOOSER || n->kind == RXK_CLICKTAB || n->kind == RXK_SPEEDBAR ||
-        n->kind == RXK_RADIOBUTTON || n->kind == RXK_STRING || n->kind == RXK_INTEGER) {
+        n->kind == RXK_CHOOSER || n->kind == RXK_CLICKTAB || n->kind == RXK_TABS ||
+        n->kind == RXK_SPEEDBAR || n->kind == RXK_LISTBROWSER || n->kind == RXK_PALETTE ||
+        n->kind == RXK_RADIOBUTTON || n->kind == RXK_STRING || n->kind == RXK_INTEGER ||
+        n->kind == RXK_GETFILE || n->kind == RXK_GETFONT || n->kind == RXK_GETSCREENMODE ||
+        n->kind == RXK_GETCOLOR || n->kind == RXK_DATEBROWSER) {
         return n;
     }
     return NULL;
@@ -1440,11 +1512,20 @@ struct Node *AllocListBrowserNodeA(ULONG cols, const struct TagItem *t) { return
 void FreeListBrowserNode(struct Node *n) { rx_free_gen_node(n, 0x4C424E44U); }
 void SetListBrowserNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_set_gen_node(n, t); }
 void GetListBrowserNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_get_gen_node(n, t); }
-void ListBrowserSelectAll(struct List *l) { (void)l; }
-void ShowListBrowserNodeChildren(struct Node *n, LONG d) { (void)n; (void)d; }
-void HideListBrowserNodeChildren(struct Node *n) { (void)n; }
-void ShowAllListBrowserChildren(struct List *l) { (void)l; }
-void HideAllListBrowserChildren(struct List *l) { (void)l; }
+extern void ca_lb_select_all(struct List *l);
+extern void ca_lb_clear_all(struct List *l);
+extern void ca_lb_show_children(struct Node *parent, LONG depth);
+extern void ca_lb_hide_children(struct Node *parent);
+extern void ca_lb_show_all_children(struct List *l);
+extern void ca_lb_hide_all_children(struct List *l);
+extern LONG ca_lb_set_col_attrs(APTR ci, const struct TagItem *tags);
+extern LONG ca_lb_get_col_attrs(APTR ci, const struct TagItem *tags);
+
+void ListBrowserSelectAll(struct List *l) { ca_lb_select_all(l); }
+void ShowListBrowserNodeChildren(struct Node *n, LONG d) { ca_lb_show_children(n, d); }
+void HideListBrowserNodeChildren(struct Node *n) { ca_lb_hide_children(n); }
+void ShowAllListBrowserChildren(struct List *l) { ca_lb_show_all_children(l); }
+void HideAllListBrowserChildren(struct List *l) { ca_lb_hide_all_children(l); }
 void FreeListBrowserList(struct List *l) {
     if (!l || !l->lh_Head) return;
     struct Node *n = l->lh_Head;
@@ -1454,11 +1535,15 @@ void FreeListBrowserList(struct List *l) {
         n = nx;
     }
 }
-APTR AllocLBColumnInfoA(ULONG cols, const struct TagItem *t) { (void)t; return wb_zalloc((size_t)(cols ? cols : 1U) * 32U); }
-LONG SetLBColumnInfoAttrsA(APTR ci, const struct TagItem *t) { (void)ci; (void)t; return 0; }
-LONG GetLBColumnInfoAttrsA(APTR ci, const struct TagItem *t) { (void)ci; (void)t; return 0; }
+APTR AllocLBColumnInfoA(ULONG cols, const struct TagItem *t) {
+    APTR ci = wb_zalloc((size_t)(cols ? cols : 1U) * 32U);
+    if (ci && t) (void)ca_lb_set_col_attrs(ci, t);
+    return ci;
+}
+LONG SetLBColumnInfoAttrsA(APTR ci, const struct TagItem *t) { return ca_lb_set_col_attrs(ci, t); }
+LONG GetLBColumnInfoAttrsA(APTR ci, const struct TagItem *t) { return ca_lb_get_col_attrs(ci, t); }
 void FreeLBColumnInfo(APTR ci) { if (ci) wb_free(ci); }
-void ListBrowserClearAll(struct List *l) { (void)l; }
+void ListBrowserClearAll(struct List *l) { ca_lb_clear_all(l); }
 
 struct Node *AllocRadioButtonNodeA(ULONG cols, const struct TagItem *t) { return rx_alloc_gen_node(0x52424E44U, cols, t); }
 void FreeRadioButtonNode(struct Node *n) { rx_free_gen_node(n, 0x52424E44U); }

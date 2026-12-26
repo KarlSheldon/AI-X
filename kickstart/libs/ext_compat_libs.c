@@ -211,31 +211,23 @@ BOOL URL_LaunchPrefsAppA(const struct TagItem *tags) {
     return TRUE;
 }
 
-/* ==================== resource.library v44.1 ==================== */
-typedef struct rl_handle {
-    ULONG magic;
-    ULONG open_cnt;
-} rl_handle_t;
+/* ==================== resource.library v47 (delegates to classact_ext.c) ==================== */
+extern APTR  ca_rct_open(APTR res, struct Screen *scr, APTR cat);
+extern void  ca_rct_close(APTR res);
+extern APTR  ca_rct_new_obj(APTR res, ULONG id, const struct TagItem *tags);
+extern APTR *ca_rct_new_group(APTR res, ULONG id, const struct TagItem *tags);
+extern APTR *ca_rct_get_array(APTR res, APTR obj, ULONG id);
 
 APTR RL_OpenResource(APTR res, struct Screen *scr, APTR cat) {
-    (void)res; (void)scr; (void)cat;
-    rl_handle_t *h = (rl_handle_t *)wb_zalloc(sizeof(*h));
-    if (!h) return NULL;
-    h->magic = 0x5245534CU;
-    h->open_cnt = 1U;
-    return h;
+    return ca_rct_open(res, scr, cat);
 }
 
 void RL_CloseResource(APTR res) {
-    rl_handle_t *h = (rl_handle_t *)res;
-    if (!h || h->magic != 0x5245534CU) return;
-    h->magic = 0;
-    wb_free(h);
+    ca_rct_close(res);
 }
 
 APTR RL_NewObjectA(APTR res, ULONG id, const struct TagItem *tags) {
-    (void)res; (void)id;
-    return NewObjectA(NULL, "rootclass", tags);
+    return ca_rct_new_obj(res, id, tags);
 }
 
 void RL_DisposeObject(APTR res, APTR obj) {
@@ -244,8 +236,7 @@ void RL_DisposeObject(APTR res, APTR obj) {
 }
 
 APTR *RL_NewGroupA(APTR res, ULONG id, const struct TagItem *tags) {
-    (void)res; (void)id; (void)tags;
-    return (APTR *)wb_zalloc(4U * sizeof(APTR));
+    return ca_rct_new_group(res, id, tags);
 }
 
 void RL_DisposeGroup(APTR res, APTR *group) {
@@ -254,6 +245,5 @@ void RL_DisposeGroup(APTR res, APTR *group) {
 }
 
 APTR *RL_GetObjectArray(APTR res, APTR obj, ULONG id) {
-    (void)res; (void)obj; (void)id;
-    return NULL;
+    return ca_rct_get_array(res, obj, id);
 }
