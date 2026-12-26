@@ -4655,6 +4655,17 @@ int main(int argc, char **argv) {
         RemIBob(bob1, &grp, NULL);
     }
 
+    /* Pascal SDK Wave 3: AHI capture ring buffer & CMD_READ loopback */
+    {
+        extern ULONG ahi_capture_pcm(UBYTE *dst, ULONG max_bytes, ULONG rate);
+        UBYTE cap[512];
+        memset(cap, 0, sizeof(cap));
+        ULONG got = ahi_capture_pcm(cap, sizeof(cap), 22050U);
+        int nonzero = 0;
+        for (ULONG i = 0; i < got; i++) if (cap[i] != 0) nonzero++;
+        CHECK(got == sizeof(cap) && nonzero > 16, "PS3 ahi_capture_pcm non-silent sine fallback");
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }

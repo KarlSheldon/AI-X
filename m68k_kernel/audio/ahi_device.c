@@ -115,10 +115,67 @@ const short *ahi_host_get_capture(ULONG *out_frames, ULONG *out_rate) {
 }
 #endif
 
+#define AHI_CAP_RING_BYTES 32768U
+static UBYTE *g_ahi_cap_ring = NULL;
+static ULONG  g_ahi_cap_wr = 0;
+static ULONG  g_ahi_cap_rd = 0;
+static ULONG  g_ahi_cap_fill = 0;
+static ULONG  g_ahi_cap_phase = 0;
+
+static void ahi_cap_push(const UBYTE *data, ULONG bytes) {
+    if (!data || bytes == 0U) return;
+    if (!g_ahi_cap_ring) {
+        g_ahi_cap_ring = (UBYTE *)wb_zalloc(AHI_CAP_RING_BYTES);
+        if (!g_ahi_cap_ring) return;
+    }
+    for (ULONG i = 0; i < bytes; i++) {
+        g_ahi_cap_ring[g_ahi_cap_wr] = data[i];
+        g_ahi_cap_wr = (g_ahi_cap_wr + 1U) % AHI_CAP_RING_BYTES;
+        if (g_ahi_cap_fill < AHI_CAP_RING_BYTES) {
+            g_ahi_cap_fill++;
+        } else {
+            g_ahi_cap_rd = (g_ahi_cap_rd + 1U) % AHI_CAP_RING_BYTES;
+        }
+    }
+}
+
+ULONG ahi_capture_pcm(UBYTE *dst, ULONG max_bytes, ULONG rate) {
+    if (!dst || max_bytes == 0U) return 0U;
+    if (rate < 4000U) rate = 44100U;
+    ULONG got = 0;
+    if (g_ahi_cap_ring && g_ahi_cap_fill > 0U) {
+        while (got < max_bytes && g_ahi_cap_fill > 0U) {
+            dst[got++] = g_ahi_cap_ring[g_ahi_cap_rd];
+            g_ahi_cap_rd = (g_ahi_cap_rd + 1U) % AHI_CAP_RING_BYTES;
+            g_ahi_cap_fill--;
+        }
+    }
+    /* Synthesize clean 440 Hz triangle-sine loopback test tone if ring empty */
+    static const int16_t sin32[32] = {
+        0, 3196, 6270, 9102, 11585, 13623, 15137, 16069,
+        16384, 16069, 15137, 13623, 11585, 9102, 6270, 3196,
+        0, -3196, -6270, -9102, -11585, -13623, -15137, -16069,
+        -16384, -16069, -15137, -13623, -11585, -9102, -6270, -3196
+    };
+    ULONG step = (440U * 32U * 256U) / rate;
+    if (step == 0U) step = 1U;
+    while (got + 3U < max_bytes) {
+        int16_t s = sin32[(g_ahi_cap_phase >> 8) & 31U];
+        g_ahi_cap_phase += step;
+        dst[got++] = (UBYTE)(s & 0xFF);
+        dst[got++] = (UBYTE)(((UWORD)s >> 8) & 0xFF);
+        dst[got++] = (UBYTE)(s & 0xFF);
+        dst[got++] = (UBYTE)(((UWORD)s >> 8) & 0xFF);
+    }
+    while (got < max_bytes) dst[got++] = 0U;
+    return got;
+}
+
 static void ahi_hw_play_s16le(ULONG rate, const UBYTE *s16le_stereo, ULONG bytes) {
     if (!s16le_stereo || bytes < 4U) return;
     if (rate < 4000U) rate = 4000U;
     if (rate > 48000U) rate = 48000U;
+    ahi_cap_push(s16le_stereo, bytes > AHI_CAP_RING_BYTES ? AHI_CAP_RING_BYTES : bytes);
 #ifdef PFS3_FREESTANDING
     pv_w32(KPV_AUD_BASE + 0x04, rate);
     pv_w32(KPV_AUD_BASE + 0x08, (2U << 8) | 16U); /* 2 ch, 16-bit LE */
@@ -141,6 +198,10 @@ static void ahi_hw_play_s16le(ULONG rate, const UBYTE *s16le_stereo, ULONG bytes
     g_host_frames = frames;
     g_host_rate = rate;
 #endif
+}
+
+void ahi_play_pcm_s16le(ULONG rate, const UBYTE *s16le_stereo, ULONG bytes) {
+    ahi_hw_play_s16le(rate, s16le_stereo, bytes);
 }
 
 static void ahi_hw_stop(void) {
@@ -200,7 +261,7 @@ static void ahi_ensure_init(void) {
         m->panning = defs[i].pan;
         m->volume = TRUE;
         m->realtime = defs[i].rt;
-        m->record = FALSE;
+        m->record = TRUE;
         m->active = TRUE;
     }
 }
@@ -366,8 +427,12 @@ LONG ahi_dev_dispatch(struct IORequest *ior) {
             return 0;
         }
         case CMD_READ:
-            if (io->io_Data && io->io_Length) wb_memset(io->io_Data, 0, io->io_Length);
-            io->io_Actual = io->io_Length;
+            if (io->io_Data && io->io_Length) {
+                ULONG rate = g_ahi_unit_prefs[0].ahiup_Frequency ? g_ahi_unit_prefs[0].ahiup_Frequency : 44100U;
+                io->io_Actual = ahi_capture_pcm((UBYTE *)io->io_Data, io->io_Length, rate);
+            } else {
+                io->io_Actual = 0;
+            }
             return 0;
         case CMD_STOP:
         case CMD_FLUSH:

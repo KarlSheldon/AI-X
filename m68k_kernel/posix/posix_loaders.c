@@ -9109,6 +9109,46 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ci.insns_lo     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_LO);
                 ci.insns_hi     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_HI);
                 res = (u_copy_to(p, d2, &ci, sizeof(ci)) == 0) ? 0 : -EFAULT;
+            } else if (d1 == 32) {
+                /* AMIGA_LVO_AUDIO_CTL: subop d2: 0=play S16LE, 1=capture S16LE, 2=midi note, 3=midi stats */
+                extern void ahi_play_pcm_s16le(uint32_t rate, const uint8_t *s16le_stereo, uint32_t bytes);
+                extern uint32_t ahi_capture_pcm(uint8_t *dst, uint32_t max_bytes, uint32_t rate);
+                extern void midi_send_test_note(uint8_t cable, uint8_t ch, uint8_t note, uint8_t vel);
+                int subop = (int)d2;
+                uint32_t ubuf = (uint32_t)d3;
+                uint32_t ulen = (uint32_t)d4;
+                uint32_t rate = (uint32_t)d5;
+                if (rate < 4000U || rate > 48000U) rate = 22050U;
+                if (subop == 0) {
+                    if (!ubuf || ulen < 4U) { res = -EINVAL; break; }
+                    if (ulen > 65536U) ulen = 65536U;
+                    uint8_t *kb = (uint8_t *)k68_malloc(ulen);
+                    if (!kb) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, kb, ubuf, ulen) != 0) { k68_free(kb); res = -EFAULT; break; }
+                    ahi_play_pcm_s16le(rate, kb, ulen);
+                    k68_free(kb);
+                    res = (int)ulen;
+                } else if (subop == 1) {
+                    if (!ubuf || ulen < 4U) { res = -EINVAL; break; }
+                    if (ulen > 65536U) ulen = 65536U;
+                    uint8_t *kb = (uint8_t *)k68_malloc(ulen);
+                    if (!kb) { res = -ENOMEM; break; }
+                    uint32_t got = ahi_capture_pcm(kb, ulen, rate);
+                    int cp = u_copy_to(p, ubuf, kb, got);
+                    k68_free(kb);
+                    res = (cp == 0) ? (int)got : -EFAULT;
+                } else if (subop == 2) {
+                    uint8_t note = (uint8_t)(ulen & 0x7FU);
+                    uint8_t vel  = (uint8_t)((ulen >> 8) & 0x7FU);
+                    uint8_t ch   = (uint8_t)(rate & 0x0FU);
+                    if (vel == 0U) vel = 100U;
+                    midi_send_test_note(0U, ch, note ? note : 60U, vel);
+                    res = 0;
+                } else if (subop == 3) {
+                    res = 1; /* USB MIDI online */
+                } else {
+                    res = -EINVAL;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

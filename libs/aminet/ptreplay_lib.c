@@ -115,7 +115,16 @@ APTR c_PTPatternData(pt_mod_t *m, ULONG pat, ULONG row) {
     return m->pat_data + off;
 }
 void c_PTInstallBits(pt_mod_t *m, LONG r, LONG c, LONG p, LONG d) { (void)m; (void)r; (void)c; (void)p; (void)d; }
-pt_mod_t *c_PTSetupMod(UBYTE *buf) { return pt_parse(buf, 1084U + 1024U, FALSE); }
+pt_mod_t *c_PTSetupMod(UBYTE *buf) {
+    if (!buf) return NULL;
+    UBYTE maxp = 0;
+    for (int i = 0; i < 128; i++) if (buf[952 + i] > maxp) maxp = buf[952 + i];
+    ULONG total = 1084U + (ULONG)(maxp + 1U) * 1024U;
+    for (int i = 0; i < 31; i++) {
+        total += (ULONG)am_rd16be(buf + 20 + i * 30 + 22) * 2U;
+    }
+    return pt_parse(buf, total, FALSE);
+}
 void c_PTFreeMod(pt_mod_t *m) { c_PTUnloadModule(m); }
 void c_PTStartFade(pt_mod_t *m, LONG speed) { c_PTFade(m, speed); }
 void c_PTOnChannel(pt_mod_t *m, LONG ch) { if (m && ch >= 0 && ch < 4) m->chan_mask |= (UBYTE)(1U << ch); }
@@ -125,6 +134,77 @@ void c_PTSetPri(LONG pri) { (void)pri; }
 LONG c_PTGetPri(void) { return 0; }
 LONG c_PTGetChan(pt_mod_t *m) { return m ? (LONG)m->chan_mask : 0; }
 APTR c_PTGetSample(pt_mod_t *m, LONG num) { return (m && num >= 1 && num <= 31) ? &m->samples[num - 1] : NULL; }
+
+LONG c_PTMixPCM(pt_mod_t *m, WORD *out_s16, LONG frames) {
+    if (!m || !out_s16 || frames <= 0 || !m->pat_data) return 0;
+    if (frames > 8192) frames = 8192;
+    /* Locate sample data offset after all patterns */
+    ULONG smp_off = 1084U + (ULONG)m->num_patterns * 1024U;
+    ULONG s_base[31];
+    for (int i = 0; i < 31; i++) {
+        s_base[i] = smp_off;
+        smp_off += (ULONG)m->samples[i].len_words * 2U;
+    }
+    ULONG pat = m->orders[m->song_pos];
+    if (pat >= m->num_patterns) pat = 0;
+    const UBYTE *rowp = m->pat_data + pat * 1024U + (ULONG)m->pat_pos * 16U;
+    LONG vol_master = (LONG)m->volume;
+    ULONG pos_fp[4] = { 0, 0, 0, 0 };
+    ULONG step_fp[4] = { 0, 0, 0, 0 };
+    LONG  sidx[4] = { -1, -1, -1, -1 };
+    LONG  cvol[4] = { 0, 0, 0, 0 };
+    for (int ch = 0; ch < 4; ch++) {
+        if (!(m->chan_mask & (UBYTE)(1U << ch))) continue;
+        ULONG off = 1084U + pat * 1024U + (ULONG)m->pat_pos * 16U + (ULONG)ch * 4U;
+        if (off + 4U > m->raw_len) continue;
+        const UBYTE *cell = rowp + ch * 4;
+        LONG sn = (LONG)((cell[0] & 0xF0U) | (cell[2] >> 4));
+        LONG per = (LONG)(((UWORD)(cell[0] & 0x0FU) << 8) | cell[1]);
+        if (sn >= 1 && sn <= 31 && m->samples[sn - 1].len_words > 0) {
+            sidx[ch] = sn - 1;
+            cvol[ch] = (LONG)m->samples[sn - 1].volume;
+            if (per < 113) per = 428;
+            /* Paula NTSC/PAL approx 3546895 / (per * 22050) in 8.8 fixed point */
+            step_fp[ch] = 41177U / (ULONG)per;
+            if (step_fp[ch] == 0U) step_fp[ch] = 1U;
+        }
+    }
+    for (LONG f = 0; f < frames; f++) {
+        LONG acc_l = 0, acc_r = 0;
+        for (int ch = 0; ch < 4; ch++) {
+            LONG si = sidx[ch];
+            if (si < 0) continue;
+            ULONG slen = (ULONG)m->samples[si].len_words * 2U;
+            ULONG idx = pos_fp[ch] >> 8;
+            if (idx >= slen) {
+                ULONG rep_len = (ULONG)m->samples[si].rep_len * 2U;
+                if (rep_len > 2U) {
+                    ULONG rep_st = (ULONG)m->samples[si].rep_start * 2U;
+                    pos_fp[ch] = rep_st << 8;
+                    idx = rep_st;
+                } else {
+                    sidx[ch] = -1;
+                    continue;
+                }
+            }
+            if (s_base[si] + idx >= m->raw_len) continue;
+            LONG sv = (LONG)(BYTE)m->raw[s_base[si] + idx];
+            LONG amp = (sv * cvol[ch] * vol_master) >> 6;
+            if (ch == 0 || ch == 3) acc_l += amp;
+            else acc_r += amp;
+            pos_fp[ch] += step_fp[ch];
+        }
+        acc_l = (acc_l < -32768) ? -32768 : ((acc_l > 32767) ? 32767 : acc_l);
+        acc_r = (acc_r < -32768) ? -32768 : ((acc_r > 32767) ? 32767 : acc_r);
+        out_s16[f * 2 + 0] = (WORD)acc_l;
+        out_s16[f * 2 + 1] = (WORD)acc_r;
+    }
+    m->pat_pos = (UBYTE)((m->pat_pos + 1U) & 63U);
+    if (m->pat_pos == 0U && m->song_len > 0U) {
+        m->song_pos = (UBYTE)((m->song_pos + 1U) % m->song_len);
+    }
+    return frames;
+}
 
 AMINET_LIB_BASE_STUBS(pt, pt_init)
 LVO_FN1(_pt_load,     c_PTLoadModule,  "%a0")
@@ -151,6 +231,7 @@ LVO_FN1(_pt_setpri,   c_PTSetPri,      "%d0")
 LVO_FN0(_pt_getpri,   c_PTGetPri)
 LVO_FN1(_pt_getchan,  c_PTGetChan,     "%a0")
 LVO_FN2(_pt_getsmp,   c_PTGetSample,   "%a0", "%d0")
+LVO_FN3(_pt_mixpcm,   c_PTMixPCM,      "%a0", "%a1", "%d0")
 
 static const ULONG g_pt_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_pt_open_entry, (ULONG)_pt_close_entry, (ULONG)_pt_expunge_entry, (ULONG)_pt_extfunc_entry,
@@ -178,6 +259,7 @@ static const ULONG g_pt_functable[] __attribute__((used, section(".text.romtag")
     (ULONG)_pt_getpri,  /* -156 */
     (ULONG)_pt_getchan, /* -162 */
     (ULONG)_pt_getsmp,  /* -168 */
+    (ULONG)_pt_mixpcm,  /* -174 */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(pt, "ptreplay.library", "ptreplay 6.6 (Clean-Room)", 6)
