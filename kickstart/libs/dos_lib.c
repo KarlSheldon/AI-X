@@ -1225,9 +1225,9 @@ BOOL dos_DateToStr(APTR dt_ptr) {
     uint32_t days = fs_rd32be(dt + 0);
     uint32_t mins = fs_rd32be(dt + 4);
     uint32_t tick = fs_rd32be(dt + 8);
-    char *sday  = (char *)(uintptr_t)fs_rd32be(dt + 16);
-    char *sdate = (char *)(uintptr_t)fs_rd32be(dt + 20);
-    char *stime = (char *)(uintptr_t)fs_rd32be(dt + 24);
+    char *sday  = (char *)(uintptr_t)fs_rd32be(dt + 14);
+    char *sdate = (char *)(uintptr_t)fs_rd32be(dt + 18);
+    char *stime = (char *)(uintptr_t)fs_rd32be(dt + 22);
     static const char *const wdays[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
     static const char *const mons[12] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
     struct ClockData cd;
@@ -1241,7 +1241,7 @@ BOOL dos_DateToStr(APTR dt_ptr) {
 BOOL dos_StrToDate(APTR dt_ptr) {
     if (!dt_ptr) return FALSE;
     uint8_t *dt = (uint8_t *)dt_ptr;
-    const char *sdate = (const char *)(uintptr_t)fs_rd32be(dt + 20);
+    const char *sdate = (const char *)(uintptr_t)fs_rd32be(dt + 18);
     if (!sdate) return FALSE;
     struct ClockData cd;
     k68_memset(&cd, 0, sizeof(cd));

@@ -287,7 +287,7 @@ static void pool_free(khdr_t *head, uint32_t magic, APTR ptr, uint32_t *freectr)
 }
 
 static bool fast_allowed(ULONG flags) {
-    if (!g_fh || (flags & (MEMF_CHIP | MEMF_PUBLIC))) return false;
+    if (!g_fh || (flags & MEMF_CHIP)) return false;
     return g_urp_now() == g_kernel_urp_cached;
 }
 

@@ -1754,9 +1754,9 @@ static void call_putch(APTR proc, uint8_t ch, APTR *pdata_io) {
     register APTR a2 __asm__("a2") = proc;
     register APTR a3 __asm__("a3") = *pdata_io;
     __asm__ volatile(
-        "movem.l %%d2-%%d7/%%a4-%%a6,-(%%sp)\n\t"
+        "movem.l %%d2-%%d7/%%a2/%%a4-%%a6,-(%%sp)\n\t"
         "jsr (%%a2)\n\t"
-        "movem.l (%%sp)+,%%d2-%%d7/%%a4-%%a6"
+        "movem.l (%%sp)+,%%d2-%%d7/%%a2/%%a4-%%a6"
         : "+d"(d0), "+a"(a3)
         : "a"(a2)
         : "d1", "a0", "a1", "cc", "memory"

@@ -221,6 +221,10 @@ BOOL boopsi_is_subclass(struct IClass *cl, ClassID ancestorID) {
     return FALSE;
 }
 
+static IPTR pass_to_super_dispatch(struct IClass *cl, APTR obj, Msg msg) {
+    return boopsi_do_super(cl, obj, msg);
+}
+
 struct IClass *MakeClass(ClassID cid, ClassID superID, struct IClass *superPtr, ULONG instSize, ULONG flags) {
     if (cid && cid[0]) {
         struct IClass *existing = boopsi_find_class(cid);
@@ -237,10 +241,7 @@ struct IClass *MakeClass(ClassID cid, ClassID superID, struct IClass *superPtr, 
     if (sup) {
         sup->cl_SubclassCount++;
         cl->cl_InstOffset = (UWORD)(sup->cl_InstOffset + sup->cl_InstSize);
-        cl->cl_Dispatcher.h_Entry = sup->cl_Dispatcher.h_Entry;
-#ifndef __m68k__
-        host_disp_set(cl, host_disp_get(sup));
-#endif
+        boopsi_set_dispatcher(cl, pass_to_super_dispatch);
     } else {
         cl->cl_InstOffset = 0;
         boopsi_set_dispatcher(cl, root_dispatch);
@@ -294,8 +295,18 @@ void RemoveClass(struct IClass *cl) {
 extern ULONG k68_call_hook_abi(struct Hook *hook, APTR object, APTR paramPacket);
 #endif
 
+static BOOL boopsi_is_valid_class_ptr(const struct IClass *cl) {
+    ULONG a = (ULONG)(uintptr_t)cl;
+    if (!cl || (a & 1U)) return FALSE;
+#ifdef __m68k__
+    if (a < 0x00100000U || a >= 0xFF000000U) return FALSE;
+    if (a >= 0x80000000U && a < 0x80010000U) return FALSE;
+#endif
+    return TRUE;
+}
+
 IPTR boopsi_call_class(struct IClass *cl, APTR obj, Msg message) {
-    if (!cl || !message) return 0;
+    if (!boopsi_is_valid_class_ptr(cl) || !message) return 0;
 #ifdef __m68k__
     if (!cl->cl_Dispatcher.h_Entry) return 0;
     return (IPTR)k68_call_hook_abi(&cl->cl_Dispatcher, obj, message);

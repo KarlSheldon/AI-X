@@ -615,6 +615,10 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
 
     /* Classic Intuition non-GadTools gadgets (no sidecar record) */
     if (!ex) {
+        if (boopsi_is_object(g)) {
+            extern BOOL rx_render_standalone_gadget(struct RastPort *rp, APTR obj, LONG gx, LONG gy, LONG gw, LONG gh);
+            if (rx_render_standalone_gadget(rp, g, gx, gy, gw, gh)) return;
+        }
         if ((g->GadgetType & 7U) == GTYP_PROPGADGET) {
             ULONG track = gfx_argb_shade(grey, -28);
             gfx_fill_rect_argb(rp, gx, gy, gw, gh, track);

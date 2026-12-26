@@ -750,6 +750,18 @@ static void rx_win_redraw(struct Window *win, struct RastPort *rp) {
     }
 }
 
+BOOL rx_render_standalone_gadget(struct RastPort *rp, APTR obj, LONG gx, LONG gy, LONG gw, LONG gh) {
+    if (!rp || !obj || gw <= 0 || gh <= 0) return FALSE;
+    rx_node_t *n = rx_find(obj);
+    if (!n) return FALSE;
+    n->x = (WORD)gx;
+    n->y = (WORD)gy;
+    n->w = (WORD)gw;
+    n->h = (WORD)gh;
+    rx_draw_node(rp, n);
+    return TRUE;
+}
+
 static void rx_win_event(struct Window *win, struct IntuiMessage *m) {
     rx_node_t *wn = rx_find_by_win(win);
     if (!wn || !m) return;
