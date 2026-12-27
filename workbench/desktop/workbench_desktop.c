@@ -1416,6 +1416,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
     if (wb_stricmp(base, "AminetSearch") == 0) { wb_app_aminetsearch(NULL); return; }
     if (wb_stricmp(base, "AiXDev") == 0) { wb_app_aixdev(NULL); return; }
+    if (wb_stricmp(base, "AiXAsm") == 0) { wb_app_aixasm(NULL); return; }
     if (wb_stricmp(base, "AiXHelp") == 0) { wb_app_aixhelp(NULL); return; }
     if (wb_stricmp(base, "PrintPreview") == 0) { wb_app_print_preview(NULL, NULL, NULL, 0, 0); return; }
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
@@ -2088,6 +2089,7 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"Bluetooth Prefs...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Joypad Prefs...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"x86Apps Control...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"AiXAsm 68060 IDE...", NULL, 0, 0, NULL },
 
     { NM_TITLE, 0, (STRPTR)"Internet", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
@@ -2320,6 +2322,7 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 35) wb_app_prefs_bluetooth();
         else if (it == 36) wb_app_prefs_joypad();
         else if (it == 37) wb_app_prefs_x86apps();
+        else if (it == 38) wb_app_aixasm(NULL);
     } else if (m == 4) { /* Internet */
         if (it == 0) wb_app_amigaweb(NULL);
         else if (it == 1) wb_app_amigawebirc(NULL);

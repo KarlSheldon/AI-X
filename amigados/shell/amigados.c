@@ -1870,6 +1870,12 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "SYSSPEED") == 0)     { extern int cmd_sysspeed(const char *); return cmd_sysspeed(args); }
     if (k68_stricmp(cmd, "AMINETSEARCH") == 0) { extern int cmd_aminetsearch(const char *); return cmd_aminetsearch(args); }
     if (k68_stricmp(cmd, "AIXDEV") == 0)       { extern int cmd_aixdev(const char *); return cmd_aixdev(args); }
+    if (k68_stricmp(cmd, "AIXASM") == 0 ||
+        k68_stricmp(cmd, "ASM60") == 0 ||
+        k68_stricmp(cmd, "DISASM60") == 0 ||
+        k68_stricmp(cmd, "AIXMON") == 0 ||
+        k68_stricmp(cmd, "MONITOR") == 0 ||
+        k68_stricmp(cmd, "HUNKVIEW") == 0)     { extern int cmd_aixasm(const char *); return cmd_aixasm(args); }
     if (k68_stricmp(cmd, "AIXHELP") == 0)      { extern int cmd_aixhelp(const char *); return cmd_aixhelp(args); }
     if (k68_stricmp(cmd, "THEME") == 0)        return dcmd_theme(args);
     if (k68_stricmp(cmd, "THEMES") == 0)       { extern int wb_prefs_cli(const char *, const char *); return wb_prefs_cli("themes", args); }

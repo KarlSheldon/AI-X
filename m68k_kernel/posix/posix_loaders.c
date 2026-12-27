@@ -9576,6 +9576,115 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else {
                     res = -EINVAL;
                 }
+            } else if (d1 == 39) { /* AMIGA_LVO_MEM_INSPECT */
+                int subop = (int)d2;
+                typedef struct {
+                    uint32_t pid, state, code_start, code_size, data_start, data_size, sp, pc;
+                    char     name[32];
+                } tmi_k_t;
+                typedef struct {
+                    int32_t  pid;
+                    uint32_t addr, buf, len;
+                } mrw_k_t;
+                if (subop == 0) {
+                    uint32_t maxn = (uint32_t)d4;
+                    if (!d3 || maxn == 0U) { res = -EINVAL; break; }
+                    if (maxn > 48U) maxn = 48U;
+                    tmi_k_t *arr = (tmi_k_t *)exec_alloc_vec(maxn * (uint32_t)sizeof(tmi_k_t), MEMF_PUBLIC);
+                    if (!arr) { res = -ENOMEM; break; }
+                    k68_memset(arr, 0, maxn * sizeof(tmi_k_t));
+                    uint32_t cnt = 0;
+                    static const struct { uint32_t base, sz; const char *nm; } sys_regs[4] = {
+                        { 0x00F80000U, 0x00080000U, "Kickstart31 ROM" },
+                        { 0x00E00000U, 0x00100000U, "Kickstart31 ExtROM" },
+                        { 0x00100000U, 0x00200000U, "Kernel RAM" },
+                        { 0x00000000U, 0x00001000U, "Vectors/ExecBase" }
+                    };
+                    for (int s = 0; s < 4 && cnt < maxn; s++) {
+                        tmi_k_t *t = &arr[cnt++];
+                        t->pid = 0; t->state = 1;
+                        t->code_start = sys_regs[s].base;
+                        t->code_size  = sys_regs[s].sz;
+                        t->pc = sys_regs[s].base;
+                        k68_strncpy(t->name, sys_regs[s].nm, 31);
+                    }
+                    for (int i = 0; i < MAX_PROCS && cnt < maxn; i++) {
+                        proc_t *q = &g_procs[i];
+                        if (q->state == PROC_FREE || q->state == PROC_ZOMBIE) continue;
+                        tmi_k_t *t = &arr[cnt++];
+                        t->pid   = q->tgid ? q->tgid : q->pid;
+                        t->state = (uint32_t)q->state;
+                        t->pc    = q->tf.pc;
+                        t->sp    = q->tf.usp;
+                        t->data_start = q->brk_base;
+                        t->data_size  = (q->brk_cur > q->brk_base) ? (q->brk_cur - q->brk_base) : 0U;
+                        if (q->vmas) {
+                            for (int vi = 0; vi < q->vma_count; vi++) {
+                                if ((q->vmas[vi].prot & L_PROT_EXEC) && q->vmas[vi].end > q->vmas[vi].start) {
+                                    t->code_start = q->vmas[vi].start;
+                                    t->code_size  = q->vmas[vi].end - q->vmas[vi].start;
+                                    break;
+                                }
+                            }
+                        }
+                        k68_strncpy(t->name, q->comm[0] ? q->comm : "proc", 31);
+                    }
+                    int cerr = (cnt > 0) ? u_copy_to(p, d3, arr, cnt * sizeof(tmi_k_t)) : 0;
+                    exec_free_vec(arr);
+                    res = (cerr == 0) ? (int32_t)cnt : -EFAULT;
+                } else if (subop == 1 || subop == 2) {
+                    mrw_k_t req;
+                    if (!d3 || u_copy_from(p, &req, d3, sizeof(req)) != 0) { res = -EFAULT; break; }
+                    uint32_t max_len = (subop == 1) ? 65536U : 4096U;
+                    if (!req.buf || req.len == 0U) { res = 0; break; }
+                    if (req.len > max_len) req.len = max_len;
+                    uint8_t *kb = (uint8_t *)k68_malloc(req.len);
+                    if (!kb) { res = -ENOMEM; break; }
+                    if (subop == 2) {
+                        if (u_copy_from(p, kb, req.buf, req.len) != 0) { k68_free(kb); res = -EFAULT; break; }
+                    } else {
+                        k68_memset(kb, 0, req.len);
+                    }
+                    proc_t *tr = NULL;
+                    if (req.pid > 0) {
+                        for (int i = 0; i < MAX_PROCS; i++) {
+                            if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE &&
+                                (g_procs[i].tgid == (uint32_t)req.pid || g_procs[i].pid == (uint32_t)req.pid)) {
+                                tr = &g_procs[i]; break;
+                            }
+                        }
+                        if (!tr) { k68_free(kb); res = -ENOENT; break; }
+                    }
+                    uint32_t done = 0;
+                    for (uint32_t off = 0; off < req.len; off++) {
+                        uint32_t va = req.addr + off;
+                        if (va >= 0xFF000000U) break;
+                        uint32_t pa = 0;
+                        if (req.pid == 0) {
+                            bool ok_rd = (va < 0x00300000U) ||
+                                         (va >= 0x00E00000U && va < 0x00F00000U) ||
+                                         (va >= 0x00F80000U && va < 0x01000000U) ||
+                                         (va >= 0x01000000U && va < 0x04000000U);
+                            bool ok_wr = (va >= 0x00100000U && va < 0x002D0000U) ||
+                                         (va >= 0x01000000U && va < 0x04000000U);
+                            if ((subop == 1 && !ok_rd) || (subop == 2 && !ok_wr)) break;
+                            pa = va;
+                        } else {
+                            pa = mmu68_translate_pa(tr->urp, va);
+                            if (pa == 0U || pa >= 0xFF000000U) break;
+                        }
+                        if (subop == 1) kb[off] = *(const volatile uint8_t *)(uintptr_t)pa;
+                        else *(volatile uint8_t *)(uintptr_t)pa = kb[off];
+                        done++;
+                    }
+                    if (subop == 1 && done > 0U) {
+                        if (u_copy_to(p, req.buf, kb, done) != 0) { k68_free(kb); res = -EFAULT; break; }
+                    }
+                    k68_free(kb);
+                    res = (int32_t)done;
+                } else {
+                    res = -EINVAL;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));
