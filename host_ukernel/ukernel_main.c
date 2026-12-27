@@ -73,6 +73,19 @@ void ukernel_main(BootInfo *bi) {
               mm_total_ram_bytes() / (1024ULL * 1024ULL), pci_dev_count(),
               uk_blk_count(), kmod_count(), bi->fb.width, bi->fb.height);
     fb_console_puts(line);
+    if (uk_blk_count() == 0) {
+        fb_console_puts("[UKERNEL] WARN: No block disks registered! PCI storage/USB devices:\n");
+        for (int i = 0; i < pci_dev_count(); i++) {
+            const pci_dev_t *pd = pci_get_dev(i);
+            if (!pd) continue;
+            if (pd->class_code == 0x01 || (pd->class_code == 0x0C && pd->subclass == 0x03)) {
+                ksnprintf(line, sizeof(line), "  %02x:%02x.%u %04x:%04x class=%02x.%02x.%02x bar0=0x%lx\n",
+                          pd->bus, pd->dev, pd->func, pd->vendor_id, pd->device_id,
+                          pd->class_code, pd->subclass, pd->prog_if, (unsigned long)pd->bar[0]);
+                fb_console_puts(line);
+            }
+        }
+    }
 
     /* Hand off low-level system control to the clean-room MC68060 CPU/FPU/MMU emulator */
     kprintf("[UKERNEL] Handing system control to clean-room MC68060 CPU/FPU/MMU...\n");

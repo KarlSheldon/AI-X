@@ -11,13 +11,16 @@ typedef struct __attribute__((packed)) {
 #define TRB_STATUS        4U
 #define TRB_LINK          6U
 #define TRB_ENABLE_SLOT   9U
+#define TRB_DISABLE_SLOT  10U
 #define TRB_ADDRESS_DEV   11U
 #define TRB_CONFIG_EP     12U
+#define TRB_EVAL_CTX      13U
 #define TRB_TRANSFER_EVT  32U
 #define TRB_CMD_COMP_EVT  33U
 #define TRB_PORT_CHG_EVT  34U
 
 #define XHCI_RING_SIZE 64
+#define XHCI_MAX_CTRLS 8
 
 typedef struct {
     volatile uint8_t *cap;
@@ -26,6 +29,7 @@ typedef struct {
     volatile uint32_t *db;
     uint32_t max_slots, max_ports, ctx_size;
     uint64_t *dcbaa;      uint64_t dcbaa_phys;
+    uint64_t *sp_arr;     uint64_t sp_arr_phys;
     xhci_trb_t *cmd_ring; uint64_t cmd_phys;
     uint32_t cmd_idx, cmd_cycle;
     xhci_trb_t *evt_ring; uint64_t evt_phys;
@@ -38,6 +42,7 @@ typedef struct {
     uint8_t slot_id;
     uint8_t port_num;
     uint8_t speed;
+    uint8_t max_dci;
     void *out_ctx; uint64_t out_ctx_phys;
     void *in_ctx;  uint64_t in_ctx_phys;
     xhci_trb_t *ep_rings[32];
@@ -50,8 +55,9 @@ typedef struct {
     uint8_t *dma_buf; uint64_t dma_phys;
 } xhci_dev_t;
 
-static xhci_ctrl_t g_xhci;
-static xhci_dev_t  g_xhci_devs[16];
+static xhci_ctrl_t g_xhcis[XHCI_MAX_CTRLS];
+static int         g_xhci_count = 0;
+static xhci_dev_t  g_xhci_devs[32];
 static int g_xhci_dev_count = 0;
 
 static inline uint32_t xr32(volatile uint8_t *b, uint32_t o) { return *(volatile uint32_t *)(b + o); }
@@ -78,8 +84,10 @@ static void trb_enqueue(xhci_trb_t *ring, uint64_t ring_phys, uint32_t *idx, uin
     (*idx)++;
 }
 
-static int xhci_wait_event(xhci_ctrl_t *x, uint32_t want_type, xhci_trb_t *out, int timeout_iters) {
-    for (int t = 0; t < timeout_iters; t++) {
+static int xhci_wait_event_ms(xhci_ctrl_t *x, uint32_t want_type, xhci_trb_t *out,
+                              uint32_t timeout_ms, uint32_t max_iters) {
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < max_iters; t++) {
         volatile xhci_trb_t *ev = &x->evt_ring[x->evt_idx];
         uint32_t d3 = ev->d3;
         if ((d3 & 1U) == x->evt_cycle) {
@@ -96,15 +104,26 @@ static int xhci_wait_event(xhci_ctrl_t *x, uint32_t want_type, xhci_trb_t *out, 
             if (want_type == 0) return (int)type;
             /* Ignore port status change events while waiting for command/transfer */
         }
+        if (timeout_ms > 0 && (t & 0x3FFU) == 0 && (timer_ms() - t0) >= (uint64_t)timeout_ms) {
+            return -1;
+        }
         cpu_pause();
     }
     return -1;
 }
 
+static int xhci_wait_event(xhci_ctrl_t *x, uint32_t want_type, xhci_trb_t *out, int timeout_iters) {
+    if (timeout_iters <= 16) {
+        return xhci_wait_event_ms(x, want_type, out, 0U, (uint32_t)(timeout_iters > 0 ? timeout_iters : 1));
+    }
+    return xhci_wait_event_ms(x, want_type, out, 2000U, 20000000U);
+}
+
 static int xhci_send_cmd(xhci_ctrl_t *x, uint32_t d0, uint32_t d1, uint32_t d2, uint32_t d3_nc, xhci_trb_t *ev) {
     trb_enqueue(x->cmd_ring, x->cmd_phys, &x->cmd_idx, &x->cmd_cycle, d0, d1, d2, d3_nc);
+    __sync_synchronize();
     x->db[0] = 0;
-    if (xhci_wait_event(x, TRB_CMD_COMP_EVT, ev, 2000000) != 0) return -1;
+    if (xhci_wait_event_ms(x, TRB_CMD_COMP_EVT, ev, 1500U, 15000000U) != 0) return -1;
     uint32_t cc = (ev->d2 >> 24) & 0xFF;
     return (cc == 1) ? 0 : -(int)cc;
 }
@@ -116,13 +135,14 @@ static void xhci_alloc_ep_ring(xhci_dev_t *dev, uint32_t dci) {
     dev->ep_cycle[dci] = 1;
 }
 
+/* xHCI Port Speed (PSIV): 1=Full(12M), 2=Low(1.5M), 3=High(480M), 4=SS(5G), 5+=SSP(10G+) */
 static uint32_t speed_default_mps(uint8_t speed) {
-    if (speed == 4) return 512; /* SuperSpeed */
-    if (speed == 3 || speed == 2) return 64; /* HS / FS */
-    return 8; /* LS */
+    if (speed >= 4) return 512; /* SuperSpeed / SuperSpeedPlus */
+    if (speed == 3) return 64;  /* High Speed */
+    return 8;                   /* Full Speed (may upgrade via EVALUATE_CONTEXT) / Low Speed */
 }
 
-static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev);
+static void usb_hid_on_transfer(xhci_ctrl_t *ctrl, uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev);
 
 int xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
                       uint16_t val, uint16_t idx, void *buf, uint16_t len) {
@@ -145,11 +165,12 @@ int xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
     uint32_t st_dir = (len > 0 && (req_type & 0x80)) ? 0 : (1U << 16);
     trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
                 0, 0, 0, (TRB_STATUS << 10) | (1U << 5) | st_dir); /* IOC=1 */
+    __sync_synchronize();
     x->db[d->slot_id] = dci;
 
     xhci_trb_t ev;
     for (int tries = 0; tries < 64; tries++) {
-        if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 2000000) != 0) return -1;
+        if (xhci_wait_event_ms(x, TRB_TRANSFER_EVT, &ev, 2000U, 20000000U) != 0) return -1;
         uint8_t ev_slot = (uint8_t)((ev.d3 >> 24) & 0xFFU);
         uint8_t ev_ep   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
         if (ev_slot == d->slot_id && ev_ep == dci) {
@@ -158,7 +179,7 @@ int xhci_control_xfer(uk_usb_iface_t *u, uint8_t req_type, uint8_t req,
             if (len > 0 && (req_type & 0x80) && buf) kmemcpy(buf, d->dma_buf, len);
             return 0;
         }
-        usb_hid_on_transfer(ev_slot, ev_ep, &ev);
+        usb_hid_on_transfer(x, ev_slot, ev_ep, &ev);
     }
     return -1;
 }
@@ -179,10 +200,11 @@ int xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint
     trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
                 (uint32_t)d->dma_phys, (uint32_t)(d->dma_phys >> 32), len,
                 (TRB_NORMAL << 10) | (1U << 5)); /* IOC=1 */
+    __sync_synchronize();
     x->db[d->slot_id] = dci;
     xhci_trb_t ev;
     for (int tries = 0; tries < 64; tries++) {
-        if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 3000000) != 0) return -1;
+        if (xhci_wait_event_ms(x, TRB_TRANSFER_EVT, &ev, 3000U, 30000000U) != 0) return -1;
         uint8_t ev_slot = (uint8_t)((ev.d3 >> 24) & 0xFFU);
         uint8_t ev_ep   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
         if (ev_slot == d->slot_id && ev_ep == dci) {
@@ -194,7 +216,7 @@ int xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint
             if (actual) *actual = xferred;
             return 0;
         }
-        usb_hid_on_transfer(ev_slot, ev_ep, &ev);
+        usb_hid_on_transfer(x, ev_slot, ev_ep, &ev);
     }
     return -1;
 }
@@ -208,6 +230,7 @@ int xhci_intr_poll(uk_usb_iface_t *u, void *buf, uint16_t len, uint32_t *actual)
     trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
                 (uint32_t)d->dma_phys, (uint32_t)(d->dma_phys >> 32), len,
                 (TRB_NORMAL << 10) | (1U << 5));
+    __sync_synchronize();
     x->db[d->slot_id] = dci;
     xhci_trb_t ev;
     if (xhci_wait_event(x, TRB_TRANSFER_EVT, &ev, 1000) != 0) return -1;
@@ -218,24 +241,39 @@ int xhci_intr_poll(uk_usb_iface_t *u, void *buf, uint16_t len, uint32_t *actual)
     return 0;
 }
 
-static int xhci_configure_endpoint(xhci_dev_t *d, uint8_t ep_addr, uint8_t ep_type, uint16_t maxpkt, uint8_t interval) {
+static int xhci_evaluate_ep0_mps(xhci_dev_t *d, uint32_t mps) {
+    uint8_t *in = (uint8_t *)d->in_ctx;
+    kmemset(in, 0, 4096);
+    uint32_t *icc = (uint32_t *)in;
+    icc[1] = (1U << 1); /* Evaluate EP0 only */
+    uint32_t *ep0 = (uint32_t *)(in + 2 * d->ctrl->ctx_size);
+    ep0[1] = (3U << 1) | (4U << 3) | (mps << 16);
+    xhci_trb_t ev;
+    return xhci_send_cmd(d->ctrl, (uint32_t)d->in_ctx_phys, (uint32_t)(d->in_ctx_phys >> 32),
+                         0, (TRB_EVAL_CTX << 10) | ((uint32_t)d->slot_id << 24), &ev);
+}
+
+static int xhci_configure_endpoint(xhci_dev_t *d, uint8_t ep_addr, uint8_t ep_type,
+                                   uint16_t maxpkt, uint8_t interval, uint8_t max_burst) {
     uint32_t dci = ep_to_dci(ep_addr);
+    if (dci < 2 || dci >= 32) return -1;
     xhci_alloc_ep_ring(d, dci);
+    if (dci > d->max_dci) d->max_dci = (uint8_t)dci;
     uint8_t *in = (uint8_t *)d->in_ctx;
     kmemset(in, 0, 4096);
     uint32_t *icc = (uint32_t *)in;
     icc[1] = (1U << 0) | (1U << dci); /* add slot + endpoint */
     uint32_t *slot = (uint32_t *)(in + d->ctrl->ctx_size);
-    slot[0] = (d->speed << 20) | (dci << 27);
+    slot[0] = ((uint32_t)d->speed << 20) | ((uint32_t)d->max_dci << 27);
     slot[1] = ((uint32_t)d->port_num << 16);
     uint32_t *ep = (uint32_t *)(in + (1 + dci) * d->ctrl->ctx_size);
     uint32_t xhci_eptype = ep_type & 3U; /* 2=Bulk, 3=Interrupt */
     if (ep_addr & 0x80) xhci_eptype |= 4U; /* IN */
     ep[0] = ((uint32_t)(interval ? interval : 4) << 16);
-    ep[1] = (3U << 1) | (xhci_eptype << 3) | ((uint32_t)maxpkt << 16);
+    ep[1] = (3U << 1) | (xhci_eptype << 3) | ((uint32_t)max_burst << 8) | ((uint32_t)maxpkt << 16);
     ep[2] = (uint32_t)d->ep_ring_phys[dci] | 1U;
     ep[3] = (uint32_t)(d->ep_ring_phys[dci] >> 32);
-    ep[4] = maxpkt;
+    ep[4] = (uint32_t)maxpkt;
 
     xhci_trb_t ev;
     return xhci_send_cmd(d->ctrl, (uint32_t)d->in_ctx_phys, (uint32_t)(d->in_ctx_phys >> 32),
@@ -484,13 +522,13 @@ static void usb_hid_process_report(usb_hid_dev_t *h, const uint8_t *rep, uint32_
     }
 }
 
-static void xhci_dispatch_bulk_in(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev);
+static void xhci_dispatch_bulk_in(xhci_ctrl_t *ctrl, uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev);
 
-static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
+static void usb_hid_on_transfer(xhci_ctrl_t *ctrl, uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
     for (int i = 0; i < g_hid_count; i++) {
         usb_hid_dev_t *h = &g_hid_devs[i];
-        if (h->u.slot_id == slot_id && ep_to_dci(h->u.ep_in) == ep_id) {
-            xhci_dev_t *d = (xhci_dev_t *)h->u.ctrl_priv;
+        xhci_dev_t *d = (xhci_dev_t *)h->u.ctrl_priv;
+        if (d && d->ctrl == ctrl && h->u.slot_id == slot_id && ep_to_dci(h->u.ep_in) == ep_id) {
             d->ep_armed[ep_id] = 0;
             uint32_t cc = (ev->d2 >> 24) & 0xFFU;
             uint16_t mps = h->u.ep_in_maxpkt ? h->u.ep_in_maxpkt : 8;
@@ -504,7 +542,7 @@ static void usb_hid_on_transfer(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t
             return;
         }
     }
-    xhci_dispatch_bulk_in(slot_id, ep_id, ev);
+    xhci_dispatch_bulk_in(ctrl, slot_id, ep_id, ev);
 }
 
 static void (*g_bulk_in_cb)(uint8_t slot_id, uint8_t ep_id, const uint8_t *buf, uint32_t len) = NULL;
@@ -526,14 +564,15 @@ void xhci_bulk_in_arm(uk_usb_iface_t *u) {
                 (TRB_NORMAL << 10) | (1U << 5)); /* IOC=1 */
     d->ep_armed[dci] = 1;
     d->ep_armed_len[dci] = mps;
+    __sync_synchronize();
     d->ctrl->db[d->slot_id] = dci;
 }
 
-static void xhci_dispatch_bulk_in(uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
+static void xhci_dispatch_bulk_in(xhci_ctrl_t *ctrl, uint8_t slot_id, uint8_t ep_id, const xhci_trb_t *ev) {
     if (!g_bulk_in_cb) return;
     for (int i = 0; i < g_xhci_dev_count; i++) {
         xhci_dev_t *d = &g_xhci_devs[i];
-        if (d->slot_id == slot_id && ep_id < 32) {
+        if (d->ctrl == ctrl && d->slot_id == slot_id && ep_id < 32) {
             d->ep_armed[ep_id] = 0;
             uint32_t cc = (ev->d2 >> 24) & 0xFFU;
             uint32_t rem = ev->d2 & 0xFFFFFFU;
@@ -550,16 +589,18 @@ static void xhci_dispatch_bulk_in(uint8_t slot_id, uint8_t ep_id, const xhci_trb
 }
 
 void xhci_poll_events(void) {
-    xhci_ctrl_t *x = &g_xhci;
-    if (!x->evt_ring) return;
-    for (int n = 0; n < 16; n++) {
-        xhci_trb_t ev;
-        int et = xhci_wait_event(x, 0, &ev, 1);
-        if (et < 0) break;
-        if (et == (int)TRB_TRANSFER_EVT) {
-            uint8_t slot_id = (uint8_t)((ev.d3 >> 24) & 0xFFU);
-            uint8_t ep_id   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
-            usb_hid_on_transfer(slot_id, ep_id, &ev);
+    for (int ci = 0; ci < g_xhci_count; ci++) {
+        xhci_ctrl_t *x = &g_xhcis[ci];
+        if (!x->evt_ring) continue;
+        for (int n = 0; n < 16; n++) {
+            xhci_trb_t ev;
+            int et = xhci_wait_event(x, 0, &ev, 1);
+            if (et < 0) break;
+            if (et == (int)TRB_TRANSFER_EVT) {
+                uint8_t slot_id = (uint8_t)((ev.d3 >> 24) & 0xFFU);
+                uint8_t ep_id   = (uint8_t)((ev.d3 >> 16) & 0x1FU);
+                usb_hid_on_transfer(x, slot_id, ep_id, &ev);
+            }
         }
     }
 }
@@ -621,7 +662,7 @@ static int msc_bot_cmd(usb_msc_dev_t *m, const uint8_t *cdb, uint8_t cdb_len,
     uint32_t tag = ++m->tag;
     kmemcpy(cbw + 4, &tag, 4);
     kmemcpy(cbw + 8, &data_len, 4);
-    cbw[12] = dir_in ? 0x80 : 0x00;
+    cbw[12] = (data_len > 0 && dir_in) ? 0x80 : 0x00;
     cbw[14] = cdb_len;
     kmemcpy(cbw + 15, cdb, cdb_len);
     uint32_t act = 0;
@@ -637,15 +678,19 @@ static int msc_bot_cmd(usb_msc_dev_t *m, const uint8_t *cdb, uint8_t cdb_len,
 
 static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) {
     usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    uint32_t ssz = dev->sector_size ? dev->sector_size : 512U;
+    uint32_t max_secs = 16384U / ssz;
+    if (max_secs == 0) max_secs = 1;
+    if (max_secs > 32) max_secs = 32;
     uint32_t done = 0;
     uint8_t *p = (uint8_t *)buf;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 32) chunk = 32;
+        if (chunk > max_secs) chunk = max_secs;
         uint32_t l = (uint32_t)(lba + done);
         uint8_t cdb[10] = {0x28, 0, (uint8_t)(l>>24), (uint8_t)(l>>16), (uint8_t)(l>>8), (uint8_t)l,
                            0, (uint8_t)(chunk>>8), (uint8_t)chunk, 0};
-        if (msc_bot_cmd(m, cdb, 10, true, p + done * dev->sector_size, chunk * dev->sector_size) != 0) return -1;
+        if (msc_bot_cmd(m, cdb, 10, true, p + done * ssz, chunk * ssz) != 0) return -1;
         done += chunk;
     }
     return 0;
@@ -653,15 +698,19 @@ static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) 
 
 static int msc_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const void *buf) {
     usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    uint32_t ssz = dev->sector_size ? dev->sector_size : 512U;
+    uint32_t max_secs = 16384U / ssz;
+    if (max_secs == 0) max_secs = 1;
+    if (max_secs > 32) max_secs = 32;
     uint32_t done = 0;
     const uint8_t *p = (const uint8_t *)buf;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 32) chunk = 32;
+        if (chunk > max_secs) chunk = max_secs;
         uint32_t l = (uint32_t)(lba + done);
         uint8_t cdb[10] = {0x2A, 0, (uint8_t)(l>>24), (uint8_t)(l>>16), (uint8_t)(l>>8), (uint8_t)l,
                            0, (uint8_t)(chunk>>8), (uint8_t)chunk, 0};
-        if (msc_bot_cmd(m, cdb, 10, false, (void *)(p + done * dev->sector_size), chunk * dev->sector_size) != 0) return -1;
+        if (msc_bot_cmd(m, cdb, 10, false, (void *)(p + done * ssz), chunk * ssz) != 0) return -1;
         done += chunk;
     }
     return 0;
@@ -669,7 +718,11 @@ static int msc_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const void
 static int msc_flush(uk_blk_dev_t *d) { (void)d; return 0; }
 
 void usb_msc_bind(uk_usb_iface_t *u) {
-    if (g_msc_count >= 4) return;
+    if (g_msc_count >= 4 || !u->ep_in || !u->ep_out) {
+        kprintf("[USB-MSC] Skip slot=%u (count=%d ep_in=0x%x ep_out=0x%x)\n",
+                u->slot_id, g_msc_count, u->ep_in, u->ep_out);
+        return;
+    }
     usb_msc_dev_t *m = &g_msc_devs[g_msc_count];
     kmemset(m, 0, sizeof(*m));
     m->u = *u;
@@ -677,26 +730,63 @@ void usb_msc_bind(uk_usb_iface_t *u) {
     uint8_t inq_cdb[6] = {0x12, 0, 0, 0, 36, 0};
     uint8_t inq[36];
     kmemset(inq, 0, sizeof(inq));
-    msc_bot_cmd(m, inq_cdb, 6, true, inq, 36);
+    (void)msc_bot_cmd(m, inq_cdb, 6, true, inq, 36);
 
-    uint8_t tur[6] = {0};
-    msc_bot_cmd(m, tur, 6, true, NULL, 0);
-
-    uint8_t rcap_cdb[10] = {0x25, 0,0,0,0,0,0,0,0,0};
-    uint8_t rcap[8];
-    kmemset(rcap, 0, sizeof(rcap));
-    if (msc_bot_cmd(m, rcap_cdb, 10, true, rcap, 8) != 0) {
-        kprintf("[USB-MSC] READ CAPACITY failed on slot=%u\n", u->slot_id);
+    /* Real USB flash drives commonly return UNIT ATTENTION on initial TUR / READ CAPACITY */
+    uint64_t total_secs = 0;
+    uint32_t blk_sz = 512;
+    int got_cap = 0;
+    for (int tries = 0; tries < 10; tries++) {
+        uint8_t tur[6] = {0};
+        if (msc_bot_cmd(m, tur, 6, false, NULL, 0) != 0) {
+            uint8_t rs[6] = {0x03, 0, 0, 0, 18, 0};
+            uint8_t sense[18];
+            kmemset(sense, 0, sizeof(sense));
+            (void)msc_bot_cmd(m, rs, 6, true, sense, 18);
+            timer_sleep_ms(20);
+        }
+        uint8_t rcap_cdb[10] = {0x25, 0,0,0,0,0,0,0,0,0};
+        uint8_t rcap[8];
+        kmemset(rcap, 0, sizeof(rcap));
+        if (msc_bot_cmd(m, rcap_cdb, 10, true, rcap, 8) == 0) {
+            uint32_t last_lba = ((uint32_t)rcap[0]<<24)|((uint32_t)rcap[1]<<16)|((uint32_t)rcap[2]<<8)|rcap[3];
+            blk_sz = ((uint32_t)rcap[4]<<24)|((uint32_t)rcap[5]<<16)|((uint32_t)rcap[6]<<8)|rcap[7];
+            if (last_lba == 0xFFFFFFFFU) {
+                uint8_t rc16_cdb[16];
+                kmemset(rc16_cdb, 0, sizeof(rc16_cdb));
+                rc16_cdb[0] = 0x9E; rc16_cdb[1] = 0x10; rc16_cdb[13] = 32;
+                uint8_t rc16[32];
+                kmemset(rc16, 0, sizeof(rc16));
+                if (msc_bot_cmd(m, rc16_cdb, 16, true, rc16, 32) == 0) {
+                    uint64_t l64 = 0;
+                    for (int b = 0; b < 8; b++) l64 = (l64 << 8) | rc16[b];
+                    blk_sz = ((uint32_t)rc16[8]<<24)|((uint32_t)rc16[9]<<16)|((uint32_t)rc16[10]<<8)|rc16[11];
+                    total_secs = l64 + 1ULL;
+                    got_cap = 1;
+                    break;
+                }
+            }
+            if (blk_sz == 0) blk_sz = 512;
+            total_secs = (uint64_t)last_lba + 1ULL;
+            got_cap = 1;
+            break;
+        }
+        uint8_t rs[6] = {0x03, 0, 0, 0, 18, 0};
+        uint8_t sense[18];
+        kmemset(sense, 0, sizeof(sense));
+        (void)msc_bot_cmd(m, rs, 6, true, sense, 18);
+        timer_sleep_ms(30);
+    }
+    if (!got_cap || total_secs == 0) {
+        kprintf("[USB-MSC] READ CAPACITY failed on slot=%u (vid=%04x pid=%04x)\n",
+                u->slot_id, u->vendor_id, u->product_id);
         return;
     }
-    uint32_t last_lba = ((uint32_t)rcap[0]<<24)|((uint32_t)rcap[1]<<16)|((uint32_t)rcap[2]<<8)|rcap[3];
-    uint32_t blk_sz   = ((uint32_t)rcap[4]<<24)|((uint32_t)rcap[5]<<16)|((uint32_t)rcap[6]<<8)|rcap[7];
-    if (blk_sz == 0) blk_sz = 512;
 
     ksnprintf(m->blk.name, sizeof(m->blk.name), "usb%d", g_msc_count);
     kmemcpy(m->blk.model, inq + 8, 24);
     m->blk.model[24] = '\0';
-    m->blk.total_sectors = (uint64_t)last_lba + 1ULL;
+    m->blk.total_sectors = total_secs;
     m->blk.sector_size   = blk_sz;
     m->blk.removable     = true;
     m->blk.priv          = m;
@@ -707,6 +797,22 @@ void usb_msc_bind(uk_usb_iface_t *u) {
     uk_blk_register(&m->blk);
 }
 
+static void usb_bind_iface(uk_usb_iface_t *cur) {
+    if (cur->iface_class == 0x03) usb_hid_bind(cur);
+    else if (cur->iface_class == 0x08 && cur->iface_proto == 0x50) usb_msc_bind(cur);
+    else if (cur->iface_class == 0x07) usb_printer_bind(cur);
+    else if (cur->iface_class == 0x01 && cur->iface_subclass == 0x03) usb_midi_bind(cur);
+    else if (cur->iface_class == 0x09) {
+        kprintf("[XHCI] USB Hub detected (slot=%u vid=%04x pid=%04x) — plug boot drive into root port if missing\n",
+                cur->slot_id, cur->vendor_id, cur->product_id);
+    } else if (cur->ep_in && cur->ep_out &&
+               (cur->iface_class == 0x06 ||
+                (cur->iface_class == 0xFF &&
+                 (cur->vendor_id == 0x04B8 || cur->vendor_id == 0x03F0 || cur->vendor_id == 0x04A9)))) {
+        usb_scanner_bind(cur);
+    }
+}
+
 /* ==================== Enumerate xHCI Root Hub Port ==================== */
 static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     volatile uint8_t *pr = x->op + 0x400 + (uint32_t)(port_num - 1) * 0x10;
@@ -714,19 +820,38 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     if (!(portsc & 1U)) return; /* CCS=0: no device */
     uint8_t speed = (uint8_t)((portsc >> 10) & 0x0F);
 
-    /* Port Reset if not enabled */
+    /* Port Reset if not already enabled (e.g. USB 2.0/1.x root ports) */
     if (!(portsc & (1U << 1))) {
         xw32(pr, 0, (portsc & 0x0E00C3E0U) | (1U << 4) | (1U << 9)); /* PR=1, PP=1 */
-        timer_sleep_ms(20);
-        for (int t = 0; t < 500000 && !(xr32(pr, 0) & (1U << 1)); t++) cpu_pause();
+        timer_sleep_ms(60); /* USB 2.0 spec requires >=50ms reset */
+        uint64_t rt0 = timer_ms();
+        for (uint32_t t = 0; t < 2000000U; t++) {
+            uint32_t ps = xr32(pr, 0);
+            if ((ps & (1U << 21)) || (ps & (1U << 1))) break; /* PRC or PED */
+            if ((t & 0x3FFU) == 0 && (timer_ms() - rt0) >= 300ULL) break;
+            cpu_pause();
+        }
         portsc = xr32(pr, 0);
+        if (portsc & (1U << 21)) {
+            xw32(pr, 0, (portsc & 0x0E00C3E0U) | (1U << 21)); /* clear RW1C PRC */
+            portsc = xr32(pr, 0);
+        }
+        timer_sleep_ms(15); /* reset recovery */
         speed = (uint8_t)((portsc >> 10) & 0x0F);
+        if (!(portsc & (1U << 1))) {
+            kprintf("[XHCI] Port %u did not enable after reset (PORTSC=0x%x)\n", port_num, portsc);
+            return;
+        }
     }
 
     xhci_trb_t ev;
-    if (xhci_send_cmd(x, 0, 0, 0, (TRB_ENABLE_SLOT << 10), &ev) != 0) return;
+    int erc = xhci_send_cmd(x, 0, 0, 0, (TRB_ENABLE_SLOT << 10), &ev);
+    if (erc != 0) {
+        kprintf("[XHCI] EnableSlot failed on port %u (rc=%d)\n", port_num, erc);
+        return;
+    }
     uint8_t slot_id = (uint8_t)((ev.d3 >> 24) & 0xFF);
-    if (!slot_id || g_xhci_dev_count >= 16) return;
+    if (!slot_id || g_xhci_dev_count >= 32) return;
 
     xhci_dev_t *d = &g_xhci_devs[g_xhci_dev_count++];
     kmemset(d, 0, sizeof(*d));
@@ -734,6 +859,7 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     d->slot_id = slot_id;
     d->port_num = port_num;
     d->speed = speed;
+    d->max_dci = 1;
     d->out_ctx = dma_alloc_coherent(4096, &d->out_ctx_phys);
     d->in_ctx  = dma_alloc_coherent(4096, &d->in_ctx_phys);
     uint64_t raw_phys = 0;
@@ -751,14 +877,18 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     slot[0] = ((uint32_t)speed << 20) | (1U << 27);
     slot[1] = ((uint32_t)port_num << 16);
     uint32_t *ep0 = (uint32_t *)((uint8_t *)d->in_ctx + 2 * x->ctx_size);
-    ep0[1] = (3U << 1) | (4U << 3) | (speed_default_mps(speed) << 16); /* Control Bidir */
+    uint32_t ep0_mps = speed_default_mps(speed);
+    ep0[1] = (3U << 1) | (4U << 3) | (ep0_mps << 16); /* Control Bidir */
     ep0[2] = (uint32_t)d->ep_ring_phys[1] | 1U;
     ep0[3] = (uint32_t)(d->ep_ring_phys[1] >> 32);
     ep0[4] = 8;
 
-    if (xhci_send_cmd(x, (uint32_t)d->in_ctx_phys, (uint32_t)(d->in_ctx_phys >> 32),
-                      0, (TRB_ADDRESS_DEV << 10) | ((uint32_t)slot_id << 24), &ev) != 0) {
-        kprintf("[XHCI] AddressDevice failed on port %u slot %u\n", port_num, slot_id);
+    int arc = xhci_send_cmd(x, (uint32_t)d->in_ctx_phys, (uint32_t)(d->in_ctx_phys >> 32),
+                            0, (TRB_ADDRESS_DEV << 10) | ((uint32_t)slot_id << 24), &ev);
+    if (arc != 0) {
+        kprintf("[XHCI] AddressDevice failed on port %u slot %u speed=%u (rc=%d)\n",
+                port_num, slot_id, speed, arc);
+        (void)xhci_send_cmd(x, 0, 0, 0, (TRB_DISABLE_SLOT << 10) | ((uint32_t)slot_id << 24), &ev);
         return;
     }
 
@@ -767,10 +897,23 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     tmp.slot_id = slot_id;
     tmp.ctrl_priv = d;
 
+    /* Read first 8 bytes of device descriptor to discover exact bMaxPacketSize0 (FS can be 8/16/32/64) */
     uint8_t dev_desc[18];
-    if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0100, 0, dev_desc, 18) != 0) return;
+    kmemset(dev_desc, 0, sizeof(dev_desc));
+    if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0100, 0, dev_desc, 8) == 0 &&
+        speed == 1 && dev_desc[7] > ep0_mps && dev_desc[7] <= 64) {
+        ep0_mps = dev_desc[7];
+        (void)xhci_evaluate_ep0_mps(d, ep0_mps);
+    }
+    if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0100, 0, dev_desc, 18) != 0) {
+        kprintf("[XHCI] GET_DESCRIPTOR(Device) failed on port %u slot %u speed=%u\n",
+                port_num, slot_id, speed);
+        return;
+    }
     uint16_t dev_vid = (uint16_t)(dev_desc[8] | ((uint16_t)dev_desc[9] << 8));
     uint16_t dev_pid = (uint16_t)(dev_desc[10] | ((uint16_t)dev_desc[11] << 8));
+    kprintf("[XHCI] Port %u slot=%u speed=%u dev=%04x:%04x class=%02x\n",
+            port_num, slot_id, speed, dev_vid, dev_pid, dev_desc[4]);
 
     uint8_t cfg_hdr[9];
     if (xhci_control_xfer(&tmp, 0x80, 0x06, 0x0200, 0, cfg_hdr, 9) != 0) return;
@@ -784,25 +927,30 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     /* Set configuration */
     xhci_control_xfer(&tmp, 0x00, 0x09, cfg_val, 0, NULL, 0);
 
-    /* Walk descriptors to find interface + endpoints */
+    /* Walk descriptors: only accept bAlternateSetting == 0 so UAS (alt 1) never overrides BOT (alt 0) */
     uk_usb_iface_t cur;
     kmemset(&cur, 0, sizeof(cur));
     int in_iface = 0;
+    uint8_t last_ep_addr = 0, last_ep_attr = 0, last_ep_interval = 0;
+    uint16_t last_ep_mps = 0;
+    bool have_pending_ep = false;
     for (uint16_t off = 0; off + 2 <= tot_len; ) {
         uint8_t dlen = cfg[off];
         uint8_t dtype = cfg[off + 1];
-        if (dlen < 2) break;
+        if (dlen < 2 || off + dlen > tot_len) break;
         if (dtype == 4 && dlen >= 9) { /* Interface descriptor */
+            if (have_pending_ep) {
+                xhci_configure_endpoint(d, last_ep_addr, last_ep_attr, last_ep_mps, last_ep_interval, 0);
+                have_pending_ep = false;
+            }
             if (in_iface) {
-                if (cur.iface_class == 0x03) usb_hid_bind(&cur);
-                else if (cur.iface_class == 0x08 && cur.iface_proto == 0x50) usb_msc_bind(&cur);
-                else if (cur.iface_class == 0x07) usb_printer_bind(&cur);
-                else if (cur.iface_class == 0x01 && cur.iface_subclass == 0x03) usb_midi_bind(&cur);
-                else if (cur.ep_in && cur.ep_out &&
-                         (cur.iface_class == 0x06 ||
-                          (cur.iface_class == 0xFF &&
-                           (cur.vendor_id == 0x04B8 || cur.vendor_id == 0x03F0 || cur.vendor_id == 0x04A9))))
-                    usb_scanner_bind(&cur);
+                usb_bind_iface(&cur);
+            }
+            if (cfg[off + 3] != 0) {
+                /* Skip alternate settings (e.g., UAS alt 1 on dual-protocol USB 3.x drives) */
+                in_iface = 0;
+                off = (uint16_t)(off + dlen);
+                continue;
             }
             kmemset(&cur, 0, sizeof(cur));
             cur.slot_id = slot_id;
@@ -815,60 +963,70 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
             cur.product_id = dev_pid;
             in_iface = 1;
         } else if (dtype == 5 && dlen >= 7 && in_iface) { /* Endpoint descriptor */
+            if (have_pending_ep) {
+                xhci_configure_endpoint(d, last_ep_addr, last_ep_attr, last_ep_mps, last_ep_interval, 0);
+                have_pending_ep = false;
+            }
             uint8_t addr = cfg[off + 2];
             uint8_t attr = cfg[off + 3] & 3;
             uint16_t mps = (uint16_t)(cfg[off + 4] | (cfg[off + 5] << 8));
             uint8_t interval = cfg[off + 6];
             if (attr == 2 || attr == 3) { /* Bulk or Interrupt */
-                xhci_configure_endpoint(d, addr, attr, mps, interval);
+                last_ep_addr = addr; last_ep_attr = attr;
+                last_ep_mps = mps; last_ep_interval = interval;
+                have_pending_ep = true;
                 if (addr & 0x80) { cur.ep_in = addr; cur.ep_in_type = attr; cur.ep_in_maxpkt = mps; }
                 else { cur.ep_out = addr; cur.ep_out_type = attr; cur.ep_out_maxpkt = mps; }
             }
+        } else if (dtype == 0x30 && dlen >= 6 && have_pending_ep) { /* SuperSpeed EP Companion */
+            uint8_t max_burst = cfg[off + 2];
+            xhci_configure_endpoint(d, last_ep_addr, last_ep_attr, last_ep_mps, last_ep_interval, max_burst);
+            have_pending_ep = false;
         }
         off = (uint16_t)(off + dlen);
     }
+    if (have_pending_ep) {
+        xhci_configure_endpoint(d, last_ep_addr, last_ep_attr, last_ep_mps, last_ep_interval, 0);
+    }
     if (in_iface) {
-        if (cur.iface_class == 0x03) usb_hid_bind(&cur);
-        else if (cur.iface_class == 0x08 && cur.iface_proto == 0x50) usb_msc_bind(&cur);
-        else if (cur.iface_class == 0x07) usb_printer_bind(&cur);
-        else if (cur.iface_class == 0x01 && cur.iface_subclass == 0x03) usb_midi_bind(&cur);
-        else if (cur.ep_in && cur.ep_out &&
-                 (cur.iface_class == 0x06 ||
-                  (cur.iface_class == 0xFF &&
-                   (cur.vendor_id == 0x04B8 || cur.vendor_id == 0x03F0 || cur.vendor_id == 0x04A9))))
-            usb_scanner_bind(&cur);
+        usb_bind_iface(&cur);
     }
 }
 
-int xhci_driver_init(void) {
-    const pci_dev_t *d = NULL;
-    for (int i = 0; i < pci_dev_count(); i++) {
-        const pci_dev_t *p = pci_get_dev(i);
-        if (p && p->class_code == 0x0C && p->subclass == 0x03 && p->prog_if == 0x30) { d = p; break; }
-    }
-    if (!d || !d->bar[0]) {
-        kprintf("[XHCI] No USB 3.x xHCI controller found\n");
-        return 0;
-    }
+static void xhci_probe_one(const pci_dev_t *d) {
+    if (g_xhci_count >= XHCI_MAX_CTRLS || !d->bar[0] || d->bar_is_io[0]) return;
     pci_enable_busmaster(d);
-    vmm_map_mmio(d->bar[0], 0x10000);
+    uint32_t mapped_len = 0x10000U;
+    vmm_map_mmio(d->bar[0], mapped_len);
 
-    xhci_ctrl_t *x = &g_xhci;
+    xhci_ctrl_t *x = &g_xhcis[g_xhci_count];
     kmemset(x, 0, sizeof(*x));
     x->cap = (volatile uint8_t *)(uintptr_t)d->bar[0];
     uint8_t caplen = *(volatile uint8_t *)(x->cap + 0);
-    x->op = x->cap + caplen;
-    x->rt = x->cap + (xr32(x->cap, 0x18) & ~0x1FU);
-    x->db = (volatile uint32_t *)(x->cap + (xr32(x->cap, 0x14) & ~3U));
+    uint32_t db_off = xr32(x->cap, 0x14) & ~3U;
+    uint32_t rt_off = xr32(x->cap, 0x18) & ~0x1FU;
     uint32_t hcs1 = xr32(x->cap, 0x04);
+    uint32_t hcs2 = xr32(x->cap, 0x08);
     uint32_t hcc1 = xr32(x->cap, 0x10);
     x->max_slots = hcs1 & 0xFF;
     x->max_ports = (hcs1 >> 24) & 0xFF;
     x->ctx_size  = (hcc1 & (1U << 2)) ? 64 : 32;
 
+    uint32_t need = (uint32_t)caplen + 0x400U + x->max_ports * 0x10U;
+    if (rt_off + 0x40U > need) need = rt_off + 0x40U;
+    if (db_off + (x->max_slots + 1U) * 4U > need) need = db_off + (x->max_slots + 1U) * 4U;
+    if (need > mapped_len) {
+        need = (need + 0xFFFU) & ~0xFFFU;
+        vmm_map_mmio(d->bar[0] + mapped_len, need - mapped_len);
+        mapped_len = need;
+    }
+
+    x->op = x->cap + caplen;
+    x->rt = x->cap + rt_off;
+    x->db = (volatile uint32_t *)(x->cap + db_off);
+
     /* BIOS-to-OS ownership handoff via xHCI Extended Capabilities (USBLEGSUP, ID=1) */
     uint32_t xecp = ((hcc1 >> 16) & 0xFFFFU) << 2;
-    uint32_t mapped_len = 0x10000U;
     for (int hops = 0; hops < 32 && xecp != 0 && xecp < 0x100000U; hops++) {
         if (xecp + 8U > mapped_len) {
             vmm_map_mmio(d->bar[0] + (xecp & ~0xFFFULL), 0x2000);
@@ -896,10 +1054,25 @@ int xhci_driver_init(void) {
 
     /* Halt & Reset xHCI */
     xw32(x->op, 0x00, xr32(x->op, 0x00) & ~1U);
-    for (int t = 0; t < 200000 && !(xr32(x->op, 0x04) & 1U); t++) cpu_pause();
+    uint64_t ht0 = timer_ms();
+    for (uint32_t t = 0; t < 500000U && !(xr32(x->op, 0x04) & 1U); t++) {
+        if ((t & 0x3FFU) == 0 && (timer_ms() - ht0) >= 500ULL) break;
+        cpu_pause();
+    }
     xw32(x->op, 0x00, (1U << 1)); /* HCRST */
-    for (int t = 0; t < 500000 && (xr32(x->op, 0x00) & (1U << 1)); t++) cpu_pause();
-    for (int t = 0; t < 500000 && (xr32(x->op, 0x04) & (1U << 11)); t++) cpu_pause(); /* CNR */
+    uint64_t rt0 = timer_ms();
+    for (uint32_t t = 0; t < 2000000U && (xr32(x->op, 0x00) & (1U << 1)); t++) {
+        if ((t & 0x3FFU) == 0 && (timer_ms() - rt0) >= 1000ULL) break;
+        cpu_pause();
+    }
+    for (uint32_t t = 0; t < 2000000U && (xr32(x->op, 0x04) & (1U << 11)); t++) {
+        if ((t & 0x3FFU) == 0 && (timer_ms() - rt0) >= 1500ULL) break;
+        cpu_pause(); /* CNR */
+    }
+    if (xr32(x->op, 0x04) & (1U << 11)) {
+        kprintf("[XHCI] %02x:%02x.%u controller stayed CNR after reset\n", d->bus, d->dev, d->func);
+        return;
+    }
 
     xw32(x->op, 0x38, x->max_slots); /* CONFIG */
     x->dcbaa    = (uint64_t *)dma_alloc_coherent(4096, &x->dcbaa_phys);
@@ -908,6 +1081,28 @@ int xhci_driver_init(void) {
     x->erst     = dma_alloc_coherent(4096, &x->erst_phys);
     x->cmd_cycle = 1; x->evt_cycle = 1;
 
+    /* Allocate Scratchpad Buffers (required by real Intel/AMD xHCI controllers!) */
+    uint32_t max_sp_hi = (hcs2 >> 21) & 0x1FU;
+    uint32_t max_sp_lo = (hcs2 >> 27) & 0x1FU;
+    uint32_t max_sp = (max_sp_hi << 5) | max_sp_lo;
+    if (max_sp > 0) {
+        uint32_t ps_reg = xr32(x->op, 0x08);
+        uint32_t sp_page_sz = 4096U;
+        for (int b = 0; b < 16; b++) {
+            if (ps_reg & (1U << b)) { sp_page_sz = 4096U << b; break; }
+        }
+        size_t arr_sz = ((size_t)max_sp * 8U + 4095U) & ~(size_t)4095U;
+        x->sp_arr = (uint64_t *)dma_alloc_coherent(arr_sz, &x->sp_arr_phys);
+        if (x->sp_arr) {
+            for (uint32_t i = 0; i < max_sp; i++) {
+                uint64_t sp_phys = 0;
+                (void)dma_alloc_coherent(sp_page_sz, &sp_phys);
+                x->sp_arr[i] = sp_phys;
+            }
+            x->dcbaa[0] = x->sp_arr_phys;
+        }
+    }
+
     uint64_t *erst_e = (uint64_t *)x->erst;
     erst_e[0] = x->evt_phys;
     erst_e[1] = XHCI_RING_SIZE;
@@ -915,16 +1110,42 @@ int xhci_driver_init(void) {
     xw64(x->op, 0x30, x->dcbaa_phys);
     xw64(x->op, 0x18, x->cmd_phys | 1ULL); /* CRCR RCS=1 */
     xw32(x->rt, 0x28, 1);                  /* ERSTSZ */
-    xw64(x->rt, 0x38, x->evt_phys);        /* ERDP */
     xw64(x->rt, 0x30, x->erst_phys);       /* ERSTBA */
+    xw64(x->rt, 0x38, x->evt_phys);        /* ERDP */
     xw32(x->rt, 0x20, 2);                  /* IMAN enable */
+    __sync_synchronize();
     xw32(x->op, 0x00, 1U | (1U << 2));     /* RS=1, INTE=1 */
 
-    kprintf("[XHCI] USB 3.x online: %u slots, %u ports, ctx=%uB\n",
-            x->max_slots, x->max_ports, x->ctx_size);
-    timer_sleep_ms(10);
+    g_xhci_count++;
+    kprintf("[XHCI] #%d %02x:%02x.%u (%04x:%04x) online: %u slots, %u ports, ctx=%uB, scratch=%u\n",
+            g_xhci_count - 1, d->bus, d->dev, d->func, d->vendor_id, d->device_id,
+            x->max_slots, x->max_ports, x->ctx_size, max_sp);
+
+    /* Ensure all root hub ports are powered and wait for link training / CCS settle */
+    for (uint8_t p = 1; p <= x->max_ports && p <= 32; p++) {
+        volatile uint8_t *pr = x->op + 0x400 + (uint32_t)(p - 1) * 0x10;
+        uint32_t ps = xr32(pr, 0);
+        if (!(ps & (1U << 9))) {
+            xw32(pr, 0, (ps & 0x0E00C3E0U) | (1U << 9));
+        }
+    }
+    timer_sleep_ms(100);
     for (uint8_t p = 1; p <= x->max_ports && p <= 32; p++) {
         xhci_enum_port(x, p);
+    }
+}
+
+int xhci_driver_init(void) {
+    g_xhci_count = 0;
+    for (int i = 0; i < pci_dev_count(); i++) {
+        const pci_dev_t *p = pci_get_dev(i);
+        if (p && p->class_code == 0x0C && p->subclass == 0x03 && p->prog_if == 0x30) {
+            xhci_probe_one(p);
+        }
+    }
+    if (g_xhci_count == 0) {
+        kprintf("[XHCI] No USB 3.x xHCI controller found\n");
+        return 0;
     }
     hid_register_poller(usb_hid_poll_all);
     return 0;

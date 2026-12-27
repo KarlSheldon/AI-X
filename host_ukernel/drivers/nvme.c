@@ -147,7 +147,7 @@ static int nvme_blk_flush(uk_blk_dev_t *dev) {
 }
 
 static void nvme_probe_one(const pci_dev_t *d) {
-    if (g_nvme_count >= 4 || !d->bar[0]) return;
+    if (g_nvme_count >= 4 || !d->bar[0] || d->bar_is_io[0]) return;
     pci_enable_busmaster(d);
     vmm_map_mmio(d->bar[0], 0x4000);
 
@@ -160,7 +160,11 @@ static void nvme_probe_one(const pci_dev_t *d) {
     /* Disable controller */
     nvme_w32(c, NVME_REG_INTMS, 0xFFFFFFFFU);
     nvme_w32(c, NVME_REG_CC, 0);
-    for (int t = 0; t < 1000000 && (nvme_r32(c, NVME_REG_CSTS) & 1U); t++) cpu_pause();
+    uint64_t dis_t0 = timer_ms();
+    for (uint32_t t = 0; t < 2000000U && (nvme_r32(c, NVME_REG_CSTS) & 1U); t++) {
+        if ((timer_ms() - dis_t0) >= 2000ULL) break;
+        cpu_pause();
+    }
 
     /* Allocate Admin & IO queues + 4 KiB DMA bounce buffer */
     c->asq = (nvme_sqe_t *)dma_alloc_coherent(4096, &c->asq_phys);
@@ -180,12 +184,15 @@ static void nvme_probe_one(const pci_dev_t *d) {
     /* Enable controller: CSS=NVM(0), MPS=4KB(0), IOSQES=6 (64B), IOCQES=4 (16B), EN=1 */
     nvme_w32(c, NVME_REG_CC, (6U << 16) | (4U << 20) | 1U);
     int ready = 0;
-    for (int t = 0; t < 2000000; t++) {
+    uint64_t rdy_t0 = timer_ms();
+    for (uint32_t t = 0; t < 20000000U; t++) {
         if (nvme_r32(c, NVME_REG_CSTS) & 1U) { ready = 1; break; }
+        if ((t & 0x3FFFU) == 0 && (timer_ms() - rdy_t0) >= 3000ULL) break;
         cpu_pause();
     }
     if (!ready) {
-        kprintf("[NVME] Controller %02x:%02x.%u failed to become ready\n", d->bus, d->dev, d->func);
+        kprintf("[NVME] Controller %02x:%02x.%u failed to become ready (CSTS=0x%x)\n",
+                d->bus, d->dev, d->func, nvme_r32(c, NVME_REG_CSTS));
         return;
     }
 

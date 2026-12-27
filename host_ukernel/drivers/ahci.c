@@ -62,8 +62,18 @@ static int g_cd_count = 0;
 static inline uint32_t pr32(volatile uint8_t *p, uint32_t off) { return *(volatile uint32_t *)(p + off); }
 static inline void pw32(volatile uint8_t *p, uint32_t off, uint32_t v) { *(volatile uint32_t *)(p + off) = v; }
 
+static int ahci_wait_ready(volatile uint8_t *port, uint64_t timeout_ms) {
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < 5000000U; t++) {
+        if ((pr32(port, PX_TFD) & 0x88U) == 0) return 0;
+        if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= timeout_ms) return -1;
+        cpu_pause();
+    }
+    return -1;
+}
+
 static int ahci_issue_cmd(ahci_disk_t *dk, uint8_t ata_cmd, uint64_t lba, uint16_t sectors, bool write) {
-    for (int t = 0; t < 1000000 && (pr32(dk->port, PX_TFD) & 0x88); t++) cpu_pause();
+    if (ahci_wait_ready(dk->port, 1000ULL) != 0) return -1;
     pw32(dk->port, PX_IS, 0xFFFFFFFFU);
 
     kmemset(dk->tbl, 0, sizeof(ahci_cmd_tbl_t));
@@ -94,17 +104,20 @@ static int ahci_issue_cmd(ahci_disk_t *dk, uint8_t ata_cmd, uint64_t lba, uint16
     __sync_synchronize();
 
     pw32(dk->port, PX_CI, 1U);
-    for (int t = 0; t < 5000000; t++) {
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < 20000000U; t++) {
         if ((pr32(dk->port, PX_CI) & 1U) == 0) {
             return (pr32(dk->port, PX_IS) & (1U << 30)) ? -1 : 0;
         }
+        if (pr32(dk->port, PX_IS) & (1U << 30)) return -1;
+        if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= 2000ULL) return -1;
         cpu_pause();
     }
     return -1;
 }
 
 static int ahci_issue_atapi(ahci_disk_t *dk, const uint8_t cdb[12], uint32_t bytes) {
-    for (int t = 0; t < 1000000 && (pr32(dk->port, PX_TFD) & 0x88); t++) cpu_pause();
+    if (ahci_wait_ready(dk->port, 500ULL) != 0) return -1;
     pw32(dk->port, PX_IS, 0xFFFFFFFFU);
 
     kmemset(dk->tbl, 0, sizeof(ahci_cmd_tbl_t));
@@ -132,12 +145,15 @@ static int ahci_issue_atapi(ahci_disk_t *dk, const uint8_t cdb[12], uint32_t byt
     __sync_synchronize();
 
     pw32(dk->port, PX_CI, 1U);
-    for (int t = 0; t < 5000000; t++) {
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < 20000000U; t++) {
         if ((pr32(dk->port, PX_CI) & 1U) == 0) {
             if (pr32(dk->port, PX_IS) & (1U << 30)) return -1;
             if (pr32(dk->port, PX_TFD) & 0x01U) return -1;
             return 0;
         }
+        if (pr32(dk->port, PX_IS) & (1U << 30)) return -1;
+        if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= 500ULL) return -1;
         cpu_pause();
     }
     return -1;
@@ -273,12 +289,17 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
             /* Clear initial UNIT ATTENTION and read media capacity */
             uint64_t total_secs512 = 0;
             uint32_t blk_sz = 2048U;
-            for (int tries = 0; tries < 5; tries++) {
+            for (int tries = 0; tries < 2; tries++) {
                 uint8_t tur[12]; kmemset(tur, 0, sizeof(tur));
                 if (ahci_issue_atapi(dk, tur, 0) != 0) {
+                    /* If PX_CI is still stuck (timed out), stop and skip empty optical drive */
+                    if (pr32(dk->port, PX_CI) & 1U) break;
                     uint8_t rs[12]; kmemset(rs, 0, sizeof(rs));
                     rs[0] = 0x03; rs[4] = 18;
-                    (void)ahci_issue_atapi(dk, rs, 18);
+                    kmemset(dk->dma_buf, 0, 18);
+                    if (ahci_issue_atapi(dk, rs, 18) == 0 && (dk->dma_buf[2] & 0x0FU) == 0x02U) {
+                        break; /* NO MEDIA / NOT READY */
+                    }
                     timer_sleep_ms(5);
                 }
                 uint8_t cap[12]; kmemset(cap, 0, sizeof(cap));
@@ -294,9 +315,13 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
                     total_secs512 = (uint64_t)(last_lba + 1U) * (uint64_t)(blk_sz / 512U);
                     break;
                 }
+                if (pr32(dk->port, PX_CI) & 1U) break;
                 timer_sleep_ms(10);
             }
-            if (total_secs512 == 0) continue; /* no disc inserted */
+            if (total_secs512 == 0) {
+                pw32(port, PX_CMD, pr32(port, PX_CMD) & ~((1U << 0) | (1U << 4)));
+                continue; /* no disc inserted */
+            }
             dk->atapi_blk_sz = blk_sz;
             ksnprintf(dk->blk.name, sizeof(dk->blk.name), "cd%d", g_cd_count++);
             kstrncpy(dk->blk.model, model[0] ? model : "SATA CD-ROM", sizeof(dk->blk.model));

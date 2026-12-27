@@ -131,7 +131,7 @@ void pci_init(void) {
         uint64_t span = (uint64_t)(g_acpi.mcfg_bus_end - g_acpi.mcfg_bus_start + 1) << 20;
         vmm_map_mmio(g_acpi.mcfg_ecam_phys, span > 0x10000000ULL ? 0x10000000ULL : span);
     }
-    for (int bus = 0; bus < 8; bus++) {
+    for (int bus = 0; bus < 256; bus++) {
         for (int dev = 0; dev < 32; dev++) {
             uint32_t id = pci_cfg_read32((uint8_t)bus, (uint8_t)dev, 0, 0);
             if ((id & 0xFFFFU) == 0xFFFFU) continue;
