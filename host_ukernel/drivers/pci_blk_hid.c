@@ -93,8 +93,9 @@ static void pci_probe_func(uint8_t bus, uint8_t dev, uint8_t func) {
                 }
             }
         }
-        /* Safely size memory BARs on display controllers (class 0x03) for VRAM/aperture detection */
-        if (d->class_code == 0x03U) {
+        /* Safely size memory BARs on display controllers (class 0x03) for VRAM/aperture detection.
+         * Skip VMware/VirtualBox VMSVGA (15ad:0405) so we never toggle MEM decode off on an active GOP BAR. */
+        if (d->class_code == 0x03U && !(d->vendor_id == 0x15ADU && d->device_id == 0x0405U)) {
             uint16_t cmd_orig = pci_cfg_read16(bus, dev, func, 0x04);
             pci_cfg_write16(bus, dev, func, 0x04, (uint16_t)(cmd_orig & ~0x0002U));
             for (int b = 0; b < 6; b++) {

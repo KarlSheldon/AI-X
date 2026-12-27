@@ -213,7 +213,7 @@ static void ahci_extract_model(const uint16_t *id, char model[40]) {
 
 static void ahci_probe_ctrl(const pci_dev_t *d) {
     uint64_t abar = d->bar[5];
-    if (!abar) return;
+    if (!abar || d->bar_is_io[5]) return;
     pci_enable_busmaster(d);
     vmm_map_mmio(abar, 0x2000);
     volatile uint8_t *hba = (volatile uint8_t *)(uintptr_t)abar;
@@ -261,6 +261,7 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         pw32(port, PX_IS,   0xFFFFFFFFU);
         for (int t = 0; t < 500000 && (pr32(port, PX_TFD) & 0x88); t++) cpu_pause();
         pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 4)); /* FRE */
+        for (int t = 0; t < 500000 && !(pr32(port, PX_CMD) & (1U << 14)); t++) cpu_pause(); /* wait FR */
         pw32(port, PX_CMD,  pr32(port, PX_CMD) | (1U << 0)); /* ST */
 
         if (is_atapi) {

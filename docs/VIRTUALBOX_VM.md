@@ -47,3 +47,11 @@ Pre-built **VirtualBox 6.1 / 7.0 / 7.1** images are available for Windows 11, ma
 VirtualBox disables COM1 by default; AmigaOS68k auto-detects its absence cleanly. To capture kernel/CLI logs:
 1. Open **Settings → Serial Ports → Port 1**.
 2. Check **Enable Serial Port** (`COM1`, `IRQ 4`, `0x3F8`), set **Port Mode** to **Raw File**, and choose a log path.
+
+## Troubleshooting
+If the VM window opens and closes immediately, or shows a black screen:
+1. **Check `VBox.log`:** In VirtualBox Manager, right-click `AmigaOS68k-Workbench32` → **Show Log…** (or open `%USERPROFILE%\VirtualBox VMs\AmigaOS68k-Workbench32\Logs\VBox.log` on Windows, `~/VirtualBox VMs/AmigaOS68k-Workbench32/Logs/VBox.log` on Linux/macOS).
+2. **Graphics controller:** Try switching **Settings → Display → Graphics Controller** from `VMSVGA` to `VBoxVGA` (or `VBoxSVGA`) with `64 MB` VRAM and **3D Acceleration** disabled.
+3. **Windows 11 Hyper-V / Memory Integrity (NEM):** If VirtualBox shows the green turtle icon in the status bar, Windows Hyper-V/Core Isolation is active and running VirtualBox through the slower NEM fallback. Keep **Nested Paging** enabled, or test with `1` vCPU.
+4. **Audio backend:** If host audio initialization crashes VirtualBoxVM, temporarily uncheck **Settings → Audio → Enable Audio** to isolate the issue.
+

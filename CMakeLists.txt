@@ -177,10 +177,10 @@ if(BUILD_UEFI_TARGET)
     add_custom_command(
         OUTPUT ${BOOTX64_EFI}
         COMMAND ${CLANG_EXE} --target=x86_64-unknown-windows -ffreestanding -fno-stack-protector
-                -mno-red-zone -fshort-wchar -O2 -Wall
+                -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fshort-wchar -O2 -Wall
                 -c ${CMAKE_SOURCE_DIR}/boot/efi/bootx64.c -o ${BOOTX64_OBJ}
         COMMAND ${LLD_LINK_EXE} /subsystem:efi_application /entry:efi_main /nodefaultlib
-                /out:${BOOTX64_EFI} ${BOOTX64_OBJ}
+                /dynamicbase:no /out:${BOOTX64_EFI} ${BOOTX64_OBJ}
         DEPENDS boot/efi/bootx64.c boot/efi/efi_types.h host_ukernel/include/bootinfo.h
     )
     add_custom_target(bootx64_efi ALL DEPENDS ${BOOTX64_EFI})

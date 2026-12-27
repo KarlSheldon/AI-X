@@ -13,6 +13,59 @@ static void mem_copy(void *dst, const void *src, EFI_UINTN n) {
     while (n--) *d++ = *s++;
 }
 
+static void mem_move(void *dst, const void *src, EFI_UINTN n) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    if (d == s || n == 0) return;
+    if (d < s) {
+        while (n--) *d++ = *s++;
+    } else {
+        d += n;
+        s += n;
+        while (n--) *--d = *--s;
+    }
+}
+
+static int ranges_overlap(uint64_t a0, uint64_t a1, uint64_t b0, uint64_t b1) {
+    return (a0 < b1) && (b0 < a1);
+}
+
+static int is_reclaimable_type(uint32_t t) {
+    return (t == BI_MEM_CONVENTIONAL || t == BI_MEM_LOADER_CODE ||
+            t == BI_MEM_LOADER_DATA || t == BI_MEM_BS_CODE || t == BI_MEM_BS_DATA);
+}
+
+static int check_bounce_safe(const BootInfo *bi, uint64_t dst, uint64_t sz,
+                             uint64_t img_base, uint64_t img_sz,
+                             uint64_t mmap_phys, uint64_t mmap_sz) {
+    uint64_t end = dst + sz;
+    if (end <= dst) return 0;
+    if (img_sz && ranges_overlap(dst, end, img_base, img_base + img_sz)) return 0;
+    if (ranges_overlap(dst, end, (uint64_t)(uintptr_t)bi, (uint64_t)(uintptr_t)bi + sizeof(BootInfo))) return 0;
+    if (ranges_overlap(dst, end, mmap_phys, mmap_phys + mmap_sz)) return 0;
+    if (bi->kickstart_rom.size && ranges_overlap(dst, end, bi->kickstart_rom.phys_addr, bi->kickstart_rom.phys_addr + bi->kickstart_rom.size)) return 0;
+    if (bi->kickstart_ext.size && ranges_overlap(dst, end, bi->kickstart_ext.phys_addr, bi->kickstart_ext.phys_addr + bi->kickstart_ext.size)) return 0;
+    if (bi->initrd.size && ranges_overlap(dst, end, bi->initrd.phys_addr, bi->initrd.phys_addr + bi->initrd.size)) return 0;
+    for (uint32_t i = 0; i < bi->num_kmods; i++) {
+        if (bi->kmods[i].size && ranges_overlap(dst, end, bi->kmods[i].phys_addr, bi->kmods[i].phys_addr + bi->kmods[i].size)) return 0;
+    }
+    /* Every byte of [dst, end) must lie within reclaimable memory types */
+    uint64_t cur = dst;
+    for (uint32_t guard = 0; guard < BOOTINFO_MAX_MMAP && cur < end; guard++) {
+        uint64_t next_cur = cur;
+        for (uint32_t i = 0; i < bi->mmap_count; i++) {
+            const BootMemEntry *e = &bi->mmap[i];
+            if (!is_reclaimable_type(e->type) || e->num_pages == 0) continue;
+            uint64_t s = e->phys_start;
+            uint64_t en = s + e->num_pages * 4096ULL;
+            if (s <= cur && en > next_cur) next_cur = en;
+        }
+        if (next_cur == cur) return 0;
+        cur = next_cur;
+    }
+    return cur >= end;
+}
+
 static int guid_eq(const EFI_GUID *a, const EFI_GUID *b) {
     if (a->Data1 != b->Data1 || a->Data2 != b->Data2 || a->Data3 != b->Data3) return 0;
     for (int i = 0; i < 8; i++) {
@@ -202,16 +255,23 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             }
         }
         if (best_score > 0 && best != gop->Mode->Mode) {
-            gop->SetMode(gop, best);
+            EFI_STATUS gms = gop->SetMode(gop, best);
+            if (EFI_ERROR(gms)) {
+                con_puts(u"[EFI] WARN: GOP SetMode failed: "); con_put_hex(gms); con_puts(u"\r\n");
+            }
         }
-        bi->fb.fb_phys = gop->Mode->FrameBufferBase;
-        bi->fb.fb_size = gop->Mode->FrameBufferSize;
-        bi->fb.width   = gop->Mode->Info->HorizontalResolution;
-        bi->fb.height  = gop->Mode->Info->VerticalResolution;
-        bi->fb.pitch   = gop->Mode->Info->PixelsPerScanLine;
-        bi->fb.format  = (gop->Mode->Info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)
-                         ? BI_FB_FMT_RGBX8888 : BI_FB_FMT_BGRX8888;
-        con_puts(u"[EFI] GOP FB: "); con_put_hex(bi->fb.fb_phys); con_puts(u"\r\n");
+        if (gop->Mode->FrameBufferBase != 0 && gop->Mode->FrameBufferSize > 0) {
+            bi->fb.fb_phys = gop->Mode->FrameBufferBase;
+            bi->fb.fb_size = gop->Mode->FrameBufferSize;
+            bi->fb.width   = gop->Mode->Info->HorizontalResolution;
+            bi->fb.height  = gop->Mode->Info->VerticalResolution;
+            bi->fb.pitch   = gop->Mode->Info->PixelsPerScanLine;
+            bi->fb.format  = (gop->Mode->Info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)
+                             ? BI_FB_FMT_RGBX8888 : BI_FB_FMT_BGRX8888;
+            con_puts(u"[EFI] GOP FB: "); con_put_hex(bi->fb.fb_phys); con_puts(u"\r\n");
+        } else {
+            con_puts(u"[EFI] WARN: GOP reported empty framebuffer\r\n");
+        }
     } else {
         con_puts(u"[EFI] WARN: GOP unavailable, continuing serial-only\r\n");
     }
@@ -221,20 +281,20 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_GUID li_guid = gEfiLoadedImageProtocolGuid;
     st = gBS->HandleProtocol(ImageHandle, &li_guid, (void **)&li);
     if (EFI_ERROR(st) || !li) {
-        con_puts(u"FATAL: LoadedImage failed\r\n");
+        con_puts(u"FATAL: LoadedImage failed: "); con_put_hex(st); con_puts(u"\r\n");
         for (;;) __asm__ volatile("hlt");
     }
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *sfs = NULL;
     EFI_GUID sfs_guid = gEfiSimpleFileSystemProtocolGuid;
     st = gBS->HandleProtocol(li->DeviceHandle, &sfs_guid, (void **)&sfs);
     if (EFI_ERROR(st) || !sfs) {
-        con_puts(u"FATAL: SimpleFS failed\r\n");
+        con_puts(u"FATAL: SimpleFS failed: "); con_put_hex(st); con_puts(u"\r\n");
         for (;;) __asm__ volatile("hlt");
     }
     EFI_FILE_PROTOCOL *root = NULL;
     st = sfs->OpenVolume(sfs, &root);
     if (EFI_ERROR(st) || !root) {
-        con_puts(u"FATAL: OpenVolume failed\r\n");
+        con_puts(u"FATAL: OpenVolume failed: "); con_put_hex(st); con_puts(u"\r\n");
         for (;;) __asm__ volatile("hlt");
     }
 
@@ -242,7 +302,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     uint64_t elf_phys = 0, elf_size = 0;
     st = load_file_pages(root, u"\\boot\\ukernel.elf", &elf_phys, &elf_size);
     if (EFI_ERROR(st)) {
-        con_puts(u"FATAL: missing \\boot\\ukernel.elf\r\n");
+        con_puts(u"FATAL: missing \\boot\\ukernel.elf: "); con_put_hex(st); con_puts(u"\r\n");
         for (;;) __asm__ volatile("hlt");
     }
     Elf64_Ehdr *eh = (Elf64_Ehdr *)elf_phys;
@@ -262,28 +322,38 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
     uint64_t load_base = min_p & ~0xFFFULL;
     uint64_t load_end  = (max_p + 0xFFFULL) & ~0xFFFULL;
-    EFI_UINTN kpages   = (load_end - load_base) / 4096ULL;
+    uint64_t load_sz   = load_end - load_base;
+    EFI_UINTN kpages   = load_sz / 4096ULL;
     EFI_PHYSICAL_ADDRESS kaddr = load_base;
+    EFI_PHYSICAL_ADDRESS stage_addr = load_base;
+    int bounce_needed = 0;
     st = gBS->AllocatePages(EFI_ALLOCATE_ADDRESS, EfiLoaderData, kpages, &kaddr);
     if (EFI_ERROR(st)) {
-        /* Fallback: relocate? No, report exact range */
-        con_puts(u"FATAL: AllocatePages at kernel paddr failed: ");
-        con_put_hex(load_base); con_puts(u" size "); con_put_hex(load_end - load_base);
-        con_puts(u"\r\n");
-        for (;;) __asm__ volatile("hlt");
+        con_puts(u"[EFI] WARN: 0x200000 busy ("); con_put_hex(st);
+        con_puts(u"), staging kernel for post-ExitBootServices copy\r\n");
+        stage_addr = 0;
+        st = gBS->AllocatePages(EFI_ALLOCATE_ANY_PAGES, EfiLoaderData, kpages, &stage_addr);
+        if (EFI_ERROR(st)) {
+            con_puts(u"FATAL: AllocatePages kernel staging failed: "); con_put_hex(st);
+            con_puts(u" size "); con_put_hex(load_sz); con_puts(u"\r\n");
+            for (;;) __asm__ volatile("hlt");
+        }
+        bounce_needed = 1;
     }
-    mem_zero((void *)load_base, load_end - load_base);
+    mem_zero((void *)stage_addr, load_sz);
     for (uint16_t i = 0; i < eh->e_phnum; i++) {
         if (ph[i].p_type != PT_LOAD) continue;
         uint64_t pa = ph[i].p_paddr ? ph[i].p_paddr : ph[i].p_vaddr;
         if (ph[i].p_filesz > 0) {
-            mem_copy((void *)pa, (const void *)(elf_phys + ph[i].p_offset), ph[i].p_filesz);
+            mem_copy((void *)(stage_addr + (pa - load_base)),
+                     (const void *)(elf_phys + ph[i].p_offset), ph[i].p_filesz);
         }
     }
     bi->kernel_phys_base = load_base;
-    bi->kernel_size      = load_end - load_base;
+    bi->kernel_size      = load_sz;
     bi->kernel_virt_base = eh->e_entry;
-    con_puts(u"[EFI] ukernel loaded at "); con_put_hex(load_base);
+    con_puts(u"[EFI] ukernel loaded at "); con_put_hex(stage_addr);
+    if (bounce_needed) { con_puts(u" -> bounce "); con_put_hex(load_base); }
     con_puts(u" entry "); con_put_hex(eh->e_entry); con_puts(u"\r\n");
 
     /* Load optional Kickstart 3.1 ROMs & initrd */
@@ -341,20 +411,22 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     con_puts(u"[EFI] Calling ExitBootServices & entering x86_64 microkernel...\r\n");
 
     /* Allocate memory map buffer BEFORE GetMemoryMap/ExitBootServices */
-    EFI_UINTN mmap_buf_sz = 65536;
+    EFI_UINTN mmap_buf_sz = 131072;
     EFI_PHYSICAL_ADDRESS mmap_phys = 0;
     st = gBS->AllocatePages(EFI_ALLOCATE_ANY_PAGES, EfiLoaderData, mmap_buf_sz / 4096ULL, &mmap_phys);
     if (EFI_ERROR(st)) {
+        con_puts(u"FATAL: AllocatePages mmap failed: "); con_put_hex(st); con_puts(u"\r\n");
         for (;;) __asm__ volatile("hlt");
     }
 
     /* NO console output between GetMemoryMap and ExitBootServices! */
     EFI_UINTN map_key = 0, desc_sz = 0;
     uint32_t desc_ver = 0;
-    for (int attempt = 0; attempt < 4; attempt++) {
+    int bounce_unsafe = 0;
+    for (int attempt = 0; attempt < 16; attempt++) {
         EFI_UINTN sz = mmap_buf_sz;
         st = gBS->GetMemoryMap(&sz, (EFI_MEMORY_DESCRIPTOR *)mmap_phys, &map_key, &desc_sz, &desc_ver);
-        if (EFI_ERROR(st)) continue;
+        if (EFI_ERROR(st) || desc_sz == 0) continue;
 
         /* Copy entries into BootInfo */
         uint32_t count = (uint32_t)(sz / desc_sz);
@@ -371,23 +443,38 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                 bi->mmap[out].attribute  = d->Attribute;
                 out++;
             }
-            if (d->Type == BI_MEM_CONVENTIONAL || d->Type == BI_MEM_LOADER_CODE ||
-                d->Type == BI_MEM_LOADER_DATA || d->Type == BI_MEM_BS_CODE ||
-                d->Type == BI_MEM_BS_DATA) {
+            if (is_reclaimable_type(d->Type)) {
                 usable += d->NumberOfPages * 4096ULL;
             }
         }
         bi->mmap_count = out;
         bi->total_usable_bytes = usable;
 
+        if (bounce_needed) {
+            if (!check_bounce_safe(bi, load_base, load_sz,
+                                   (uint64_t)(uintptr_t)li->ImageBase, li->ImageSize,
+                                   mmap_phys, mmap_buf_sz)) {
+                bounce_unsafe = 1;
+                break;
+            }
+        }
+
         st = gBS->ExitBootServices(ImageHandle, map_key);
         if (!EFI_ERROR(st)) break;
     }
+    if (bounce_unsafe) {
+        con_puts(u"FATAL: 0x200000 overlaps reserved/runtime/module memory; cannot bounce\r\n");
+        for (;;) __asm__ volatile("hlt");
+    }
     if (EFI_ERROR(st)) {
+        con_puts(u"FATAL: ExitBootServices failed: "); con_put_hex(st); con_puts(u"\r\n");
         for (;;) __asm__ volatile("hlt");
     }
 
     __asm__ volatile("cli");
+    if (bounce_needed) {
+        mem_move((void *)load_base, (const void *)stage_addr, load_sz);
+    }
     kernel_entry_t entry = (kernel_entry_t)(uintptr_t)eh->e_entry;
     entry(bi);
 

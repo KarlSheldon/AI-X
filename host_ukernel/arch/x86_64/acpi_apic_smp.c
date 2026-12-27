@@ -92,24 +92,45 @@ void acpi_init(uint64_t rsdp_phys) {
         g_acpi.cpu_count = 1;
         return;
     }
+    vmm_map_mmio(rsdp_phys, 0x1000);
     const acpi_rsdp_t *rsdp = (const acpi_rsdp_t *)(uintptr_t)rsdp_phys;
     if (kmemcmp(rsdp->sig, "RSD PTR ", 8) != 0) {
         g_acpi.cpu_count = 1;
         return;
     }
     if (rsdp->revision >= 2 && rsdp->xsdt_addr) {
+        vmm_map_mmio(rsdp->xsdt_addr, 0x1000);
         const acpi_sdt_hdr_t *xsdt = (const acpi_sdt_hdr_t *)(uintptr_t)rsdp->xsdt_addr;
-        uint32_t entries = (xsdt->length - sizeof(acpi_sdt_hdr_t)) / 8;
-        const uint64_t *ptrs = (const uint64_t *)((const uint8_t *)xsdt + sizeof(acpi_sdt_hdr_t));
-        for (uint32_t i = 0; i < entries; i++) {
-            dispatch_sdt((const acpi_sdt_hdr_t *)(uintptr_t)ptrs[i]);
+        if (xsdt->length >= sizeof(acpi_sdt_hdr_t) && xsdt->length < 0x100000U) {
+            vmm_map_mmio(rsdp->xsdt_addr, xsdt->length);
+            uint32_t entries = (xsdt->length - (uint32_t)sizeof(acpi_sdt_hdr_t)) / 8U;
+            const uint64_t *ptrs = (const uint64_t *)((const uint8_t *)xsdt + sizeof(acpi_sdt_hdr_t));
+            for (uint32_t i = 0; i < entries; i++) {
+                if (!ptrs[i]) continue;
+                vmm_map_mmio(ptrs[i], 0x1000);
+                const acpi_sdt_hdr_t *sh = (const acpi_sdt_hdr_t *)(uintptr_t)ptrs[i];
+                if (sh->length >= sizeof(acpi_sdt_hdr_t) && sh->length < 0x100000U) {
+                    vmm_map_mmio(ptrs[i], sh->length);
+                    dispatch_sdt(sh);
+                }
+            }
         }
     } else if (rsdp->rsdt_addr) {
+        vmm_map_mmio(rsdp->rsdt_addr, 0x1000);
         const acpi_sdt_hdr_t *rsdt = (const acpi_sdt_hdr_t *)(uintptr_t)rsdp->rsdt_addr;
-        uint32_t entries = (rsdt->length - sizeof(acpi_sdt_hdr_t)) / 4;
-        const uint32_t *ptrs = (const uint32_t *)((const uint8_t *)rsdt + sizeof(acpi_sdt_hdr_t));
-        for (uint32_t i = 0; i < entries; i++) {
-            dispatch_sdt((const acpi_sdt_hdr_t *)(uintptr_t)ptrs[i]);
+        if (rsdt->length >= sizeof(acpi_sdt_hdr_t) && rsdt->length < 0x100000U) {
+            vmm_map_mmio(rsdp->rsdt_addr, rsdt->length);
+            uint32_t entries = (rsdt->length - (uint32_t)sizeof(acpi_sdt_hdr_t)) / 4U;
+            const uint32_t *ptrs = (const uint32_t *)((const uint8_t *)rsdt + sizeof(acpi_sdt_hdr_t));
+            for (uint32_t i = 0; i < entries; i++) {
+                if (!ptrs[i]) continue;
+                vmm_map_mmio(ptrs[i], 0x1000);
+                const acpi_sdt_hdr_t *sh = (const acpi_sdt_hdr_t *)(uintptr_t)ptrs[i];
+                if (sh->length >= sizeof(acpi_sdt_hdr_t) && sh->length < 0x100000U) {
+                    vmm_map_mmio(ptrs[i], sh->length);
+                    dispatch_sdt(sh);
+                }
+            }
         }
     }
     if (g_acpi.cpu_count == 0) g_acpi.cpu_count = 1;
@@ -170,13 +191,16 @@ static void pic_disable(void) {
 
 void apic_init(void) {
     pic_disable();
-    vmm_map_mmio(g_acpi.lapic_phys, 0x1000);
-    vmm_map_mmio(g_acpi.ioapic_phys, 0x1000);
     /* Enable LAPIC via MSR 0x1B */
     uint64_t apic_base = rdmsr(0x1B);
     apic_base |= (1ULL << 11);
+    if (apic_base & (1ULL << 10)) {
+        kprintf("[APIC] WARN: x2APIC enabled by firmware; MMIO LAPIC path may need x2APIC MSRs\n");
+    }
     wrmsr(0x1B, apic_base);
     g_acpi.lapic_phys = apic_base & 0xFFFFF000ULL;
+    vmm_map_mmio(g_acpi.lapic_phys, 0x1000);
+    vmm_map_mmio(g_acpi.ioapic_phys, 0x1000);
     /* Spurious vector 255 + software enable */
     lapic_write(LAPIC_SVR, 0x1FF);
 }
