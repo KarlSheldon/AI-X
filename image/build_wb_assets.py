@@ -694,7 +694,8 @@ def main():
         "C", "S", "L", "L/FileSystem_Trans", "Libs", "Libs/Picasso96", "Rexxc", "Expansion",
         "Fonts", "Fonts/_Bullet", "Fonts/_TrueType", "Fonts/_OpenType",
         "Prefs", "Prefs/Presets", "Prefs/Presets/Backdrops", "Prefs/Presets/Pointers",
-        "Prefs/Presets/Sounds", "Prefs/Presets/Palettes", "Prefs/Env-Archive/Sys",
+        "Prefs/Presets/Sounds", "Prefs/Presets/Palettes", "Prefs/Presets/IconSets",
+        "Prefs/Env-Archive/Sys",
         "System", "Tools", "Tools/Commodities", "Utilities", "WBStartup",
         "Devs", "Devs/DataTypes", "Devs/Monitors", "Devs/DOSDrivers", "Devs/Keymaps", "Devs/Printers", "Devs/AHI", "Devs/AudioModes", "Devs/MIDI", "Devs/Scanners",
         "Storage", "Storage/Monitors", "Storage/DOSDrivers", "Storage/Keymaps", "Storage/Printers", "Storage/DataTypes",
@@ -2060,6 +2061,25 @@ def main():
     with open(os.path.join(envarc_sys, "reaction.prefs"), "wb") as f:
         f.write(build_iff_pref([(b"RACT", bytes(ract_b)), (b"RXEX", struct.pack(">IBBBB", 1, 1, 0, 0, 0))]))
 
+    # 18. iconset.prefs (ICST 64B: id=3 os32, flags=1 override) + 9 clean-room icon sets
+    icst_b = bytearray(64)
+    struct.pack_into(">II", icst_b, 0, 3, 1)
+    _put_s(icst_b, 8, 32, "os32")
+    with open(os.path.join(envarc_sys, "iconset.prefs"), "wb") as f:
+        f.write(build_iff_pref([(b"ICST", bytes(icst_b))]))
+    _script_dir = os.path.dirname(os.path.abspath(__file__))
+    if _script_dir not in sys.path:
+        sys.path.insert(0, _script_dir)
+    import build_iconsets
+    build_iconsets.build_all_iconsets(os.path.join(sys_dir, "Prefs", "Presets", "IconSets"))
+    with open(os.path.join(sys_dir, "Locale", "Help", "english", "ICONSET.help"), "w") as f:
+        f.write(
+            "ICONSET — Ai XBench 64 v0.7 Icon Set Selector\n"
+            "Usage: ICONSET [LIST | SHOW | SET <slug|name|id> [SAVE] [BORDERLESS|FRAMED] | MATCH [SAVE] | RESCAN]\n"
+            "Built-in clean-room sets: os13, os20, os31, os32, os4, mac, windows, beos, next.\n"
+            "Custom packs placed in SYS:Prefs/Presets/IconSets/<Name>/ are auto-discovered.\n"
+        )
+
     # 6. Authentic Sample Media Files (Colour + Monochrome)
     samp = os.path.join(sys_dir, "Samples")
     boing = make_boing_frame(192, 144, 0)
@@ -3053,6 +3073,7 @@ def main():
         ("Tools/Commodities", (155,75,160)), ("Prefs", (185,65,65)), ("Prefs/Presets", (175,90,90)),
         ("Prefs/Presets/Backdrops", (140,100,175)), ("Prefs/Presets/Pointers", (220,90,70)),
         ("Prefs/Presets/Sounds", (65,165,90)), ("Prefs/Presets/Palettes", (215,130,50)),
+        ("Prefs/Presets/IconSets", (75,145,220)),
         ("Prefs/Env-Archive/Sys", (165,85,120)),
         ("Fonts", (110,110,190)), ("Fonts/_Bullet", (130,115,195)),
         ("Fonts/_TrueType", (120,125,205)), ("Fonts/_OpenType", (105,130,210)),
@@ -3115,7 +3136,7 @@ def main():
             ("WBPattern",(80,155,145)), ("Pointer",(230,90,60)), ("Time",(70,130,200)), ("Input",(130,130,140)),
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
             ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("GDrive",(55,145,225)), ("MUI",(105,75,180)), ("Memory",(60,150,155)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
-            ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)), ("Themes",(95,125,210)),
+            ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)), ("Themes",(95,125,210)), ("IconSets",(75,145,220)),
         ],
         "MUI": [
             ("MUI",(105,75,180)), ("PSI",(85,125,195)),

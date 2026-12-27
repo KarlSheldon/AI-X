@@ -191,6 +191,15 @@ void wb_prefs_apply_all(void) {
         }
     }
 
+    g_wb_prefs.iconset_id = 3;
+    wb_strcpy(g_wb_prefs.iconset_slug, "os32");
+    g_wb_prefs.iconset_override = TRUE;
+    pref_load_pair("iconset.prefs", wb_pref_load_iconset);
+    {
+        extern void iconset_init_from_prefs(void);
+        iconset_init_from_prefs();
+    }
+
     (void)ahi_load_prefs();
 
 #ifdef PFS3_FREESTANDING
@@ -4425,6 +4434,10 @@ typedef struct pref_cli_desc {
     void (*open_gui)(void);
 } pref_cli_desc_t;
 
+void wb_pref_save_iconset_pair(BOOL save_envarc) {
+    pref_save_pair("iconset.prefs", save_envarc, wb_pref_save_iconset);
+}
+
 static const pref_cli_desc_t g_pref_cli_table[] = {
     { "font",       "font.prefs",       wb_pref_load_font,       wb_pref_save_font,       wb_app_prefs_font },
     { "palette",    "palette.prefs",    wb_pref_load_palette,    wb_pref_save_palette,    wb_app_prefs_palette },
@@ -4443,6 +4456,7 @@ static const pref_cli_desc_t g_pref_cli_table[] = {
     { "asl",        "asl.prefs",        wb_pref_load_asl,        wb_pref_save_asl,        wb_app_prefs_asl },
     { "reaction",   "reaction.prefs",   wb_pref_load_reaction,   wb_pref_save_reaction,   wb_app_prefs_reaction },
     { "themes",     "theme.prefs",      wb_pref_load_theme,      wb_pref_save_theme,      wb_app_prefs_themes },
+    { "iconsets",   "iconset.prefs",    wb_pref_load_iconset,    wb_pref_save_iconset,    wb_app_prefs_iconsets },
     { "printer",    "printer.prefs",    NULL,                    NULL,                    wb_app_prefs_printer },
     { NULL, NULL, NULL, NULL, NULL }
 };

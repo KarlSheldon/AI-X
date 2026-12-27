@@ -1862,6 +1862,8 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
     if (k68_stricmp(cmd, "AIXHELP") == 0)      { extern int cmd_aixhelp(const char *); return cmd_aixhelp(args); }
     if (k68_stricmp(cmd, "THEME") == 0)        return dcmd_theme(args);
     if (k68_stricmp(cmd, "THEMES") == 0)       { extern int wb_prefs_cli(const char *, const char *); return wb_prefs_cli("themes", args); }
+    if (k68_stricmp(cmd, "ICONSET") == 0)      return dcmd_iconset(args);
+    if (k68_stricmp(cmd, "ICONSETS") == 0)     { extern int wb_prefs_cli(const char *, const char *); return wb_prefs_cli("iconsets", args); }
     if (k68_stricmp(cmd, "BP7IDE") == 0 || k68_stricmp(cmd, "BP") == 0) return cmd_bp7ide(args);
     if (k68_stricmp(cmd, "FP") == 0)           return exec_any_binary("/usr/bin/fp", (args && args[0]) ? args : "");
     if (k68_stricmp(cmd, "BPC") == 0)          return cmd_bpc(args);

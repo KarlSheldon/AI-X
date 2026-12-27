@@ -56,6 +56,7 @@ WB_SRCS=(
   kickstart/libs/font_ttf_otf.c
   kickstart/libs/graphics_layers.c
   m68k_kernel/gui/gels_bobs_engine.c
+  m68k_kernel/gui/iconset_engine.c
   m68k_kernel/rtg/rtg_cgx_p96.c
   m68k_kernel/audio/ahi_device.c
   m68k_kernel/midi/midi_subsystem.c

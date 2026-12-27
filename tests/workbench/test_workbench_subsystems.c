@@ -4,6 +4,7 @@
 #include <assert.h>
 #include "wb_port.h"
 #include "libraries/toolbar.h"
+#include "iconset_engine.h"
 
 static ULONG g_tb_ev_cls;
 static UWORD g_tb_ev_code;
@@ -5035,6 +5036,87 @@ int main(int argc, char **argv) {
             CHECK(wb_pref_load_theme(tf, &st_l) == 0, "wb_pref_load_theme reads FORM PREF THME");
             CHECK(st_l.theme_id == THEME_BEOS, "theme.prefs round-trip preserved THEME_BEOS");
             remove(tf);
+        }
+    }
+
+    /* Icon Sets Engine (9 clean-room packs) & iconset.prefs (FORM PREF ICST) round-trip */
+    {
+        CHECK(iconset_builtin_count() == 9, "iconset_builtin_count() == 9");
+        CHECK(iconset_count() >= 9, "iconset_count() >= 9");
+        static const char *const slugs[9] = {
+            "os13", "os20", "os31", "os32", "os4", "mac", "windows", "beos", "next"
+        };
+        for (int ii = 0; ii < 9; ii++) {
+            CHECK(iconset_find_by_name(slugs[ii]) == ii, "iconset_find_by_name matches slug");
+            CHECK(iconset_find_by_name(iconset_get_name(ii)) == ii, "iconset_find_by_name matches name");
+        }
+        CHECK(iconset_find_by_name("1.3") == ICONSET_OS13, "alias 1.3 -> ICONSET_OS13");
+        CHECK(iconset_find_by_name("magicwb") == ICONSET_OS31, "alias magicwb -> ICONSET_OS31");
+        CHECK(iconset_find_by_name("glowicons") == ICONSET_OS32, "alias glowicons -> ICONSET_OS32");
+        CHECK(iconset_find_by_name("aqua") == ICONSET_MAC, "alias aqua -> ICONSET_MAC");
+        CHECK(iconset_find_by_name("nextstep") == ICONSET_NEXT, "alias nextstep -> ICONSET_NEXT");
+
+        CHECK(iconset_for_theme_id(THEME_WB13) == ICONSET_OS13, "theme wb13 -> os13");
+        CHECK(iconset_for_theme_id(THEME_WB20) == ICONSET_OS20, "theme wb20 -> os20");
+        CHECK(iconset_for_theme_id(THEME_WB31) == ICONSET_OS32, "theme wb31 -> os32");
+        CHECK(iconset_for_theme_id(THEME_WB4) == ICONSET_OS4, "theme wb4 -> os4");
+        CHECK(iconset_for_theme_id(THEME_MAC_AQUA) == ICONSET_MAC, "theme aqua -> mac");
+        CHECK(iconset_for_theme_id(THEME_WIN11) == ICONSET_WINDOWS, "theme win11 -> windows");
+        CHECK(iconset_for_theme_id(THEME_BEOS) == ICONSET_BEOS, "theme beos -> beos");
+        CHECK(iconset_for_theme_id(THEME_NEXT) == ICONSET_NEXT, "theme next -> next");
+
+        CHECK(iconset_classify_role("SYS:", WBDISK) == ICON_ROLE_DISK, "classify SYS: -> DISK");
+        CHECK(iconset_classify_role("RAM:", WBDISK) == ICON_ROLE_RAMDISK, "classify RAM: -> RAMDISK");
+        CHECK(iconset_classify_role("GDRIVE:", WBDISK) == ICON_ROLE_GDRIVE, "classify GDRIVE: -> GDRIVE");
+        CHECK(iconset_classify_role("SYS:Prefs", WBDRAWER) == ICON_ROLE_DRAWER_PREFS, "classify Prefs -> DRAWER_PREFS");
+        CHECK(iconset_classify_role("SYS:Trashcan", WBGARBAGE) == ICON_ROLE_TRASHCAN, "classify Trashcan -> TRASHCAN");
+        CHECK(iconset_classify_role("SYS:System/Shell", WBTOOL) == ICON_ROLE_SHELL, "classify Shell -> SHELL");
+        CHECK(iconset_classify_role("SYS:Tools/AmigaWeb", WBTOOL) == ICON_ROLE_WEB, "classify AmigaWeb -> WEB");
+        CHECK(iconset_classify_role("SYS:Samples/boing.png", WBPROJECT) == ICON_ROLE_DOC_IMG, "classify .png -> DOC_IMG");
+
+        /* Distinct pixel signatures across key styles */
+        {
+            static const int check_ids[6] = { ICONSET_OS13, ICONSET_OS32, ICONSET_MAC, ICONSET_WINDOWS, ICONSET_BEOS, ICONSET_NEXT };
+            ULONG hashes_drawer[6];
+            ULONG hashes_disk[6];
+            ULONG nrm[ICONSET_IMG_W * ICONSET_IMG_H];
+            ULONG sel[ICONSET_IMG_W * ICONSET_IMG_H];
+            for (int k = 0; k < 6; k++) {
+                ULONG hd = 2166136261U, hk = 2166136261U;
+                CHECK(iconset_render_role_argb(check_ids[k], ICON_ROLE_DRAWER, nrm, sel) == TRUE, "render DRAWER");
+                for (int p = 0; p < ICONSET_IMG_W * ICONSET_IMG_H; p++) hd = (hd ^ nrm[p]) * 16777619U;
+                hashes_drawer[k] = hd;
+                CHECK(iconset_render_role_argb(check_ids[k], ICON_ROLE_DISK, nrm, sel) == TRUE, "render DISK");
+                for (int p = 0; p < ICONSET_IMG_W * ICONSET_IMG_H; p++) hk = (hk ^ nrm[p]) * 16777619U;
+                hashes_disk[k] = hk;
+            }
+            for (int a = 0; a < 6; a++) {
+                for (int b = a + 1; b < 6; b++) {
+                    CHECK(hashes_drawer[a] != hashes_drawer[b], "distinct DRAWER ARGB signature across styles");
+                    CHECK(hashes_disk[a] != hashes_disk[b], "distinct DISK ARGB signature across styles");
+                }
+            }
+        }
+
+        /* IFF FORM PREF ICST round-trip */
+        {
+            wb_prefs_state_t st_s, st_l;
+            const char *ipf = "/tmp/test_iconset.prefs";
+            wb_prefs_init_defaults(&st_s);
+            wb_prefs_init_defaults(&st_l);
+            CHECK(st_s.iconset_id == ICONSET_OS32 && strcmp(st_s.iconset_slug, "os32") == 0,
+                  "default iconset is os32");
+            st_s.iconset_id = ICONSET_BEOS;
+            strcpy(st_s.iconset_slug, "beos");
+            st_s.iconset_override = FALSE;
+            st_s.wb_borderless = TRUE;
+            CHECK(wb_pref_save_iconset(ipf, &st_s) == 0, "wb_pref_save_iconset writes FORM PREF ICST");
+            CHECK(wb_pref_load_iconset(ipf, &st_l) == 0, "wb_pref_load_iconset reads FORM PREF ICST");
+            CHECK(st_l.iconset_id == ICONSET_BEOS && strcmp(st_l.iconset_slug, "beos") == 0,
+                  "iconset.prefs round-trip preserved beos");
+            CHECK(st_l.iconset_override == FALSE && st_l.wb_borderless == TRUE,
+                  "iconset.prefs round-trip preserved override & borderless flags");
+            remove(ipf);
         }
     }
 

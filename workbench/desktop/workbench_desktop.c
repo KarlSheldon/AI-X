@@ -630,6 +630,16 @@ void wb_desktop_refresh_volumes(void) {
     wb_desktop_redraw_all();
 }
 
+static void drawer_scan(drawer_win_t *dw);
+void wb_desktop_reload_icons(void) {
+    if (!g_wb_running) return;
+    populate_desktop_icons();
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i]) drawer_scan(g_drawers[i]);
+    }
+    intuition_redraw_all();
+}
+
 static void draw_icon_with_label(struct RastPort *rp, const struct DiskObject *dob,
                                  const char *label, LONG x, LONG y, BOOL selected) {
     if (!dob) return;
@@ -936,6 +946,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Workbench") == 0) { wb_app_prefs_workbench(); return; }
     if (wb_stricmp(base, "ReAction") == 0) { wb_app_prefs_reaction(); return; }
     if (wb_stricmp(base, "Themes") == 0 || wb_stricmp(base, "Theme") == 0) { wb_app_prefs_themes(); return; }
+    if (wb_stricmp(base, "IconSets") == 0 || wb_stricmp(base, "IconSet") == 0) { wb_app_prefs_iconsets(); return; }
     if (wb_stricmp(base, "KModCtl") == 0) { wb_app_kmodctl(); return; }
     if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
     if (wb_stricmp(base, "AminetSearch") == 0) { wb_app_aminetsearch(NULL); return; }
@@ -1603,6 +1614,8 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"AmigaJSON...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"AmigaPDF...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"ResetWB", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Themes Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"IconSets Prefs...", NULL, 0, 0, NULL },
 
     { NM_TITLE, 0, (STRPTR)"Internet", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
@@ -1824,6 +1837,8 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 26) wb_app_amigajson(NULL);
         else if (it == 27) wb_app_amigapdf(NULL);
         else if (it == 28) { populate_desktop_icons(); intuition_redraw_all(); }
+        else if (it == 29) wb_app_prefs_themes();
+        else if (it == 30) wb_app_prefs_iconsets();
     } else if (m == 4) { /* Internet */
         if (it == 0) wb_app_amigaweb(NULL);
         else if (it == 1) wb_app_amigawebirc(NULL);

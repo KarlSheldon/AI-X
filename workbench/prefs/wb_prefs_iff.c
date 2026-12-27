@@ -319,6 +319,10 @@ void wb_prefs_init_defaults(wb_prefs_state_t *st) {
     put_str((UBYTE *)st->prn_device_name, sizeof(st->prn_device_name), "parallel.device");
     /* Theme Engine default: Workbench 3.1/3.2 */
     st->theme_id = 2;
+    /* Icon Sets Selector default: AmigaOS 3.2 (GlowIcons) */
+    st->iconset_id = 3;
+    put_str((UBYTE *)st->iconset_slug, sizeof(st->iconset_slug), "os32");
+    st->iconset_override = TRUE;
 }
 
 int wb_pref_has_valid_prhd(const char *path, ULONG expected_chunk_id, ULONG min_chunk_sz) {
@@ -1422,6 +1426,48 @@ int wb_pref_load_theme(const char *path, wb_prefs_state_t *st) {
             st->theme_id = (int)tid;
             return 0;
         }
+    }
+    return -1;
+}
+
+/* ==================== 19. ICONSET (iconset.prefs: ICST 64B) ==================== */
+int wb_pref_save_iconset(const char *path, const wb_prefs_state_t *st) {
+    UBYTE buf[WB_SZ_ICST];
+    struct IFFHandle *iff;
+    ULONG flags;
+    int rc;
+    if (!st) return -1;
+    pf_memset(buf, 0, sizeof(buf));
+    flags = (st->iconset_override ? 1U : 0U) | (st->wb_borderless ? 2U : 0U);
+    put_be32(buf + 0, (ULONG)(st->iconset_id >= 0 ? st->iconset_id : 3));
+    put_be32(buf + 4, flags);
+    put_str(buf + 8, 32U, st->iconset_slug[0] ? st->iconset_slug : "os32");
+    iff = pref_open_write(path);
+    if (!iff) return -1;
+    rc = pref_write_chunk(iff, WB_ID_ICST, buf, WB_SZ_ICST);
+    pref_close_write(iff);
+    return rc;
+}
+
+int wb_pref_load_iconset(const char *path, wb_prefs_state_t *st) {
+    UBYTE buf[WB_SZ_ICST];
+    LONG got;
+    if (!st) return -1;
+    got = read_single_chunk(path, WB_ID_ICST, buf, WB_SZ_ICST);
+    if (got >= 8) {
+        ULONG id = get_be32(buf + 0);
+        ULONG flags = get_be32(buf + 4);
+        st->iconset_id = (int)(id < 24U ? id : 3U);
+        st->iconset_override = (flags & 1U) ? TRUE : FALSE;
+        st->wb_borderless = (flags & 2U) ? TRUE : FALSE;
+        if (got >= 40) {
+            char tmp[32];
+            pf_memset(tmp, 0, sizeof(tmp));
+            pf_memcpy(tmp, buf + 8, 31);
+            tmp[31] = '\0';
+            if (tmp[0]) put_str((UBYTE *)st->iconset_slug, sizeof(st->iconset_slug), tmp);
+        }
+        return 0;
     }
     return -1;
 }

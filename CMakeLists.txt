@@ -123,15 +123,16 @@ if(BUILD_HOST_TESTS)
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/classact_ext.c
         m68k_kernel/gui/theme_engine.c
+        m68k_kernel/gui/iconset_engine.c
         workbench/prefs/wb_prefs_iff.c
         tests/workbench/test_workbench_subsystems.c
     )
     target_include_directories(test_workbench_subsystems PRIVATE
-        kickstart/include workbench/include filesystems/include)
+        kickstart/include workbench/include filesystems/include m68k_kernel/include)
     find_program(HOST_PY3 NAMES python3 python REQUIRED)
     add_custom_target(wb_assets_gen ALL
         COMMAND ${HOST_PY3} ${CMAKE_SOURCE_DIR}/image/build_wb_assets.py ${CMAKE_BINARY_DIR}/wb_assets
-        DEPENDS image/build_wb_assets.py
+        DEPENDS image/build_wb_assets.py image/build_iconsets.py
     )
     add_test(NAME workbench_subsystems COMMAND test_workbench_subsystems ${CMAKE_BINARY_DIR}/wb_assets)
 
@@ -324,6 +325,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/classact_ext.c
         m68k_kernel/gui/theme_engine.c
+        m68k_kernel/gui/iconset_engine.c
         kickstart/libs/boopsi_core.c
         kickstart/libs/mui_core.c
         kickstart/libs/mui_layout_draw.c

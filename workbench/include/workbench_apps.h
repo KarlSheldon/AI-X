@@ -109,6 +109,9 @@ void wb_app_prefs_workbench(void);
 void wb_app_prefs_reaction(void);
 void wb_app_prefs_themes(void);
 int  wb_apply_theme_id(int theme_id, BOOL save_env, BOOL save_envarc);
+void wb_app_prefs_iconsets(void);
+void wb_desktop_reload_icons(void);
+void wb_pref_save_iconset_pair(BOOL save_envarc);
 void wb_app_prefs_ahi(void);
 void wb_app_prefs_midi(void);
 void wb_app_prefs_scanner(void);
@@ -285,6 +288,10 @@ typedef struct wb_prefs_state {
     char  prn_device_name[32]; /* "parallel.device" */
     /* Ai XBench 13-Theme Engine (THME) */
     int   theme_id;            /* THEME_WB13 (0) .. THEME_GEM (12), default THEME_WB31 (2) */
+    /* Ai XBench Icon Sets Selector (ICST) */
+    int   iconset_id;          /* ICONSET_OS13 (0) .. custom, default ICONSET_OS32 (3) */
+    char  iconset_slug[32];    /* "os32" etc. */
+    BOOL  iconset_override;    /* TRUE = skin all .info icons, FALSE = deficons only */
 } wb_prefs_state_t;
 
 extern wb_prefs_state_t g_wb_prefs;

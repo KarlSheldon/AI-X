@@ -18,12 +18,12 @@
 | **Workbench** | Backdrop, Execute Command, Redraw All, Update All, Last Message, About `Ai XBench 64 v0.7`, Quit |
 | **Window** | New Drawer, Open Parent, Close, Clean Up, Select Contents, Show (`Only Icons`/`All Files`), View By (`Icon`/`Name`/`Date`/`Size`) |
 | **Icons** | Open (`O`), Information (`I`), Snapshot (`S`), Leave Out (`L`), Put Away (`P`), Empty Trash |
-| **Tools** | `Shell` (`W`), `Clock`, `Calculator`, `MultiView`, `TextEdit`, `BP7IDE`, `FontViewer`, `Exchange`, `Print...`, `Scanner...`, `MUI Prefs`, `Memory Prefs`, `ShowConfig`, `Find...`, `AmigaMarkdown`, `AmigaJSON`, `AmigaPDF`, `ResetWB` |
+| **Tools** | `Shell` (`W`), `Clock`, `Calculator`, `MultiView`, `TextEdit`, `BP7IDE`, `FontViewer`, `Exchange`, `Print...`, `Scanner...`, `MUI Prefs`, `Memory Prefs`, `ShowConfig`, `Find...`, `AmigaMarkdown`, `AmigaJSON`, `AmigaPDF`, `ResetWB`, `Themes Prefs...`, `IconSets Prefs...` |
 | **Internet** | `AmigaWeb`, `AmigaWebIRC`, `AmiTelnet`, `AmigaFTP60`, `AmiWork`, `GDrive Prefs`, `Downloads Prefs` |
 | **ARexx** | Execute ARexx (`R`), Open `SYS:REXX`, `sysinfo.rexx`, Quick Theme Switchers, `ARexx.guide` |
 | **Help** | `AiXHelp Documentation Center...`, Quick PDF Guides (`ROM & Shell`, `Desktop & Themes`, `Compilers & IDE`, `Libraries & Handlers`), `AmigaPDF Viewer...`, About `Ai XBench 64 v0.7` |
 
-## 2. Live 13-Theme Engine (`SYS:Prefs/Themes`)
+## 2. Live 13-Theme Engine & 9 Icon Sets (`SYS:Prefs/Themes` & `SYS:Prefs/IconSets`)
 
 **Ai XBench 64 v0.7** features a zero-reboot live theme engine (`m68k_kernel/gui/theme_engine.c`) persisted in `ENV:Sys/theme.prefs` and `ENVARC:Sys/theme.prefs` (`FORM PREF` `THME` chunk). Cold boot defaults to **`[2] wb31` (Workbench 3.1/3.2)**.
 
@@ -45,10 +45,13 @@
 
 ```text
 1.SYS:> THEME LIST
-1.SYS:> THEME SHOW
-1.SYS:> THEME SET aqua
 1.SYS:> THEME SET win95 SAVE
+1.SYS:> ICONSET LIST
+1.SYS:> ICONSET SET os4 SAVE
+1.SYS:> ICONSET MATCH
 ```
+
+**Icon Set Selector (`SYS:Prefs/IconSets`):** Includes **9 clean-room self-designed icon sets** (`os13`, `os20`, `os31`, `os32` default, `os4`, `mac`, `windows`, `beos`, `next`), each with 16 dual-state Normal/Selected `40x36` `FORM ICON` `.info` files (144 total in `SYS:Prefs/Presets/IconSets/`), persisted in `ENVARC:Sys/iconset.prefs` (`ICST` chunk). Custom user-dropped `.info` packs placed under `SYS:Prefs/Presets/IconSets/<PackName>/` are auto-discovered via **Rescan**.
 
 ## 3. AmiDock 1.0 Floating Application Dock
 
@@ -86,13 +89,13 @@ All 16 commodities are powered by `commodities.library` v47.2 (all 28 NDK 3.2R4 
 | **ToolsMenu** | `ctrl alt t` | 12-item customizable quick-launch menu (`ENVARC:ToolsMenu.cfg`) |
 | **WinSwitcher** | `lalt tab` | Window switcher with `[Icon]` status, Switch/Iconify/Close |
 
-## 6. Preferences Editors (`SYS:Prefs/` — 29 Editors)
+## 6. Preferences Editors (`SYS:Prefs/` — 30 Editors)
 
 All standard OS 3.2 editors save canonical big-endian IFF `FORM PREF` files (with 6-byte `PRHD` header) to `ENV:Sys/` (`Use`) and `ENVARC:Sys/` (`Save`). Run `C:IPrefs` to reload all active settings live.
 
 | Category | Editors |
 |---|---|
-| **Display & Theme** | `ScreenMode` (`SCRM`), `Overscan` (`OSCN`), `Palette` (`PALT`), `WBPattern` (`PTRN`), `Font` (`FONT`), `Pointer` (`PNTR`), `Themes` (`THME`), `Picasso96Mode`, `ReAction` (`RACT`), `MUI` |
+| **Display & Theme** | `ScreenMode` (`SCRM`), `Overscan` (`OSCN`), `Palette` (`PALT`), `WBPattern` (`PTRN`), `Font` (`FONT`), `Pointer` (`PNTR`), `Themes` (`THME`), `IconSets` (`ICST`), `Picasso96Mode`, `ReAction` (`RACT`), `MUI` |
 | **Input & Locale** | `Input` (`INPT`), `Locale` (`LCLE` — 30 countries, 15 languages, 60 catalogs), `IControl` (`ICTL`), `Time` |
 | **Audio, Print & Scan** | `Sound` (`SOND`), `AHI` (`AHIU`/`AHIG`), `MIDI`, `Printer` (`PTXT`/`PUNT`/`PDEV`/`PRNT`), `PrinterGfx` (`PGFX`), `PrinterPS` (`PSPD`), `Scanner`, `Serial` (`SERL`) |
 | **System & Cloud** | `Workbench` (`WBNC`/`WBTF`), `ASL` (`ASL `), `DefIcons`, `Downloads` (`DNLD`), `Memory` (High-Mem & `RAD:`), `GDrive` (`GDRIVE:`) |

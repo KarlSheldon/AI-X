@@ -183,6 +183,10 @@ struct DiskObject *icon_make_deficon_for_path(const char *path, BOOL is_dir, int
     dob->do_ARGBSelected = (ULONG *)wb_zalloc(40U * 36U * 4U);
     dob->do_HasGlow = TRUE;
     make_procedural_icon(dob->do_Type, path ? path : "", dob->do_ARGBNormal, dob->do_ARGBSelected, 40, 36);
+    {
+        extern BOOL iconset_apply_to_diskobject(struct DiskObject *dob, const char *path, BOOL is_deficon);
+        (void)iconset_apply_to_diskobject(dob, path ? path : "", TRUE);
+    }
     if (dob->do_Type == WBDISK || dob->do_Type == WBDRAWER || dob->do_Type == WBGARBAGE) {
         dob->do_DrawerData = (struct DrawerData *)wb_zalloc(sizeof(struct DrawerData));
         dob->do_DrawerData->dd_NewWindow.LeftEdge = 80;
@@ -515,6 +519,10 @@ struct DiskObject *GetDiskObject(const char *name) {
     if (wb_file_read_all(ipath, &buf, &len) != 0) return NULL;
     struct DiskObject *dob = icon_read_info_buf(buf, len);
     wb_free(buf);
+    if (dob) {
+        extern BOOL iconset_apply_to_diskobject(struct DiskObject *dob, const char *path, BOOL is_deficon);
+        (void)iconset_apply_to_diskobject(dob, name, FALSE);
+    }
     return dob;
 }
 

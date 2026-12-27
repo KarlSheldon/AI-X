@@ -151,6 +151,7 @@ int dcmd_cls(const char *args);
 int dcmd_setecho(const char *args);
 int dcmd_history(const char *args);
 int dcmd_theme(const char *args);
+int dcmd_iconset(const char *args);
 void dos_history_record(const char *line);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */
