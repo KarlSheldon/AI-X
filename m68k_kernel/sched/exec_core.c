@@ -1170,6 +1170,7 @@ struct Library *exec_make_library(const void *funcInit, const uint8_t *structIni
     lib->lib_PosSize = (UWORD)pos_sz;
     if (structInit) exec_init_struct(structInit, (uint8_t *)lib, pos_sz);
     k68_pflusha_asm();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
     if (libInit) {
         lib = (struct Library *)k68_call_lib_init(libInit, (uint32_t)(uintptr_t)lib,
                                                   (void *)(uintptr_t)segList, (void *)g_sysbase);
@@ -1349,7 +1350,10 @@ ULONG exec_type_of_mem(CONST_APTR addr) {
     return 0;
 }
 
-void  exec_cache_clear_u(void) { k68_pflusha_asm(); }
+void  exec_cache_clear_u(void) {
+    k68_pflusha_asm();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+}
 ULONG exec_cache_control(ULONG bits, ULONG mask) { (void)bits; (void)mask; return 0x00008001U; }
 
 /* ==================== Exec Message Ports & IORequests ==================== */
@@ -1559,6 +1563,18 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     }
     if (k68_stricmp(lookup, "ahi.device") == 0) {
         if (ahi_dev_open(unitNum, ior, flags) != 0) return -1;
+    } else if (k68_stricmp(lookup, "audio.device") == 0) {
+        ior->io_Device = dev;
+        ior->io_Error = 0;
+        ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
+        if (ior->io_Message.mn_Length >= 42U && fs_rd32be(((const UBYTE *)ior) + 38) != 0U) {
+            ior->io_Command = 32U; /* ADCMD_ALLOCATE */
+            LONG arc = sys_dev_dispatch("audio.device", ior);
+            if (arc != 0) {
+                ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+                return arc;
+            }
+        }
     } else {
         ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
         ior->io_Error = 0;
@@ -3161,29 +3177,34 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     }
     if (!n) {
         /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
-        char probes[13][128];
-        k68_snprintf(probes[0],  sizeof(probes[0]),  "LIBS:%s", lookup);
-        k68_snprintf(probes[1],  sizeof(probes[1]),  "LIBS:Compressors/%s", base);
-        k68_snprintf(probes[2],  sizeof(probes[2]),  "MUI:Libs/%s", lookup);
-        k68_snprintf(probes[3],  sizeof(probes[3]),  "MUI:Libs/mui/%s", base);
-        k68_snprintf(probes[4],  sizeof(probes[4]),  "LIBS:mui/%s", base);
-        k68_snprintf(probes[5],  sizeof(probes[5]),  "SYS:Classes/%s", lookup);
-        k68_snprintf(probes[6],  sizeof(probes[6]),  "CLASSES:%s", lookup);
-        k68_snprintf(probes[7],  sizeof(probes[7]),  "SYS:Classes/Gadgets/%s", base);
-        k68_snprintf(probes[8],  sizeof(probes[8]),  "SYS:Classes/Images/%s", base);
-        k68_snprintf(probes[9],  sizeof(probes[9]),  "PROGDIR:Classes/%s", lookup);
-        k68_snprintf(probes[10], sizeof(probes[10]), "PROGDIR:Libs/%s", lookup);
-        k68_snprintf(probes[11], sizeof(probes[11]), "PROGDIR:%s", lookup);
+        char probes[15][128];
+        int pcnt = 0;
+        for (const char *q = name; *q; q++) {
+            if (*q == ':') { k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s", name); break; }
+        }
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", lookup);
+        if (base != lookup) k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:Compressors/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "MUI:Libs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "MUI:Libs/mui/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:mui/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "CLASSES:%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/Gadgets/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/Images/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Classes/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Libs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:%s", lookup);
         if (g_cwd[0]) {
             size_t cl = k68_strlen(g_cwd);
             if (cl > 0 && (g_cwd[cl - 1] == '/' || g_cwd[cl - 1] == ':'))
-                k68_snprintf(probes[12], sizeof(probes[12]), "%s%s", g_cwd, lookup);
+                k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s%s", g_cwd, lookup);
             else
-                k68_snprintf(probes[12], sizeof(probes[12]), "%s/%s", g_cwd, lookup);
+                k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s/%s", g_cwd, lookup);
         } else {
-            k68_snprintf(probes[12], sizeof(probes[12]), "%s", lookup);
+            k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s", lookup);
         }
-        for (int pi = 0; pi < 13; pi++) {
+        for (int pi = 0; pi < pcnt; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4];

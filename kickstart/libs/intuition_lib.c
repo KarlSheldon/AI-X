@@ -1837,8 +1837,8 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
     if (w->TopEdge < scr->BarHeight) w->TopEdge = scr->BarHeight;
     if (w->LeftEdge + w->Width > scr->Width) w->LeftEdge = (WORD)(scr->Width - w->Width);
     if (w->LeftEdge < 0) w->LeftEdge = 0;
-    w->RPort->OriginX = w->LeftEdge;
-    w->RPort->OriginY = w->TopEdge;
+    w->RPort->OriginX = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->LeftEdge + w->BorderLeft) : w->LeftEdge;
+    w->RPort->OriginY = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->TopEdge  + w->BorderTop)  : w->TopEdge;
     if (w->Flags & WFLG_BACKDROP) {
         w->WLayer = CreateBehindLayer(scr->sc_LayerInfoPtr, scr->sc_BitMapPtr, w->LeftEdge, w->TopEdge,
                                       w->LeftEdge + w->Width - 1, w->TopEdge + w->Height - 1, LAYERSMART | LAYERBACKDROP, NULL);
@@ -1865,6 +1865,10 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
         if (tb_l) win_tb_attach(w, tb_l, TB_DOCK_LEFT);
         if (tb_r) win_tb_attach(w, tb_r, TB_DOCK_RIGHT);
         win_chrome_recalc_borders(w);
+        if (w->RPort) {
+            w->RPort->OriginX = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->LeftEdge + w->BorderLeft) : w->LeftEdge;
+            w->RPort->OriginY = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->TopEdge  + w->BorderTop)  : w->TopEdge;
+        }
     }
     intuition_sync_auto_scroll(w);
     w->NeedsRedraw = TRUE;
@@ -1999,7 +2003,10 @@ void MoveWindow(struct Window *w, LONG dx, LONG dy) {
     if (nx > w->WScreen->Width - 40) nx = w->WScreen->Width - 40;
     if (w->WLayer) MoveLayer(0, w->WLayer, nx - w->LeftEdge, ny - w->TopEdge);
     w->LeftEdge = (WORD)nx; w->TopEdge = (WORD)ny;
-    if (w->RPort) { w->RPort->OriginX = w->LeftEdge; w->RPort->OriginY = w->TopEdge; }
+    if (w->RPort) {
+        w->RPort->OriginX = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->LeftEdge + w->BorderLeft) : w->LeftEdge;
+        w->RPort->OriginY = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->TopEdge  + w->BorderTop)  : w->TopEdge;
+    }
 }
 
 void SizeWindow(struct Window *w, LONG dx, LONG dy) {
@@ -2015,7 +2022,10 @@ void SizeWindow(struct Window *w, LONG dx, LONG dy) {
     w->Width = (WORD)nw; w->Height = (WORD)nh;
     w->GZZWidth = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
     w->GZZHeight = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
-    if (w->RPort) { w->RPort->OriginX = w->LeftEdge; w->RPort->OriginY = w->TopEdge; }
+    if (w->RPort) {
+        w->RPort->OriginX = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->LeftEdge + w->BorderLeft) : w->LeftEdge;
+        w->RPort->OriginY = (w->Flags & WFLG_GIMMEZEROZERO) ? (WORD)(w->TopEdge  + w->BorderTop)  : w->TopEdge;
+    }
     intuition_sync_auto_scroll(w);
 }
 

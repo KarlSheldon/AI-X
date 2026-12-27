@@ -5536,7 +5536,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             res = 4; break;
         }
         case SYS_GETPAGESIZE:  res = (int32_t)PAGE_SZ; break;
-        case SYS_CACHEFLUSH:   res = 0; break;
+        case SYS_CACHEFLUSH:
+            k68_pflusha_asm();
+            pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+            res = 0;
+            break;
         case SYS_MLOCK: case SYS_MUNLOCK: case SYS_MLOCKALL: case SYS_MUNLOCKALL: case SYS_MLOCK2: res = 0; break;
         case SYS_CHROOT:       res = 0; break;
         case SYS_SETHOSTNAME: {
@@ -10481,6 +10485,7 @@ static int hunk_parse_buf_at(const char *path, const uint8_t *buf, uint32_t sz,
     *nhunks_out = nhunks;
     if (first_h_out) *first_h_out = first_h;
     k68_pflusha_asm();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
     return 0;
 
 fail_segs:
@@ -10623,9 +10628,17 @@ int hunk_amiga_exec(const char *path, const char *args) {
     g_last_hunk_stk = (uint32_t)(uintptr_t)stk;
     g_last_hunk_stk_sz = stk ? 65536U : 0U;
 
+    struct CommandLineInterface *cli = (proc && proc->pr_CLI)
+        ? (struct CommandLineInterface *)BADDR(proc->pr_CLI) : NULL;
+    BPTR old_mod = cli ? cli->cli_Module : 0;
+    if (cli) cli->cli_Module = seg;
+
     void *entry = (void *)((uint8_t *)BADDR(seg) + 4U);
     void *stop = stk ? (void *)(stk + 65536U - 16U) : NULL;
     int rc = k68_exec_hunk_entry_ex(entry, argbuf, arglen, stop, (void *)g_sysbase);
+
+    BPTR rem_seg = cli ? cli->cli_Module : seg;
+    if (cli) cli->cli_Module = old_mod;
 
     g_last_hunk_seg = 0;
     g_last_hunk_stk = 0;
@@ -10641,8 +10654,17 @@ int hunk_amiga_exec(const char *path, const char *args) {
     dos_SetArgStr(old_arg);
     dos_SetProgramName(old_name);
     (void)dos_SetProgramDir(old_home);
-    if (prog_lock) dos_UnLock(prog_lock);
-    hunk_free_seglist(seg);
+    if (rem_seg) {
+        if (prog_lock) dos_UnLock(prog_lock);
+        hunk_free_seglist(rem_seg);
+    }
+    {
+        extern int exec_has_other_tasks(void);
+        if (exec_has_other_tasks()) {
+            /* App detached into a background process (cback.o / CreateProc / CreateNewProc): yield so child initializes */
+            for (int y = 0; y < 8; y++) exec_yield();
+        }
+    }
     return rc;
 }
 
@@ -10781,6 +10803,7 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
 
     void *seglist_bptr = (void *)(uintptr_t)MKBADDR(raws[0] + 4U);
     k68_pflusha_asm();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
     if ((rt->rt_Flags & RTF_AUTOINIT) && rt->rt_Init) {
         uint32_t *ai = (uint32_t *)rt->rt_Init;
         uint32_t pos_sz = ai[0];

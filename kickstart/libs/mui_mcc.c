@@ -409,6 +409,8 @@ static IPTR nlist_common(struct IClass *cl, APTR obj, Msg msg) {
     if (mid == OM_SET || mid == OM_UPDATE) return mcc_super_translated(cl, obj, msg, nlist_map_attr);
     if (mid == OM_GET) {
         struct opGet *og = (struct opGet *)msg;
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Version)  { *og->opg_Storage = 20;  return 1; }
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Revision) { *og->opg_Storage = 121; return 1; }
         Tag m = nlist_map_attr(og->opg_AttrID);
         if (og->opg_AttrID == MCC_NLA_DoubleClick) m = MUIA_List_Active;
         if (m) { struct opGet g = *og; g.opg_AttrID = m; return boopsi_do_super(cl, obj, (Msg)&g); }
@@ -479,6 +481,8 @@ static IPTR nlistview_dispatch(struct IClass *cl, APTR obj, Msg msg) {
     if (mid == OM_SET || mid == OM_UPDATE) return mcc_super_translated(cl, obj, msg, nlistview_map_attr);
     if (mid == OM_GET) {
         struct opGet *og = (struct opGet *)msg;
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Version)  { *og->opg_Storage = 20;  return 1; }
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Revision) { *og->opg_Storage = 121; return 1; }
         Tag m = nlist_map_attr(og->opg_AttrID);
         if (m) { struct opGet g = *og; g.opg_AttrID = m; return boopsi_do_super(cl, obj, (Msg)&g); }
         return boopsi_do_super(cl, obj, msg);

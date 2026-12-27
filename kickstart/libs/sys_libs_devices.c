@@ -1742,7 +1742,6 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                             pv_w32(KPV_AUD_BASE + 0x00, 3);
                             k68_free(u8);
                         }
-                        io->io_Actual = len;
                     }
                 }
                 return 0;
