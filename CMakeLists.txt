@@ -255,6 +255,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/usb_scanner.c
         host_ukernel/drivers/net_e1000_virtio.c
         host_ukernel/drivers/bluetooth.c
+        host_ukernel/drivers/wpa2.c
         host_ukernel/x64_app_host.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c

@@ -1,5 +1,6 @@
 #include "ukernel.h"
 #include "gpu_hw.h"
+#include "wpa2.h"
 
 static void run_boot_banner(const BootInfo *bi) {
     fb_console_set_colors(0xFFFFFFFFU, 0xFF0055AAU);
@@ -55,6 +56,7 @@ void ukernel_main(BootInfo *bi) {
     midi_driver_init();
     scanner_driver_init();
     net_driver_init();
+    wpa2_driver_init();
     bluetooth_driver_init();
     x64_host_init();
 
