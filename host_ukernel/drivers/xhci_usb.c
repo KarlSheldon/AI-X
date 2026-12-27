@@ -280,10 +280,12 @@ static int xhci_configure_endpoint(xhci_dev_t *d, uint8_t ep_addr, uint8_t ep_ty
                          0, (TRB_CONFIG_EP << 10) | ((uint32_t)d->slot_id << 24), &ev);
 }
 
-/* ==================== USB HID Driver (Keyboard, Boot Mouse, Abs Tablet) ==================== */
+/* ==================== USB HID Driver (Keyboard, Boot/5-Btn Mouse, Abs Tablet, Gamepad, Consumer) ==================== */
 typedef struct {
     uk_usb_iface_t u;
     bool     is_abs_tablet;
+    bool     is_gamepad;
+    bool     is_consumer;
     uint8_t  report_id;
     uint16_t btn_bit;
     uint16_t btn_cnt;
@@ -294,9 +296,10 @@ typedef struct {
     int32_t  x_min, x_max;
     int32_t  y_min, y_max;
     uint8_t  prev_keys[6];
+    uint16_t prev_btns;
 } usb_hid_dev_t;
 
-static usb_hid_dev_t g_hid_devs[8];
+static usb_hid_dev_t g_hid_devs[16];
 static int g_hid_count = 0;
 
 static int32_t hid_sign_ext(uint32_t v, uint8_t bytes) {
@@ -394,10 +397,17 @@ static void hid_parse_report_desc(usb_hid_dev_t *h, const uint8_t *rdesc, uint16
                     bit_off = (uint16_t)(bit_off + rcnt * rsize);
                 }
             }
+            if (btag == 0x0A && usage_page == 0x01) { /* Collection */
+                for (int ku = 0; ku < n_usages; ku++) {
+                    if (usages[ku] == 0x04 || usages[ku] == 0x05) h->is_gamepad = true;
+                }
+            } else if (btag == 0x0A && usage_page == 0x0C) {
+                h->is_consumer = true;
+            }
             n_usages = 0; umin = 0; umax = 0;
         }
     }
-    if (found_x && found_y && h->x_size > 0 && h->y_size > 0 && h->x_max > h->x_min && h->y_max > h->y_min) {
+    if (!h->is_gamepad && found_x && found_y && h->x_size > 0 && h->y_size > 0 && h->x_max > h->x_min && h->y_max > h->y_min) {
         h->is_abs_tablet = true;
     }
 }
@@ -510,7 +520,27 @@ static void usb_hid_process_report(usb_hid_dev_t *h, const uint8_t *rep, uint32_
         ev.dx = (int16_t)sx;
         ev.dy = (int16_t)sy;
         hid_push_event(&ev);
-    } else if (h->u.iface_proto == 2 && act >= 3) { /* Boot Mouse */
+    } else if (h->is_gamepad && act >= 3) { /* USB HID Gamepad / Joystick */
+        const uint8_t *p = (h->report_id != 0 && act > 4 && rep[0] == h->report_id) ? rep + 1 : rep;
+        uint32_t plen = (uint32_t)(act - (uint32_t)(p - rep));
+        if (plen >= 3) {
+            uint16_t btns = h->btn_cnt ? (uint16_t)hid_read_bits(rep, act, h->btn_bit, h->btn_cnt > 16 ? 16 : h->btn_cnt)
+                                       : (uint16_t)(p[0] | ((plen >= 4) ? ((uint16_t)p[1] << 8) : 0U));
+            int16_t ax = (int16_t)((int32_t)p[plen >= 4 ? 2 : 1] - 128);
+            int16_t ay = (int16_t)((int32_t)p[plen >= 4 ? 3 : 2] - 128);
+            uk_hid_event_t ev;
+            kmemset(&ev, 0, sizeof(ev));
+            ev.type = UK_HID_GAMEPAD;
+            ev.buttons = btns;
+            ev.dx = ax;
+            ev.dy = ay;
+            hid_push_event(&ev);
+            h->prev_btns = btns;
+        }
+    } else if (h->is_consumer && act >= 2) { /* Consumer Media Keys (vol/play/mute) */
+        uint16_t usage = (uint16_t)rep[0] | ((uint16_t)rep[1] << 8);
+        if (usage != 0U) kprintf("[HID] Consumer media key usage=0x%04x\n", usage);
+    } else if (h->u.iface_proto == 2 && act >= 3) { /* Boot / 5-Button Mouse */
         const int8_t *srep = (const int8_t *)rep;
         uk_hid_event_t ev;
         kmemset(&ev, 0, sizeof(ev));
@@ -611,7 +641,7 @@ static void usb_hid_poll_all(void) {
 }
 
 void usb_hid_bind(uk_usb_iface_t *u) {
-    if (g_hid_count >= 8) return;
+    if (g_hid_count >= 16) return;
     usb_hid_dev_t *h = &g_hid_devs[g_hid_count++];
     kmemset(h, 0, sizeof(*h));
     h->u = *u;
@@ -802,6 +832,9 @@ static void usb_bind_iface(uk_usb_iface_t *cur) {
     else if (cur->iface_class == 0x08 && cur->iface_proto == 0x50) usb_msc_bind(cur);
     else if (cur->iface_class == 0x07) usb_printer_bind(cur);
     else if (cur->iface_class == 0x01 && cur->iface_subclass == 0x03) usb_midi_bind(cur);
+    else if (cur->iface_class == 0xE0 && cur->iface_subclass == 0x01 && cur->iface_proto == 0x01) {
+        bluetooth_notify_usb_hci(cur->vendor_id, cur->product_id);
+    }
     else if (cur->iface_class == 0x09) {
         kprintf("[XHCI] USB Hub detected (slot=%u vid=%04x pid=%04x) — plug boot drive into root port if missing\n",
                 cur->slot_id, cur->vendor_id, cur->product_id);

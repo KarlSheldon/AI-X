@@ -451,6 +451,7 @@ struct Window {
     WORD   BaseBorderLeft, BaseBorderTop, BaseBorderRight, BaseBorderBottom;
     BOOL   WinMenuEnabled;       /* TRUE when MenuStrip is fixed to window top */
     APTR   WinToolbars[4];       /* TB_DOCK_TOP..TB_DOCK_RIGHT strip pointers */
+    BOOL   AlwaysOnTop;          /* TRUE keeps window above normal windows (Task Manager) */
 };
 
 struct NewWindow {
@@ -630,6 +631,12 @@ void intuition_set_desktop_drag(void (*on_move)(LONG mx, LONG my), void (*on_up)
 void intuition_set_screen_bar_info(const char *right_text);
 void intuition_set_default_menu(struct Menu *menu, void (*on_pick)(UWORD code));
 BOOL intuition_menu_is_open(void);
+void intuition_set_font_fx(BOOL icon_aa, BOOL icon_sh, BOOL sys_aa, BOOL sys_sh, BOOL menu_aa, BOOL menu_sh);
+void intuition_set_magicmenu_opts(BOOL enabled, BOOL sticky, UBYTE style, BOOL drop_shadow,
+                                  BOOL remember_last, BOOL keyboard_nav, UBYTE hi_style, UBYTE opacity_pct);
+void intuition_set_magicmenu_active(BOOL active);
+void intuition_set_bar_tray_cb(LONG (*draw_fn)(struct Screen *scr, struct RastPort *rp, LONG bh),
+                               BOOL (*click_fn)(LONG mx, LONG my, BOOL dbl));
 void intuition_set_screen_blanked(BOOL blanked);
 BOOL intuition_is_screen_blanked(void);
 void intuition_set_pointer_hidden(BOOL hidden);

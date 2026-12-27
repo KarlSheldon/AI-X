@@ -18,6 +18,8 @@ void wb_shell_clear(void);
 void wb_desktop_set_show_pc_vols(BOOL show);
 BOOL wb_desktop_get_show_pc_vols(void);
 void wb_desktop_run_command(const char *cmd);
+void wb_desktop_spawn_app(const char *bin, const char *arg);
+void wb_desktop_tick_bar(void);
 void wb_reconfigure_screen(ULONG mode_id, ULONG w, ULONG h, UBYTE depth, ULONG flags, WORD ox, WORD oy);
 
 /* Utilities & System apps (SYS:Utilities/, SYS:System/) */
@@ -90,6 +92,15 @@ void wb_prefs_init_defaults(struct wb_prefs_state *st);
 void wb_prefs_apply_all(void);
 int  wb_prefs_cli(const char *pref_name, const char *args);
 void wb_app_prefs_font(void);
+void wb_app_prefs_menu(void);
+void wb_app_prefs_usb(void);
+void wb_app_prefs_network(void);
+void wb_app_prefs_bluetooth(void);
+void wb_app_prefs_joypad(void);
+void wb_app_prefs_shares(void);
+void wb_app_prefs_devicesetup(void);
+void wb_app_prefs_x86apps(void);
+void wb_app_taskmanager(void);
 void wb_app_prefs_palette(void);
 void wb_app_prefs_screenmode(void);
 void wb_app_prefs_wbpattern(void);
@@ -292,6 +303,22 @@ typedef struct wb_prefs_state {
     int   iconset_id;          /* ICONSET_OS13 (0) .. custom, default ICONSET_OS32 (3) */
     char  iconset_slug[32];    /* "os32" etc. */
     BOOL  iconset_override;    /* TRUE = skin all .info icons, FALSE = deficons only */
+    /* Font anti-alias & drop-shadow toggles (FONT chunk reserved byte) */
+    BOOL  icon_font_aa;
+    BOOL  icon_font_shadow;
+    BOOL  sys_font_aa;
+    BOOL  sys_font_shadow;
+    BOOL  menu_font_aa;
+    BOOL  menu_font_shadow;
+    /* MagicMenu clone preferences (MMNU chunk: menu.prefs) */
+    BOOL  mm_enabled;          /* Pop-up menu at mouse pointer */
+    BOOL  mm_sticky;           /* Click-to-stay-open vs hold RMB */
+    UBYTE mm_style;            /* 0=OS3.1 Flat, 1=MagicMenu 3D, 2=Classic Retro, 3=Modern Shadow */
+    BOOL  mm_drop_shadow;      /* Drop shadow under popup boxes */
+    BOOL  mm_remember_last;    /* Remember last selected menu */
+    BOOL  mm_keyboard_nav;     /* Arrow/Enter/Esc menu navigation */
+    UBYTE mm_highlight_style;  /* 0=Accent Bar, 1=Invert, 2=3D Raised */
+    UBYTE mm_opacity_pct;      /* 70..100, default 96 */
 } wb_prefs_state_t;
 
 extern wb_prefs_state_t g_wb_prefs;

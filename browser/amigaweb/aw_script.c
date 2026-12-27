@@ -457,7 +457,7 @@ static void aw_run_mujs(aw_app_t *app, const char *code, size_t len) {
     (void)fwrite(code, 1, len, fp);
     fclose(fp);
     char cmd[128];
-    snprintf(cmd, sizeof(cmd), "/usr/bin/amijs %s 2>&1", tp);
+    snprintf(cmd, sizeof(cmd), "/usr/bin/amijs --cli %s 2>&1", tp);
     FILE *pp = popen(cmd, "r");
     if (pp) {
         char line[220];

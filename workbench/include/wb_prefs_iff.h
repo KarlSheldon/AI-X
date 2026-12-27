@@ -31,6 +31,7 @@
 #define WB_ID_RACT  MAKE_ID('R','A','C','T')
 #define WB_ID_THME  MAKE_ID('T','H','M','E')
 #define WB_ID_ICST  MAKE_ID('I','C','S','T')
+#define WB_ID_MMNU  MAKE_ID('M','M','N','U')
 
 /* Exact NDK 3.2R4 m68k struct byte sizes */
 #define WB_SZ_PRHD   6U
@@ -57,6 +58,7 @@
 #define WB_SZ_RACT   546U
 #define WB_SZ_THME   32U
 #define WB_SZ_ICST   64U
+#define WB_SZ_MMNU   32U
 
 /* Font chunk fp_Type constants */
 #define WB_FP_WBFONT     0U
@@ -137,6 +139,9 @@ int wb_pref_load_theme(const char *path, wb_prefs_state_t *st);
 
 int wb_pref_save_iconset(const char *path, const wb_prefs_state_t *st);
 int wb_pref_load_iconset(const char *path, wb_prefs_state_t *st);
+
+int wb_pref_save_menu(const char *path, const wb_prefs_state_t *st);
+int wb_pref_load_menu(const char *path, wb_prefs_state_t *st);
 
 /* Generic helper to write a single FORM PREF to both ENV:Sys/ and optionally ENVARC:Sys/ */
 int wb_pref_ensure_parent_dir(const char *path);

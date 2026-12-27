@@ -23,6 +23,22 @@
 #define KPV_SCAN_BASE   0xFF00B000U
 #define KPV_HMEM_BASE   0xFF00C000U
 #define KPV_CPUCTL_BASE 0xFF00D000U
+#define KPV_X64_BASE    0xFF00E000U
+#define KPV_X64_MAGIC   0x00U
+#define KPV_X64_COUNT   0x04U
+#define KPV_X64_CMD     0x08U
+#define KPV_X64_ARG0    0x0CU
+#define KPV_X64_ARG1    0x10U
+#define KPV_X64_BUF_PA  0x14U
+#define KPV_X64_LEN     0x18U
+#define KPV_X64_RES     0x1CU
+#define KPV_X64_MAGIC_VAL 0x58363450U
+#define K_X64_CAP_SYS   (1U << 0)
+#define K_X64_CAP_NET   (1U << 1)
+#define K_X64_CAP_SCR   (1U << 2)
+#define K_X64_CAP_SND   (1U << 3)
+#define K_X64_CAP_IPC   (1U << 4)
+#define K_X64_CAP_ARX   (1U << 5)
 
 #define KPV_CPUCTL_MAGIC     0x00U
 #define KPV_CPUCTL_PROFILE   0x04U
@@ -425,6 +441,21 @@ trapframe_t *mmu68_handle_fault_trap(trapframe_t *tf);
 trapframe_t *posix_cpu_exception_trap(trapframe_t *tf);
 uint32_t posix_syscall(uint32_t nr, uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t a0);
 int  elf32_m68k_exec(const char *posix_path, int argc, char **argv);
+int  posix_spawn_async(const char *path, const char *args);
+bool posix_has_runnable(void);
+typedef struct k68_proc_info {
+    uint32_t pid;
+    uint32_t ppid;
+    int      state;
+    uint32_t mem_kb;
+    char     comm[32];
+    char     exe_path[128];
+} k68_proc_info_t;
+int  posix_list_procs(k68_proc_info_t *out, int max_cnt);
+int  posix_kill_pid(uint32_t pid, int sig);
+int  posix_proc_count(void);
+bool posix_in_user_syscall(void);
+int  posix_enter_scheduler(void);
 int  hunk_amiga_exec(const char *path, const char *args);
 int  exec_any_binary(const char *path, const char *args);
 

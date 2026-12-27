@@ -254,6 +254,8 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/usb_midi.c
         host_ukernel/drivers/usb_scanner.c
         host_ukernel/drivers/net_e1000_virtio.c
+        host_ukernel/drivers/bluetooth.c
+        host_ukernel/x64_app_host.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c
         cpu_m68060/fpu/fpu_soft80.c
@@ -366,6 +368,7 @@ if(BUILD_M68K_OS)
         workbench/utilities/wb_scanner.c
         workbench/prefs/wb_prefs_iff.c
         workbench/prefs/wb_prefs.c
+        workbench/prefs/wb_prefs_devices.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c

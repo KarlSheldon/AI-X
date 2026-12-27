@@ -418,6 +418,35 @@ typedef struct uk_net_ops {
 void uk_net_register(const uk_net_ops_t *ops);
 const uk_net_ops_t *uk_net_get(void);
 
+/* Bluetooth HCI Detection & Status Registry */
+void bluetooth_driver_init(void);
+int  bluetooth_ctrl_count(void);
+bool bluetooth_fw_loaded(void);
+const char *bluetooth_ctrl_name(void);
+void bluetooth_notify_usb_hci(uint16_t vid, uint16_t pid);
+bool bluetooth_l2cap_ready(void);
+
+/* Supervised Native x86_64 App Host & Inter-CPU Message Port Bridge */
+#define X64_CAP_SYSTEM  (1U << 0)
+#define X64_CAP_NETWORK (1U << 1)
+#define X64_CAP_SCREEN  (1U << 2)
+#define X64_CAP_SOUND   (1U << 3)
+#define X64_CAP_IPC     (1U << 4)
+#define X64_CAP_AREXX   (1U << 5)
+
+typedef struct uk_x64_ops {
+    int (*get_count)(void);
+    int (*get_info)(int idx, char *out_buf, uint32_t max_len);
+    int (*set_auth)(int idx, bool auth);
+    int (*set_caps)(int idx, uint32_t caps);
+    int (*set_suspend)(int idx, bool susp);
+    int (*send_msg)(int idx, uint32_t op, char *buf, uint32_t req_len, uint32_t max_len);
+    int (*arexx_cmd)(int idx, char *buf, uint32_t req_len, uint32_t max_len);
+} uk_x64_ops_t;
+void uk_x64_register(const uk_x64_ops_t *ops);
+const uk_x64_ops_t *uk_x64_get(void);
+void x64_host_init(void);
+
 /* Drivers init (built-in or .kmod) */
 int nvme_driver_init(void);
 int ahci_driver_init(void);

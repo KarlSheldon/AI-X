@@ -163,9 +163,19 @@ static int e1_recv(void *buf, uint32_t max_len) {
 static bool is_e1000_dev(uint16_t vid, uint16_t did, bool *out_is_e) {
     if (vid != 0x8086U) return false;
     switch (did) {
-        case 0x100EU: case 0x100FU: case 0x1019U:
+        case 0x100EU: case 0x100FU: case 0x1010U: case 0x1011U:
+        case 0x1019U: case 0x101DU: case 0x101EU: case 0x1026U:
             *out_is_e = false; return true;
-        case 0x10D3U: case 0x10EAU: case 0x153AU: case 0x15B7U: case 0x15B8U:
+        case 0x10D3U: case 0x10EAU: case 0x10EBU: case 0x10EFU: case 0x10F0U:
+        case 0x1502U: case 0x1503U:
+        case 0x153AU: case 0x153BU: case 0x1559U: case 0x155AU:
+        case 0x156FU: case 0x1570U:
+        case 0x15B7U: case 0x15B8U: case 0x15B9U: case 0x15BBU: case 0x15BCU: case 0x15BDU: case 0x15BEU:
+        case 0x15D6U: case 0x15D7U: case 0x15D8U: case 0x15E3U:
+        case 0x15F4U: case 0x15F9U: case 0x15FAU: case 0x15FBU: case 0x15FCU:
+        case 0x0D4CU: case 0x0D4DU: case 0x0D4EU: case 0x0D4FU: case 0x0D53U: case 0x0D55U:
+        case 0x1A1CU: case 0x1A1DU: case 0x1A1EU: case 0x1A1FU:
+        case 0x550AU: case 0x550BU: case 0x550CU: case 0x550DU:
             *out_is_e = true; return true;
         default:
             return false;
@@ -512,17 +522,238 @@ static int virtio_net_probe(const pci_dev_t *d) {
     return 0;
 }
 
+/* ==================== Realtek RTL8168/8111/8169/8101E/8125 PCIe Ethernet ==================== */
+#define RTL_RING_SZ    16U
+#define RTL_BUF_SZ     2048U
+#define RTL_DESC_OWN   (1U << 31)
+#define RTL_DESC_EOR   (1U << 30)
+#define RTL_DESC_FS    (1U << 29)
+#define RTL_DESC_LS    (1U << 28)
+
+typedef struct __attribute__((packed)) {
+    uint32_t opts1;
+    uint32_t opts2;
+    uint64_t addr;
+} rtl_desc_t;
+
+typedef struct {
+    volatile uint8_t *mmio;
+    rtl_desc_t       *rx_ring;
+    uint64_t          rx_ring_phys;
+    uint8_t          *rx_bufs;
+    uint64_t          rx_bufs_phys;
+    rtl_desc_t       *tx_ring;
+    uint64_t          tx_ring_phys;
+    uint8_t          *tx_bufs;
+    uint64_t          tx_bufs_phys;
+    uint32_t          rx_cur;
+    uint32_t          tx_cur;
+    uint8_t           mac[6];
+} rtl_state_t;
+
+static rtl_state_t g_rtl;
+
+static inline uint8_t  rtl_r8(uint32_t off)  { return *(volatile uint8_t  *)(g_rtl.mmio + off); }
+static inline void     rtl_w8(uint32_t off, uint8_t v)   { *(volatile uint8_t  *)(g_rtl.mmio + off) = v; }
+static inline void     rtl_w16(uint32_t off, uint16_t v) { *(volatile uint16_t *)(g_rtl.mmio + off) = v; }
+static inline void     rtl_w32(uint32_t off, uint32_t v) { *(volatile uint32_t *)(g_rtl.mmio + off) = v; }
+
+static void rtl_poll(void) {
+    if (!g_rtl.mmio) return;
+    g_net_instance.link_up = (rtl_r8(0x6CU) & 0x02U) != 0; /* PHYStatus.LinkSts */
+}
+
+static int rtl_send(const void *frame, uint32_t len) {
+    if (!g_rtl.mmio || !frame || len == 0 || len > 1518U) return -1;
+    uint32_t idx = g_rtl.tx_cur;
+    rtl_desc_t *td = &g_rtl.tx_ring[idx];
+    for (uint32_t t = 0; t < 50000U && (td->opts1 & RTL_DESC_OWN); t++) cpu_pause();
+    if (td->opts1 & RTL_DESC_OWN) return -1;
+    uint8_t *buf = g_rtl.tx_bufs + (size_t)idx * RTL_BUF_SZ;
+    uint32_t send_len = (len < 60U) ? 60U : len;
+    kmemset(buf, 0, send_len);
+    kmemcpy(buf, frame, len);
+    td->opts2 = 0U;
+    td->addr  = g_rtl.tx_bufs_phys + (uint64_t)idx * RTL_BUF_SZ;
+    uint32_t flags = RTL_DESC_OWN | RTL_DESC_FS | RTL_DESC_LS | (send_len & 0xFFFFU);
+    if (idx == RTL_RING_SZ - 1U) flags |= RTL_DESC_EOR;
+    __asm__ volatile("mfence" ::: "memory");
+    td->opts1 = flags;
+    rtl_w8(0x38U, 0x40U); /* TPPoll.NPQ */
+    g_rtl.tx_cur = (idx + 1U) & (RTL_RING_SZ - 1U);
+    return (int)len;
+}
+
+static int rtl_recv(void *buf, uint32_t max_len) {
+    if (!g_rtl.mmio || !buf || max_len == 0) return 0;
+    uint32_t idx = g_rtl.rx_cur;
+    rtl_desc_t *rd = &g_rtl.rx_ring[idx];
+    if (rd->opts1 & RTL_DESC_OWN) return 0;
+    uint32_t rlen = rd->opts1 & 0x3FFFU;
+    if (rlen > 4U) rlen -= 4U; /* strip CRC */
+    uint32_t cpy = (rlen > max_len) ? max_len : rlen;
+    if (cpy > 0) kmemcpy(buf, g_rtl.rx_bufs + (size_t)idx * RTL_BUF_SZ, cpy);
+    uint32_t flags = RTL_DESC_OWN | (RTL_BUF_SZ & 0x3FFFU);
+    if (idx == RTL_RING_SZ - 1U) flags |= RTL_DESC_EOR;
+    rd->opts2 = 0U;
+    __asm__ volatile("mfence" ::: "memory");
+    rd->opts1 = flags;
+    g_rtl.rx_cur = (idx + 1U) & (RTL_RING_SZ - 1U);
+    return (int)cpy;
+}
+
+static bool is_rtl_net_dev(uint16_t vid, uint16_t did) {
+    if (vid != 0x10ECU) return false;
+    switch (did) {
+        case 0x8125U: case 0x8126U: case 0x8136U: case 0x8161U: case 0x8162U:
+        case 0x8167U: case 0x8168U: case 0x8169U: case 0x2600U: case 0x3000U:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static int rtl_probe(const pci_dev_t *d) {
+    uint64_t mmio_phys = 0;
+    for (int b = 0; b < 6; b++) {
+        if (!d->bar_is_io[b] && d->bar[b] && d->bar_size[b] >= 0x100U) {
+            mmio_phys = d->bar[b];
+            break;
+        }
+    }
+    if (!mmio_phys) return -1;
+    pci_enable_busmaster(d);
+    vmm_map_mmio(mmio_phys, 0x10000ULL);
+    kmemset(&g_rtl, 0, sizeof(g_rtl));
+    g_rtl.mmio = (volatile uint8_t *)(uintptr_t)mmio_phys;
+
+    /* Reset controller */
+    rtl_w8(0x37U, 0x10U); /* Cmd.RST */
+    uint64_t t0 = timer_ms();
+    while ((rtl_r8(0x37U) & 0x10U) && (timer_ms() - t0) < 100ULL) cpu_pause();
+
+    for (int i = 0; i < 6; i++) g_rtl.mac[i] = rtl_r8((uint32_t)i);
+
+    g_rtl.rx_ring = (rtl_desc_t *)dma_alloc_coherent(4096U, &g_rtl.rx_ring_phys);
+    g_rtl.tx_ring = (rtl_desc_t *)dma_alloc_coherent(4096U, &g_rtl.tx_ring_phys);
+    g_rtl.rx_bufs = (uint8_t *)dma_alloc_coherent(RTL_RING_SZ * RTL_BUF_SZ, &g_rtl.rx_bufs_phys);
+    g_rtl.tx_bufs = (uint8_t *)dma_alloc_coherent(RTL_RING_SZ * RTL_BUF_SZ, &g_rtl.tx_bufs_phys);
+    if (!g_rtl.rx_ring || !g_rtl.tx_ring || !g_rtl.rx_bufs || !g_rtl.tx_bufs) {
+        g_rtl.mmio = NULL;
+        return -1;
+    }
+
+    for (uint32_t i = 0; i < RTL_RING_SZ; i++) {
+        g_rtl.rx_ring[i].addr  = g_rtl.rx_bufs_phys + (uint64_t)i * RTL_BUF_SZ;
+        g_rtl.rx_ring[i].opts2 = 0U;
+        g_rtl.rx_ring[i].opts1 = RTL_DESC_OWN | (RTL_BUF_SZ & 0x3FFFU) | (i == RTL_RING_SZ - 1U ? RTL_DESC_EOR : 0U);
+        g_rtl.tx_ring[i].addr  = g_rtl.tx_bufs_phys + (uint64_t)i * RTL_BUF_SZ;
+        g_rtl.tx_ring[i].opts2 = 0U;
+        g_rtl.tx_ring[i].opts1 = (i == RTL_RING_SZ - 1U ? RTL_DESC_EOR : 0U);
+    }
+
+    rtl_w8(0x50U, 0xC0U); /* 9346CR unlock config regs */
+    rtl_w16(0xDAU, 0x1FFFU); /* RxMaxSize */
+    rtl_w8(0xECU, 0x3BU); /* MaxTxPktSize */
+    rtl_w32(0x40U, 0x03000700U); /* TCR: default IFG + DMA burst 1024 */
+    rtl_w32(0x44U, 0x0000E70EU); /* RCR: accept broadcast/multicast/unicast/phys, burst 1024 */
+    rtl_w32(0xE4U, (uint32_t)(g_rtl.rx_ring_phys & 0xFFFFFFFFULL));
+    rtl_w32(0xE8U, (uint32_t)(g_rtl.rx_ring_phys >> 32));
+    rtl_w32(0x20U, (uint32_t)(g_rtl.tx_ring_phys & 0xFFFFFFFFULL));
+    rtl_w32(0x24U, (uint32_t)(g_rtl.tx_ring_phys >> 32));
+    rtl_w8(0x37U, 0x0CU); /* Cmd: Enable RX + TX */
+    rtl_w8(0x50U, 0x00U); /* 9346CR lock */
+
+    g_net_instance.name = (d->device_id == 0x8126U) ? "rtl8126"
+                        : (d->device_id == 0x8125U || d->device_id == 0x3000U) ? "rtl8125"
+                        : "rtl8169";
+    kmemcpy(g_net_instance.mac, g_rtl.mac, 6);
+    g_net_instance.link_up = (rtl_r8(0x6CU) & 0x02U) != 0;
+    g_net_instance.send = rtl_send;
+    g_net_instance.recv = rtl_recv;
+    g_net_instance.poll = rtl_poll;
+    uk_net_register(&g_net_instance);
+
+    kprintf("[NET] Online: %s (%02x:%02x.%u ven=%04x dev=%04x) MAC=%02x:%02x:%02x:%02x:%02x:%02x link=%s\n",
+            g_net_instance.name, d->bus, d->dev, d->func, d->vendor_id, d->device_id,
+            g_rtl.mac[0], g_rtl.mac[1], g_rtl.mac[2],
+            g_rtl.mac[3], g_rtl.mac[4], g_rtl.mac[5],
+            g_net_instance.link_up ? "UP" : "DOWN");
+    return 0;
+}
+
+static const char *eth_other_name(uint16_t vid, uint16_t did) {
+    if (vid == 0x8086U && (did == 0x15F2U || did == 0x15F3U || did == 0x125BU || did == 0x125CU || did == 0x125DU))
+        return "Intel I225/I226 2.5GbE (IGC)";
+    if (vid == 0x1D6AU) return "Marvell/Aquantia AQC 10GbE";
+    if (vid == 0x1022U) return "AMD Motherboard Ethernet";
+    return NULL;
+}
+
+static const char *wifi_chip_name(uint16_t vid, uint16_t did) {
+    if (vid == 0x8086U) {
+        if (did == 0x2723U) return "Intel Wi-Fi 6 AX200";
+        if (did == 0x06F0U || did == 0x02F0U || did == 0xA0F0U || did == 0x43F0U || did == 0x34F0U)
+            return "Intel Wi-Fi 6 AX201";
+        if (did == 0x2725U) return "Intel Wi-Fi 6E AX210";
+        if (did == 0x51F0U || did == 0x51F1U || did == 0x7A70U || did == 0x7AF0U || did == 0x54F0U)
+            return "Intel Wi-Fi 6E AX211";
+        if (did == 0x272BU) return "Intel Wi-Fi 7 BE200";
+        if (did == 0x24FDU) return "Intel Dual Band Wireless-AC 8265";
+        if (did == 0x9DF0U || did == 0xA370U || did == 0x31DCU) return "Intel Wireless-AC 9560";
+        if (did == 0x2526U) return "Intel Wireless-AC 9260";
+        return "Intel Wireless 802.11";
+    }
+    if (vid == 0x10ECU) {
+        if (did == 0xC821U || did == 0xC822U) return "Realtek RTL8821CE/8822CE";
+        if (did == 0x8852U || did == 0xB852U || did == 0xC852U || did == 0xA85AU)
+            return "Realtek RTL8852 Wi-Fi 6/6E";
+        if (did == 0x8922U) return "Realtek RTL8922AE Wi-Fi 7";
+        return "Realtek Wireless 802.11";
+    }
+    if (vid == 0x14C3U) {
+        if (did == 0x0608U || did == 0x7961U) return "AMD RZ608 / MediaTek MT7921 Wi-Fi 6";
+        if (did == 0x0616U || did == 0x7922U) return "AMD RZ616 / MediaTek MT7922 Wi-Fi 6E";
+        if (did == 0x7925U) return "AMD RZ717 / MediaTek MT7925 Wi-Fi 7";
+        if (did == 0x6639U || did == 0x7927U) return "AMD RZ738 / MediaTek MT7927 Wi-Fi 7";
+        return "MediaTek/AMD RZ Wireless 802.11";
+    }
+    if (vid == 0x17CBU) {
+        if (did == 0x1103U) return "Qualcomm WCN6855 / AMD Wi-Fi 6E";
+        if (did == 0x1107U) return "Qualcomm FastConnect 7800 / NCM865 Wi-Fi 7";
+        return "Qualcomm Wireless 802.11";
+    }
+    if (vid == 0x168CU) return "Qualcomm Atheros Wi-Fi";
+    if (vid == 0x14E4U) return "Broadcom Wireless 802.11";
+    return "Generic PCIe Wi-Fi 802.11";
+}
+
 int net_driver_init(void) {
     int n = pci_dev_count();
+    bool eth_ok = false;
     for (int i = 0; i < n; i++) {
         const pci_dev_t *d = pci_get_dev(i);
-        if (!d || d->class_code != 0x02 || d->subclass != 0x00) continue;
+        if (!d || d->class_code != 0x02U) continue;
+        if (d->subclass == 0x80U) {
+            kprintf("[WIFI] Detected %s (%02x:%02x.%u ven=%04x dev=%04x) — firmware/802.11 WPA2 stack required\n",
+                    wifi_chip_name(d->vendor_id, d->device_id),
+                    d->bus, d->dev, d->func, d->vendor_id, d->device_id);
+            continue;
+        }
+        if (d->subclass != 0x00U || eth_ok) continue;
         bool is_e = false;
         if (is_e1000_dev(d->vendor_id, d->device_id, &is_e)) {
-            if (e1000_probe(d, is_e) == 0) return 0;
-        }
-        if (d->vendor_id == 0x1AF4U && (d->device_id == 0x1000U || d->device_id == 0x1041U)) {
-            if (virtio_net_probe(d) == 0) return 0;
+            if (e1000_probe(d, is_e) == 0) eth_ok = true;
+        } else if (d->vendor_id == 0x1AF4U && (d->device_id == 0x1000U || d->device_id == 0x1041U)) {
+            if (virtio_net_probe(d) == 0) eth_ok = true;
+        } else if (is_rtl_net_dev(d->vendor_id, d->device_id)) {
+            if (rtl_probe(d) == 0) eth_ok = true;
+        } else {
+            const char *on = eth_other_name(d->vendor_id, d->device_id);
+            if (on) {
+                kprintf("[NET] Detected %s (%02x:%02x.%u ven=%04x dev=%04x) — dedicated driver pending\n",
+                        on, d->bus, d->dev, d->func, d->vendor_id, d->device_id);
+            }
         }
     }
     return 0;

@@ -21,6 +21,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -390,6 +391,9 @@ static bool connect_server(void) {
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
         g_sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (g_sock < 0) continue;
+        struct timeval tv = { 3, 0 };
+        (void)setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        (void)setsockopt(g_sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
         if (connect(g_sock, ai->ai_addr, ai->ai_addrlen) == 0) break;
         close(g_sock); g_sock = -1;
     }
@@ -554,7 +558,6 @@ int main(int argc, char **argv) {
     }
     normalize_channel(g_channel, sizeof(g_channel));
     log_line_col(0xFF63B3EDU, APP_NAME " ready (AmigaOS68k MC68060).");
-    (void)connect_server();
 
     int win = -1;
     uint32_t *fb = NULL;
@@ -566,17 +569,28 @@ int main(int argc, char **argv) {
             fflush(stderr);
         } else {
             fb = (uint32_t *)calloc((size_t)(W * H), 4);
+            if (fb) {
+                log_printf(0xFFF6E05EU, "Connecting to %s:%u in background...", g_server, g_port);
+                render_gui(fb, W, H);
+                amiga_wb_win_blit(win, fb, W, H);
+            }
         }
     }
 
     uint32_t t0 = now_ms();
     bool printed_ready = false;
+    bool tried_connect = false;
 #ifdef __AMIGAOS68K_POSIX__
     char rx_port_name[32]; rx_port_name[0] = '\0';
     int rx_port = amiga_rexx_port_open("AMIGAWEBIRC", rx_port_name, sizeof(rx_port_name));
     if (rx_port >= 0) { printf("[AMIGAWEBIRC-AREXX] port='%s'\n", rx_port_name); fflush(stdout); }
 #endif
     while (!g_stop) {
+        if (!tried_connect && (win < 0 || printed_ready || g_cli_only)) {
+            tried_connect = true;
+            (void)connect_server();
+            g_dirty = true;
+        }
 #ifdef __AMIGAOS68K_POSIX__
         if (rx_port >= 0) {
             char rx_cmd[256];

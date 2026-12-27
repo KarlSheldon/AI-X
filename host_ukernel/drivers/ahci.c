@@ -91,26 +91,32 @@ static int ahci_issue_cmd(ahci_disk_t *dk, uint8_t ata_cmd, uint64_t lba, uint16
     cfis[12]= (uint8_t)(sectors & 0xFF);
     cfis[13]= (uint8_t)(sectors >> 8);
 
-    uint32_t bytes = (uint32_t)(sectors ? sectors : 1) * 512U;
-    dk->tbl->prdt[0].dba  = (uint32_t)dk->dma_phys;
-    dk->tbl->prdt[0].dbau = (uint32_t)(dk->dma_phys >> 32);
-    dk->tbl->prdt[0].dbc  = (bytes - 1U);
-
     kmemset(&dk->clb[0], 0, sizeof(ahci_cmd_hdr_t));
     dk->clb[0].flags = (uint16_t)(5 | (write ? (1U << 6) : 0)); /* CFL=5 dwords, W */
-    dk->clb[0].prdtl = 1;
+    if (sectors > 0) {
+        uint32_t bytes = (uint32_t)sectors * 512U;
+        dk->tbl->prdt[0].dba  = (uint32_t)dk->dma_phys;
+        dk->tbl->prdt[0].dbau = (uint32_t)(dk->dma_phys >> 32);
+        dk->tbl->prdt[0].dbc  = (bytes - 1U);
+        dk->clb[0].prdtl = 1;
+    } else {
+        dk->clb[0].prdtl = 0; /* non-data command (e.g. FLUSH CACHE EXT 0xEA) */
+    }
     dk->clb[0].ctba  = (uint32_t)dk->tbl_phys;
     dk->clb[0].ctbau = (uint32_t)(dk->tbl_phys >> 32);
     __sync_synchronize();
 
     pw32(dk->port, PX_CI, 1U);
     uint64_t t0 = timer_ms();
+    uint64_t limit_ms = (ata_cmd == 0xEA) ? 5000ULL : 2000ULL;
     for (uint32_t t = 0; t < 20000000U; t++) {
         if ((pr32(dk->port, PX_CI) & 1U) == 0) {
-            return (pr32(dk->port, PX_IS) & (1U << 30)) ? -1 : 0;
+            if (pr32(dk->port, PX_IS) & (1U << 30)) return -1;
+            if (pr32(dk->port, PX_TFD) & 0x01U) return -1;
+            return 0;
         }
         if (pr32(dk->port, PX_IS) & (1U << 30)) return -1;
-        if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= 2000ULL) return -1;
+        if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= limit_ms) return -1;
         cpu_pause();
     }
     return -1;
@@ -176,7 +182,11 @@ static int ahci_rw(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf, b
 }
 static int ahci_read(uk_blk_dev_t *d, uint64_t l, uint32_t c, void *b) { return ahci_rw(d, l, c, b, false); }
 static int ahci_write(uk_blk_dev_t *d, uint64_t l, uint32_t c, const void *b) { return ahci_rw(d, l, c, (void *)b, true); }
-static int ahci_flush(uk_blk_dev_t *d) { (void)d; return 0; }
+static int ahci_flush(uk_blk_dev_t *d) {
+    ahci_disk_t *dk = (ahci_disk_t *)d->priv;
+    if (!dk || !dk->port || dk->is_atapi) return 0;
+    return ahci_issue_cmd(dk, 0xEA, 0, 0, false);
+}
 
 static int ahci_atapi_read(uk_blk_dev_t *dev, uint64_t lba512, uint32_t count512, void *buf) {
     ahci_disk_t *dk = (ahci_disk_t *)dev->priv;

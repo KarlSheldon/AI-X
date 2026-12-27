@@ -1561,6 +1561,34 @@ int main(int argc, char **argv) {
         }
     }
 
+    app->wb_win = amiga_wb_win_open("AmigaWeb 1.5 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    if (app->wb_win < 0) {
+        fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
+        fflush(stderr);
+        aw_http_cache_clear(app);
+        aw_img_cache_clear(app);
+        aw_render_shutdown();
+        aw_net_shutdown();
+        free(app);
+        return 1;
+    }
+
+    app->fb = (uint32_t *)calloc((size_t)(app->win_w * app->win_h), sizeof(uint32_t));
+    if (!app->fb) {
+        fprintf(stderr, "[AMIGAWEB-ERR] fb alloc failed\n");
+        fflush(stderr);
+        amiga_wb_win_close(app->wb_win);
+        free(app);
+        return 1;
+    }
+    /* Paint initial dark loading screen right away so window never looks blank/white */
+    for (int i = 0; i < app->win_w * app->win_h; i++) app->fb[i] = 0xFF162032U;
+    amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
+    {
+        amiga_wb_event_t ev_boot;
+        (void)amiga_wb_win_poll_event(app->wb_win, &ev_boot, 0);
+    }
+
     aw_render_init();
     if (cli_search_query && cli_search_query[0]) {
         aw_tab_new(app, NULL);
@@ -1581,24 +1609,6 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 1.5 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
-    if (app->wb_win < 0) {
-        fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
-        fflush(stderr);
-        for (int i = 0; i < app->tab_count; i++) aw_tab_free_all(&app->tabs[i]);
-        aw_http_cache_clear(app);
-        aw_img_cache_clear(app);
-        aw_render_shutdown();
-        aw_net_shutdown();
-        free(app);
-        return 0;
-    }
-
-    app->fb = (uint32_t *)calloc((size_t)(app->win_w * app->win_h), sizeof(uint32_t));
-    if (!app->fb) {
-        fprintf(stderr, "[AMIGAWEB-ERR] fb alloc failed\n");
-        fflush(stderr);
-    }
     char rx_port_name[32];
     rx_port_name[0] = '\0';
     int rx_port = amiga_rexx_port_open("AMIGAWEB", rx_port_name, sizeof(rx_port_name));

@@ -69,9 +69,11 @@ static int nvme_admin_submit(nvme_ctrl_t *c, nvme_sqe_t *cmd) {
     cmd->cdw0 = (cmd->cdw0 & 0xFFFFU) | ((uint32_t)cid << 16);
     c->asq[c->asq_tail] = *cmd;
     c->asq_tail = (uint16_t)((c->asq_tail + 1) % NVME_QDEPTH);
+    __asm__ volatile("mfence" ::: "memory");
     nvme_w32(c, 0x1000, c->asq_tail); /* SQ0 tail doorbell */
 
-    for (int t = 0; t < 2000000; t++) {
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < 20000000U; t++) {
         volatile nvme_cqe_t *cqe = &c->acq[c->acq_head];
         uint16_t st = cqe->status;
         if ((st & 1U) == c->acq_phase) {
@@ -81,6 +83,7 @@ static int nvme_admin_submit(nvme_ctrl_t *c, nvme_sqe_t *cmd) {
             nvme_w32(c, 0x1000 + c->dstrd, c->acq_head);
             return (code == 0) ? 0 : -(int)code;
         }
+        if ((t & 0x3FFFU) == 0 && (timer_ms() - t0) >= 3000ULL) break;
         cpu_pause();
     }
     return -1;
@@ -89,11 +92,14 @@ static int nvme_admin_submit(nvme_ctrl_t *c, nvme_sqe_t *cmd) {
 static int nvme_io_rw(nvme_ctrl_t *c, bool is_write, uint64_t lba, uint32_t count, void *buf) {
     uint32_t done = 0;
     uint8_t *p = (uint8_t *)buf;
+    uint32_t sec_sz = c->blk.sector_size ? c->blk.sector_size : 512U;
+    uint32_t max_chunk = 65536U / sec_sz; /* safe for both 512B and 4Kn M.2 SSDs */
+    if (max_chunk == 0) max_chunk = 1U;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 128) chunk = 128; /* max 64 KiB via PRP1 + PRP list */
-        uint32_t bytes = chunk * c->blk.sector_size;
-        if (is_write) kmemcpy(c->dma_buf, p + done * c->blk.sector_size, bytes);
+        if (chunk > max_chunk) chunk = max_chunk;
+        uint32_t bytes = chunk * sec_sz;
+        if (is_write) kmemcpy(c->dma_buf, p + (size_t)done * sec_sz, bytes);
 
         nvme_sqe_t cmd;
         kmemset(&cmd, 0, sizeof(cmd));
@@ -111,10 +117,12 @@ static int nvme_io_rw(nvme_ctrl_t *c, bool is_write, uint64_t lba, uint32_t coun
 
         c->isq[c->isq_tail] = cmd;
         c->isq_tail = (uint16_t)((c->isq_tail + 1) % NVME_QDEPTH);
+        __asm__ volatile("mfence" ::: "memory");
         nvme_w32(c, 0x1000 + 2 * c->dstrd, c->isq_tail); /* SQ1 tail doorbell */
 
         int ok = 0;
-        for (int t = 0; t < 5000000; t++) {
+        uint64_t t0 = timer_ms();
+        for (uint32_t t = 0; t < 20000000U; t++) {
             volatile nvme_cqe_t *cqe = &c->icq[c->icq_head];
             uint16_t st = cqe->status;
             if ((st & 1U) == c->icq_phase) {
@@ -126,10 +134,11 @@ static int nvme_io_rw(nvme_ctrl_t *c, bool is_write, uint64_t lba, uint32_t coun
                 ok = 1;
                 break;
             }
+            if ((t & 0x3FFFU) == 0 && (timer_ms() - t0) >= 5000ULL) break;
             cpu_pause();
         }
         if (!ok) return -1;
-        if (!is_write) kmemcpy(p + done * c->blk.sector_size, c->dma_buf, bytes);
+        if (!is_write) kmemcpy(p + (size_t)done * sec_sz, c->dma_buf, bytes);
         done += chunk;
     }
     return 0;
@@ -142,8 +151,31 @@ static int nvme_blk_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const
     return nvme_io_rw((nvme_ctrl_t *)dev->priv, true, lba, count, (void *)buf);
 }
 static int nvme_blk_flush(uk_blk_dev_t *dev) {
-    (void)dev;
-    return 0;
+    nvme_ctrl_t *c = (nvme_ctrl_t *)dev->priv;
+    if (!c || !c->isq || !c->icq) return 0;
+    nvme_sqe_t cmd;
+    kmemset(&cmd, 0, sizeof(cmd));
+    cmd.cdw0 = 0x00U | ((uint32_t)(++c->io_cid) << 16); /* NVM Flush */
+    cmd.nsid = c->nsid;
+    c->isq[c->isq_tail] = cmd;
+    c->isq_tail = (uint16_t)((c->isq_tail + 1) % NVME_QDEPTH);
+    __asm__ volatile("mfence" ::: "memory");
+    nvme_w32(c, 0x1000 + 2 * c->dstrd, c->isq_tail);
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < 20000000U; t++) {
+        volatile nvme_cqe_t *cqe = &c->icq[c->icq_head];
+        uint16_t st = cqe->status;
+        if ((st & 1U) == c->icq_phase) {
+            uint16_t code = st >> 1;
+            c->icq_head = (uint16_t)((c->icq_head + 1) % NVME_QDEPTH);
+            if (c->icq_head == 0) c->icq_phase ^= 1;
+            nvme_w32(c, 0x1000 + 3 * c->dstrd, c->icq_head);
+            return (code == 0) ? 0 : -(int)code;
+        }
+        if ((t & 0x3FFFU) == 0 && (timer_ms() - t0) >= 3000ULL) break;
+        cpu_pause();
+    }
+    return -1;
 }
 
 static void nvme_probe_one(const pci_dev_t *d) {
@@ -166,13 +198,14 @@ static void nvme_probe_one(const pci_dev_t *d) {
         cpu_pause();
     }
 
-    /* Allocate Admin & IO queues + 4 KiB DMA bounce buffer */
+    /* Allocate Admin & IO queues + 64 KiB DMA bounce buffer + PRP list */
     c->asq = (nvme_sqe_t *)dma_alloc_coherent(4096, &c->asq_phys);
     c->acq = (nvme_cqe_t *)dma_alloc_coherent(4096, &c->acq_phys);
     c->isq = (nvme_sqe_t *)dma_alloc_coherent(4096, &c->isq_phys);
     c->icq = (nvme_cqe_t *)dma_alloc_coherent(4096, &c->icq_phys);
     c->dma_buf = (uint8_t *)dma_alloc_coherent(65536, &c->dma_phys);
     c->prp_list = (uint64_t *)dma_alloc_coherent(4096, &c->prp_list_phys);
+    if (!c->asq || !c->acq || !c->isq || !c->icq || !c->dma_buf || !c->prp_list) return;
     for (int i = 0; i < 15; i++) c->prp_list[i] = c->dma_phys + (uint64_t)(i + 1) * 4096ULL;
     c->acq_phase = 1;
     c->icq_phase = 1;
@@ -211,16 +244,41 @@ static void nvme_probe_one(const pci_dev_t *d) {
     model[39] = '\0';
     for (int i = 38; i >= 0 && model[i] == ' '; i--) model[i] = '\0';
 
-    /* Identify Namespace 1 (CNS=0) */
+    /* Spec-required Set Features: Number of Queues (FID=0x07) -> 1 SQ + 1 CQ (0-based = 0) */
+    kmemset(&cmd, 0, sizeof(cmd));
+    cmd.cdw0 = 0x09U;
+    cmd.cdw10 = 0x07U;
+    cmd.cdw11 = 0x00000000U;
+    (void)nvme_admin_submit(c, &cmd);
+
+    /* Find first active Namespace ID (default 1; check Active NSID list CNS=2 if needed) */
+    uint32_t nsid = 1U;
     kmemset(c->dma_buf, 0, 4096);
     kmemset(&cmd, 0, sizeof(cmd));
     cmd.cdw0 = 0x06U;
-    cmd.nsid = 1;
+    cmd.nsid = nsid;
     cmd.prp1 = c->dma_phys;
     cmd.cdw10 = 0U;
     if (nvme_admin_submit(c, &cmd) != 0) {
-        kprintf("[NVME] Identify Namespace 1 failed\n");
-        return;
+        kmemset(c->dma_buf, 0, 4096);
+        kmemset(&cmd, 0, sizeof(cmd));
+        cmd.cdw0 = 0x06U;
+        cmd.prp1 = c->dma_phys;
+        cmd.cdw10 = 2U; /* Active Namespace ID list */
+        if (nvme_admin_submit(c, &cmd) == 0) {
+            uint32_t first_ns = *(uint32_t *)(c->dma_buf + 0);
+            if (first_ns > 0) nsid = first_ns;
+        }
+        kmemset(c->dma_buf, 0, 4096);
+        kmemset(&cmd, 0, sizeof(cmd));
+        cmd.cdw0 = 0x06U;
+        cmd.nsid = nsid;
+        cmd.prp1 = c->dma_phys;
+        cmd.cdw10 = 0U;
+        if (nvme_admin_submit(c, &cmd) != 0) {
+            kprintf("[NVME] Identify Namespace %u failed\n", nsid);
+            return;
+        }
     }
     uint64_t nsze = *(uint64_t *)(c->dma_buf + 0);
     uint8_t flbas = c->dma_buf[26] & 0x0F;
@@ -248,9 +306,9 @@ static void nvme_probe_one(const pci_dev_t *d) {
         return;
     }
 
-    c->nsid = 1;
-    ksnprintf(c->blk.name, sizeof(c->blk.name), "nvme%dn1", g_nvme_count);
-    kstrncpy(c->blk.model, model[0] ? model : "NVMe SSD", sizeof(c->blk.model));
+    c->nsid = nsid;
+    ksnprintf(c->blk.name, sizeof(c->blk.name), "nvme%dn%u", g_nvme_count, nsid);
+    kstrncpy(c->blk.model, model[0] ? model : "NVMe M.2 SSD", sizeof(c->blk.model));
     c->blk.total_sectors = nsze;
     c->blk.sector_size   = sec_sz;
     c->blk.priv          = c;

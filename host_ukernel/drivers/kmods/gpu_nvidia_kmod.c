@@ -80,8 +80,19 @@ static const gpu_drv_ops_t g_nv_ops = {
     .flush = NULL,
 };
 
+static bool nv_owns_fb(const pci_dev_t *d, uint64_t fbp) {
+    if (!d || !fbp) return false;
+    for (int b = 0; b < 6; b++) {
+        if (!d->bar_is_io[b] && d->bar[b] && d->bar_size[b]) {
+            if (fbp >= d->bar[b] && fbp < d->bar[b] + d->bar_size[b]) return true;
+        }
+    }
+    return false;
+}
+
 int kmod_init(void) {
     const pci_dev_t *dev = NULL;
+    uint64_t fbp = fb_phys();
     for (int i = 0; i < pci_dev_count(); i++) {
         const pci_dev_t *d = pci_get_dev(i);
         if (d && d->class_code == 0x03U && d->vendor_id == GPU_VENDOR_NVIDIA) { dev = d; break; }
@@ -96,8 +107,30 @@ int kmod_init(void) {
         return 0;
     }
 
+    /* Optimus/hybrid safety: do NOT touch BAR0 or enable busmaster on a secondary/headless dGPU
+     * (e.g., GTX 1650 paired with Intel iGPU). Only bind if this GPU owns the GOP framebuffer
+     * or is a primary VGA controller (subclass 0x00) and no other GPU owns fb_phys(). */
+    bool owns_fb = nv_owns_fb(dev, fbp);
+    bool other_owns = false;
+    if (!owns_fb && fbp) {
+        for (int i = 0; i < pci_dev_count(); i++) {
+            const pci_dev_t *d = pci_get_dev(i);
+            if (d && d != dev && d->class_code == 0x03U && nv_owns_fb(d, fbp)) {
+                other_owns = true;
+                break;
+            }
+        }
+    }
+    const gpu_hw_info_t *cur = gpu_hw_get_info();
+    if (other_owns || (dev->subclass != 0x00U && !owns_fb) ||
+        (!owns_fb && cur && cur->active_driver[0] != '\0')) {
+        kprintf("[GPU-NVIDIA] Secondary/Optimus GPU %04x:%04x (sub=0x%02x) left in standby; keeping primary GOP display.\n",
+                dev->vendor_id, dev->device_id, dev->subclass);
+        return 0;
+    }
+
     uint32_t boot0 = 0U;
-    if (dev->bar[0] && !dev->bar_is_io[0]) {
+    if (owns_fb && dev->bar[0] && !dev->bar_is_io[0] && dev->bar_size[0] >= 0x100000ULL) {
         pci_enable_busmaster(dev);
         vmm_map_mmio(dev->bar[0], 0x100000ULL); /* BAR0 first 1 MiB UC for PMC_BOOT_0 */
         g_mmio = (volatile uint8_t *)(uintptr_t)dev->bar[0];
@@ -130,9 +163,9 @@ int kmod_init(void) {
     gpu_hw_set_info(&info);
 
     fb_register_gpu_ops(&g_nv_ops);
-    kprintf("[GPU-NVIDIA] Online: %s (ven=%04x dev=%04x arch=0x%x boot0=0x%08x, %u MiB, %s)\n",
+    kprintf("[GPU-NVIDIA] Online: %s (ven=%04x dev=%04x arch=0x%x boot0=0x%08x, %u MiB, %s, owns_fb=%d)\n",
             chip, dev->vendor_id, dev->device_id, arch, boot0, vram_mb,
-            wc_ok ? "PAT-WC" : "WB/WT");
+            wc_ok ? "PAT-WC" : "WB/WT", owns_fb ? 1 : 0);
     return 0;
 }
 

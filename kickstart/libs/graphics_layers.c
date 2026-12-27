@@ -1673,6 +1673,28 @@ ULONG gfx_decode_utf8_or_latin1(const char *str, int len, int *idx) {
     return (ULONG)b0;
 }
 
+static BOOL  g_txt_aa = TRUE;
+static BOOL  g_txt_shadow = FALSE;
+static ULONG g_txt_shadow_argb = 0U; /* 0 = auto contrast shadow */
+
+void gfx_set_text_fx(BOOL aa, BOOL shadow, ULONG shadow_argb) {
+    g_txt_aa = aa;
+    g_txt_shadow = shadow;
+    g_txt_shadow_argb = shadow_argb;
+}
+
+void gfx_get_text_fx(BOOL *aa, BOOL *shadow, ULONG *shadow_argb) {
+    if (aa) *aa = g_txt_aa;
+    if (shadow) *shadow = g_txt_shadow;
+    if (shadow_argb) *shadow_argb = g_txt_shadow_argb;
+}
+
+void gfx_set_default_text_fx(BOOL aa, BOOL shadow) {
+    g_txt_aa = aa;
+    g_txt_shadow = shadow;
+    g_txt_shadow_argb = 0U;
+}
+
 static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *str, int count,
                                ULONG fg_argb, ULONG bg_argb, ULONG draw_mode) {
     if (!rp || !str || !rp->BitMap) return;
@@ -1683,6 +1705,12 @@ static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *
     BOOL draw_bg = (draw_mode & JAM2) != 0;
     BOOL inv = (draw_mode & INVERSVID) != 0;
     BOOL comp = (draw_mode & COMPLEMENT) != 0;
+    BOOL use_aa = g_txt_aa;
+    BOOL use_shadow = g_txt_shadow && !comp;
+    ULONG sh_col = g_txt_shadow_argb;
+    if (use_shadow && sh_col == 0U) {
+        sh_col = (gfx_argb_luma(fg_argb) >= 128) ? 0x99000000U : 0x55FFFFFFU;
+    }
     if (!bm_is_rtg(rp->BitMap)) {
         ULONG fg_pen = inv && draw_bg ? rp->BgPen : rp->FgPen;
         ULONG bg_pen = inv && draw_bg ? rp->FgPen : rp->BgPen;
@@ -1752,6 +1780,29 @@ static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *
         if (g->alpha && g->width > 0 && g->height > 0) {
             LONG gx0 = pen_x + g->left;
             LONG gy0 = baseline_y - g->top;
+            if (use_shadow) {
+                UBYTE sa = (UBYTE)((sh_col >> 24) & 0xFFU);
+                if (sa == 0) sa = 160U;
+                for (UWORD r = 0; r < g->height; r++) {
+                    LONG dy = gy0 + r + 1;
+                    if (dy < 0 || dy >= (LONG)rp->BitMap->bm_Height) continue;
+                    if (rp->HasClip && (dy < rp->ClipBounds.MinY || dy > rp->ClipBounds.MaxY)) continue;
+                    ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)dy * rp->BitMap->bm_Stride;
+                    const UBYTE *arow = g->alpha + (ULONG)r * g->width;
+                    for (UWORD c = 0; c < g->width; c++) {
+                        UBYTE a = arow[c];
+                        if (a == 0) continue;
+                        if (!use_aa) a = (a >= 128) ? 255 : 0;
+                        if (a == 0) continue;
+                        LONG dx = gx0 + c + 1;
+                        if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
+                        if (rp->HasClip && (dx < rp->ClipBounds.MinX || dx > rp->ClipBounds.MaxX)) continue;
+                        if (rp->Layer && !Layer_PointVisible(rp->Layer, dx, dy)) continue;
+                        UBYTE ea = (UBYTE)(((ULONG)a * (ULONG)sa) / 255U);
+                        if (ea) drow[dx] = blend_argb(drow[dx], sh_col, ea);
+                    }
+                }
+            }
             for (UWORD r = 0; r < g->height; r++) {
                 LONG dy = gy0 + r;
                 if (dy < 0 || dy >= (LONG)rp->BitMap->bm_Height) continue;
@@ -1760,6 +1811,8 @@ static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *
                 const UBYTE *arow = g->alpha + (ULONG)r * g->width;
                 for (UWORD c = 0; c < g->width; c++) {
                     UBYTE a = arow[c];
+                    if (a == 0) continue;
+                    if (!use_aa) a = (a >= 128) ? 255 : 0;
                     if (a == 0) continue;
                     LONG dx = gx0 + c;
                     if (dx < 0 || dx >= (LONG)rp->BitMap->bm_Width) continue;
@@ -1780,7 +1833,7 @@ static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *
         gfx_fill_rect_argb(rp, start_x - rp->OriginX, y + 1, pen_x - start_x, 1, fg_argb);
     }
     gfx_invalidate_rect(start_x - 2, baseline_y - (LONG)tf->tf_Baseline - 2,
-                        (pen_x - start_x) + 4, (LONG)tf->tf_YSize + 6);
+                        (pen_x - start_x) + (use_shadow ? 6 : 4), (LONG)tf->tf_YSize + 7);
 }
 
 void gfx_draw_text_argb(struct RastPort *rp, LONG x, LONG y, const char *str, int count,

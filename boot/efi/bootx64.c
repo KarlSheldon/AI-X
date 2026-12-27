@@ -227,37 +227,58 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
     con_puts(u"[EFI] ACPI RSDP: "); con_put_hex(bi->rsdp_phys); con_puts(u"\r\n");
 
-    /* Initialize GOP framebuffer */
+    /* Initialize GOP framebuffer (prefer ConsoleOutHandle on dual-GPU/Optimus laptops!) */
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = NULL;
     EFI_GUID gop_guid = gEfiGraphicsOutputProtocolGuid;
-    st = gBS->LocateProtocol(&gop_guid, NULL, (void **)&gop);
+    st = EFI_NOT_FOUND;
+    if (gST->ConsoleOutHandle) {
+        st = gBS->HandleProtocol(gST->ConsoleOutHandle, &gop_guid, (void **)&gop);
+        if (EFI_ERROR(st) || !gop || !gop->Mode || !gop->Mode->Info ||
+            gop->Mode->FrameBufferBase == 0 || gop->Mode->FrameBufferSize == 0) {
+            gop = NULL;
+            st = EFI_NOT_FOUND;
+        }
+    }
+    if (EFI_ERROR(st) || !gop) {
+        st = gBS->LocateProtocol(&gop_guid, NULL, (void **)&gop);
+    }
     if (!EFI_ERROR(st) && gop && gop->Mode && gop->Mode->Info) {
-        /* Prefer 1024x768 32-bit, fallback 1280x800 or current */
-        uint32_t best = gop->Mode->Mode;
-        uint32_t best_score = 0;
-        for (uint32_t m = 0; m < gop->Mode->MaxMode; m++) {
-            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = NULL;
-            EFI_UINTN sz = 0;
-            if (!EFI_ERROR(gop->QueryMode(gop, m, &sz, &info)) && info) {
-                if (info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor ||
-                    info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor) {
-                    uint32_t score = 0;
-                    if (info->HorizontalResolution == 1024 && info->VerticalResolution == 768) score = 100;
-                    else if (info->HorizontalResolution == 1280 && info->VerticalResolution == 720) score = 95;
-                    else if (info->HorizontalResolution == 1280 && info->VerticalResolution == 800) score = 90;
-                    else if (info->HorizontalResolution == 1280 && info->VerticalResolution == 1024) score = 80;
-                    else if (info->HorizontalResolution == 800 && info->VerticalResolution == 600) score = 70;
-                    if (score > best_score) {
-                        best_score = score;
-                        best = m;
+        EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *cur_info = gop->Mode->Info;
+        int cur_ok = (cur_info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor ||
+                      cur_info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor) &&
+                     cur_info->HorizontalResolution >= 640U &&
+                     cur_info->VerticalResolution >= 480U &&
+                     gop->Mode->FrameBufferBase != 0 &&
+                     gop->Mode->FrameBufferSize > 0;
+        if (!cur_ok) {
+            /* Only call SetMode when current firmware mode is invalid/too small */
+            uint32_t best = gop->Mode->Mode;
+            uint32_t best_score = 0;
+            for (uint32_t m = 0; m < gop->Mode->MaxMode; m++) {
+                EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = NULL;
+                EFI_UINTN sz = 0;
+                if (!EFI_ERROR(gop->QueryMode(gop, m, &sz, &info)) && info) {
+                    if (info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor ||
+                        info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor) {
+                        uint32_t score = 0;
+                        if (info->HorizontalResolution == 1024 && info->VerticalResolution == 768) score = 100;
+                        else if (info->HorizontalResolution == 1280 && info->VerticalResolution == 720) score = 95;
+                        else if (info->HorizontalResolution == 1280 && info->VerticalResolution == 800) score = 90;
+                        else if (info->HorizontalResolution == 1280 && info->VerticalResolution == 1024) score = 80;
+                        else if (info->HorizontalResolution == 1920 && info->VerticalResolution == 1080) score = 85;
+                        else if (info->HorizontalResolution == 800 && info->VerticalResolution == 600) score = 70;
+                        if (score > best_score) {
+                            best_score = score;
+                            best = m;
+                        }
                     }
                 }
             }
-        }
-        if (best_score > 0 && best != gop->Mode->Mode) {
-            EFI_STATUS gms = gop->SetMode(gop, best);
-            if (EFI_ERROR(gms)) {
-                con_puts(u"[EFI] WARN: GOP SetMode failed: "); con_put_hex(gms); con_puts(u"\r\n");
+            if (best_score > 0 && best != gop->Mode->Mode) {
+                EFI_STATUS gms = gop->SetMode(gop, best);
+                if (EFI_ERROR(gms)) {
+                    con_puts(u"[EFI] WARN: GOP SetMode failed: "); con_put_hex(gms); con_puts(u"\r\n");
+                }
             }
         }
         if (gop->Mode->FrameBufferBase != 0 && gop->Mode->FrameBufferSize > 0) {

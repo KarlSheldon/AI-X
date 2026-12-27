@@ -2595,6 +2595,25 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
         g_last_user_rc = sig ? (128 + sig) : (exit_code & 0xFF);
         k68_memset(p, 0, sizeof(*p));
         p->fd_tbl_idx = -1;
+        for (;;) {
+            int nxt = pick_runnable_other(idx);
+            if (nxt >= 0) {
+                switch_to_proc(nxt);
+                return &g_procs[nxt].tf;
+            }
+            bool any_live = false;
+            for (int j = 0; j < MAX_PROCS; j++) {
+                if (j != idx && g_procs[j].state != PROC_FREE && g_procs[j].state != PROC_ZOMBIE) {
+                    any_live = true;
+                    break;
+                }
+            }
+            if (!any_live) break;
+            intuition_poll_input();
+            intuition_process_tick();
+            net_poll();
+            k68_timer_tick();
+        }
         g_cur_proc = -1;
         mmu68_switch_urp(0);
         return NULL;
@@ -5218,7 +5237,7 @@ static int32_t sysv_msgctl(proc_t *p, int msqid, int cmd, uint32_t buf_uva) {
 }
 
 /* ==================== Main TRAP #0 Syscall Dispatcher (User Mode) ==================== */
-#define MAX_EXT_WINS      4
+#define MAX_EXT_WINS      16
 #define EXT_WIN_EV_CAP    64
 #define EXT_EV_NONE       0U
 #define EXT_EV_CLOSE      1U
@@ -8815,17 +8834,32 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 gfx_present();
                 res = 0;
             } else if (d1 == 9) {
+                static int g_in_ui_pump = 0;
                 int slot = (int)d2;
                 if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used) { res = -EBADF; break; }
                 wb_ext_win_t *ew = &g_ext_wins[slot];
                 if (!d3) { res = -EINVAL; break; }
                 uint64_t t0 = k68_now_ms();
                 do {
-                    intuition_poll_input();
-                    intuition_process_tick();
-                    net_poll();
+                    if (!g_in_ui_pump) {
+                        extern void wb_desktop_tick_bar(void);
+                        g_in_ui_pump = 1;
+                        intuition_poll_input();
+                        wb_desktop_tick_bar();
+                        intuition_process_tick();
+                        net_poll();
+                        g_in_ui_pump = 0;
+                    }
+                    if (!ew->used) { res = -EBADF; break; }
                     if (ew->ev_cnt > 0) break;
+                    int other = pick_runnable_other(ci);
+                    if (other >= 0) {
+                        p->tf.d[0] = 0;
+                        switch_to_proc(other);
+                        return deliver_pending_signals(other);
+                    }
                 } while (d4 > 0 && (k68_now_ms() - t0) < (uint64_t)d4);
+                if (!ew->used) { res = -EBADF; break; }
                 if (ew->ev_cnt > 0) {
                     ext_wb_ev_t ev = ew->evq[ew->ev_h];
                     ew->ev_h = (ew->ev_h + 1) % EXT_WIN_EV_CAP;
@@ -9874,8 +9908,40 @@ bool posix_in_user_syscall(void) {
     return g_cur_proc >= 0;
 }
 
-/* ==================== Entry Point from AmigaDOS Shell ==================== */
-int elf32_m68k_exec(const char *path, int argc, char **argv) {
+static int tokenize_exec_args(const char *path, const char *args, char *abuf, size_t abuf_sz,
+                              char **argv, int max_args) {
+    int argc = 0;
+    if (max_args <= 1) return 0;
+    argv[argc++] = (char *)path;
+    if (args && args[0]) {
+        k68_strncpy(abuf, args, abuf_sz);
+        abuf[abuf_sz - 1] = '\0';
+        char *s = abuf;
+        while (*s && argc < max_args - 1) {
+            while (*s == ' ' || *s == '\t') s++;
+            if (!*s) break;
+            char q = 0;
+            if (*s == '"' || *s == '\'') q = *s++;
+            char *start = s;
+            char *dst = s;
+            while (*s) {
+                if (q) {
+                    if (*s == '\\' && s[1] && q == '"') { s++; *dst++ = *s++; continue; }
+                    if (*s == q) { s++; break; }
+                    *dst++ = *s++;
+                } else {
+                    if (*s == ' ' || *s == '\t') { s++; break; }
+                    *dst++ = *s++;
+                }
+            }
+            *dst = '\0';
+            argv[argc++] = start;
+        }
+    }
+    return argc;
+}
+
+static int elf32_m68k_spawn_slot(const char *path, int argc, char **argv) {
     int slot = -1;
     for (int i = 0; i < MAX_PROCS; i++) if (g_procs[i].state == PROC_FREE) { slot = i; break; }
     if (slot < 0) return -1;
@@ -9934,7 +10000,110 @@ int elf32_m68k_exec(const char *path, int argc, char **argv) {
         p->fd_tbl_idx = -1;
         return -1;
     }
+    return slot;
+}
 
+bool posix_has_runnable(void) {
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (g_procs[i].state == PROC_RUNNABLE) return true;
+    }
+    return false;
+}
+
+int posix_proc_count(void) {
+    int c = 0;
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE) c++;
+    }
+    return c;
+}
+
+int posix_list_procs(k68_proc_info_t *out, int max_cnt) {
+    if (!out || max_cnt <= 0) return 0;
+    int n = 0;
+    for (int i = 0; i < MAX_PROCS && n < max_cnt; i++) {
+        proc_t *p = &g_procs[i];
+        if (p->state == PROC_FREE || p->state == PROC_ZOMBIE) continue;
+        out[n].pid = p->tgid ? p->tgid : p->pid;
+        out[n].ppid = p->ppid;
+        out[n].state = p->state;
+        uint32_t kb = 0;
+        if (p->vmas) {
+            for (int vi = 0; vi < p->vma_count; vi++) {
+                if (p->vmas[vi].end > p->vmas[vi].start) {
+                    kb += (uint32_t)((p->vmas[vi].end - p->vmas[vi].start) >> 10);
+                }
+            }
+        }
+        out[n].mem_kb = kb ? kb : 64U;
+        k68_strncpy(out[n].comm, p->comm[0] ? p->comm : "proc", sizeof(out[n].comm) - 1);
+        out[n].comm[sizeof(out[n].comm) - 1] = '\0';
+        k68_strncpy(out[n].exe_path, p->exe_path, sizeof(out[n].exe_path) - 1);
+        out[n].exe_path[sizeof(out[n].exe_path) - 1] = '\0';
+        n++;
+    }
+    return n;
+}
+
+int posix_kill_pid(uint32_t pid, int sig) {
+    if (pid == 0) return -1;
+    int killed = 0;
+    for (int i = 0; i < MAX_PROCS; i++) {
+        proc_t *p = &g_procs[i];
+        if (p->state == PROC_FREE || p->state == PROC_ZOMBIE) continue;
+        if (p->tgid == pid || p->pid == pid) {
+            if (sig == 9 || sig == 15) {
+                wb_ext_win_close_owner(p->tgid);
+                teardown_tgid_siblings(i, p->tgid);
+                p->exit_status = (uint32_t)(sig & 0x7FU);
+                p->state = PROC_FREE;
+                killed++;
+            }
+        }
+    }
+    return killed > 0 ? 0 : -1;
+}
+
+int posix_enter_scheduler(void) {
+    if (g_cur_proc >= 0) return 0; /* already inside k68_enter_user_mode() */
+    int slot = -1;
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (g_procs[i].state == PROC_RUNNABLE) { slot = i; break; }
+    }
+    if (slot < 0) return 0;
+    proc_t *p = &g_procs[slot];
+    g_cur_proc = slot;
+    g_last_user_rc = 0;
+    mmu68_switch_urp(p->urp);
+    k68_restore_fpu(p->fpu_state);
+    return k68_enter_user_mode(&p->tf);
+}
+
+int posix_spawn_async(const char *path, const char *args) {
+    if (!path || !path[0]) return -1;
+    uint8_t magic[4]; uint32_t n = 0;
+    if (vfs_read_all(path, magic, 4, &n) != 0 || n < 2) return -1;
+    if (!((magic[0] == 0x7F && magic[1] == 'E' && n >= 4 && magic[2] == 'L' && magic[3] == 'F') ||
+          (magic[0] == '#' && magic[1] == '!'))) {
+        return -1;
+    }
+    char abuf[512];
+    char *argv[64];
+    int argc = tokenize_exec_args(path, args, abuf, sizeof(abuf), argv, 64);
+    int slot = elf32_m68k_spawn_slot(path, argc, argv);
+    if (slot < 0) return -1;
+    return (int)g_procs[slot].pid;
+}
+
+/* ==================== Entry Point from AmigaDOS Shell ==================== */
+int elf32_m68k_exec(const char *path, int argc, char **argv) {
+    int slot = elf32_m68k_spawn_slot(path, argc, argv);
+    if (slot < 0) return -1;
+    if (g_cur_proc >= 0) {
+        /* Never re-enter k68_enter_user_mode() recursively — let the scheduler run it! */
+        return 0;
+    }
+    proc_t *p = &g_procs[slot];
     g_cur_proc = slot;
     g_last_user_rc = 0;
     mmu68_switch_urp(p->urp);
@@ -10596,35 +10765,12 @@ int exec_any_binary(const char *path, const char *args) {
     if (vfs_read_all(path, magic, 4, &n) != 0 || n < 2) return -1;
     if ((magic[0] == 0x7F && magic[1] == 'E' && n >= 4 && magic[2] == 'L' && magic[3] == 'F') ||
         (magic[0] == '#' && magic[1] == '!')) {
-        /* Tokenize args respecting single/double quotes into argv[] */
+        if (g_cur_proc >= 0) {
+            return (posix_spawn_async(path, args) > 0) ? 0 : -1;
+        }
         char abuf[512];
         char *argv[64];
-        int argc = 0;
-        argv[argc++] = (char *)path;
-        if (args && args[0]) {
-            k68_strncpy(abuf, args, sizeof(abuf));
-            char *s = abuf;
-            while (*s && argc < 63) {
-                while (*s == ' ' || *s == '\t') s++;
-                if (!*s) break;
-                char q = 0;
-                if (*s == '"' || *s == '\'') q = *s++;
-                char *start = s;
-                char *dst = s;
-                while (*s) {
-                    if (q) {
-                        if (*s == '\\' && s[1] && q == '"') { s++; *dst++ = *s++; continue; }
-                        if (*s == q) { s++; break; }
-                        *dst++ = *s++;
-                    } else {
-                        if (*s == ' ' || *s == '\t') { s++; break; }
-                        *dst++ = *s++;
-                    }
-                }
-                *dst = '\0';
-                argv[argc++] = start;
-            }
-        }
+        int argc = tokenize_exec_args(path, args, abuf, sizeof(abuf), argv, 64);
         return elf32_m68k_exec(path, argc, argv);
     }
     if (n >= 4 && fs_rd32be(magic) == HUNK_HEADER) {

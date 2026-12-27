@@ -532,9 +532,11 @@ main(int argc, char **argv)
 	const char *eval_code = NULL;
 	int i, c;
 	int gui_mode = 0;
+	int no_gui = 0;
 	unsigned long hold_ms = 0;
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--gui") == 0) gui_mode = 1;
+		else if (strcmp(argv[i], "--cli") == 0 || strcmp(argv[i], "--no-gui") == 0) no_gui = 1;
 		else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) { hold_ms = strtoul(argv[++i], NULL, 10); }
 	}
 
@@ -544,15 +546,20 @@ main(int argc, char **argv)
 		return 0;
 	}
 
-	if (!gui_mode) while ((c = xgetopt(argc, argv, "ise:R:M:")) != -1) {
-		switch (c) {
-		default: usage(); break;
-		case 'i': interactive = 1; break;
-		case 's': strict = 1; break;
-		case 'e': eval_code = xoptarg; break;
-		case 'R': runlimit = atoi(xoptarg); break;
-		case 'M': memlimit = atoi(xoptarg); break;
+	if (!gui_mode) {
+		for (i = 1; i < argc; i++) {
+			if (strcmp(argv[i], "--cli") == 0 || strcmp(argv[i], "--no-gui") == 0) continue;
+			if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) { i++; continue; }
+			if (strcmp(argv[i], "-i") == 0) { interactive = 1; continue; }
+			if (strcmp(argv[i], "-s") == 0) { strict = 1; continue; }
+			if (strcmp(argv[i], "-e") == 0 && i + 1 < argc) { eval_code = argv[++i]; continue; }
+			if (strcmp(argv[i], "-R") == 0 && i + 1 < argc) { runlimit = atoi(argv[++i]); continue; }
+			if (strcmp(argv[i], "-M") == 0 && i + 1 < argc) { memlimit = atoi(argv[++i]); continue; }
+			if (argv[i][0] == '-') usage();
+			xoptind = i;
+			break;
 		}
+		if (i >= argc) xoptind = argc;
 	}
 
 	J = js_newstate(NULL, NULL, strict ? JS_STRICT : 0);
@@ -593,7 +600,7 @@ main(int argc, char **argv)
 	js_dostring(J, console_js);
 
 #ifdef __AMIGAOS68K_POSIX__
-	if (gui_mode || (argc == 1 && !eval_code && isatty(0))) {
+	if (!no_gui && (gui_mode || (argc == 1 && !eval_code && isatty(0)))) {
 		int grc = run_amijs_gui(J, (uint32_t)hold_ms);
 		js_gc(J, 0); js_freestate(J); return grc;
 	}

@@ -280,6 +280,14 @@ static void fast_fill_span(uint32_t *dst, uint32_t count, uint32_t px) {
         count--;
     }
     uint64_t *d64 = (uint64_t *)dst;
+    while (count >= 8U) {
+        d64[0] = p64;
+        d64[1] = p64;
+        d64[2] = p64;
+        d64[3] = p64;
+        d64 += 4;
+        count -= 8U;
+    }
     while (count >= 4U) {
         d64[0] = p64;
         d64[1] = p64;

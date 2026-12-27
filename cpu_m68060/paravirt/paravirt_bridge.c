@@ -45,6 +45,7 @@ typedef struct {
     uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
     uint32_t midi_arg0, midi_buf_pa, midi_len, midi_res;
     uint32_t scan_arg0, scan_buf_pa, scan_len, scan_res;
+    uint32_t x64_arg0, x64_arg1, x64_buf_pa, x64_len, x64_res;
 
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
@@ -245,6 +246,15 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
         if (off == PV_SCAN_VID_PID) return (sc && sc->get_vid_pid) ? sc->get_vid_pid() : 0U;
     } else if (page == PV_HMEM_BASE) {
         return pv_hmem_mmio_read(&g_hmem, off);
+    } else if (page == PV_X64_BASE) {
+        const uk_x64_ops_t *x64 = uk_x64_get();
+        if (off == PV_X64_MAGIC)  return PV_X64_MAGIC_VAL;
+        if (off == PV_X64_COUNT)  return (x64 && x64->get_count) ? (uint32_t)x64->get_count() : 0U;
+        if (off == PV_X64_ARG0)   return s->x64_arg0;
+        if (off == PV_X64_ARG1)   return s->x64_arg1;
+        if (off == PV_X64_BUF_PA) return s->x64_buf_pa;
+        if (off == PV_X64_LEN)    return s->x64_len;
+        if (off == PV_X64_RES)    return s->x64_res;
     } else if (page == PV_CPUCTL_BASE) {
         switch (off) {
             case PV_CPUCTL_MAGIC:     return PV_CPUCTL_MAGIC_VAL;
@@ -886,6 +896,55 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         }
     } else if (page == PV_HMEM_BASE) {
         pv_hmem_mmio_write(&g_hmem, off, val);
+    } else if (page == PV_X64_BASE) {
+        const uk_x64_ops_t *x64 = uk_x64_get();
+        if (off == PV_X64_ARG0)        s->x64_arg0 = val;
+        else if (off == PV_X64_ARG1)   s->x64_arg1 = val;
+        else if (off == PV_X64_BUF_PA) s->x64_buf_pa = val;
+        else if (off == PV_X64_LEN)    s->x64_len = val;
+        else if (off == PV_X64_CMD) {
+            if (!x64) { s->x64_res = 0xFFFFFFFFU; return; }
+            int idx = (int)s->x64_arg0;
+            uint32_t req_len = s->x64_len & 0xFFFFU;
+            uint32_t max_len = (s->x64_len >> 16) & 0xFFFFU;
+            if (max_len == 0U) max_len = req_len;
+            if (val == 1U) { /* GET_INFO */
+                if (max_len == 0U || (uint64_t)s->x64_buf_pa + max_len > s->ram_size) s->x64_res = 0xFFFFFFFFU;
+                else {
+                    int rc = x64->get_info ? x64->get_info(idx, (char *)(s->ram + s->x64_buf_pa), max_len) : -1;
+                    s->x64_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                }
+            } else if (val == 2U) { /* SET_AUTH */
+                int rc = x64->set_auth ? x64->set_auth(idx, (s->x64_arg1 & 1U) != 0) : -1;
+                s->x64_res = (rc >= 0) ? 0U : 0xFFFFFFFFU;
+            } else if (val == 3U) { /* SET_CAPS */
+                int rc = x64->set_caps ? x64->set_caps(idx, s->x64_arg1) : -1;
+                s->x64_res = (rc >= 0) ? 0U : 0xFFFFFFFFU;
+            } else if (val == 4U) { /* SET_SUSPEND */
+                int rc = x64->set_suspend ? x64->set_suspend(idx, (s->x64_arg1 & 1U) != 0) : -1;
+                s->x64_res = (rc >= 0) ? 0U : 0xFFFFFFFFU;
+            } else if (val == 5U || val == 6U) { /* SEND_MSG / AREXX_CMD */
+                if (max_len == 0U || (uint64_t)s->x64_buf_pa + max_len > s->ram_size) s->x64_res = 0xFFFFFFFFU;
+                else {
+                    char *buf = (char *)(s->ram + s->x64_buf_pa);
+                    int rc = (val == 5U)
+                        ? (x64->send_msg ? x64->send_msg(idx, s->x64_arg1, buf, req_len, max_len) : -1)
+                        : (x64->arexx_cmd ? x64->arexx_cmd(idx, buf, req_len, max_len) : -1);
+                    if (rc > 0 && g_cpu.jit) {
+                        uint32_t pg0 = s->x64_buf_pa >> 12;
+                        uint32_t pg1 = (s->x64_buf_pa + (uint32_t)rc - 1U) >> 12;
+                        for (uint32_t pg = pg0; pg <= pg1; pg++) {
+                            if (m68060_jit_page_has_code(&g_cpu, pg << 12)) {
+                                m68060_jit_on_write(&g_cpu, pg << 12, 4096U);
+                            }
+                        }
+                    }
+                    s->x64_res = (uint32_t)rc;
+                }
+            } else {
+                s->x64_res = 0xFFFFFFFFU;
+            }
+        }
     } else if (page == PV_CPUCTL_BASE) {
         switch (off) {
             case PV_CPUCTL_PROFILE:   m68060_set_compat_profile(&g_cpu, val); break;

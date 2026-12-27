@@ -39,10 +39,10 @@ int aix_proj_load(const char *path, aix_project_t *proj) {
     return 0;
 }
 
-static int parse_err_line(const char *log) {
+int aix_parse_err_line(const char *log) {
     /* Look for ":<num>:" GCC/G++/GM2/GNAT style error line */
     const char *p = log;
-    while ((p = strchr(p, ':')) != NULL) {
+    while (p && (p = strchr(p, ':')) != NULL) {
         p++;
         if (*p >= '1' && *p <= '9') {
             int ln = atoi(p);
@@ -70,9 +70,9 @@ static int run_cmd_capture(const char *cmd, char *out_log, size_t log_cap) {
     return pclose(pp);
 }
 
-int aix_build_file(const char *path, aix_lang_t lang, char *out_log, size_t log_cap,
-                   int *out_err_line, char *out_bin, size_t bin_cap) {
-    if (!path || !path[0]) return -1;
+int aix_make_file_cmd(const char *path, aix_lang_t lang, char *out_cmd, size_t cmd_cap,
+                      char *out_bin, size_t bin_cap) {
+    if (!path || !path[0] || !out_cmd || cmd_cap == 0) return -1;
     if (lang == AIX_LANG_AUTO) lang = aix_detect_lang(path);
     char bin[256];
     strncpy(bin, path, sizeof(bin) - 1); bin[sizeof(bin) - 1] = 0;
@@ -80,50 +80,72 @@ int aix_build_file(const char *path, aix_lang_t lang, char *out_log, size_t log_
     if (dot) *dot = 0;
     if (out_bin && bin_cap > 0) { strncpy(out_bin, bin, bin_cap - 1); out_bin[bin_cap - 1] = 0; }
 
-    char cmd[640];
     switch (lang) {
     case AIX_LANG_CPP:
-        snprintf(cmd, sizeof(cmd), "g++ -m68060 -O2 -I/sys/NDK/Include_H \"%s\" -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "g++ -m68060 -O2 -I/sys/NDK/Include_H \"%s\" -o \"%s\" 2>&1", path, bin);
         break;
     case AIX_LANG_PASCAL:
-        snprintf(cmd, sizeof(cmd), "bpc \"%s\" 2>&1", path);
+        snprintf(out_cmd, cmd_cap, "bpc \"%s\" 2>&1", path);
         break;
     case AIX_LANG_FORTRAN:
-        snprintf(cmd, sizeof(cmd), "gfortran -m68060 -O2 \"%s\" -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "gfortran -m68060 -O2 \"%s\" -o \"%s\" 2>&1", path, bin);
         break;
     case AIX_LANG_OBJC:
-        snprintf(cmd, sizeof(cmd), "gcc -m68060 -O2 -x objective-c \"%s\" -lobjc -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "gcc -m68060 -O2 -x objective-c \"%s\" -lobjc -o \"%s\" 2>&1", path, bin);
         break;
     case AIX_LANG_OBJCPP:
-        snprintf(cmd, sizeof(cmd), "g++ -m68060 -O2 -x objective-c++ \"%s\" -lobjc -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "g++ -m68060 -O2 -x objective-c++ \"%s\" -lobjc -o \"%s\" 2>&1", path, bin);
         break;
     case AIX_LANG_MODULA2:
-        snprintf(cmd, sizeof(cmd), "gm2 -m68060 -O2 \"%s\" -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "gm2 -m68060 -O2 \"%s\" -o \"%s\" 2>&1", path, bin);
         break;
     case AIX_LANG_ADA:
-        snprintf(cmd, sizeof(cmd), "gnatmake \"%s\" -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "gnatmake \"%s\" -o \"%s\" 2>&1", path, bin);
         break;
     case AIX_LANG_AREXX:
-        snprintf(cmd, sizeof(cmd), "rx \"%s\" 2>&1", path);
+        snprintf(out_cmd, cmd_cap, "rx \"%s\" 2>&1", path);
         break;
     default:
-        snprintf(cmd, sizeof(cmd), "gcc -m68060 -O2 -I/sys/NDK/Include_H \"%s\" -o \"%s\" 2>&1", path, bin);
+        snprintf(out_cmd, cmd_cap, "gcc -m68060 -O2 -I/sys/NDK/Include_H \"%s\" -o \"%s\" 2>&1", path, bin);
         break;
     }
+    return 0;
+}
+
+int aix_make_project_cmd(const aix_project_t *proj, int rebuild, char *out_cmd, size_t cmd_cap,
+                         char *out_bin, size_t bin_cap) {
+    if (!proj || !proj->root_dir[0] || !out_cmd || cmd_cap == 0) return -1;
+    if (out_bin && bin_cap > 0) {
+        if (proj->output_bin[0]) {
+            if (proj->output_bin[0] == '/')
+                snprintf(out_bin, bin_cap, "%s", proj->output_bin);
+            else
+                snprintf(out_bin, bin_cap, "%s/%s", proj->root_dir, proj->output_bin);
+        } else {
+            out_bin[0] = 0;
+        }
+    }
+    if (rebuild)
+        snprintf(out_cmd, cmd_cap, "make -C \"%s\" clean all 2>&1", proj->root_dir);
+    else
+        snprintf(out_cmd, cmd_cap, "make -C \"%s\" all 2>&1", proj->root_dir);
+    return 0;
+}
+
+int aix_build_file(const char *path, aix_lang_t lang, char *out_log, size_t log_cap,
+                   int *out_err_line, char *out_bin, size_t bin_cap) {
+    char cmd[640];
+    if (aix_make_file_cmd(path, lang, cmd, sizeof(cmd), out_bin, bin_cap) != 0) return -1;
     int rc = run_cmd_capture(cmd, out_log, log_cap);
-    if (out_err_line) *out_err_line = (rc != 0) ? parse_err_line(out_log) : 0;
+    if (out_err_line) *out_err_line = (rc != 0) ? aix_parse_err_line(out_log) : 0;
     return rc;
 }
 
 int aix_build_project(const aix_project_t *proj, int rebuild, char *out_log, size_t log_cap,
                       int *out_err_line) {
-    if (!proj || !proj->root_dir[0]) return -1;
     char cmd[512];
-    if (rebuild)
-        snprintf(cmd, sizeof(cmd), "make -C \"%s\" clean all 2>&1", proj->root_dir);
-    else
-        snprintf(cmd, sizeof(cmd), "make -C \"%s\" all 2>&1", proj->root_dir);
+    if (aix_make_project_cmd(proj, rebuild, cmd, sizeof(cmd), NULL, 0) != 0) return -1;
     int rc = run_cmd_capture(cmd, out_log, log_cap);
-    if (out_err_line) *out_err_line = (rc != 0) ? parse_err_line(out_log) : 0;
+    if (out_err_line) *out_err_line = (rc != 0) ? aix_parse_err_line(out_log) : 0;
     return rc;
 }

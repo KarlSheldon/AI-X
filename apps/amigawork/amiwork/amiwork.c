@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <malloc.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -719,11 +720,14 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-    int hold_ms = 0;
-    for (int i = 1; i + 1 < argc; i++) {
-        if (strcmp(argv[i], "--hold-ms") == 0) hold_ms = atoi(argv[i + 1]);
+    int hold_ms = 0, gui_flag = 0, other_arg = 0;
+    signal(SIGCHLD, SIG_IGN);
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) { hold_ms = atoi(argv[++i]); }
+        else if (strcmp(argv[i], "--gui") == 0) { gui_flag = 1; }
+        else { other_arg = 1; }
     }
-    if (argc < 2 || strcmp(argv[1], "--gui") == 0) {
+    if (argc < 2 || gui_flag || !other_arg) {
         return run_amiwork_gui(hold_ms);
     }
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

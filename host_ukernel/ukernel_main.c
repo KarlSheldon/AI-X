@@ -1,4 +1,5 @@
 #include "ukernel.h"
+#include "gpu_hw.h"
 
 static void run_boot_banner(const BootInfo *bi) {
     fb_console_set_colors(0xFFFFFFFFU, 0xFF0055AAU);
@@ -54,6 +55,8 @@ void ukernel_main(BootInfo *bi) {
     midi_driver_init();
     scanner_driver_init();
     net_driver_init();
+    bluetooth_driver_init();
+    x64_host_init();
 
     /* Dynamically load all ELF64 .kmod expansion modules staged in \boot\kmods\ */
     for (uint32_t i = 0; i < bi->num_kmods; i++) {
@@ -67,6 +70,30 @@ void ukernel_main(BootInfo *bi) {
     kprintf("[RTC] %04u-%02u-%02u %02u:%02u:%02u UTC | BlkDevs=%d | KMods=%d\n",
             rt.year, rt.month, rt.day, rt.hour, rt.minute, rt.second,
             uk_blk_count(), kmod_count());
+
+    for (int i = 0; i < pci_dev_count(); i++) {
+        const pci_dev_t *pd = pci_get_dev(i);
+        if (!pd || pd->class_code != 0x03U) continue;
+        bool owns = false;
+        for (int b = 0; b < 6; b++) {
+            if (!pd->bar_is_io[b] && pd->bar[b] && pd->bar_size[b] &&
+                bi->fb.fb_phys >= pd->bar[b] && bi->fb.fb_phys < pd->bar[b] + pd->bar_size[b]) {
+                owns = true; break;
+            }
+        }
+        kprintf("[GPU] PCI %02x:%02x.%u ven=%04x dev=%04x sub=0x%02x role=%s bar0=0x%lx bar2=0x%lx\n",
+                pd->bus, pd->dev, pd->func, pd->vendor_id, pd->device_id, pd->subclass,
+                owns ? "PRIMARY-GOP" : (pd->subclass == 0x00U ? "VGA" : "OPTIMUS/3D"),
+                (unsigned long)pd->bar[0], (unsigned long)pd->bar[2]);
+    }
+    {
+        const gpu_hw_info_t *gi = gpu_hw_get_info();
+        if (gi && gi->active_driver[0]) {
+            kprintf("[GPU] Active: %s (%s) VRAM=%uMiB caps=0x%x (PAT-WC=%s)\n",
+                    gi->active_driver, gi->chip_name, gi->vram_mb, gi->caps,
+                    (gi->caps & GPU_CAP_WC_VRAM) ? "ON" : "OFF");
+        }
+    }
 
     char line[128];
     ksnprintf(line, sizeof(line), "[UKERNEL] RAM=%lu MiB  PCI=%d  Disks=%d  KMods=%d  FB=%ux%u\n",

@@ -78,67 +78,215 @@ static inline void     hda_w16(uint32_t off, uint16_t v) { *(volatile uint16_t *
 static inline uint32_t hda_r32(uint32_t off) { return *(volatile uint32_t *)(g_hda_base + off); }
 static inline void     hda_w32(uint32_t off, uint32_t v) { *(volatile uint32_t *)(g_hda_base + off) = v; }
 
-/* Intel HDA Immediate Command Interface (ICW/IRR/ICS) */
+static uint32_t *g_hda_corb = NULL;
+static uint64_t  g_hda_corb_phys = 0;
+static uint32_t *g_hda_rirb = NULL; /* 2 dwords per entry (response, resp_ex) */
+static uint64_t  g_hda_rirb_phys = 0;
+static uint16_t  g_hda_corb_wp = 0;
+static uint16_t  g_hda_rirb_rp = 0;
+static uint16_t  g_hda_corb_entries = 0;
+static uint16_t  g_hda_rirb_entries = 0;
+static bool      g_hda_use_corb = false;
+
+static void hda_init_corb_rirb(void) {
+    g_hda_use_corb = false;
+    uint8_t corbsz = hda_r8(0x4E);
+    uint8_t rirbsz = hda_r8(0x5E);
+    if ((corbsz & 0xF0U) == 0 || (rirbsz & 0xF0U) == 0) return;
+
+    /* Stop CORB and RIRB */
+    hda_w8(0x4C, 0x00U);
+    hda_w8(0x5C, 0x00U);
+    timer_sleep_ms(2);
+
+    uint16_t centries = 256U;
+    uint8_t csel = 0x02U;
+    if (corbsz & 0x40U) { centries = 256U; csel = 0x02U; }
+    else if (corbsz & 0x20U) { centries = 16U; csel = 0x01U; }
+    else if (corbsz & 0x10U) { centries = 2U; csel = 0x00U; }
+
+    uint16_t rentries = 256U;
+    uint8_t rsel = 0x02U;
+    if (rirbsz & 0x40U) { rentries = 256U; rsel = 0x02U; }
+    else if (rirbsz & 0x20U) { rentries = 16U; rsel = 0x01U; }
+    else if (rirbsz & 0x10U) { rentries = 2U; rsel = 0x00U; }
+
+    g_hda_corb = (uint32_t *)dma_alloc_coherent(4096, &g_hda_corb_phys);
+    g_hda_rirb = (uint32_t *)dma_alloc_coherent(4096, &g_hda_rirb_phys);
+    if (!g_hda_corb || !g_hda_rirb) return;
+
+    g_hda_corb_entries = centries;
+    g_hda_rirb_entries = rentries;
+
+    /* Program CORB base, size, reset read pointer */
+    hda_w32(0x40, (uint32_t)g_hda_corb_phys);
+    hda_w32(0x44, (uint32_t)(g_hda_corb_phys >> 32));
+    hda_w8(0x4E, csel);
+    hda_w16(0x4A, 0x8000U); /* CORBRPRST = 1 */
+    for (int t = 0; t < 20000 && !(hda_r16(0x4A) & 0x8000U); t++) cpu_pause();
+    hda_w16(0x4A, 0x0000U); /* CORBRPRST = 0 */
+    for (int t = 0; t < 20000 && (hda_r16(0x4A) & 0x8000U); t++) cpu_pause();
+    g_hda_corb_wp = 0;
+    hda_w16(0x48, 0x0000U);
+
+    /* Program RIRB base, size, reset write pointer */
+    hda_w32(0x50, (uint32_t)g_hda_rirb_phys);
+    hda_w32(0x54, (uint32_t)(g_hda_rirb_phys >> 32));
+    hda_w8(0x5E, rsel);
+    hda_w16(0x58, 0x8000U); /* RIRBWP reset */
+    hda_w16(0x5A, 0x00FFU); /* RINTCNT */
+    hda_w8(0x5D, 0x05U);    /* clear RIRBSTS */
+    g_hda_rirb_rp = 0;
+
+    /* Enable CORB DMA and RIRB DMA (polled, no IRQ needed) */
+    __asm__ volatile("mfence" ::: "memory");
+    hda_w8(0x4C, 0x02U);
+    hda_w8(0x5C, 0x02U);
+    timer_sleep_ms(2);
+    g_hda_use_corb = true;
+}
+
+/* Intel HDA Command Interface: CORB/RIRB (preferred for real laptops) with ICW/IRR fallback */
 static uint32_t hda_verb(int cad, uint16_t nid, uint32_t verb) {
     if (!g_hda_base || cad < 0) return 0;
+    uint32_t cmd = ((uint32_t)(cad & 0x0F) << 28) | ((uint32_t)(nid & 0xFF) << 20) | (verb & 0xFFFFFU);
+
+    if (g_hda_use_corb && g_hda_corb && g_hda_rirb && g_hda_corb_entries > 0 && g_hda_rirb_entries > 0) {
+        uint16_t next_wp = (uint16_t)((g_hda_corb_wp + 1U) % g_hda_corb_entries);
+        g_hda_corb[next_wp] = cmd;
+        g_hda_corb_wp = next_wp;
+        __asm__ volatile("mfence" ::: "memory");
+        hda_w16(0x48, next_wp);
+        uint64_t t0 = timer_ms();
+        for (uint32_t t = 0; t < 200000U; t++) {
+            uint16_t rwp = (uint16_t)(hda_r16(0x58) & 0xFFU);
+            if (rwp != g_hda_rirb_rp) {
+                g_hda_rirb_rp = (uint16_t)((g_hda_rirb_rp + 1U) % g_hda_rirb_entries);
+                __asm__ volatile("mfence" ::: "memory");
+                uint32_t resp = g_hda_rirb[g_hda_rirb_rp * 2U];
+                hda_w8(0x5D, 0x05U);
+                return resp;
+            }
+            if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= 30ULL) break;
+            cpu_pause();
+        }
+        return 0;
+    }
+
     for (int t = 0; t < 20000 && (hda_r16(0x68) & 1U); t++) cpu_pause();
     hda_w16(0x68, 0x0002U); /* clear IRV */
-    uint32_t cmd = ((uint32_t)(cad & 0x0F) << 28) | ((uint32_t)(nid & 0xFF) << 20) | (verb & 0xFFFFFU);
     hda_w32(0x60, cmd);
     hda_w16(0x68, 0x0001U); /* ICB = 1 */
-    for (int t = 0; t < 50000; t++) {
+    uint64_t t0 = timer_ms();
+    for (uint32_t t = 0; t < 200000U; t++) {
         uint16_t ics = hda_r16(0x68);
         if (ics & 2U) {
             uint32_t resp = hda_r32(0x64);
             hda_w16(0x68, 0x0002U);
             return resp;
         }
+        if ((t & 0x3FFU) == 0 && (timer_ms() - t0) >= 20ULL) break;
         cpu_pause();
     }
     return 0;
 }
 
+static void hda_unmute_widget_amps(int cad, uint16_t nid, uint32_t wcap) {
+    /* Output amp (bit 2 of wcap) */
+    if (wcap & (1U << 2)) {
+        uint32_t ampc = (wcap & (1U << 10)) ? hda_verb(cad, nid, 0xF0012U) : 0;
+        uint32_t gain = (ampc & 0x7F00U) ? ((ampc >> 8) & 0x7FU) : ((ampc & 0x7FU) ? (ampc & 0x7FU) : 0x57U);
+        if (gain > 0x7FU) gain = 0x7FU;
+        hda_verb(cad, nid, 0x3B000U | gain); /* Set Output Amp L+R, unmuted */
+    }
+    /* Input amp (bit 1 of wcap) — unmute all connection indices for mixers/selectors/pins */
+    if (wcap & (1U << 1)) {
+        uint32_t ampc = (wcap & (1U << 10)) ? hda_verb(cad, nid, 0xF000DU) : 0;
+        uint32_t gain = (ampc & 0x7F00U) ? ((ampc >> 8) & 0x7FU) : ((ampc & 0x7FU) ? (ampc & 0x7FU) : 0x00U);
+        if (gain > 0x7FU) gain = 0x7FU;
+        uint32_t cllen = (wcap & (1U << 8)) ? (hda_verb(cad, nid, 0xF000EU) & 0x7FU) : 1U;
+        if (cllen == 0) cllen = 1U;
+        if (cllen > 16U) cllen = 16U;
+        for (uint32_t idx = 0; idx < cllen; idx++) {
+            hda_verb(cad, nid, 0x37000U | (idx << 8) | gain); /* Set Input Amp L+R, index=idx, unmuted */
+        }
+    }
+}
+
 static void hda_setup_codec(int cad) {
-    g_hda_codec = cad;
+    uint32_t vid = hda_verb(cad, 0, 0xF0000U);
     uint32_t root_sub = hda_verb(cad, 0, 0xF0004U);
     uint16_t fg_start = (uint16_t)((root_sub >> 16) & 0xFFU);
     uint16_t fg_cnt   = (uint16_t)(root_sub & 0xFFU);
+    uint16_t afg = 0;
     for (uint16_t i = 0; i < fg_cnt; i++) {
         uint16_t nid = (uint16_t)(fg_start + i);
         uint32_t ftype = hda_verb(cad, nid, 0xF0005U) & 0xFFU;
-        if (ftype == 0x01) { g_hda_afg = nid; break; }
+        if (ftype == 0x01) { afg = nid; break; }
     }
-    if (!g_hda_afg) return;
-    hda_verb(cad, g_hda_afg, 0x70500U); /* AFG power D0 */
+    if (!afg) return;
+    if (!g_hda_afg) {
+        g_hda_codec = cad;
+        g_hda_afg = afg;
+    }
 
-    uint32_t wsub = hda_verb(cad, g_hda_afg, 0xF0004U);
+    /* Power up Audio Function Group and enable GPIOs (used for laptop speaker amp mute!) */
+    hda_verb(cad, afg, 0x70500U); /* AFG power D0 */
+    timer_sleep_ms(5);
+    uint32_t gpio_cap = hda_verb(cad, afg, 0xF0011U);
+    uint32_t num_gpio = gpio_cap & 0xFFU;
+    if (num_gpio > 0) {
+        uint32_t mask = (num_gpio >= 8U) ? 0xFFU : ((1U << num_gpio) - 1U);
+        hda_verb(cad, afg, 0x71600U | mask); /* GPIO Enable */
+        hda_verb(cad, afg, 0x71700U | mask); /* GPIO Direction = output */
+        hda_verb(cad, afg, 0x71500U | mask); /* GPIO Data = 1 (unmute external amp on Lenovo/Realtek) */
+    }
+
+    uint32_t wsub = hda_verb(cad, afg, 0xF0004U);
     uint16_t w_start = (uint16_t)((wsub >> 16) & 0xFFU);
     uint16_t w_cnt   = (uint16_t)(wsub & 0xFFU);
+    uint32_t ndacs = 0, nmix = 0, npins = 0;
+
     for (uint16_t i = 0; i < w_cnt; i++) {
         uint16_t nid = (uint16_t)(w_start + i);
         uint32_t wcap = hda_verb(cad, nid, 0xF0009U);
         uint32_t wtype = (wcap >> 20) & 0x0FU;
-        if (wtype == 0x0 && !g_hda_dac) { /* Audio Output Converter (DAC) */
-            g_hda_dac = nid;
+
+        if (wtype == 0x0) { /* Audio Output Converter (DAC) — configure ALL DACs for stream 1! */
+            if (!g_hda_dac) g_hda_dac = nid;
+            ndacs++;
             hda_verb(cad, nid, 0x70500U); /* D0 */
             hda_verb(cad, nid, 0x70610U); /* stream 1, ch 0 */
             hda_verb(cad, nid, 0x20011U); /* 48 kHz, 16-bit, stereo */
-            uint32_t ampc = hda_verb(cad, nid, 0xF0012U);
-            uint32_t gain = (ampc & 0x7F00U) ? ((ampc >> 8) & 0x7FU) : 0x40U;
-            hda_verb(cad, nid, 0x3B000U | gain); /* set out amp L/R unmute */
+            hda_unmute_widget_amps(cad, nid, wcap);
+        } else if (wtype == 0x2 || wtype == 0x3) { /* Audio Mixer or Selector */
+            nmix++;
+            hda_verb(cad, nid, 0x70500U); /* D0 */
+            hda_unmute_widget_amps(cad, nid, wcap);
+            if (wtype == 0x3) hda_verb(cad, nid, 0x70100U); /* select connection index 0 */
         } else if (wtype == 0x4) { /* Pin Complex */
             uint32_t pcaps = hda_verb(cad, nid, 0xF000CU);
-            if (pcaps & 0x10U) { /* output capable */
+            uint32_t defcfg = hda_verb(cad, nid, 0xF1C00U);
+            uint32_t devtype = (defcfg >> 20) & 0x0FU;
+            uint32_t conn = (defcfg >> 30) & 0x03U;
+            /* Output capable pin (skip unconnected pins unless speaker/HP/line-out) */
+            if ((pcaps & 0x10U) && (conn != 1U || devtype == 0x0U || devtype == 0x1U || devtype == 0x2U)) {
+                if (!g_hda_pin && (devtype == 0x1U || devtype == 0x2U || devtype == 0x0U || devtype == 0x3U))
+                    g_hda_pin = nid;
                 if (!g_hda_pin) g_hda_pin = nid;
+                npins++;
                 hda_verb(cad, nid, 0x70500U); /* D0 */
-                hda_verb(cad, nid, 0x70740U); /* OUT enable */
-                hda_verb(cad, nid, 0x70C02U); /* EAPD enable */
-                uint32_t ampc = hda_verb(cad, nid, 0xF0012U);
-                uint32_t gain = (ampc & 0x7F00U) ? ((ampc >> 8) & 0x7FU) : 0x40U;
-                hda_verb(cad, nid, 0x3B000U | gain); /* set out amp L/R unmute */
+                uint32_t pctl = 0x40U;        /* OUT enable */
+                if (pcaps & (1U << 3)) pctl |= 0x80U; /* HP Drive Enable if supported */
+                hda_verb(cad, nid, 0x70700U | pctl);
+                hda_verb(cad, nid, 0x70C02U); /* EAPD enable (required for laptop internal speakers!) */
+                hda_unmute_widget_amps(cad, nid, wcap);
             }
         }
     }
+    kprintf("[HDA] Codec cad=%d ven=%04x:%04x afg=%u dacs=%u mix=%u pins=%u gpio=%u corb=%d\n",
+            cad, (vid >> 16) & 0xFFFFU, vid & 0xFFFFU,
+            (unsigned)afg, ndacs, nmix, npins, num_gpio, g_hda_use_corb ? 1 : 0);
 }
 
 /* Stop and reset Output Stream 0 DMA (caller holds g_hda_lock) */
@@ -363,11 +511,21 @@ int hda_driver_init(void) {
                 vmm_map_mmio(d->bar[0], 0x4000);
                 if (d->subclass == 0x03) {
                     g_hda_base = (volatile uint8_t *)(uintptr_t)d->bar[0];
-                    /* Bring HDA out of reset (GCTL.CRST = 1) */
+                    /* Clear Intel PCH TCSEL (offset 0x44, bits 2:0) so audio DMA uses TC0 */
+                    uint32_t tcsel = pci_cfg_read32(d->bus, d->dev, d->func, 0x44);
+                    if (tcsel != 0xFFFFFFFFU && (tcsel & 0x07U) != 0) {
+                        pci_cfg_write32(d->bus, d->dev, d->func, 0x44, tcsel & ~0x07U);
+                    }
+                    /* Clear SSYNC (offset 0x38) so streams are not held paused */
+                    hda_w32(0x38, 0x00000000U);
+                    /* Bring HDA out of reset (GCTL.CRST = 1) with timer_ms() timeout */
                     hda_w32(0x08, hda_r32(0x08) | 1U);
-                    for (int t = 0; t < 100000 && !(hda_r32(0x08) & 1U); t++) cpu_pause();
+                    uint64_t crst_t0 = timer_ms();
+                    while (!(hda_r32(0x08) & 1U) && (timer_ms() - crst_t0) < 100ULL) cpu_pause();
+                    timer_sleep_ms(5);
                     uint16_t statests = 0;
-                    for (int w = 0; w < 10; w++) {
+                    uint64_t sts_t0 = timer_ms();
+                    while ((timer_ms() - sts_t0) < 100ULL) {
                         statests = hda_r16(0x0E);
                         if (statests != 0) break;
                         timer_sleep_ms(2);
@@ -375,8 +533,9 @@ int hda_driver_init(void) {
                     uint16_t gcap = hda_r16(0x00);
                     g_hda_iss = (uint8_t)((gcap >> 8) & 0x0FU);
                     g_hda_oss = (uint8_t)((gcap >> 12) & 0x0FU);
+                    hda_init_corb_rirb();
                     for (int cad = 0; cad < 15; cad++) {
-                        if (statests & (1U << cad)) { hda_setup_codec(cad); break; }
+                        if (statests & (1U << cad)) hda_setup_codec(cad);
                     }
                     g_hda_pcm = (uint8_t *)dma_alloc_coherent(HDA_PCM_CAP, &g_hda_pcm_phys);
                     if (g_hda_pcm) {
@@ -387,9 +546,9 @@ int hda_driver_init(void) {
                     }
                     g_hda_silence = (uint8_t *)dma_alloc_coherent(HDA_SILENCE_BYTES, &g_hda_silence_phys);
                     g_hda_bdl = (uint32_t *)dma_alloc_coherent(4096, &g_hda_bdl_phys);
-                    kprintf("[HDA] Intel HD Audio %02x:%02x.%u ven=%04x dev=%04x STATESTS=0x%x codec=%d afg=%u dac=%u pin=%u iss=%u oss=%u pcm=%uK\n",
+                    kprintf("[HDA] Intel HD Audio %02x:%02x.%u ven=%04x dev=%04x corb=%d STATESTS=0x%x codec=%d afg=%u dac=%u pin=%u iss=%u oss=%u pcm=%uK\n",
                             d->bus, d->dev, d->func, d->vendor_id, d->device_id,
-                            statests, g_hda_codec, (unsigned)g_hda_afg, (unsigned)g_hda_dac,
+                            g_hda_use_corb ? 1 : 0, statests, g_hda_codec, (unsigned)g_hda_afg, (unsigned)g_hda_dac,
                             (unsigned)g_hda_pin, (unsigned)g_hda_iss, (unsigned)g_hda_oss,
                             (unsigned)(g_hda_pcm_cap / 1024U));
                 } else {

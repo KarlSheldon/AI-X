@@ -768,6 +768,18 @@ static void attach_hotkey(struct CxObj *broker, const char *desc,
     AttachCxObj(broker, flt);
 }
 
+static void mm_cmd(LONG cmd) {
+    if (cmd == CXCMD_APPEAR) wb_app_prefs_menu();
+    else if (cmd == CXCMD_ENABLE) intuition_set_magicmenu_active(TRUE);
+    else if (cmd == CXCMD_DISABLE) intuition_set_magicmenu_active(FALSE);
+}
+
+static void mm_pop_fn(struct CxObj *o, struct InputEvent *ie, BOOL *sw) {
+    (void)o; (void)ie;
+    wb_app_prefs_menu();
+    if (sw) *sw = TRUE;
+}
+
 void wb_commodities_ext_register(void) {
     clip_seed_defaults();
     tm_load();
@@ -786,9 +798,10 @@ void wb_commodities_ext_register(void) {
         { "ToolsMenu",   "ToolsMenu v47",   "Custom quick-launch tools menu",     "ctrl alt t",  1, tm_cmd },
         { "TitleClock",  "TitleClock v47",  "Titlebar date/sec/12h/mem format",   "",            0, tc_cmd },
         { "MouseAccel",  "MouseAccel v47",  "Threshold, accel & button swap",     "",            0, ma_cmd },
+        { "MagicMenu",   "MagicMenu v47",   "Pop-up 3D sticky menus at pointer",  "ctrl alt m",  3, mm_cmd },
     };
     LONG err = 0;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         struct NewBroker nb;
         wb_memset(&nb, 0, sizeof(nb));
         nb.nb_Version = NB_VERSION;
@@ -815,6 +828,8 @@ void wb_commodities_ext_register(void) {
             attach_hotkey(b, "ctrl alt v", clip_pop_fn, 1);
         } else if (i == 3) {
             attach_hotkey(b, "ctrl alt t", tm_pop_fn, 1);
+        } else if (i == 6) {
+            attach_hotkey(b, "ctrl alt m", mm_pop_fn, 1);
         }
         ActivateCxObj(b, 1);
     }

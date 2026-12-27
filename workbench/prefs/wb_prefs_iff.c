@@ -189,10 +189,24 @@ void wb_prefs_init_defaults(wb_prefs_state_t *st) {
     put_str((UBYTE *)st->icon_font_name, sizeof(st->icon_font_name), "DejaVuSans.ttf");
     st->icon_font_size = 12;
     st->icon_font_style = 0;
+    st->icon_font_aa = TRUE;
+    st->icon_font_shadow = TRUE;
     put_str((UBYTE *)st->sys_font_name, sizeof(st->sys_font_name), "topaz.font");
     st->sys_font_size = 8;
+    st->sys_font_aa = TRUE;
+    st->sys_font_shadow = FALSE;
     put_str((UBYTE *)st->scr_font_name, sizeof(st->scr_font_name), "DejaVuSans.ttf");
     st->scr_font_size = 12;
+    st->menu_font_aa = TRUE;
+    st->menu_font_shadow = FALSE;
+    st->mm_enabled = TRUE;
+    st->mm_sticky = TRUE;
+    st->mm_style = 1; /* MagicMenu 3D */
+    st->mm_drop_shadow = TRUE;
+    st->mm_remember_last = TRUE;
+    st->mm_keyboard_nav = TRUE;
+    st->mm_highlight_style = 0; /* Accent Bar */
+    st->mm_opacity_pct = 96;
     st->palette_preset = 0;
     st->palette[0] = 0xFFAAAAAAU; st->palette[1] = 0xFF000000U;
     st->palette[2] = 0xFFFFFFFFU; st->palette[3] = 0xFF6688BBU;
@@ -347,7 +361,7 @@ int wb_pref_has_valid_prhd(const char *path, ULONG expected_chunk_id, ULONG min_
 
 /* ==================== 1. FONT (font.prefs: 3x FONT 156B) ==================== */
 static void fill_font_chunk(UBYTE buf[WB_SZ_FONT], UWORD type, UBYTE fp, UBYTE bp,
-                            const char *name, UWORD ysize, UBYTE style) {
+                            const char *name, UWORD ysize, UBYTE style, BOOL aa, BOOL shadow) {
     pf_memset(buf, 0, WB_SZ_FONT);
     put_be16(buf + 14, type);
     buf[16] = fp;
@@ -355,7 +369,7 @@ static void fill_font_chunk(UBYTE buf[WB_SZ_FONT], UWORD type, UBYTE fp, UBYTE b
     buf[18] = 0; /* JAM1 */
     put_be16(buf + 24, ysize);
     buf[26] = style;
-    buf[27] = 0;
+    buf[27] = (UBYTE)(0x80U | (aa ? 0x01U : 0U) | (shadow ? 0x02U : 0U));
     put_str(buf + 28, 128, name);
 }
 
@@ -367,13 +381,16 @@ int wb_pref_save_font(const char *path, const wb_prefs_state_t *st) {
     iff = pref_open_write(path);
     if (!iff) return -1;
     fill_font_chunk(buf, WB_FP_WBFONT, st->font_wb_front, st->font_wb_back,
-                    st->icon_font_name, st->icon_font_size, st->icon_font_style);
+                    st->icon_font_name, st->icon_font_size, st->icon_font_style,
+                    st->icon_font_aa, st->icon_font_shadow);
     rc |= pref_write_chunk(iff, WB_ID_FONT, buf, WB_SZ_FONT);
     fill_font_chunk(buf, WB_FP_SYSFONT, st->font_sys_front, st->font_sys_back,
-                    st->sys_font_name, st->sys_font_size, 0);
+                    st->sys_font_name, st->sys_font_size, 0,
+                    st->sys_font_aa, st->sys_font_shadow);
     rc |= pref_write_chunk(iff, WB_ID_FONT, buf, WB_SZ_FONT);
     fill_font_chunk(buf, WB_FP_SCREENFONT, st->font_scr_front, st->font_scr_back,
-                    st->scr_font_name, st->scr_font_size, 0);
+                    st->scr_font_name, st->scr_font_size, 0,
+                    st->menu_font_aa, st->menu_font_shadow);
     rc |= pref_write_chunk(iff, WB_ID_FONT, buf, WB_SZ_FONT);
     pref_close_write(iff);
     return rc;
@@ -394,19 +411,23 @@ int wb_pref_load_font(const char *path, wb_prefs_state_t *st) {
             if (ci->ci_Size == (LONG)WB_SZ_FONT) {
                 UWORD ftype = get_be16(b + 14);
                 UWORD ysize = get_be16(b + 24);
+                UBYTE fx = b[27];
                 if (ftype == WB_FP_WBFONT && b[28] && ysize) {
                     st->font_wb_front = b[16]; st->font_wb_back = b[17];
                     st->icon_font_size = ysize; st->icon_font_style = b[26];
+                    if (fx & 0x80U) { st->icon_font_aa = (fx & 1U) != 0; st->icon_font_shadow = (fx & 2U) != 0; }
                     get_str(st->icon_font_name, sizeof(st->icon_font_name), b + 28, 128);
                     loaded++;
                 } else if (ftype == WB_FP_SYSFONT && b[28] && ysize) {
                     st->font_sys_front = b[16]; st->font_sys_back = b[17];
                     st->sys_font_size = ysize;
+                    if (fx & 0x80U) { st->sys_font_aa = (fx & 1U) != 0; st->sys_font_shadow = (fx & 2U) != 0; }
                     get_str(st->sys_font_name, sizeof(st->sys_font_name), b + 28, 128);
                     loaded++;
                 } else if (ftype == WB_FP_SCREENFONT && b[28] && ysize) {
                     st->font_scr_front = b[16]; st->font_scr_back = b[17];
                     st->scr_font_size = ysize;
+                    if (fx & 0x80U) { st->menu_font_aa = (fx & 1U) != 0; st->menu_font_shadow = (fx & 2U) != 0; }
                     get_str(st->scr_font_name, sizeof(st->scr_font_name), b + 28, 128);
                     loaded++;
                 }
@@ -1467,6 +1488,50 @@ int wb_pref_load_iconset(const char *path, wb_prefs_state_t *st) {
             tmp[31] = '\0';
             if (tmp[0]) put_str((UBYTE *)st->iconset_slug, sizeof(st->iconset_slug), tmp);
         }
+        return 0;
+    }
+    return -1;
+}
+
+/* ==================== 20. MAGICMENU (menu.prefs: MMNU 32B) ==================== */
+int wb_pref_save_menu(const char *path, const wb_prefs_state_t *st) {
+    UBYTE buf[WB_SZ_MMNU];
+    struct IFFHandle *iff;
+    ULONG flags = 0;
+    int rc;
+    if (!st) return -1;
+    pf_memset(buf, 0, sizeof(buf));
+    if (st->mm_enabled)       flags |= 1U;
+    if (st->mm_sticky)        flags |= 2U;
+    if (st->mm_drop_shadow)   flags |= 4U;
+    if (st->mm_remember_last) flags |= 8U;
+    if (st->mm_keyboard_nav)  flags |= 16U;
+    put_be32(buf + 0, flags);
+    buf[4] = (UBYTE)(st->mm_style <= 3 ? st->mm_style : 1);
+    buf[5] = (UBYTE)(st->mm_highlight_style <= 2 ? st->mm_highlight_style : 0);
+    buf[6] = (UBYTE)((st->mm_opacity_pct >= 50 && st->mm_opacity_pct <= 100) ? st->mm_opacity_pct : 96);
+    iff = pref_open_write(path);
+    if (!iff) return -1;
+    rc = pref_write_chunk(iff, WB_ID_MMNU, buf, WB_SZ_MMNU);
+    pref_close_write(iff);
+    return rc;
+}
+
+int wb_pref_load_menu(const char *path, wb_prefs_state_t *st) {
+    UBYTE buf[WB_SZ_MMNU];
+    LONG got;
+    if (!st) return -1;
+    got = read_single_chunk(path, WB_ID_MMNU, buf, WB_SZ_MMNU);
+    if (got >= 7) {
+        ULONG flags = get_be32(buf + 0);
+        st->mm_enabled       = (flags & 1U) != 0;
+        st->mm_sticky        = (flags & 2U) != 0;
+        st->mm_drop_shadow   = (flags & 4U) != 0;
+        st->mm_remember_last = (flags & 8U) != 0;
+        st->mm_keyboard_nav  = (flags & 16U) != 0;
+        st->mm_style         = (buf[4] <= 3) ? buf[4] : 1;
+        st->mm_highlight_style = (buf[5] <= 2) ? buf[5] : 0;
+        st->mm_opacity_pct   = (buf[6] >= 50 && buf[6] <= 100) ? buf[6] : 96;
         return 0;
     }
     return -1;

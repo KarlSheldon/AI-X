@@ -530,14 +530,16 @@ int main(int argc, char **argv) {
     }
 
     if (selftest) return run_selftest();
-    run_all_suites();
-    if (report_path) {
-        if (export_report(report_path) == 0) printf("Report saved: %s\n", report_path);
-        else fprintf(stderr, "SysSpeed: failed to write %s\n", report_path);
-    }
-    if (cli) {
-        print_cli_report();
-        return 0;
+    if (cli || report_path) {
+        run_all_suites();
+        if (report_path) {
+            if (export_report(report_path) == 0) printf("Report saved: %s\n", report_path);
+            else fprintf(stderr, "SysSpeed: failed to write %s\n", report_path);
+        }
+        if (cli) {
+            print_cli_report();
+            return 0;
+        }
     }
 
     char rx_name[32]; rx_name[0] = 0;
@@ -549,11 +551,18 @@ int main(int argc, char **argv) {
 
     int win = amiga_wb_win_open("SysSpeed 1.0", WIN_W, WIN_H, 0);
     if (win < 0) {
+        fprintf(stderr, "[SYSSPEED-ERR] amiga_wb_win_open failed (%d)\n", win);
+        if (!cli && !report_path) run_all_suites();
         print_cli_report();
         if (rx_h >= 0) amiga_rexx_port_close(rx_h);
-        return 0;
+        return 1;
     }
 
+    refresh_sysinfo();
+    int next_suite = (cli || report_path) ? NUM_SUITES : 0;
+    if (next_suite < NUM_SUITES) {
+        snprintf(g_status, sizeof(g_status), "Running suite 1/%d (%s)...", NUM_SUITES, g_suites[0].name);
+    }
     render_gui();
     amiga_wb_win_blit(win, g_fb, WIN_W, WIN_H);
     g_dirty = 0;
@@ -576,14 +585,25 @@ int main(int argc, char **argv) {
             amiga_wb_win_blit(win, g_fb, WIN_W, WIN_H);
             g_dirty = 0;
         }
-        if (hold_ms > 0 && (int)((now_us() - t_start) / 1000ULL) >= hold_ms) break;
+        if (next_suite < NUM_SUITES) {
+            run_suite(next_suite++);
+            if (next_suite < NUM_SUITES) {
+                snprintf(g_status, sizeof(g_status), "Running suite %d/%d (%s)...",
+                         next_suite + 1, NUM_SUITES, g_suites[next_suite].name);
+            } else {
+                snprintf(g_status, sizeof(g_status), "All 7 suites complete (%s)",
+                         cpu_profile_str(g_cpu_info.profile));
+            }
+            g_dirty = 1;
+        }
+        if (hold_ms > 0 && next_suite >= NUM_SUITES && (int)((now_us() - t_start) / 1000ULL) >= hold_ms) break;
 
         amiga_wb_event_t ev;
-        if (amiga_wb_win_poll_event(win, &ev, 50) > 0) {
+        if (amiga_wb_win_poll_event(win, &ev, next_suite < NUM_SUITES ? 10 : 50) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) g_quit = 1;
             else if (ev.type == AMIGA_WB_EV_KEY && (ev.code == 0x1BU || ev.code == 'q' || ev.code == 'Q')) g_quit = 1;
             else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN && ev.y >= 446 && ev.y <= 480) {
-                if (ev.x >= 20 && ev.x <= 130) run_all_suites();
+                if (ev.x >= 20 && ev.x <= 130) { refresh_sysinfo(); next_suite = 0; g_dirty = 1; }
                 else if (ev.x >= 142 && ev.x <= 272) (void)export_report(DEF_REPORT);
                 else if (ev.x >= 284 && ev.x <= 374) g_quit = 1;
             }

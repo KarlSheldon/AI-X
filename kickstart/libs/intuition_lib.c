@@ -117,11 +117,51 @@ static LONG g_drag_ox = 0, g_drag_oy = 0;
 static WORD g_drag_orig_x = 0, g_drag_orig_y = 0, g_drag_orig_w = 0, g_drag_orig_h = 0;
 static LONG g_scroll_grab_off = 0;
 
-/* Pull-down menu state */
+/* Pull-down & MagicMenu pop-up menu state */
 static BOOL g_menu_open = FALSE;
+static BOOL g_menu_popup = FALSE;
+static LONG g_menu_pop_x = 0, g_menu_pop_y = 0;
 static struct Menu *g_open_menu_strip = NULL;
 static struct Window *g_menu_win = NULL;
 static int g_sel_menu = -1, g_sel_item = -1, g_sel_sub = -1;
+static int g_last_sel_menu = 0;
+
+/* Font anti-alias / shadow settings (from Font Prefs) */
+static BOOL g_fx_icon_aa = TRUE, g_fx_icon_sh = TRUE;
+static BOOL g_fx_sys_aa  = TRUE, g_fx_sys_sh  = FALSE;
+static BOOL g_fx_menu_aa = TRUE, g_fx_menu_sh = FALSE;
+
+/* MagicMenu clone preferences (from Menu Prefs / menu.prefs) */
+static BOOL  g_mm_enabled = TRUE;
+static BOOL  g_mm_active_cx = TRUE;
+static BOOL  g_mm_sticky = TRUE;
+static UBYTE g_mm_style = 1;           /* 0=Flat, 1=MagicMenu 3D, 2=Classic Retro, 3=Modern Shadow */
+static BOOL  g_mm_drop_shadow = TRUE;
+static BOOL  g_mm_remember_last = TRUE;
+static BOOL  g_mm_keyboard_nav = TRUE;
+static UBYTE g_mm_hi_style = 0;        /* 0=Accent Bar, 1=Invert, 2=3D Raised */
+static UBYTE g_mm_opacity_pct = 96;    /* 50..100 */
+
+void intuition_set_font_fx(BOOL icon_aa, BOOL icon_sh, BOOL sys_aa, BOOL sys_sh, BOOL menu_aa, BOOL menu_sh) {
+    g_fx_icon_aa = icon_aa; g_fx_icon_sh = icon_sh;
+    g_fx_sys_aa  = sys_aa;  g_fx_sys_sh  = sys_sh;
+    g_fx_menu_aa = menu_aa; g_fx_menu_sh = menu_sh;
+    (void)g_fx_icon_aa; (void)g_fx_icon_sh;
+}
+
+void intuition_set_magicmenu_opts(BOOL enabled, BOOL sticky, UBYTE style, BOOL drop_shadow,
+                                  BOOL remember_last, BOOL keyboard_nav, UBYTE hi_style, UBYTE opacity_pct) {
+    g_mm_enabled = enabled;
+    g_mm_sticky = sticky;
+    g_mm_style = (style <= 3) ? style : 1;
+    g_mm_drop_shadow = drop_shadow;
+    g_mm_remember_last = remember_last;
+    g_mm_keyboard_nav = keyboard_nav;
+    g_mm_hi_style = (hi_style <= 2) ? hi_style : 0;
+    g_mm_opacity_pct = (opacity_pct >= 50 && opacity_pct <= 100) ? opacity_pct : 96;
+}
+
+void intuition_set_magicmenu_active(BOOL active) { g_mm_active_cx = active; }
 
 /* Active pressed gadget */
 static struct Gadget *g_active_gad = NULL;
@@ -235,6 +275,15 @@ void intuition_set_desktop_drag(void (*mv)(LONG, LONG), void (*up)(LONG, LONG)) 
 void intuition_register_iconified_appicon(void (*add_cb)(struct Window *), void (*rm_cb)(struct Window *)) {
     g_iconify_add_cb = add_cb; g_iconify_rm_cb = rm_cb;
 }
+static LONG (*g_tray_draw_cb)(struct Screen *scr, struct RastPort *rp, LONG bh) = NULL;
+static BOOL (*g_tray_click_cb)(LONG mx, LONG my, BOOL dbl) = NULL;
+
+void intuition_set_bar_tray_cb(LONG (*draw_fn)(struct Screen *scr, struct RastPort *rp, LONG bh),
+                               BOOL (*click_fn)(LONG mx, LONG my, BOOL dbl)) {
+    g_tray_draw_cb = draw_fn;
+    g_tray_click_cb = click_fn;
+}
+
 void intuition_set_screen_bar_info(const char *s) {
     if (s) wb_strncpy(g_bar_right, s, sizeof(g_bar_right) - 1);
 }
@@ -946,7 +995,11 @@ static void draw_screen_bar(struct Screen *scr) {
     LONG ty = (bh + (LONG)rp->TxBaseline) / 2;
     if (ty > bh - 3) ty = bh - 3;
 
-    if (g_menu_open && g_open_menu_strip && !g_menu_win) {
+    BOOL old_aa = TRUE, old_sh = FALSE; ULONG old_sc = 0;
+    gfx_get_text_fx(&old_aa, &old_sh, &old_sc);
+    gfx_set_text_fx(g_fx_menu_aa, g_fx_menu_sh, 0);
+
+    if (g_menu_open && g_open_menu_strip && !g_menu_win && !g_menu_popup) {
         LONG mx = 10;
         int mi = 0;
         ULONG hi_bg = th.has_ext_colors ? th.menu_hi_bg : ((th.style == 0) ? bar_fg : acc);
@@ -965,13 +1018,76 @@ static void draw_screen_bar(struct Screen *scr) {
         const char *title = (g_active_win && g_active_win->ScreenTitle) ? g_active_win->ScreenTitle :
                             (scr->Title ? scr->Title : "Ai XBench 64 v0.7");
         gfx_draw_text_argb(rp, 10, ty, title, -1, bar_fg, 0, FALSE);
+        LONG tray_w = 0;
+        if (g_tray_draw_cb) tray_w = g_tray_draw_cb(scr, rp, bh);
         if (g_bar_right[0]) {
             WORD rw = TextLength(rp, g_bar_right, (ULONG)wb_strlen(g_bar_right));
-            gfx_draw_text_argb(rp, scr->Width - 28 - rw, ty, g_bar_right, -1, bar_fg, 0, FALSE);
+            gfx_draw_text_argb(rp, scr->Width - 28 - tray_w - rw, ty, g_bar_right, -1, bar_fg, 0, FALSE);
         }
         /* Screen depth gadget at top-right */
         intuition_draw_sys_image(rp, SYSIA_Depth, scr->Width - 22, 1, 20, bh - 2, FALSE);
     }
+    gfx_set_text_fx(old_aa, old_sh, old_sc);
+}
+
+static void mm_fill_box(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG bg, ULONG shine, ULONG shadow, const rx_theme_t *th) {
+    if (g_mm_drop_shadow) {
+        LONG sh_off = (g_mm_style == 3) ? 4 : 2;
+        ULONG sh_col = (g_mm_style == 3) ? 0xFF181C24U : 0xFF222222U;
+        gfx_fill_rect_argb(rp, x + sh_off, y + sh_off, w, h, sh_col);
+    }
+    if (g_mm_opacity_pct < 100U && rp->BitMap && rp->BitMap->bm_ARGB) {
+        UBYTE alpha = (UBYTE)((ULONG)g_mm_opacity_pct * 255U / 100U);
+        LONG x0 = x < 0 ? 0 : x;
+        LONG y0 = y < 0 ? 0 : y;
+        LONG x1 = (x + w > (LONG)rp->BitMap->bm_Width) ? (LONG)rp->BitMap->bm_Width : x + w;
+        LONG y1 = (y + h > (LONG)rp->BitMap->bm_Height) ? (LONG)rp->BitMap->bm_Height : y + h;
+        ULONG sr = (bg >> 16) & 0xFFU, sg = (bg >> 8) & 0xFFU, sb = bg & 0xFFU;
+        for (LONG py = y0; py < y1; py++) {
+            ULONG *row = rp->BitMap->bm_ARGB + (ULONG)py * rp->BitMap->bm_Stride;
+            for (LONG px = x0; px < x1; px++) {
+                ULONG d = row[px];
+                ULONG dr = (d >> 16) & 0xFFU, dg = (d >> 8) & 0xFFU, db = d & 0xFFU;
+                ULONG nr = (sr * alpha + dr * (255U - alpha)) / 255U;
+                ULONG ng = (sg * alpha + dg * (255U - alpha)) / 255U;
+                ULONG nb = (sb * alpha + db * (255U - alpha)) / 255U;
+                row[px] = 0xFF000000U | (nr << 16) | (ng << 8) | nb;
+            }
+        }
+    } else {
+        gfx_fill_rect_argb(rp, x, y, w, h, bg);
+    }
+    if (g_mm_style == 0) {
+        gfx_draw_bevel(rp, x, y, w, h, FALSE, shadow, shadow);
+    } else if (g_mm_style == 1 || g_mm_style == 3) {
+        i_draw_themed_bevel(rp, x, y, w, h, FALSE, shine, shadow, th);
+        if (g_mm_style == 1) {
+            gfx_draw_bevel(rp, x + 1, y + 1, w - 2, h - 2, FALSE, gfx_argb_shade(bg, 30), gfx_argb_shade(bg, -30));
+        }
+    } else {
+        gfx_draw_bevel(rp, x, y, w, h, FALSE, 0xFF000000U, 0xFF000000U);
+        gfx_draw_bevel(rp, x + 1, y + 1, w - 2, h - 2, FALSE, shine, shadow);
+    }
+}
+
+static void mm_draw_item_bg(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG hi_bg, ULONG bg, ULONG shine, ULONG shadow) {
+    if (g_mm_hi_style == 2) {
+        gfx_fill_rect_argb(rp, x, y, w, h, hi_bg);
+        gfx_draw_bevel(rp, x, y, w, h, FALSE, shine, shadow);
+    } else {
+        (void)bg; (void)shine; (void)shadow;
+        gfx_fill_rect_argb(rp, x, y, w, h, hi_bg);
+    }
+}
+
+static void mm_calc_popup_hdr(struct RastPort *rp, struct Menu *strip, LONG *out_w, LONG *out_h) {
+    LONG mw = 128, mh = 4;
+    for (struct Menu *m = strip; m; m = m->NextMenu) {
+        WORD tw = TextLength(rp, m->MenuName ? m->MenuName : "", (ULONG)wb_strlen(m->MenuName ? m->MenuName : ""));
+        if (tw + 38 > mw) mw = tw + 38;
+        mh += 19;
+    }
+    *out_w = mw; *out_h = mh;
 }
 
 static LONG calc_submenu_width(struct RastPort *rp, struct MenuItem *first) {
@@ -986,30 +1102,64 @@ static LONG calc_submenu_width(struct RastPort *rp, struct MenuItem *first) {
 }
 
 static void draw_open_menus(struct Screen *scr) {
-    if (!g_menu_open || !g_open_menu_strip || g_sel_menu < 0) return;
+    if (!g_menu_open || !g_open_menu_strip) return;
     rx_theme_t th; rx_get_theme(&th);
     struct RastPort *rp = &scr->RastPort;
     rp->HasClip = FALSE; rp->Layer = NULL; rp->OriginX = 0; rp->OriginY = 0;
     SetFont(rp, scr->sc_TextFont ? scr->sc_TextFont : g_default_font);
-    ULONG bg = gfx_pen_to_argb(rp, 2);
-    ULONG fg = i_contrast_text(bg, gfx_pen_to_argb(rp, 1));
+    BOOL old_aa = TRUE, old_sh = FALSE; ULONG old_sc = 0;
+    gfx_get_text_fx(&old_aa, &old_sh, &old_sc);
+    gfx_set_text_fx(g_fx_menu_aa, g_fx_menu_sh, 0);
+
+    ULONG bg = (g_mm_style == 2) ? 0xFFFFFFFFU : (th.has_ext_colors ? th.menu_bg : gfx_pen_to_argb(rp, 2));
+    ULONG fg = (g_mm_style == 2) ? 0xFF002266U : (th.has_ext_colors ? th.menu_fg : i_contrast_text(bg, gfx_pen_to_argb(rp, 1)));
     ULONG acc = gfx_pen_to_argb(rp, 3);
-    ULONG hi_bg = (th.style == 0) ? fg : acc;
-    ULONG hi_fg = (th.style == 0) ? bg : i_contrast_text(acc, 0xFFFFFFFFU);
+    ULONG hi_bg = (g_mm_hi_style == 1) ? fg : (th.has_ext_colors ? th.menu_hi_bg : ((th.style == 0) ? fg : acc));
+    ULONG hi_fg = (g_mm_hi_style == 1) ? bg : (th.has_ext_colors ? th.menu_hi_fg : ((th.style == 0) ? bg : i_contrast_text(acc, 0xFFFFFFFFU)));
     ULONG dis = gfx_argb_shade(bg, gfx_argb_luma(bg) < 128 ? 60 : -65);
     ULONG shine = 0, shadow = 0;
     intuition_theme_bevel_colors(bg, &shine, &shadow);
+
+    LONG mx = 0, bh = 0;
+    if (g_menu_popup) {
+        LONG pw = 128, ph = 24;
+        mm_calc_popup_hdr(rp, g_open_menu_strip, &pw, &ph);
+        LONG px = g_menu_pop_x;
+        LONG py = g_menu_pop_y;
+        if (px + pw > scr->Width - 4) px = scr->Width - pw - 4;
+        if (py + ph > scr->Height - 4) py = scr->Height - ph - 4;
+        if (px < 2) px = 2;
+        if (py < (LONG)(scr->BarHeight ? scr->BarHeight : 20)) py = (LONG)(scr->BarHeight ? scr->BarHeight : 20);
+        mm_fill_box(rp, px, py, pw, ph, bg, shine, shadow, &th);
+        LONG hy = py + 2;
+        int mi = 0;
+        for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
+            BOOL en = (m->Flags & MENUENABLED) != 0;
+            BOOL hi = (mi == g_sel_menu) && en;
+            if (hi) mm_draw_item_bg(rp, px + 2, hy, pw - 4, 18, hi_bg, bg, shine, shadow);
+            ULONG tc = !en ? dis : (hi ? hi_fg : fg);
+            gfx_draw_text_argb(rp, px + 10, hy + 13, m->MenuName ? m->MenuName : "", -1, tc, 0, FALSE);
+            if (m->FirstItem) gfx_draw_text_argb(rp, px + pw - 14, hy + 13, ">", 1, tc, 0, FALSE);
+            if (hi) bh = hy;
+            hy += 19;
+        }
+        mx = px + pw - 2;
+    }
+
+    if (g_sel_menu < 0) {
+        gfx_set_text_fx(old_aa, old_sh, old_sc);
+        gfx_invalidate_rect(0, 0, scr->Width, scr->Height);
+        return;
+    }
+
     struct Menu *m = g_open_menu_strip;
     for (int i = 0; i < g_sel_menu && m; i++) m = m->NextMenu;
-    if (!m || !(m->Flags & MENUENABLED)) return;
-
-    LONG bh = scr->BarHeight ? scr->BarHeight : 20;
-    if (g_menu_win) {
-        LONG mrx = 0, mry = 0, mrw = 0, mrh = 0;
-        if (win_chrome_get_rect(g_menu_win, TB_DOCK_MENUBAR, &mrx, &mry, &mrw, &mrh)) {
-            bh = g_menu_win->TopEdge + mry + mrh;
-        }
+    if (!m || !(m->Flags & MENUENABLED)) {
+        gfx_set_text_fx(old_aa, old_sh, old_sc);
+        gfx_invalidate_rect(0, 0, scr->Width, scr->Height);
+        return;
     }
+
     LONG maxw = 140, totalh = 4;
     for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem) {
         const char *lbl = it->mi_Label ? it->mi_Label : "";
@@ -1018,14 +1168,30 @@ static void draw_open_menus(struct Screen *scr) {
         if (tw + 62 > maxw) maxw = tw + 62;
         totalh += 18;
     }
-    LONG mx = m->LeftEdge;
+    if (!g_menu_popup) {
+        bh = scr->BarHeight ? scr->BarHeight : 20;
+        if (g_menu_win) {
+            LONG mrx = 0, mry = 0, mrw = 0, mrh = 0;
+            if (win_chrome_get_rect(g_menu_win, TB_DOCK_MENUBAR, &mrx, &mry, &mrw, &mrh)) {
+                bh = g_menu_win->TopEdge + mry + mrh;
+            }
+        }
+        mx = m->LeftEdge;
+    } else {
+        LONG pw = 128, ph = 24;
+        mm_calc_popup_hdr(rp, g_open_menu_strip, &pw, &ph);
+        if (mx + maxw > scr->Width - 2) {
+            LONG px = g_menu_pop_x;
+            if (px + pw > scr->Width - 4) px = scr->Width - pw - 4;
+            if (px < 2) px = 2;
+            mx = px - maxw + 2;
+        }
+    }
     if (mx + maxw > scr->Width - 2) mx = scr->Width - maxw - 2;
+    if (mx < 2) mx = 2;
     if (bh + totalh > scr->Height - 2) bh = scr->Height - totalh - 2;
     if (bh < 20) bh = 20;
-    /* Drop shadow + themed menu box */
-    gfx_fill_rect_argb(rp, mx + 2, bh + 2, maxw, totalh, 0xFF222222U);
-    gfx_fill_rect_argb(rp, mx, bh, maxw, totalh, bg);
-    i_draw_themed_bevel(rp, mx, bh, maxw, totalh, FALSE, shine, shadow, &th);
+    mm_fill_box(rp, mx, bh, maxw, totalh, bg, shine, shadow, &th);
 
     LONG y = bh + 2;
     int ii = 0;
@@ -1038,7 +1204,7 @@ static void draw_open_menus(struct Screen *scr) {
         }
         BOOL hi = (ii == g_sel_item);
         BOOL en = (it->Flags & ITEMENABLED) != 0;
-        if (hi && en) gfx_fill_rect_argb(rp, mx + 2, y, maxw - 4, 18, hi_bg);
+        if (hi && en) mm_draw_item_bg(rp, mx + 2, y, maxw - 4, 18, hi_bg, bg, shine, shadow);
         ULONG tc = !en ? dis : (hi ? hi_fg : fg);
         if (it->Flags & CHECKED) {
             gfx_draw_line_argb(rp, mx + 6, y + 9, mx + 9, y + 13, tc);
@@ -1054,9 +1220,7 @@ static void draw_open_menus(struct Screen *scr) {
                     smh += (si->mi_Label == NM_BARLABEL) ? 7 : 18;
                 }
                 if (smx + smw > scr->Width) smx = mx - smw + 2;
-                gfx_fill_rect_argb(rp, smx + 2, smy + 2, smw, smh, 0xFF222222U);
-                gfx_fill_rect_argb(rp, smx, smy, smw, smh, bg);
-                i_draw_themed_bevel(rp, smx, smy, smw, smh, FALSE, shine, shadow, &th);
+                mm_fill_box(rp, smx, smy, smw, smh, bg, shine, shadow, &th);
                 LONG sy = smy + 2;
                 int sidx = 0;
                 for (struct MenuItem *si = it->SubItem; si; si = si->NextItem, sidx++) {
@@ -1067,7 +1231,7 @@ static void draw_open_menus(struct Screen *scr) {
                     }
                     BOOL sen = (si->Flags & ITEMENABLED) != 0;
                     BOOL shi = (sidx == g_sel_sub) && sen;
-                    if (shi) gfx_fill_rect_argb(rp, smx + 2, sy, smw - 4, 18, hi_bg);
+                    if (shi) mm_draw_item_bg(rp, smx + 2, sy, smw - 4, 18, hi_bg, bg, shine, shadow);
                     ULONG stc = !sen ? dis : (shi ? hi_fg : fg);
                     if (si->Flags & CHECKED) {
                         gfx_draw_line_argb(rp, smx + 6, sy + 9, smx + 9, sy + 13, stc);
@@ -1083,6 +1247,7 @@ static void draw_open_menus(struct Screen *scr) {
         }
         y += 18;
     }
+    gfx_set_text_fx(old_aa, old_sh, old_sc);
     gfx_invalidate_rect(0, 0, scr->Width, scr->Height);
 }
 
@@ -1785,6 +1950,23 @@ void WindowToFront(struct Window *w) {
         scr->FirstWindow = w;
     }
     if (w->WLayer) UpfrontLayer(0, w->WLayer);
+    /* Re-float any AlwaysOnTop window (e.g. Task Manager) above normal windows */
+    if (!w->AlwaysOnTop) {
+        struct Window *prev = scr->FirstWindow;
+        struct Window *cur = prev ? prev->NextWindow : NULL;
+        while (cur) {
+            struct Window *nxt = cur->NextWindow;
+            if (cur->AlwaysOnTop && !cur->IsIconified) {
+                prev->NextWindow = nxt;
+                cur->NextWindow = scr->FirstWindow;
+                scr->FirstWindow = cur;
+                if (cur->WLayer) UpfrontLayer(0, cur->WLayer);
+            } else {
+                prev = cur;
+            }
+            cur = nxt;
+        }
+    }
 }
 
 void WindowToBack(struct Window *w) {
@@ -2490,31 +2672,65 @@ BOOL AutoRequest(struct Window *win, struct IntuiText *body, struct IntuiText *p
 /* ==================== Input Hit-Testing & Event Dispatch ==================== */
 static void update_menu_hover(struct Screen *scr, LONG mx, LONG my) {
     if (!g_menu_open || !g_open_menu_strip) return;
+    struct RastPort *rp = &scr->RastPort;
+    int old_m = g_sel_menu, old_i = g_sel_item, old_s = g_sel_sub;
+
     LONG bar_y0 = 0;
     LONG bh = scr->BarHeight ? scr->BarHeight : 20;
-    if (g_menu_win) {
-        LONG mrx = 0, mry = 0, mrw = 0, mrh = 0;
-        if (win_chrome_get_rect(g_menu_win, TB_DOCK_MENUBAR, &mrx, &mry, &mrw, &mrh)) {
-            bar_y0 = g_menu_win->TopEdge + mry;
-            bh = bar_y0 + mrh;
+    LONG dx = 0, dd_top = bh;
+
+    if (g_menu_popup) {
+        LONG pw = 128, ph = 24;
+        mm_calc_popup_hdr(rp, g_open_menu_strip, &pw, &ph);
+        LONG px = g_menu_pop_x;
+        LONG py = g_menu_pop_y;
+        if (px + pw > scr->Width - 4) px = scr->Width - pw - 4;
+        if (py + ph > scr->Height - 4) py = scr->Height - ph - 4;
+        if (px < 2) px = 2;
+        if (py < bh) py = bh;
+        if (mx >= px && mx < px + pw && my >= py && my < py + ph) {
+            int idx = (int)((my - (py + 2)) / 19);
+            int mi = 0;
+            for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
+                if (mi == idx) {
+                    if (g_sel_menu != mi) { g_sel_item = -1; g_sel_sub = -1; }
+                    g_sel_menu = (m->Flags & MENUENABLED) ? mi : -1;
+                    break;
+                }
+            }
+            if (old_m != g_sel_menu || old_i != g_sel_item || old_s != g_sel_sub) intuition_redraw_all();
+            return;
         }
-    }
-    int old_m = g_sel_menu, old_i = g_sel_item, old_s = g_sel_sub;
-    if (my >= bar_y0 && my < bh) {
-        int mi = 0;
-        for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
-            if (mx >= m->LeftEdge && mx < m->LeftEdge + m->Width) {
-                g_sel_menu = (m->Flags & MENUENABLED) ? mi : -1;
-                g_sel_item = -1; g_sel_sub = -1;
-                break;
+        dx = px + pw - 2;
+        dd_top = py + 2 + (g_sel_menu > 0 ? g_sel_menu * 19 : 0);
+    } else {
+        if (g_menu_win) {
+            LONG mrx = 0, mry = 0, mrw = 0, mrh = 0;
+            if (win_chrome_get_rect(g_menu_win, TB_DOCK_MENUBAR, &mrx, &mry, &mrw, &mrh)) {
+                bar_y0 = g_menu_win->TopEdge + mry;
+                bh = bar_y0 + mrh;
             }
         }
-    } else if (g_sel_menu >= 0) {
+        if (my >= bar_y0 && my < bh) {
+            int mi = 0;
+            for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu, mi++) {
+                if (mx >= m->LeftEdge && mx < m->LeftEdge + m->Width) {
+                    g_sel_menu = (m->Flags & MENUENABLED) ? mi : -1;
+                    g_sel_item = -1; g_sel_sub = -1;
+                    break;
+                }
+            }
+            if (old_m != g_sel_menu || old_i != g_sel_item || old_s != g_sel_sub) intuition_redraw_all();
+            return;
+        }
+        dd_top = bh;
+    }
+
+    if (g_sel_menu >= 0) {
         struct Menu *m = g_open_menu_strip;
         for (int i = 0; i < g_sel_menu && m; i++) m = m->NextMenu;
         if (m && (m->Flags & MENUENABLED)) {
             LONG maxw = 140, totalh = 4;
-            struct RastPort *rp = &scr->RastPort;
             for (struct MenuItem *it = m->FirstItem; it; it = it->NextItem) {
                 if (it->mi_Label == NM_BARLABEL) { totalh += 7; continue; }
                 if (it->mi_Label) {
@@ -2523,9 +2739,20 @@ static void update_menu_hover(struct Screen *scr, LONG mx, LONG my) {
                 }
                 totalh += 18;
             }
-            LONG dx = m->LeftEdge;
+            if (!g_menu_popup) {
+                dx = m->LeftEdge;
+            } else {
+                LONG pw = 128, ph = 24;
+                mm_calc_popup_hdr(rp, g_open_menu_strip, &pw, &ph);
+                if (dx + maxw > scr->Width - 2) {
+                    LONG px = g_menu_pop_x;
+                    if (px + pw > scr->Width - 4) px = scr->Width - pw - 4;
+                    if (px < 2) px = 2;
+                    dx = px - maxw + 2;
+                }
+            }
             if (dx + maxw > scr->Width - 2) dx = scr->Width - maxw - 2;
-            LONG dd_top = bh;
+            if (dx < 2) dx = 2;
             if (dd_top + totalh > scr->Height - 2) dd_top = scr->Height - totalh - 2;
             if (dd_top < 20) dd_top = 20;
             LONG y = dd_top + 2;
@@ -2576,6 +2803,7 @@ static void finish_menu_pick(void) {
             if (!it || !(it->Flags & ITEMENABLED) || it->mi_Label == NM_BARLABEL) {
                 code = MENUNULL;
             } else {
+                g_last_sel_menu = g_sel_menu;
                 if (it->Flags & CHECKIT) {
                     if (it->Flags & MENUTOGGLE) {
                         it->Flags ^= CHECKED;
@@ -2591,7 +2819,7 @@ static void finish_menu_pick(void) {
             }
         }
     }
-    g_menu_open = FALSE; g_menu_win = NULL; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
+    g_menu_open = FALSE; g_menu_popup = FALSE; g_menu_win = NULL; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1;
     intuition_redraw_all();
     if (code != MENUNULL) {
         if (target_win && target_win->MenuStrip == picked_strip) {
@@ -2786,16 +3014,30 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
     if (g_blanked) { intuition_reset_idle(); intuition_redraw_all(); g_lmb = new_lmb; g_rmb = new_rmb; return; }
     intuition_reset_idle();
 
-    /* Right mouse button toggles pull-down menu bar */
+    /* Right mouse button opens MagicMenu popup at mouse pointer (or classic top bar menu) */
     if (new_rmb && !g_rmb) {
+        if (g_menu_open) {
+            finish_menu_pick();
+            g_rmb = new_rmb; g_lmb = new_lmb;
+            return;
+        }
         g_rmb_down_x = g_mx;
         g_rmb_down_y = g_my;
         struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
         if (strip) {
+            int init_m = 0;
+            if (g_mm_remember_last && g_last_sel_menu >= 0) {
+                int cnt = 0;
+                for (struct Menu *m = strip; m; m = m->NextMenu) cnt++;
+                if (g_last_sel_menu < cnt) init_m = g_last_sel_menu;
+            }
             g_menu_open = TRUE;
             g_menu_win = (g_active_win && g_active_win->WinMenuEnabled && g_active_win->MenuStrip == strip) ? g_active_win : NULL;
+            g_menu_popup = (g_mm_enabled && g_mm_active_cx && !g_menu_win && g_my >= scr->BarHeight);
+            g_menu_pop_x = g_mx - 6;
+            g_menu_pop_y = g_my - 6;
             g_open_menu_strip = strip;
-            g_sel_menu = 0; g_sel_item = -1; g_sel_sub = -1;
+            g_sel_menu = init_m; g_sel_item = -1; g_sel_sub = -1;
             update_menu_hover(scr, g_mx, g_my);
             intuition_redraw_all();
         }
@@ -2804,14 +3046,14 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
         return;
     }
     if (!new_rmb && g_rmb && g_menu_open) {
-        if (g_sel_item >= 0) {
+        if (g_sel_item >= 0 || !g_mm_sticky) {
             finish_menu_pick();
         } else {
             ULONG held = wb_millis() - g_rmb_down_ms;
             LONG dx = g_mx - g_rmb_down_x, dy = g_my - g_rmb_down_y;
             if (dx < 0) dx = -dx;
             if (dy < 0) dy = -dy;
-            if (held >= 500U || dx >= 8 || dy >= 8) {
+            if (held >= 450U || dx >= 14 || dy >= 14) {
                 finish_menu_pick();
             }
         }
@@ -2828,10 +3070,16 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
         }
         /* Screen bar click */
         if (g_my < scr->BarHeight) {
+            ULONG now_b = wb_millis();
+            BOOL dbl_b = ((now_b - g_last_lmb_ms) <= (ULONG)g_dblclick_ms &&
+                          (g_mx - g_last_lmb_x) > -8 && (g_mx - g_last_lmb_x) < 8 &&
+                          (g_my - g_last_lmb_y) > -8 && (g_my - g_last_lmb_y) < 8);
             struct Menu *strip = (g_active_win && g_active_win->MenuStrip && !g_active_win->WinMenuEnabled)
                 ? g_active_win->MenuStrip : g_default_menu;
             if (g_mx >= scr->Width - 24) {
                 if (scr->FirstWindow) { WindowToBack(scr->FirstWindow); intuition_redraw_all(); }
+            } else if (g_tray_click_cb && g_tray_click_cb(g_mx, g_my, dbl_b)) {
+                g_last_lmb_ms = now_b; g_last_lmb_x = g_mx; g_last_lmb_y = g_my;
             } else if (strip) {
                 g_menu_open = TRUE;
                 g_menu_win = NULL;
@@ -3151,6 +3399,49 @@ static void handle_key_event(UWORD rawkey, UBYTE ascii, UWORD amiga_qual, BOOL i
     if (is_up) return;
     if (g_blanked) { intuition_reset_idle(); intuition_redraw_all(); return; }
     intuition_reset_idle();
+
+    /* MagicMenu keyboard navigation when menu is open */
+    if (g_menu_open && g_open_menu_strip && g_mm_keyboard_nav) {
+        if (rawkey == 0x45 || ascii == 27) { /* ESC */
+            g_sel_item = -1; g_sel_sub = -1;
+            finish_menu_pick();
+            return;
+        }
+        if (rawkey == 0x44 || ascii == '\r' || ascii == '\n') { /* Enter */
+            finish_menu_pick();
+            return;
+        }
+        int mcnt = 0;
+        for (struct Menu *m = g_open_menu_strip; m; m = m->NextMenu) mcnt++;
+        if (rawkey == 0x4D || rawkey == 0x4C) { /* Down / Up */
+            struct Menu *cm = g_open_menu_strip;
+            for (int i = 0; i < g_sel_menu && cm; i++) cm = cm->NextMenu;
+            if (g_sel_item < 0 && g_menu_popup && mcnt > 0) {
+                g_sel_menu = (rawkey == 0x4D) ? ((g_sel_menu + 1) % mcnt) : ((g_sel_menu + mcnt - 1) % mcnt);
+            } else if (cm) {
+                int icnt = 0;
+                for (struct MenuItem *it = cm->FirstItem; it; it = it->NextItem) icnt++;
+                if (icnt > 0) {
+                    if (g_sel_item < 0) g_sel_item = (rawkey == 0x4D) ? 0 : (icnt - 1);
+                    else g_sel_item = (rawkey == 0x4D) ? ((g_sel_item + 1) % icnt) : ((g_sel_item + icnt - 1) % icnt);
+                }
+            }
+            intuition_redraw_all();
+            return;
+        }
+        if (rawkey == 0x4E || rawkey == 0x4F) { /* Right / Left */
+            if (rawkey == 0x4E && g_sel_item < 0) {
+                g_sel_item = 0;
+            } else if (rawkey == 0x4F && g_sel_item >= 0) {
+                g_sel_item = -1; g_sel_sub = -1;
+            } else if (mcnt > 0) {
+                g_sel_menu = (rawkey == 0x4E) ? ((g_sel_menu + 1) % mcnt) : ((g_sel_menu + mcnt - 1) % mcnt);
+                g_sel_item = -1; g_sel_sub = -1;
+            }
+            intuition_redraw_all();
+            return;
+        }
+    }
 
     /* Right-Amiga or Left-Alt menu shortcut! */
     struct Menu *kstrip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;

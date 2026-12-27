@@ -71,8 +71,19 @@ static const gpu_drv_ops_t g_amd_ops = {
     .flush = NULL,
 };
 
+static bool amd_owns_fb(const pci_dev_t *d, uint64_t fbp) {
+    if (!d || !fbp) return false;
+    for (int b = 0; b < 6; b++) {
+        if (!d->bar_is_io[b] && d->bar[b] && d->bar_size[b]) {
+            if (fbp >= d->bar[b] && fbp < d->bar[b] + d->bar_size[b]) return true;
+        }
+    }
+    return false;
+}
+
 int kmod_init(void) {
     const pci_dev_t *dev = NULL;
+    uint64_t fbp = fb_phys();
     for (int i = 0; i < pci_dev_count(); i++) {
         const pci_dev_t *d = pci_get_dev(i);
         if (d && d->class_code == 0x03U && d->vendor_id == GPU_VENDOR_AMD) { dev = d; break; }
@@ -87,6 +98,25 @@ int kmod_init(void) {
         return 0;
     }
 
+    bool owns_fb = amd_owns_fb(dev, fbp);
+    bool other_owns = false;
+    if (!owns_fb && fbp) {
+        for (int i = 0; i < pci_dev_count(); i++) {
+            const pci_dev_t *d = pci_get_dev(i);
+            if (d && d != dev && d->class_code == 0x03U && amd_owns_fb(d, fbp)) {
+                other_owns = true;
+                break;
+            }
+        }
+    }
+    const gpu_hw_info_t *cur = gpu_hw_get_info();
+    if (other_owns || (dev->subclass != 0x00U && !owns_fb) ||
+        (!owns_fb && cur && cur->active_driver[0] != '\0')) {
+        kprintf("[GPU-AMD] Secondary GPU %04x:%04x left in standby; keeping primary GOP display.\n",
+                dev->vendor_id, dev->device_id);
+        return 0;
+    }
+
     char chip[64];
     uint32_t gen = 0;
     gpu_classify_amd(dev->device_id, chip, sizeof(chip), &gen);
@@ -98,7 +128,7 @@ int kmod_init(void) {
 
     uint64_t mmio_phys = (!dev->bar_is_io[5] && dev->bar[5]) ? dev->bar[5]
                        : (!dev->bar_is_io[2] && dev->bar[2]) ? dev->bar[2] : 0ULL;
-    if (mmio_phys) {
+    if (owns_fb && mmio_phys) {
         pci_enable_busmaster(dev);
         vmm_map_mmio(mmio_phys, 0x10000ULL);
         g_mmio = (volatile uint8_t *)(uintptr_t)mmio_phys;

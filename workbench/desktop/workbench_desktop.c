@@ -9,6 +9,7 @@
 #include "datatypes/datatypes.h"
 #include "utility/date.h"
 #include "graphics/displayinfo.h"
+#include "k68_net.h"
 
 /* Clean-room Amiga Workbench 3.1 / 3.2 Desktop Environment */
 
@@ -51,7 +52,13 @@ wb_prefs_state_t g_wb_prefs = {
     /* Font pens */
     1, 0, 1, 0, 1, 0,
     /* PrinterTxt/Unit/DeviceUnit */
-    "generic", 0, 0, "parallel.device"
+    "generic", 0, 0, "parallel.device",
+    /* Theme & IconSet */
+    2, 3, "os32", TRUE,
+    /* Font AA / Shadow (Icon, Sys/WB, Menu) */
+    TRUE, TRUE, TRUE, FALSE, TRUE, FALSE,
+    /* MagicMenu (enabled, sticky, style=3D, shadow, remember, kbd, hi=Accent, opacity=96) */
+    TRUE, TRUE, 1, TRUE, TRUE, TRUE, 0, 96
 };
 
 static BOOL g_wb_running = FALSE;
@@ -223,8 +230,38 @@ static void shell_print_prompt(void) {
     shell_flush_if_due(TRUE);
 }
 
+void wb_desktop_spawn_app(const char *bin, const char *arg) {
+    if (!bin || !bin[0]) return;
+#ifdef PFS3_FREESTANDING
+    int pid = posix_spawn_async(bin, (arg && arg[0]) ? arg : "");
+    if (pid > 0) {
+        char msg[128];
+        const char *bn = bin;
+        for (const char *s = bin; *s; s++) if (*s == '/') bn = s + 1;
+        wb_snprintf(msg, sizeof(msg), "Started %s (PID %d)", bn, pid);
+        wb_desktop_set_status(msg);
+        return;
+    }
+#endif
+    char cmd[320];
+    if (arg && arg[0]) wb_snprintf(cmd, sizeof(cmd), "%s %s", bin, arg);
+    else wb_strcpy(cmd, bin);
+    wb_desktop_run_command(cmd);
+}
+
 void wb_desktop_run_command(const char *cmd) {
     if (!cmd || !cmd[0]) return;
+#ifdef PFS3_FREESTANDING
+    if (g_wb_running && cmd[0] == '/') {
+        char bin[192];
+        const char *s = cmd;
+        size_t i = 0;
+        while (*s && *s != ' ' && *s != '\t' && i + 1 < sizeof(bin)) bin[i++] = *s++;
+        bin[i] = '\0';
+        while (*s == ' ' || *s == '\t') s++;
+        if (posix_spawn_async(bin, s) > 0) return;
+    }
+#endif
     if (!g_shell_win) wb_shell_open();
     if (g_shell_win) {
         if (g_shell_win->IsIconified) UniconifyWindow(g_shell_win);
@@ -418,6 +455,15 @@ void wb_desktop_apply_prefs(void) {
     g_shell_tf = OpenDiskFont(&syta);
     if (!g_shell_tf) g_shell_tf = font_builtin_topaz(8);
 
+    gfx_set_default_text_fx(g_wb_prefs.sys_font_aa, g_wb_prefs.sys_font_shadow);
+    intuition_set_font_fx(g_wb_prefs.icon_font_aa, g_wb_prefs.icon_font_shadow,
+                          g_wb_prefs.sys_font_aa, g_wb_prefs.sys_font_shadow,
+                          g_wb_prefs.menu_font_aa, g_wb_prefs.menu_font_shadow);
+    intuition_set_magicmenu_opts(g_wb_prefs.mm_enabled, g_wb_prefs.mm_sticky,
+                                 g_wb_prefs.mm_style, g_wb_prefs.mm_drop_shadow,
+                                 g_wb_prefs.mm_remember_last, g_wb_prefs.mm_keyboard_nav,
+                                 g_wb_prefs.mm_highlight_style, g_wb_prefs.mm_opacity_pct);
+
     /* Propagate live screen font to open standard windows */
     if (g_scr_tf) {
         struct Window *wins[64];
@@ -516,6 +562,409 @@ static void update_bar_info_force(BOOL force) {
 }
 
 static void update_bar_info(void) { update_bar_info_force(FALSE); }
+
+void wb_desktop_tick_bar(void) {
+    if (g_wb_running) update_bar_info();
+}
+
+/* ==================== Interactive Screen Bar Tray Indicators ==================== */
+static LONG g_tray_mem_x = 0, g_tray_mem_w = 0;
+static LONG g_tray_net_x = 0, g_tray_net_w = 0;
+static LONG g_tray_spk_x = 0, g_tray_spk_w = 0;
+static LONG g_tray_tm_x  = 0, g_tray_tm_w  = 0;
+static BOOL g_tray_muted = FALSE;
+
+static int wb_sys_health_level(void) {
+    ULONG free_b = exec_avail_mem(MEMF_FAST);
+    ULONG tot_b  = exec_avail_mem(MEMF_FAST | MEMF_TOTAL);
+    if (tot_b == 0) { free_b = exec_avail_mem(MEMF_ANY); tot_b = exec_avail_mem(MEMF_TOTAL); }
+    int pct_used = (tot_b > 0) ? (int)((uint64_t)(tot_b > free_b ? tot_b - free_b : 0) * 100ULL / tot_b) : 0;
+    int np = 0;
+#ifdef PFS3_FREESTANDING
+    np = posix_proc_count();
+#endif
+    if (pct_used >= 88 || np >= 20) return 2; /* Red: critical */
+    if (pct_used >= 70 || np >= 10) return 1; /* Yellow: elevated */
+    return 0;                                 /* Green: healthy */
+}
+
+static LONG wb_tray_draw(struct Screen *scr, struct RastPort *rp, LONG bh) {
+    if (!scr || !rp || scr->Width < 500) {
+        g_tray_mem_w = g_tray_net_w = g_tray_spk_w = g_tray_tm_w = 0;
+        return 0;
+    }
+    LONG right = scr->Width - 26;
+    LONG y0 = 2;
+    LONG ih = (bh > 6) ? (bh - 4) : 14;
+    LONG cy = bh / 2;
+
+    /* 1. Speaker Mute / Unmute (22px) */
+    g_tray_spk_w = 22;
+    g_tray_spk_x = right - g_tray_spk_w;
+    right = g_tray_spk_x - 4;
+    BOOL spk_on = (!g_tray_muted && g_wb_prefs.snd_audio_beep);
+    gfx_fill_rect_argb(rp, g_tray_spk_x, y0, g_tray_spk_w, ih, spk_on ? 0xFF20384CU : 0xFF552222U);
+    gfx_draw_bevel(rp, g_tray_spk_x, y0, g_tray_spk_w, ih, TRUE, 0xFFFFFFFFU, 0xFF111111U);
+    /* Speaker cone */
+    gfx_fill_rect_argb(rp, g_tray_spk_x + 4, cy - 2, 3, 5, 0xFFFFFFFFU);
+    gfx_draw_line_argb(rp, g_tray_spk_x + 7, cy - 2, g_tray_spk_x + 10, cy - 5, 0xFFFFFFFFU);
+    gfx_draw_line_argb(rp, g_tray_spk_x + 7, cy + 2, g_tray_spk_x + 10, cy + 5, 0xFFFFFFFFU);
+    gfx_draw_line_argb(rp, g_tray_spk_x + 10, cy - 5, g_tray_spk_x + 10, cy + 5, 0xFFFFFFFFU);
+    if (spk_on) {
+        gfx_draw_line_argb(rp, g_tray_spk_x + 13, cy - 2, g_tray_spk_x + 13, cy + 2, 0xFF66EE88U);
+        gfx_draw_line_argb(rp, g_tray_spk_x + 16, cy - 4, g_tray_spk_x + 16, cy + 4, 0xFF66EE88U);
+    } else {
+        gfx_draw_line_argb(rp, g_tray_spk_x + 12, cy - 4, g_tray_spk_x + 18, cy + 4, 0xFFFF5555U);
+        gfx_draw_line_argb(rp, g_tray_spk_x + 18, cy - 4, g_tray_spk_x + 12, cy + 4, 0xFFFF5555U);
+    }
+
+    /* 2. Network / WiFi Signal Indicator (24px) */
+    g_tray_net_w = 24;
+    g_tray_net_x = right - g_tray_net_w;
+    right = g_tray_net_x - 4;
+    k68_net_info_t ni;
+    wb_memset(&ni, 0, sizeof(ni));
+#ifdef PFS3_FREESTANDING
+    net_get_info(&ni);
+#endif
+    ULONG net_col = ni.link_up ? 0xFF44DD66U : (ni.present ? 0xFFEEAA22U : 0xFF888888U);
+    gfx_fill_rect_argb(rp, g_tray_net_x, y0, g_tray_net_w, ih, 0xFF1D2C3DU);
+    gfx_draw_bevel(rp, g_tray_net_x, y0, g_tray_net_w, ih, TRUE, 0xFFFFFFFFU, 0xFF111111U);
+    gfx_fill_rect_argb(rp, g_tray_net_x + 5,  y0 + ih - 5,  3, 3, net_col);
+    gfx_fill_rect_argb(rp, g_tray_net_x + 10, y0 + ih - 8,  3, 6, ni.present ? net_col : 0xFF555555U);
+    gfx_fill_rect_argb(rp, g_tray_net_x + 15, y0 + ih - 12, 3, 10, ni.link_up ? net_col : 0xFF555555U);
+
+    /* 3. Free / Total Fast Memory Indicator */
+    ULONG free_fast_b = exec_avail_mem(MEMF_FAST);
+    ULONG tot_fast_b = exec_avail_mem(MEMF_FAST | MEMF_TOTAL);
+    if (tot_fast_b == 0) {
+        free_fast_b = exec_avail_mem(MEMF_ANY);
+        tot_fast_b = exec_avail_mem(MEMF_TOTAL);
+    }
+    ULONG free_mb = free_fast_b / (1024U * 1024U);
+    ULONG tot_mb  = tot_fast_b  / (1024U * 1024U);
+    char mbuf[32];
+    wb_snprintf(mbuf, sizeof(mbuf), "F:%u/%uM", (unsigned)free_mb, (unsigned)tot_mb);
+    WORD mtw = TextLength(rp, mbuf, (ULONG)wb_strlen(mbuf));
+    g_tray_mem_w = mtw + 14;
+    if (g_tray_mem_w < 78) g_tray_mem_w = 78;
+    g_tray_mem_x = right - g_tray_mem_w;
+    right = g_tray_mem_x - 4;
+    gfx_fill_rect_argb(rp, g_tray_mem_x, y0, g_tray_mem_w, ih, 0xFF1D2C3DU);
+    if (tot_fast_b > 0) {
+        ULONG used_b = (tot_fast_b > free_fast_b) ? (tot_fast_b - free_fast_b) : 0;
+        LONG gw = (LONG)((uint64_t)(g_tray_mem_w - 4) * used_b / tot_fast_b);
+        if (gw > 0) {
+            ULONG gcol = (gw * 10 > (g_tray_mem_w - 4) * 8) ? 0xFFCC4433U : 0xFF3377BBU;
+            gfx_fill_rect_argb(rp, g_tray_mem_x + 2, y0 + 2, gw, ih - 4, gcol);
+        }
+    }
+    gfx_draw_bevel(rp, g_tray_mem_x, y0, g_tray_mem_w, ih, TRUE, 0xFFFFFFFFU, 0xFF111111U);
+    LONG mty = (bh + (LONG)rp->TxBaseline) / 2;
+    if (mty > bh - 3) mty = bh - 3;
+    gfx_draw_text_argb(rp, g_tray_mem_x + (g_tray_mem_w - mtw) / 2, mty, mbuf, -1, 0xFFFFFFFFU, 0, FALSE);
+
+    /* 4. Task Manager Red / Yellow / Green Health Indicator */
+    int lvl = wb_sys_health_level();
+    ULONG dot_col = (lvl == 2) ? 0xFFEE3333U : ((lvl == 1) ? 0xFFEEEE22U : 0xFF33DD55U);
+    g_tray_tm_w = 34;
+    g_tray_tm_x = right - g_tray_tm_w;
+    right = g_tray_tm_x - 4;
+    gfx_fill_rect_argb(rp, g_tray_tm_x, y0, g_tray_tm_w, ih, 0xFF1D2C3DU);
+    gfx_draw_bevel(rp, g_tray_tm_x, y0, g_tray_tm_w, ih, TRUE, 0xFFFFFFFFU, 0xFF111111U);
+    gfx_fill_rect_argb(rp, g_tray_tm_x + 4, cy - 3, 7, 7, dot_col);
+    gfx_draw_text_argb(rp, g_tray_tm_x + 14, mty, "TM", -1, 0xFFFFFFFFU, 0, FALSE);
+
+    return (scr->Width - 26) - right;
+}
+
+static BOOL wb_tray_click(LONG mx, LONG my, BOOL dbl) {
+    (void)my;
+    if (g_tray_spk_w > 0 && mx >= g_tray_spk_x && mx < g_tray_spk_x + g_tray_spk_w) {
+        if (dbl) {
+            wb_app_prefs_sound();
+        } else {
+            g_tray_muted = !g_tray_muted;
+            g_wb_prefs.snd_audio_beep = !g_tray_muted;
+            intuition_redraw_all();
+        }
+        return TRUE;
+    }
+    if (g_tray_net_w > 0 && mx >= g_tray_net_x && mx < g_tray_net_x + g_tray_net_w) {
+        if (dbl) wb_app_prefs_network();
+        return TRUE;
+    }
+    if (g_tray_mem_w > 0 && mx >= g_tray_mem_x && mx < g_tray_mem_x + g_tray_mem_w) {
+        if (dbl) wb_app_prefs_memory();
+        return TRUE;
+    }
+    if (g_tray_tm_w > 0 && mx >= g_tray_tm_x && mx < g_tray_tm_x + g_tray_tm_w) {
+        if (dbl) wb_app_taskmanager();
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* ==================== Priority Task Manager Window ==================== */
+#define TM_MAX_ROWS 64
+typedef struct tm_row {
+    BOOL     is_proc;
+    uint32_t pid;
+    uint32_t mem_kb;
+    int      state;
+    struct Window *win;
+    char     name[48];
+    char     path[128];
+} tm_row_t;
+
+typedef struct tm_st {
+    struct Gadget *glist;
+    struct Window *win;
+    tm_row_t       rows[TM_MAX_ROWS];
+    int            count;
+    int            sel;
+    ULONG          last_tick_ms;
+    BOOL           topmost;
+    char           status[112];
+} tm_st_t;
+
+static struct Window *g_tm_win = NULL;
+
+static void tm_refresh_rows(tm_st_t *st) {
+    if (!st) return;
+    int n = 0;
+#ifdef PFS3_FREESTANDING
+    k68_proc_info_t plist[40];
+    int np = posix_list_procs(plist, 40);
+    for (int i = 0; i < np && n < TM_MAX_ROWS; i++) {
+        tm_row_t *r = &st->rows[n++];
+        wb_memset(r, 0, sizeof(*r));
+        r->is_proc = TRUE;
+        r->pid = plist[i].pid;
+        r->mem_kb = plist[i].mem_kb;
+        r->state = plist[i].state;
+        wb_strncpy(r->name, plist[i].comm, sizeof(r->name) - 1);
+        wb_strncpy(r->path, plist[i].exe_path, sizeof(r->path) - 1);
+    }
+#endif
+    struct Window *wins[40];
+    int nw = intuition_get_window_list(wins, 40);
+    for (int i = 0; i < nw && n < TM_MAX_ROWS; i++) {
+        struct Window *w = wins[i];
+        if (!w || w == st->win) continue;
+        tm_row_t *r = &st->rows[n++];
+        wb_memset(r, 0, sizeof(*r));
+        r->is_proc = FALSE;
+        r->win = w;
+        r->mem_kb = (uint32_t)((ULONG)w->Width * (ULONG)w->Height * 4U / 1024U);
+        wb_strncpy(r->name, (w->Title && w->Title[0]) ? w->Title : "(Window)", sizeof(r->name) - 1);
+        wb_strcpy(r->path, "SYS:");
+    }
+    st->count = n;
+    if (st->sel >= n) st->sel = (n > 0) ? (n - 1) : 0;
+}
+
+static void tm_draw(struct Window *w, struct RastPort *rp) {
+    tm_st_t *st = (tm_st_t *)w->UserData;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    int lvl = wb_sys_health_level();
+    ULONG hdr_bg = (lvl == 2) ? 0xFF7A1F1FU : ((lvl == 1) ? 0xFF6B5A12U : 0xFF1F5E38U);
+    const char *lbl = (lvl == 2) ? "CRITICAL" : ((lvl == 1) ? "ELEVATED" : "HEALTHY");
+    ULONG free_b = exec_avail_mem(MEMF_FAST);
+    ULONG tot_b  = exec_avail_mem(MEMF_FAST | MEMF_TOTAL);
+    if (tot_b == 0) { free_b = exec_avail_mem(MEMF_ANY); tot_b = exec_avail_mem(MEMF_TOTAL); }
+    char hbuf[128];
+    wb_snprintf(hbuf, sizeof(hbuf), "System: %s  |  Fast RAM: %u / %u MiB  |  Tasks/Wins: %d",
+                lbl, (unsigned)(free_b >> 20), (unsigned)(tot_b >> 20), st->count);
+    gfx_fill_rect_argb(rp, 8, 6, 540, 26, hdr_bg);
+    gfx_draw_text_argb(rp, 16, 23, hbuf, -1, 0xFFFFFFFFU, 0, FALSE);
+
+    /* List box */
+    gfx_fill_rect_argb(rp, 8, 38, 540, 196, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 8, 38, 540, 196, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_fill_rect_argb(rp, 10, 40, 536, 18, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 16, 53, "Type   PID   Name                         Mem(KB)  Location", -1, 0xFFFFFFFFU, 0, FALSE);
+    LONG y = 60;
+    for (int i = 0; i < st->count && i < 10; i++) {
+        const tm_row_t *r = &st->rows[i];
+        BOOL hi = (i == st->sel);
+        if (hi) gfx_fill_rect_argb(rp, 10, y, 536, 17, intuition_theme_accent_argb(rp));
+        ULONG tc = hi ? 0xFFFFFFFFU : 0xFF111111U;
+        char line[128];
+        if (r->is_proc) {
+            wb_snprintf(line, sizeof(line), "PROC   %-5u %-26.26s  %6u   %.28s",
+                        (unsigned)r->pid, r->name, (unsigned)r->mem_kb, r->path[0] ? r->path : "-");
+        } else {
+            wb_snprintf(line, sizeof(line), "WIN    -     %-26.26s  %6u   Workbench",
+                        r->name, (unsigned)r->mem_kb);
+        }
+        gfx_draw_text_argb(rp, 16, y + 12, line, -1, tc, 0, FALSE);
+        y += 17;
+    }
+
+    gfx_fill_rect_argb(rp, 8, 272, 540, 18, 0xFF222832U);
+    gfx_draw_text_argb(rp, 14, 285, st->status, -1, 0xFFDCEBFFU, 0, FALSE);
+}
+
+static void tm_close(struct Window *w) {
+    tm_st_t *st = (tm_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL;
+    if (g_tm_win == w) g_tm_win = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+
+static void tm_tick(struct Window *w) {
+    tm_st_t *st = (tm_st_t *)w->UserData;
+    if (!st) return;
+    ULONG now = wb_millis();
+    if (now - st->last_tick_ms >= 1000U) {
+        st->last_tick_ms = now;
+        tm_refresh_rows(st);
+        intuition_redraw_window(w);
+    }
+}
+
+static void tm_locate_path(const char *path, char *status, size_t cap) {
+    if (!path || !path[0]) { wb_strcpy(status, "No disk path recorded for this item."); return; }
+    char dir[128];
+    wb_strncpy(dir, path, sizeof(dir) - 1);
+    dir[sizeof(dir) - 1] = 0;
+    char *slash = NULL;
+    for (char *p = dir; *p; p++) if (*p == '/' || *p == ':') slash = p;
+    if (slash) { if (*slash == ':') slash[1] = 0; else *slash = 0; }
+    if (!dir[0]) wb_strcpy(dir, "SYS:");
+    wb_desktop_open_drawer(dir);
+    wb_snprintf(status, cap, "Opened drawer: %s", dir);
+}
+
+static void tm_ev(struct Window *w, struct IntuiMessage *m) {
+    tm_st_t *st = (tm_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { tm_close(w); return; }
+    if (m->Class == IDCMP_MOUSEBUTTONS && (m->Code & 0x7FFFU) == SELECTDOWN) {
+        LONG ly = m->MouseY - w->BorderTop;
+        if (ly >= 60 && ly < 230) {
+            int idx = (int)((ly - 60) / 17);
+            if (idx >= 0 && idx < st->count) {
+                st->sel = idx;
+                intuition_redraw_window(w);
+            }
+        }
+        return;
+    }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        UWORD gid = g->GadgetID;
+        tm_row_t *r = (st->sel >= 0 && st->sel < st->count) ? &st->rows[st->sel] : NULL;
+        if (gid == 1) { /* Refresh */
+            tm_refresh_rows(st);
+            wb_strcpy(st->status, "Refreshed task and window list.");
+        } else if (gid == 2 && r) { /* Kill */
+            if (r->is_proc) {
+#ifdef PFS3_FREESTANDING
+                int rc = posix_kill_pid(r->pid, 9);
+                wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Killed PID %u (%s)." : "Failed to kill PID %u.",
+                            (unsigned)r->pid, r->name);
+#endif
+            } else if (r->win) {
+                if (r->win->OnClose) r->win->OnClose(r->win);
+                else CloseWindow(r->win);
+                wb_snprintf(st->status, sizeof(st->status), "Closed window: %s", r->name);
+            }
+            tm_refresh_rows(st);
+        } else if (gid == 3 && r) { /* Restart */
+            if (r->is_proc && r->path[0]) {
+                char spath[128];
+                wb_strncpy(spath, r->path, sizeof(spath) - 1);
+                spath[sizeof(spath) - 1] = 0;
+#ifdef PFS3_FREESTANDING
+                (void)posix_kill_pid(r->pid, 9);
+#endif
+                wb_desktop_spawn_app(spath, NULL);
+                wb_snprintf(st->status, sizeof(st->status), "Restarted: %s", spath);
+                tm_refresh_rows(st);
+            } else {
+                wb_strcpy(st->status, "Restart applies to running POSIX applications.");
+            }
+        } else if (gid == 4 && r) { /* Locate on Disk */
+            tm_locate_path(r->path, st->status, sizeof(st->status));
+        } else if (gid == 5 && r) { /* To Front */
+            if (!r->is_proc && r->win) {
+                WindowToFront(r->win);
+                ActivateWindow(r->win);
+                wb_snprintf(st->status, sizeof(st->status), "Brought window to front: %s", r->name);
+            } else {
+                wb_strcpy(st->status, "Select a WIN row to bring its window to front.");
+            }
+        } else if (gid == 6) { /* Always On Top */
+            st->topmost = gt_get_val(g) ? TRUE : FALSE;
+            w->AlwaysOnTop = st->topmost;
+            if (st->topmost) WindowToFront(w);
+            wb_strcpy(st->status, st->topmost ? "Task Manager pinned on top." : "Task Manager normal z-order.");
+        }
+        intuition_redraw_all();
+    }
+}
+
+void wb_app_taskmanager(void) {
+    if (g_tm_win) {
+        WindowToFront(g_tm_win);
+        ActivateWindow(g_tm_win);
+        intuition_redraw_all();
+        return;
+    }
+    tm_st_t *st = (tm_st_t *)wb_zalloc(sizeof(tm_st_t));
+    if (!st) return;
+    st->topmost = TRUE;
+    st->last_tick_ms = wb_millis();
+    wb_strcpy(st->status, "Select a process or window, then choose Kill / Restart / Locate.");
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget b1 = { 8,   242, 74, 22, (STRPTR)"Refresh", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b1, NULL);
+    struct NewGadget b2 = { 88,  242, 66, 22, (STRPTR)"Kill",    NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b2, NULL);
+    struct NewGadget b3 = { 160, 242, 74, 22, (STRPTR)"Restart", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b3, NULL);
+    struct NewGadget b4 = { 240, 242, 92, 22, (STRPTR)"Locate",  NULL, 4, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b4, NULL);
+    struct NewGadget b5 = { 338, 242, 82, 22, (STRPTR)"To Front",NULL, 5, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b5, NULL);
+    struct NewGadget b6 = { 430, 245, 18, 16, (STRPTR)"Topmost", NULL, 6, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t6[] = { { GTCB_Checked, 1U }, { TAG_DONE, 0 } };
+    CreateGadgetA(CHECKBOX_KIND, g, &b6, t6);
+    st->glist = glist;
+
+    struct Screen *scr = intuition_get_wb_screen();
+    WORD wx = (scr && scr->Width > 576) ? (WORD)((scr->Width - 568) / 2) : 16;
+    WORD wy = (scr && scr->Height > 340) ? (WORD)((scr->Height - 324) / 2) : 32;
+    struct TagItem wt[] = {
+        { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy }, { WA_Width, 568 }, { WA_Height, 326 },
+        { WA_Title, (IPTR)"Ai XBench Task Manager (Priority)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) {
+        w->AlwaysOnTop = TRUE;
+        w->OnRedraw = tm_draw;
+        w->OnEvent = tm_ev;
+        w->OnClose = tm_close;
+        w->OnTick = tm_tick;
+        st->win = w;
+        g_tm_win = w;
+        tm_refresh_rows(st);
+    } else {
+        FreeGadgets(glist);
+        wb_free(st);
+    }
+    intuition_redraw_all();
+}
 
 /* ==================== Desktop Icons & Iconified AppIcons ==================== */
 static void add_desk_icon(const char *label, const char *path, int wb_type, WORD x, WORD y) {
@@ -665,9 +1114,16 @@ static void draw_icon_with_label(struct RastPort *rp, const struct DiskObject *d
         ULONG sel_fg = (gfx_argb_luma(acc) < 140) ? 0xFFFFFFFFU : 0xFF000000U;
         ULONG lbl_fg = (bg_luma < 115) ? 0xFFFFFFFFU : 0xFF000000U;
         ULONG sh_col = (bg_luma < 115) ? 0x88000000U : 0x55FFFFFFU;
-        if (selected) gfx_fill_rect_argb(rp, lx - 2, ly - rp->TxBaseline - 1, lw + 4, rp->TxHeight + 2, acc);
-        else gfx_draw_text_argb(rp, lx + 1, ly + 1, label, -1, sh_col, 0, FALSE);
+        BOOL old_aa = TRUE, old_sh = FALSE; ULONG old_sc = 0;
+        gfx_get_text_fx(&old_aa, &old_sh, &old_sc);
+        if (selected) {
+            gfx_fill_rect_argb(rp, lx - 2, ly - rp->TxBaseline - 1, lw + 4, rp->TxHeight + 2, acc);
+            gfx_set_text_fx(g_wb_prefs.icon_font_aa, FALSE, 0);
+        } else {
+            gfx_set_text_fx(g_wb_prefs.icon_font_aa, g_wb_prefs.icon_font_shadow, sh_col);
+        }
         gfx_draw_text_argb(rp, lx, ly, label, -1, selected ? sel_fg : lbl_fg, 0, FALSE);
+        gfx_set_text_fx(old_aa, old_sh, old_sc);
         SetFont(rp, old);
     }
 }
@@ -947,6 +1403,15 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "ReAction") == 0) { wb_app_prefs_reaction(); return; }
     if (wb_stricmp(base, "Themes") == 0 || wb_stricmp(base, "Theme") == 0) { wb_app_prefs_themes(); return; }
     if (wb_stricmp(base, "IconSets") == 0 || wb_stricmp(base, "IconSet") == 0) { wb_app_prefs_iconsets(); return; }
+    if (wb_stricmp(base, "Menu") == 0 || wb_stricmp(base, "MenuPrefs") == 0 || wb_stricmp(base, "MagicMenu") == 0) { wb_app_prefs_menu(); return; }
+    if (wb_stricmp(base, "USB") == 0 || wb_stricmp(base, "USBPrefs") == 0) { wb_app_prefs_usb(); return; }
+    if (wb_stricmp(base, "Network") == 0 || wb_stricmp(base, "NetPrefs") == 0 || wb_stricmp(base, "WiFi") == 0 || wb_stricmp(base, "WiFiPrefs") == 0) { wb_app_prefs_network(); return; }
+    if (wb_stricmp(base, "TaskManager") == 0 || wb_stricmp(base, "TaskMan") == 0) { wb_app_taskmanager(); return; }
+    if (wb_stricmp(base, "Bluetooth") == 0 || wb_stricmp(base, "BTPrefs") == 0) { wb_app_prefs_bluetooth(); return; }
+    if (wb_stricmp(base, "Joypad") == 0 || wb_stricmp(base, "Controller") == 0 || wb_stricmp(base, "JoypadPrefs") == 0) { wb_app_prefs_joypad(); return; }
+    if (wb_stricmp(base, "Shares") == 0 || wb_stricmp(base, "SharePrefs") == 0 || wb_stricmp(base, "NetAnnounce") == 0) { wb_app_prefs_shares(); return; }
+    if (wb_stricmp(base, "DeviceSetup") == 0 || wb_stricmp(base, "SetupDevices") == 0) { wb_app_prefs_devicesetup(); return; }
+    if (wb_stricmp(base, "x86Apps") == 0 || wb_stricmp(base, "x64Apps") == 0) { wb_app_prefs_x86apps(); return; }
     if (wb_stricmp(base, "KModCtl") == 0) { wb_app_kmodctl(); return; }
     if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
     if (wb_stricmp(base, "AminetSearch") == 0) { wb_app_aminetsearch(NULL); return; }
@@ -1000,7 +1465,7 @@ void wb_desktop_open_file(const char *path) {
     UBYTE *hdr = NULL; ULONG hlen = 0;
     if (wb_file_read_all(path, &hdr, &hlen) == 0 && hdr && hlen >= 4) {
         if (hlen >= 4 && hdr[0] == 0x7F && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') {
-            wb_free(hdr); wb_desktop_run_command(path); return;
+            wb_free(hdr); wb_desktop_spawn_app(path, NULL); return;
         }
         if (hlen >= 4 && hdr[0] == 0 && hdr[1] == 0 && hdr[2] == 0x03 && hdr[3] == 0xF3) {
             wb_free(hdr);
@@ -1616,6 +2081,13 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"ResetWB", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Themes Prefs...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"IconSets Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Menu Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"USB Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Task Manager...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Device Setup...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Bluetooth Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Joypad Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"x86Apps Control...", NULL, 0, 0, NULL },
 
     { NM_TITLE, 0, (STRPTR)"Internet", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"AmigaWeb Browser...", NULL, 0, 0, NULL },
@@ -1625,6 +2097,8 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, (STRPTR)"AmiWork Hub...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"GDrive Prefs...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Downloads Prefs", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Network / WiFi Prefs...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Network Shares / Announce...", NULL, 0, 0, NULL },
 
     { NM_TITLE, 0, (STRPTR)"ARexx", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"Execute ARexx...", (STRPTR)"R", 0, 0, NULL },
@@ -1839,6 +2313,13 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 28) { populate_desktop_icons(); intuition_redraw_all(); }
         else if (it == 29) wb_app_prefs_themes();
         else if (it == 30) wb_app_prefs_iconsets();
+        else if (it == 31) wb_app_prefs_menu();
+        else if (it == 32) wb_app_prefs_usb();
+        else if (it == 33) wb_app_taskmanager();
+        else if (it == 34) wb_app_prefs_devicesetup();
+        else if (it == 35) wb_app_prefs_bluetooth();
+        else if (it == 36) wb_app_prefs_joypad();
+        else if (it == 37) wb_app_prefs_x86apps();
     } else if (m == 4) { /* Internet */
         if (it == 0) wb_app_amigaweb(NULL);
         else if (it == 1) wb_app_amigawebirc(NULL);
@@ -1847,6 +2328,8 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 4) wb_app_amiwork(NULL);
         else if (it == 5) wb_app_prefs_gdrive();
         else if (it == 6) wb_app_prefs_downloads();
+        else if (it == 7) wb_app_prefs_network();
+        else if (it == 8) wb_app_prefs_shares();
     } else if (m == 5) { /* ARexx */
         if (it == 0) open_arexx_dialog();
         else if (it == 1) wb_desktop_open_drawer("SYS:REXX");
@@ -1967,6 +2450,7 @@ int wb_desktop_run(void) {
     wb_desktop_apply_prefs();
     g_wb_menu = CreateMenusA(g_wb_newmenu, NULL);
     intuition_set_default_menu(g_wb_menu, wb_handle_menu_pick);
+    intuition_set_bar_tray_cb(wb_tray_draw, wb_tray_click);
 
     intuition_set_desktop_redraw(desktop_redraw);
     intuition_set_menu_active_query(desktop_click);
@@ -2018,6 +2502,12 @@ int wb_desktop_run(void) {
         }
         update_bar_info();
         intuition_process_tick();
+#ifdef PFS3_FREESTANDING
+        if (!posix_in_user_syscall() && posix_has_runnable()) {
+            (void)posix_enter_scheduler();
+            intuition_redraw_all();
+        }
+#endif
         if (g_shell_dirty) shell_flush_if_due(FALSE);
         for (volatile int i = 0; i < 400; i++) {}
     }

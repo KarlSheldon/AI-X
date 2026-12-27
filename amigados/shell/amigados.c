@@ -944,7 +944,7 @@ static int c_execute(const char *args) {
 
 /* ==================== Built-In Command Table ==================== */
 static const char *const g_builtin_names[] = {
-    "DIR","LIST","CD","ASSIGN","MAKEDIR","MKDIR","MAKEPATH","DELETE","RM","COPY","RENAME",
+    "DIR","LS","LIST","CD","ASSIGN","MAKEDIR","MKDIR","MAKEPATH","DELETE","RM","COPY","RENAME",
     "MAKELINK","PROTECT","FILENOTE","SETDATE","TOUCH","TYPE","SEARCH","SORT","JOIN",
     "COMPARE","DIFF","MD5SUM","CRC32","ECHO","EVAL","DATE","VERSION","CPU","AVAIL","INFO",
     "SET","GET","UNSET","SETENV","GETENV","UNSETENV","ALIAS","UNALIAS","RESIDENT","PATH",
@@ -977,7 +977,8 @@ static const char *const g_builtin_names[] = {
 };
 
 static const struct { const char *cmd; const char *tmpl; } g_cmd_templates[] = {
-    { "DIR", "DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S" },
+    { "DIR", "DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S,WIDE/S" },
+    { "LS",  "DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S,WIDE/S" },
     { "LIST", "DIR/M,P=PAT/K,KEYS/S,DATES/S,NODATES/S,TO/K,SUB/K,SINCE/K,UPTO/K,QUICK/S,BLOCK/S,NOHEAD/S,FILES/S,DIRS/S,LFORMAT/K,ALL/S,SORT/K" },
     { "CD", "DIR" },
     { "ASSIGN", "NAME,TARGET/M,LIST/S,EXISTS/S,DISMOUNT/S,DEFER/S,PATH/S,ADD/S,REMOVE/S,VOLS/S,DIRS/S,DEVICES/S" },
@@ -1196,7 +1197,7 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
             }
         }
     }
-    if (k68_stricmp(cmd, "DIR") == 0)       return dcmd_dir(args);
+    if (k68_stricmp(cmd, "DIR") == 0 || k68_stricmp(cmd, "LS") == 0) return dcmd_dir(args);
     if (k68_stricmp(cmd, "LIST") == 0)      return dcmd_list(args);
     if (k68_stricmp(cmd, "CD") == 0)        return dcmd_cd(args);
     if (k68_stricmp(cmd, "ASSIGN") == 0)    return dcmd_assign(args);
@@ -1381,7 +1382,17 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
         k68_stricmp(cmd, "SOUND") == 0 || k68_stricmp(cmd, "SERIAL") == 0 ||
         k68_stricmp(cmd, "PRINTERGFX") == 0 || k68_stricmp(cmd, "PRINTERPS") == 0 ||
         k68_stricmp(cmd, "ASL") == 0 || k68_stricmp(cmd, "WORKBENCH") == 0 ||
-        k68_stricmp(cmd, "REACTION") == 0) {
+        k68_stricmp(cmd, "REACTION") == 0 ||
+        k68_stricmp(cmd, "MENU") == 0 || k68_stricmp(cmd, "MENUPREFS") == 0 || k68_stricmp(cmd, "MAGICMENU") == 0 ||
+        k68_stricmp(cmd, "USB") == 0 || k68_stricmp(cmd, "USBPREFS") == 0 ||
+        k68_stricmp(cmd, "NETWORK") == 0 || k68_stricmp(cmd, "NETPREFS") == 0 ||
+        k68_stricmp(cmd, "WIFI") == 0 || k68_stricmp(cmd, "WIFIPREFS") == 0 ||
+        k68_stricmp(cmd, "GDRIVEPREFS") == 0 || k68_stricmp(cmd, "TASKMANAGER") == 0 || k68_stricmp(cmd, "TASKMAN") == 0 ||
+        k68_stricmp(cmd, "BLUETOOTH") == 0 || k68_stricmp(cmd, "BTPREFS") == 0 ||
+        k68_stricmp(cmd, "JOYPAD") == 0 || k68_stricmp(cmd, "CONTROLLER") == 0 || k68_stricmp(cmd, "JOYPADPREFS") == 0 ||
+        k68_stricmp(cmd, "SHARES") == 0 || k68_stricmp(cmd, "SHAREPREFS") == 0 || k68_stricmp(cmd, "NETANNOUNCE") == 0 ||
+        k68_stricmp(cmd, "DEVICESETUP") == 0 || k68_stricmp(cmd, "SETUPDEVICES") == 0 ||
+        k68_stricmp(cmd, "X86APPS") == 0 || k68_stricmp(cmd, "X64APPS") == 0) {
         if ((args && args[0]) || !wb_desktop_is_running()) {
             return wb_prefs_cli(cmd, args);
         }

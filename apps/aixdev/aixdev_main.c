@@ -10,10 +10,14 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "aixdev.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <amigaos68k/amiga_lvo.h>
@@ -168,16 +172,205 @@ static void do_import(const char *src_dir, const char *out_dir, const char *tc_s
     }
 }
 
-static void do_compile(int as_project, int rebuild) {
+/* Asynchronous non-blocking build job state (so UI and other apps stay responsive!) */
+typedef struct aix_async_build {
+    int      active;          /* 1 = child currently running */
+    int      show_popup;      /* 1 = draw floating compile pop-up box */
+    int      done;            /* 1 = finished (showing final status) */
+    int      cancelled;       /* 1 = user clicked Cancel */
+    int      rc;              /* exit code */
+    int      fd;              /* non-blocking read end of stdout/stderr pipe */
+    pid_t    pid;
+    uint32_t start_ms;
+    uint32_t end_ms;
+    size_t   log_pos;
+    int      pending_rexx_id; /* >=0 if triggered by ARexx COMPILE/BUILD */
+    char     title[80];
+    char     target[160];
+    char     cmd_line[320];
+} aix_async_build_t;
+
+static aix_async_build_t g_bld = { 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, -1, "", "", "" };
+
+static void spawn_bg_exec(const char *path, const char *arg) {
+    if (!path || !path[0]) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (arg && arg[0]) execl(path, path, arg, (char *)NULL);
+        else execl(path, path, (char *)NULL);
+        _exit(127);
+    }
+}
+
+static void run_last_binary(void) {
+    if (!g_last_bin[0]) {
+        snprintf(g_status, sizeof(g_status), "No compiled binary yet — Compile or Build first.");
+        return;
+    }
+    if (access(g_last_bin, F_OK) != 0) {
+        /* Try fallback .pas output name (bpc strips or keeps lowercase) */
+        snprintf(g_status, sizeof(g_status), "Binary not found: %s (compile succeeded?)", g_last_bin);
+        return;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl(g_last_bin, g_last_bin, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) {
+        snprintf(g_status, sizeof(g_status), "Running %s (PID %ld) asynchronously...", g_last_bin, (long)pid);
+    } else {
+        snprintf(g_status, sizeof(g_status), "Failed to spawn %s", g_last_bin);
+    }
+}
+
+static void build_cancel(void) {
+    if (!g_bld.active) return;
+    g_bld.cancelled = 1;
+    if (g_bld.pid > 0) (void)kill(g_bld.pid, SIGTERM);
+    snprintf(g_status, sizeof(g_status), "Build cancelled.");
+}
+
+static int start_async_build(int as_project, int rebuild, int rexx_mid) {
+    if (g_bld.active) {
+        snprintf(g_status, sizeof(g_status), "Build already in progress — please wait or Cancel.");
+        return -1;
+    }
+    g_console_tab = 0;
+    char cmd[640];
+    cmd[0] = 0;
+    memset(&g_bld, 0, sizeof(g_bld));
+    g_bld.fd = -1;
+    g_bld.pid = -1;
+    g_bld.pending_rexx_id = rexx_mid;
+    if (as_project && g_has_proj) {
+        if (aix_make_project_cmd(&g_proj, rebuild, cmd, sizeof(cmd), g_last_bin, sizeof(g_last_bin)) != 0) {
+            strcpy(g_build_log, "ERROR: Invalid project configuration.\n");
+            snprintf(g_status, sizeof(g_status), "Build error: invalid project");
+            return -1;
+        }
+        snprintf(g_bld.title, sizeof(g_bld.title), rebuild ? "Rebuilding Project..." : "Building Project...");
+        snprintf(g_bld.target, sizeof(g_bld.target), "%s", g_proj.name);
+    } else {
+        (void)save_current_file();
+        if (aix_make_file_cmd(g_cur_file, g_lang, cmd, sizeof(cmd), g_last_bin, sizeof(g_last_bin)) != 0) {
+            strcpy(g_build_log, "ERROR: Cannot build current file.\n");
+            snprintf(g_status, sizeof(g_status), "Build error: no source file");
+            return -1;
+        }
+        snprintf(g_bld.title, sizeof(g_bld.title), "Compiling %s...", aix_lang_label(g_lang));
+        snprintf(g_bld.target, sizeof(g_bld.target), "%s", g_cur_file);
+    }
+    snprintf(g_bld.cmd_line, sizeof(g_bld.cmd_line), "%s", cmd);
+    g_build_log[0] = 0;
+    g_bld.log_pos = 0;
+    g_err_line = 0;
+
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        snprintf(g_build_log, sizeof(g_build_log), "ERROR: pipe() failed.\n");
+        snprintf(g_status, sizeof(g_status), "Build error: pipe failed");
+        return -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]); close(pfd[1]);
+        snprintf(g_build_log, sizeof(g_build_log), "ERROR: fork() failed.\n");
+        snprintf(g_status, sizeof(g_status), "Build error: fork failed");
+        return -1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+    int fl = fcntl(pfd[0], F_GETFL, 0);
+    if (fl >= 0) (void)fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
+    g_bld.fd = pfd[0];
+    g_bld.pid = pid;
+    g_bld.active = 1;
+    g_bld.done = 0;
+    g_bld.show_popup = 1;
+    g_bld.start_ms = ide_now_ms();
+    snprintf(g_status, sizeof(g_status), "%s %s", g_bld.title, g_bld.target);
+    return 0;
+}
+
+/* Returns 1 if state changed and IDE should redraw */
+static int poll_async_build(int rx_h) {
+    if (!g_bld.active) return 0;
+    int changed = 0;
+    while (g_bld.fd >= 0 && g_bld.log_pos + 1 < sizeof(g_build_log)) {
+        ssize_t n = read(g_bld.fd, g_build_log + g_bld.log_pos,
+                         sizeof(g_build_log) - 1 - g_bld.log_pos);
+        if (n > 0) {
+            g_bld.log_pos += (size_t)n;
+            g_build_log[g_bld.log_pos] = 0;
+            changed = 1;
+        } else {
+            break;
+        }
+    }
+    int wstatus = 0;
+    pid_t wr = (g_bld.pid > 0) ? waitpid(g_bld.pid, &wstatus, WNOHANG) : 0;
+    if (wr == g_bld.pid) {
+        if (g_bld.fd >= 0) {
+            while (g_bld.log_pos + 1 < sizeof(g_build_log)) {
+                ssize_t n = read(g_bld.fd, g_build_log + g_bld.log_pos,
+                                 sizeof(g_build_log) - 1 - g_bld.log_pos);
+                if (n > 0) { g_bld.log_pos += (size_t)n; g_build_log[g_bld.log_pos] = 0; }
+                else break;
+            }
+            close(g_bld.fd);
+            g_bld.fd = -1;
+        }
+        g_bld.pid = -1;
+        g_bld.active = 0;
+        g_bld.done = 1;
+        g_bld.end_ms = ide_now_ms();
+        if (g_bld.cancelled) {
+            g_bld.rc = 130;
+            g_err_line = 0;
+            snprintf(g_status, sizeof(g_status), "Build cancelled (%s)", g_bld.target);
+        } else {
+            g_bld.rc = WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1;
+            g_err_line = (g_bld.rc != 0) ? aix_parse_err_line(g_build_log) : 0;
+            if (!g_build_log[0]) {
+                strcpy(g_build_log, g_bld.rc == 0 ? "Build succeeded with 0 errors.\n" : "Build failed.\n");
+            }
+            if (g_bld.rc == 0) {
+                snprintf(g_status, sizeof(g_status), "Build OK: %s (%.1fs) — click Run to launch",
+                         g_bld.target, (double)(g_bld.end_ms - g_bld.start_ms) / 1000.0);
+            } else {
+                snprintf(g_status, sizeof(g_status), "Build FAILED (rc=%d, line=%d): %s",
+                         g_bld.rc, g_err_line, g_bld.target);
+            }
+        }
+        if (rx_h >= 0 && g_bld.pending_rexx_id >= 0) {
+            amiga_rexx_port_reply(rx_h, g_bld.pending_rexx_id, g_bld.rc,
+                                  g_bld.rc == 0 ? "OK" : "ERR");
+            g_bld.pending_rexx_id = -1;
+        }
+        return 1;
+    }
+    return changed;
+}
+
+static void do_compile_sync(int as_project, int rebuild) {
     g_console_tab = 0;
     int rc;
     if (as_project && g_has_proj) {
+        char dummy_cmd[512];
+        (void)aix_make_project_cmd(&g_proj, rebuild, dummy_cmd, sizeof(dummy_cmd), g_last_bin, sizeof(g_last_bin));
         rc = aix_build_project(&g_proj, rebuild, g_build_log, sizeof(g_build_log), &g_err_line);
         snprintf(g_status, sizeof(g_status), "Build %s: %s (rc=%d)",
                  g_proj.name, rc == 0 ? "SUCCESS" : "ERROR", rc);
     } else {
-        if (!g_cur_file[0]) (void)save_current_file();
-        else (void)save_current_file();
+        (void)save_current_file();
         rc = aix_build_file(g_cur_file, g_lang, g_build_log, sizeof(g_build_log),
                             &g_err_line, g_last_bin, sizeof(g_last_bin));
         snprintf(g_status, sizeof(g_status), "Compile %s: %s (rc=%d, err_line=%d)",
@@ -283,10 +476,96 @@ static void render_ide(int win) {
     /* Status bar */
     ide_rect(0, IDE_H - STAT_H, IDE_W, STAT_H, 0xFF005AA0U);
     ide_str(10, IDE_H - 20, g_status, 0xFFFFFFFFU, 114);
+
+    /* Floating Compile / Build Progress Pop-Up Box */
+    if (g_bld.show_popup) {
+        int px = 190, py = 150, pw = 580, ph = 240;
+        uint32_t bar_col = g_bld.active ? 0xFF2C62B8U
+                         : (g_bld.cancelled ? 0xFF9A6B16U
+                         : (g_bld.rc == 0 ? 0xFF1D7A46U : 0xFFA4262CU));
+        /* Drop shadow */
+        ide_rect(px + 6, py + 6, pw, ph, 0xFF0B0E14U);
+        ide_rect(px, py, pw, ph, 0xFF1F2633U);
+        ide_outline(px, py, pw, ph, 0xFF6B7B94U);
+        ide_rect(px, py, pw, 28, bar_col);
+        const char *hdr_txt = g_bld.active ? g_bld.title
+                            : (g_bld.cancelled ? "Build Cancelled"
+                            : (g_bld.rc == 0 ? "Build Succeeded" : "Build Failed"));
+        ide_str(px + 12, py + 6, hdr_txt, 0xFFFFFFFFU, 66);
+
+        char tline[128];
+        uint32_t el_ms = g_bld.active ? (ide_now_ms() - g_bld.start_ms) : (g_bld.end_ms - g_bld.start_ms);
+        snprintf(tline, sizeof(tline), "Target: %s   (%.1fs)", g_bld.target, (double)el_ms / 1000.0);
+        ide_str(px + 14, py + 38, tline, 0xFFE6EBF2U, 68);
+        ide_str(px + 14, py + 56, g_bld.cmd_line, 0xFF9EB0C8U, 68);
+
+        /* Progress bar */
+        int bx = px + 14, by = py + 80, bw = pw - 28, bh = 18;
+        ide_rect(bx, by, bw, bh, 0xFF11151CU);
+        ide_outline(bx, by, bw, bh, 0xFF4A566AU);
+        if (g_bld.active) {
+            int seg_w = 110;
+            int span = bw - seg_w - 4;
+            int pos = (int)((el_ms / 16U) % (uint32_t)(span > 0 ? span * 2 : 1));
+            if (pos > span) pos = span * 2 - pos;
+            ide_rect(bx + 2 + pos, by + 2, seg_w, bh - 4, 0xFF38BDF8U);
+        } else {
+            ide_rect(bx + 2, by + 2, bw - 4, bh - 4, bar_col);
+        }
+
+        /* Live tail of compiler output (last 4 lines) */
+        ide_rect(px + 14, py + 108, pw - 28, 76, 0xFF10141BU);
+        ide_outline(px + 14, py + 108, pw - 28, 76, 0xFF364152U);
+        const char *lines_p[4] = { NULL, NULL, NULL, NULL };
+        int lines_l[4] = { 0, 0, 0, 0 };
+        int lcnt = 0;
+        const char *s = g_build_log;
+        while (*s) {
+            const char *nl = strchr(s, '\n');
+            int l = nl ? (int)(nl - s) : (int)strlen(s);
+            if (l > 0 && s[l - 1] == '\r') l--;
+            if (l > 0) {
+                if (lcnt < 4) { lines_p[lcnt] = s; lines_l[lcnt] = l; lcnt++; }
+                else {
+                    for (int q = 0; q < 3; q++) { lines_p[q] = lines_p[q + 1]; lines_l[q] = lines_l[q + 1]; }
+                    lines_p[3] = s; lines_l[3] = l;
+                }
+            }
+            if (!nl) break;
+            s = nl + 1;
+        }
+        if (lcnt == 0 && g_bld.active) {
+            ide_str(px + 20, py + 118, "Running compiler in background (desktop stays responsive)...", 0xFF90CDF4U, 66);
+        } else {
+            for (int r = 0; r < lcnt; r++) {
+                int dl = lines_l[r] < 66 ? lines_l[r] : 66;
+                ide_str(px + 20, py + 114 + r * 16, lines_p[r],
+                        (g_bld.done && g_bld.rc != 0) ? 0xFFFFB0B0U : 0xFFB8E8C0U, dl);
+            }
+        }
+
+        /* Pop-up buttons */
+        if (g_bld.active) {
+            ide_rect(px + pw - 118, py + ph - 42, 104, 28, 0xFF991B1BU);
+            ide_outline(px + pw - 118, py + ph - 42, 104, 28, 0xFFFCA5A5U);
+            ide_str(px + pw - 92, py + ph - 36, "Cancel", 0xFFFFFFFFU, 8);
+        } else {
+            if (g_bld.rc == 0 && g_last_bin[0]) {
+                ide_rect(px + pw - 234, py + ph - 42, 104, 28, 0xFF047857U);
+                ide_outline(px + pw - 234, py + ph - 42, 104, 28, 0xFF6EE7B7U);
+                ide_str(px + pw - 196, py + ph - 36, "Run", 0xFFFFFFFFU, 6);
+            }
+            ide_rect(px + pw - 118, py + ph - 42, 104, 28, 0xFF2C62B8U);
+            ide_outline(px + pw - 118, py + ph - 42, 104, 28, 0xFF93C5FDU);
+            ide_str(px + pw - 86, py + ph - 36, "Close", 0xFFFFFFFFU, 6);
+        }
+    }
+
     amiga_wb_win_blit(win, g_fb, IDE_W, IDE_H);
 }
 
 int main(int argc, char **argv) {
+    signal(SIGCHLD, SIG_IGN);
     unsigned long hold_ms = 0;
     const char *open_arg = NULL;
     const char *imp_src = NULL, *imp_out = NULL;
@@ -363,14 +642,23 @@ int main(int argc, char **argv) {
     printf("[AIXDEV-READY] port=%s proj=%s\n", rx_h >= 0 ? rx_name : "none", g_has_proj ? g_proj.name : "none");
     fflush(stdout);
     if (imp_compile && g_has_proj) {
-        do_compile(1, 0);
+        do_compile_sync(1, 0);
         render_ide(win);
     }
 
     uint32_t start_ms = ide_now_ms();
+    uint32_t last_anim_ms = start_ms;
     int running = 1;
     while (running) {
-        if (hold_ms > 0 && (ide_now_ms() - start_ms) >= hold_ms) break;
+        if (hold_ms > 0 && !g_bld.active && (ide_now_ms() - start_ms) >= hold_ms) break;
+        if (g_bld.active) {
+            int chg = poll_async_build(rx_h);
+            uint32_t now = ide_now_ms();
+            if (chg || (now - last_anim_ms) >= 120U) {
+                last_anim_ms = now;
+                render_ide(win);
+            }
+        }
         if (rx_h >= 0) {
             char rx_cmd[512];
             int mid = amiga_rexx_port_poll(rx_h, rx_cmd, sizeof(rx_cmd));
@@ -395,11 +683,14 @@ int main(int argc, char **argv) {
                     do_import(s, o, tc);
                     amiga_rexx_port_reply(rx_h, mid, 0, "OK");
                 } else if (strcasecmp(rx_cmd, "COMPILE") == 0) {
-                    do_compile(g_has_proj, 0);
-                    amiga_rexx_port_reply(rx_h, mid, g_err_line, g_err_line == 0 ? "OK" : "ERR");
+                    if (start_async_build(g_has_proj, 0, mid) != 0)
+                        amiga_rexx_port_reply(rx_h, mid, 10, "BUSY");
                 } else if (strcasecmp(rx_cmd, "BUILD") == 0) {
-                    do_compile(1, 0);
-                    amiga_rexx_port_reply(rx_h, mid, g_err_line, g_err_line == 0 ? "OK" : "ERR");
+                    if (start_async_build(1, 0, mid) != 0)
+                        amiga_rexx_port_reply(rx_h, mid, 10, "BUSY");
+                } else if (strcasecmp(rx_cmd, "RUN") == 0) {
+                    run_last_binary();
+                    amiga_rexx_port_reply(rx_h, mid, 0, g_status);
                 } else if (strcasecmp(rx_cmd, "STATUS") == 0) {
                     amiga_rexx_port_reply(rx_h, mid, 0, g_status);
                 } else if (strcasecmp(rx_cmd, "QUIT") == 0) {
@@ -413,16 +704,17 @@ int main(int argc, char **argv) {
         }
         amiga_wb_event_t ev;
         if (amiga_wb_win_poll_event(win, &ev, 25) > 0) {
-            if (ev.type == AMIGA_WB_EV_CLOSE) running = 0;
-            else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
+            if (ev.type == AMIGA_WB_EV_CLOSE) {
+                running = 0;
+            } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
                 if (ev.code == 1) load_sample_buffer();
                 else if (ev.code == 2) (void)save_current_file();
                 else if (ev.code == 3) { strcpy(g_status, "ARexx: Send IMPORT <src> <out> or run amigaconv"); g_console_tab = 1; }
-                else if (ev.code == 4) do_compile(0, 0);
-                else if (ev.code == 5) do_compile(1, 0);
-                else if (ev.code == 6 && g_last_bin[0]) { char rc_cmd[300]; snprintf(rc_cmd, sizeof(rc_cmd), "\"%s\" &", g_last_bin); (void)system(rc_cmd); }
+                else if (ev.code == 4) (void)start_async_build(0, 0, -1);
+                else if (ev.code == 5) (void)start_async_build(1, 0, -1);
+                else if (ev.code == 6) run_last_binary();
                 else if (ev.code == 7) g_show_explorer = !g_show_explorer;
-                else if (ev.code == 8) (void)system("/usr/bin/bp &");
+                else if (ev.code == 8) spawn_bg_exec("/usr/bin/bp", NULL);
                 render_ide(win);
             } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
                 uint16_t mn = (uint16_t)(ev.code & 0x1F);
@@ -431,18 +723,35 @@ int main(int argc, char **argv) {
                 else if (mn == 0 && it == 1) (void)save_current_file();
                 else if (mn == 0 && it == 2) running = 0;
                 else if (mn == 1 && it == 0) g_show_explorer = !g_show_explorer;
-                else if (mn == 2 && it == 0) do_compile(0, 0);
-                else if (mn == 2 && it == 1) do_compile(1, 0);
-                else if (mn == 2 && it == 2) do_compile(1, 1);
+                else if (mn == 1 && it == 1) { strcpy(g_status, "ARexx: Send IMPORT <src> <out> or run amigaconv"); g_console_tab = 1; }
+                else if (mn == 2 && it == 0) (void)start_async_build(0, 0, -1);
+                else if (mn == 2 && it == 1) (void)start_async_build(1, 0, -1);
+                else if (mn == 2 && it == 2) (void)start_async_build(1, 1, -1);
+                else if (mn == 2 && it == 3) run_last_binary();
                 else if (mn == 3 && it == 0) g_lang = AIX_LANG_C;
                 else if (mn == 3 && it == 1) g_lang = AIX_LANG_PASCAL;
                 else if (mn == 3 && it == 2) g_lang = AIX_LANG_FORTRAN;
                 else if (mn == 3 && it == 3) g_lang = AIX_LANG_MODULA2;
-                else if (mn == 4 && it == 0) (void)system("/usr/bin/aminetsearch &");
-                else if (mn == 4 && it == 1) (void)system("/usr/bin/bp &");
+                else if (mn == 4 && it == 0) spawn_bg_exec("/usr/bin/aminetsearch", NULL);
+                else if (mn == 4 && it == 1) spawn_bg_exec("/usr/bin/bp", NULL);
                 else if (mn == 5 && it == 0) strcpy(g_status, "AiXDev 1.0 - Ai XBench 64 v0.7 (GNU 13 + BP7 + amigaconv)");
                 render_ide(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
+                if (g_bld.show_popup) {
+                    int px = 190, py = 150, pw = 580, ph = 240;
+                    if (ev.x >= px + pw - 118 && ev.x <= px + pw - 14 &&
+                        ev.y >= py + ph - 42 && ev.y <= py + ph - 14) {
+                        if (g_bld.active) build_cancel();
+                        else g_bld.show_popup = 0;
+                    } else if (!g_bld.active && g_bld.rc == 0 && g_last_bin[0] &&
+                               ev.x >= px + pw - 234 && ev.x <= px + pw - 130 &&
+                               ev.y >= py + ph - 42 && ev.y <= py + ph - 14) {
+                        g_bld.show_popup = 0;
+                        run_last_binary();
+                    }
+                    render_ide(win);
+                    continue;
+                }
                 int cy = IDE_H - CON_H - STAT_H;
                 int ex = g_show_explorer ? EXPL_W : 0;
                 if (g_show_explorer && g_has_proj && ev.x < EXPL_W && ev.y >= 66) {
@@ -460,6 +769,14 @@ int main(int argc, char **argv) {
                 render_ide(win);
             } else if (ev.type == AMIGA_WB_EV_KEY) {
                 unsigned char ch = (unsigned char)ev.code;
+                if (g_bld.show_popup) {
+                    if (ch == 0x1B || ch == '\r' || ch == '\n') {
+                        if (g_bld.active && ch == 0x1B) build_cancel();
+                        else if (!g_bld.active) g_bld.show_popup = 0;
+                    }
+                    render_ide(win);
+                    continue;
+                }
                 if (ch == 0x1B) running = 0;
                 else if ((ch == 8 || ch == 127) && g_buf_len > 0) g_buf[--g_buf_len] = 0;
                 else if (ch == '\r' || ch == '\n') {
@@ -470,6 +787,10 @@ int main(int argc, char **argv) {
                 render_ide(win);
             }
         }
+    }
+    if (g_bld.active) {
+        if (g_bld.pid > 0) (void)kill(g_bld.pid, SIGTERM);
+        if (g_bld.fd >= 0) close(g_bld.fd);
     }
     if (rx_h >= 0) amiga_rexx_port_close(rx_h);
     amiga_wb_win_close(win);

@@ -104,6 +104,7 @@ static uint32_t  g_w = 0, g_h = 0, g_pitch = 0, g_fmt = 0;
 static uint32_t  g_boot_w = 0, g_boot_h = 0, g_boot_pitch = 0;
 static uint64_t  g_fb_phys = 0, g_fb_size = 0;
 static uint32_t  g_cx = 0, g_cy = 0;
+static uint8_t   g_con_valid = 0U;
 static uint32_t  g_fg = 0xFFFFFFFFU, g_bg = 0xFF0055AAU; /* Classic Amiga Workbench Blue! */
 static const gpu_drv_ops_t *g_gpu_ops = NULL;
 
@@ -236,6 +237,7 @@ void fb_init(const BootFramebuffer *bf) {
     g_emu_border = 0xFF0A0C10U;
     g_view_x = 0; g_view_y = 0; g_view_w = g_w; g_view_h = g_h;
     g_cx = 0; g_cy = 0;
+    g_con_valid = 0U;
     fb_clear(g_bg);
 }
 
@@ -250,6 +252,7 @@ uint64_t fb_phys(void) { return g_fb_phys; }
 uint64_t fb_size(void) { return g_fb_size; }
 
 void fb_clear(uint32_t argb) {
+    g_con_valid = 0U;
     if (g_gpu_ops && g_gpu_ops->clear) { g_gpu_ops->clear(argb); return; }
     if (!g_fb) return;
     uint32_t p = pack_px(argb);
@@ -361,19 +364,80 @@ void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg) {
 
 void fb_console_set_colors(uint32_t fg, uint32_t bg) { g_fg = fg; g_bg = bg; }
 
-static void fb_scroll_up(void) {
-    if (!g_fb || g_h <= 16) return;
-    uint32_t rows = g_h - 16;
-    for (uint32_t y = 0; y < rows; y++) {
-        kmemcpy(g_fb + (size_t)y * g_pitch, g_fb + (size_t)(y + 16) * g_pitch, (size_t)g_w * 4);
+#define CON_MAX_COLS 320U
+#define CON_MAX_ROWS 128U
+static uint8_t  g_con_ch[CON_MAX_ROWS * CON_MAX_COLS];
+static uint32_t g_con_fg[CON_MAX_ROWS * CON_MAX_COLS];
+static uint32_t g_con_bg[CON_MAX_ROWS * CON_MAX_COLS];
+
+static void con_grid_reset(uint32_t bg) {
+    uint32_t total = CON_MAX_ROWS * CON_MAX_COLS;
+    for (uint32_t i = 0; i < total; i++) {
+        g_con_ch[i] = ' ';
+        g_con_fg[i] = g_fg;
+        g_con_bg[i] = bg;
     }
-    fb_fill_rect(0, rows, g_w, 16, g_bg);
+    g_con_valid = 1U;
+}
+
+static void con_put_cell(uint32_t cx, uint32_t cy, char c, uint32_t fg, uint32_t bg) {
+    if (!g_con_valid) con_grid_reset(bg);
+    if (cx < CON_MAX_COLS && cy < CON_MAX_ROWS) {
+        uint32_t idx = cy * CON_MAX_COLS + cx;
+        g_con_ch[idx] = (uint8_t)c;
+        g_con_fg[idx] = fg;
+        g_con_bg[idx] = bg;
+    }
+    fb_draw_char(cx * 8U, cy * 16U, c, fg, bg);
+}
+
+static void fb_scroll_up(void) {
+    if (!g_fb || g_h <= 16U) return;
+    uint32_t cols = g_w / 8U;
+    uint32_t rows = g_h / 16U;
+    if (cols > 0U && rows > 1U && cols <= CON_MAX_COLS && rows <= CON_MAX_ROWS) {
+        if (!g_con_valid) con_grid_reset(g_bg);
+        for (uint32_t r = 0; r < rows - 1U; r++) {
+            uint32_t dst_row = r * CON_MAX_COLS;
+            uint32_t src_row = (r + 1U) * CON_MAX_COLS;
+            for (uint32_t c = 0; c < cols; c++) {
+                uint8_t  nch = g_con_ch[src_row + c];
+                uint32_t nfg = g_con_fg[src_row + c];
+                uint32_t nbg = g_con_bg[src_row + c];
+                if (nch != g_con_ch[dst_row + c] ||
+                    nfg != g_con_fg[dst_row + c] ||
+                    nbg != g_con_bg[dst_row + c]) {
+                    g_con_ch[dst_row + c] = nch;
+                    g_con_fg[dst_row + c] = nfg;
+                    g_con_bg[dst_row + c] = nbg;
+                    fb_draw_char(c * 8U, r * 16U, (char)nch, nfg, nbg);
+                }
+            }
+        }
+        uint32_t last_row = (rows - 1U) * CON_MAX_COLS;
+        for (uint32_t c = 0; c < cols; c++) {
+            if (g_con_ch[last_row + c] != ' ' ||
+                g_con_fg[last_row + c] != g_fg ||
+                g_con_bg[last_row + c] != g_bg) {
+                g_con_ch[last_row + c] = ' ';
+                g_con_fg[last_row + c] = g_fg;
+                g_con_bg[last_row + c] = g_bg;
+                fb_draw_char(c * 8U, (rows - 1U) * 16U, ' ', g_fg, g_bg);
+            }
+        }
+        return;
+    }
+    uint32_t pxrows = g_h - 16U;
+    for (uint32_t y = 0; y < pxrows; y++) {
+        kmemcpy(g_fb + (size_t)y * g_pitch, g_fb + (size_t)(y + 16U) * g_pitch, (size_t)g_w * 4U);
+    }
+    fb_fill_rect(0, pxrows, g_w, 16U, g_bg);
 }
 
 void fb_console_putc(char c) {
     if (!g_fb) return;
-    uint32_t cols = g_w / 8;
-    uint32_t rows = g_h / 16;
+    uint32_t cols = g_w / 8U;
+    uint32_t rows = g_h / 16U;
     if (cols == 0 || rows == 0) return;
 
     if (c == '\r') { g_cx = 0; return; }
@@ -383,17 +447,17 @@ void fb_console_putc(char c) {
     } else if (c == '\b') {
         if (g_cx > 0) {
             g_cx--;
-            fb_draw_char(g_cx * 8, g_cy * 16, ' ', g_fg, g_bg);
+            con_put_cell(g_cx, g_cy, ' ', g_fg, g_bg);
         }
         return;
     } else if (c == '\t') {
-        g_cx = (g_cx + 8) & ~7U;
+        g_cx = (g_cx + 8U) & ~7U;
     } else if ((uint8_t)c >= 32 && (uint8_t)c <= 126) {
-        fb_draw_char(g_cx * 8, g_cy * 16, c, g_fg, g_bg);
+        con_put_cell(g_cx, g_cy, c, g_fg, g_bg);
         g_cx++;
     }
     if (g_cx >= cols) { g_cx = 0; g_cy++; }
-    if (g_cy >= rows) { fb_scroll_up(); g_cy = rows - 1; }
+    if (g_cy >= rows) { fb_scroll_up(); g_cy = rows - 1U; }
 }
 
 void fb_console_puts(const char *s) {

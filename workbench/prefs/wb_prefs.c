@@ -15,6 +15,7 @@
 #include "rtg/rtg_api.h"
 #include "devices/ahi_api.h"
 #include "gdrive_ipc.h"
+#include "k68_net.h"
 
 extern void gdrive_vfs_get_status(gdrive_ipc_status_t *out);
 
@@ -195,6 +196,7 @@ void wb_prefs_apply_all(void) {
     wb_strcpy(g_wb_prefs.iconset_slug, "os32");
     g_wb_prefs.iconset_override = TRUE;
     pref_load_pair("iconset.prefs", wb_pref_load_iconset);
+    pref_load_pair("menu.prefs", wb_pref_load_menu);
     {
         extern void iconset_init_from_prefs(void);
         iconset_init_from_prefs();
@@ -224,10 +226,13 @@ typedef struct fp_ui_state {
     char  orig_icon_name[64];
     UWORD orig_icon_size;
     UBYTE orig_icon_style;
+    BOOL  orig_icon_aa, orig_icon_sh;
     char  orig_sys_name[64];
     UWORD orig_sys_size;
+    BOOL  orig_sys_aa, orig_sys_sh;
     char  orig_scr_name[64];
     UWORD orig_scr_size;
+    BOOL  orig_menu_aa, orig_menu_sh;
     struct Gadget *glist;
     struct TextFont *hdr_tf;
     struct TextFont *pv_tf[3];
@@ -263,10 +268,16 @@ static void fp_revert(fp_ui_state_t *st) {
     wb_strncpy(g_wb_prefs.icon_font_name, st->orig_icon_name, 63);
     g_wb_prefs.icon_font_size = st->orig_icon_size;
     g_wb_prefs.icon_font_style = st->orig_icon_style;
+    g_wb_prefs.icon_font_aa = st->orig_icon_aa;
+    g_wb_prefs.icon_font_shadow = st->orig_icon_sh;
     wb_strncpy(g_wb_prefs.sys_font_name, st->orig_sys_name, 63);
     g_wb_prefs.sys_font_size = st->orig_sys_size;
+    g_wb_prefs.sys_font_aa = st->orig_sys_aa;
+    g_wb_prefs.sys_font_shadow = st->orig_sys_sh;
     wb_strncpy(g_wb_prefs.scr_font_name, st->orig_scr_name, 63);
     g_wb_prefs.scr_font_size = st->orig_scr_size;
+    g_wb_prefs.menu_font_aa = st->orig_menu_aa;
+    g_wb_prefs.menu_font_shadow = st->orig_menu_sh;
     wb_desktop_apply_prefs();
     wb_desktop_redraw_all();
 }
@@ -309,6 +320,16 @@ static void font_prefs_ev(struct Window *w, struct IntuiMessage *m) {
                 }
                 FreeAslRequest(fo);
             }
+        } else if (g->GadgetID >= 10 && g->GadgetID <= 15) {
+            BOOL v = gt_get_val(g) ? TRUE : FALSE;
+            if (g->GadgetID == 10) g_wb_prefs.icon_font_aa = v;
+            else if (g->GadgetID == 11) g_wb_prefs.icon_font_shadow = v;
+            else if (g->GadgetID == 12) g_wb_prefs.sys_font_aa = v;
+            else if (g->GadgetID == 13) g_wb_prefs.sys_font_shadow = v;
+            else if (g->GadgetID == 14) g_wb_prefs.menu_font_aa = v;
+            else if (g->GadgetID == 15) g_wb_prefs.menu_font_shadow = v;
+            wb_desktop_apply_prefs();
+            wb_desktop_redraw_all();
         } else if (g->GadgetID == 4) { /* Save */
             save_font_prefs_disk("ENV:Sys/font.prefs");
             save_font_prefs_disk("ENVARC:Sys/font.prefs");
@@ -327,22 +348,30 @@ static void font_prefs_draw(struct Window *w, struct RastPort *rp) {
     fp_ui_state_t *st = (fp_ui_state_t *)w->UserData;
     intuition_draw_window_bg(w, rp);
     ULONG hdr = intuition_theme_accent_argb(rp);
-    const char *lbls[3] = { "Workbench Icon Text:", "System Default Text:", "Screen Title Text:" };
+    const char *lbls[3] = { "Icon Text:", "Workbench / System Text:", "Menu / Screen Title Text:" };
     const char *names[3] = { g_wb_prefs.icon_font_name, g_wb_prefs.sys_font_name, g_wb_prefs.scr_font_name };
     UWORD sizes[3] = { g_wb_prefs.icon_font_size, g_wb_prefs.sys_font_size, g_wb_prefs.scr_font_size };
+    BOOL aas[3] = { g_wb_prefs.icon_font_aa, g_wb_prefs.sys_font_aa, g_wb_prefs.menu_font_aa };
+    BOOL shs[3] = { g_wb_prefs.icon_font_shadow, g_wb_prefs.sys_font_shadow, g_wb_prefs.menu_font_shadow };
+    BOOL old_aa = TRUE, old_sh = FALSE; ULONG old_sc = 0;
+    gfx_get_text_fx(&old_aa, &old_sh, &old_sc);
     for (int i = 0; i < 3; i++) {
-        LONG y = 10 + i * 56;
+        LONG y = 10 + i * 68;
         if (st && st->hdr_tf) SetFont(rp, st->hdr_tf);
+        gfx_set_text_fx(TRUE, FALSE, 0);
         char b[112];
         wb_snprintf(b, sizeof(b), "%s %s %upx", lbls[i], names[i], (unsigned)sizes[i]);
         gfx_draw_text_argb(rp, 12, y + 8, b, -1, hdr, 0, FALSE);
-        gfx_fill_rect_argb(rp, 12, y + 14, 296, 32, 0xFFFFFFFFU);
+        gfx_fill_rect_argb(rp, 12, y + 14, 296, 32, (i == 0) ? 0xFF6688BBU : 0xFFFFFFFFU);
         gfx_draw_bevel(rp, 12, y + 14, 296, 32, TRUE, 0xFFFFFFFFU, 0xFF444444U);
         if (st && st->pv_tf[i]) {
             SetFont(rp, st->pv_tf[i]);
-            gfx_draw_text_argb(rp, 20, y + 36, "AaBbCc 0123 \xC3\xA9\xC3\xBC\xC3\xB1", -1, 0xFF000000U, 0, FALSE);
+            gfx_set_text_fx(aas[i], shs[i], (i == 0) ? 0x99000000U : 0x66000000U);
+            gfx_draw_text_argb(rp, 20, y + 36, "AaBbCc 0123 \xC3\xA9\xC3\xBC\xC3\xB1", -1,
+                               (i == 0) ? 0xFFFFFFFFU : 0xFF000000U, 0, FALSE);
         }
     }
+    gfx_set_text_fx(old_aa, old_sh, old_sc);
 }
 
 void wb_app_prefs_font(void) {
@@ -351,30 +380,57 @@ void wb_app_prefs_font(void) {
     wb_strncpy(st->orig_icon_name, g_wb_prefs.icon_font_name, 63);
     st->orig_icon_size = g_wb_prefs.icon_font_size;
     st->orig_icon_style = g_wb_prefs.icon_font_style;
+    st->orig_icon_aa = g_wb_prefs.icon_font_aa;
+    st->orig_icon_sh = g_wb_prefs.icon_font_shadow;
     wb_strncpy(st->orig_sys_name, g_wb_prefs.sys_font_name, 63);
     st->orig_sys_size = g_wb_prefs.sys_font_size;
+    st->orig_sys_aa = g_wb_prefs.sys_font_aa;
+    st->orig_sys_sh = g_wb_prefs.sys_font_shadow;
     wb_strncpy(st->orig_scr_name, g_wb_prefs.scr_font_name, 63);
     st->orig_scr_size = g_wb_prefs.scr_font_size;
+    st->orig_menu_aa = g_wb_prefs.menu_font_aa;
+    st->orig_menu_sh = g_wb_prefs.menu_font_shadow;
     st->hdr_tf = font_builtin_topaz(8);
     fp_reload_previews(st);
 
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget ng1 = { 322, 48, 122, 24, (STRPTR)"Select Icon...", NULL, 1, 0, NULL, NULL };
+    struct NewGadget ng1 = { 322, 46, 128, 22, (STRPTR)"Select Icon...", NULL, 1, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ng1, NULL);
-    struct NewGadget ng2 = { 322, 104, 122, 24, (STRPTR)"Select Sys...", NULL, 2, 0, NULL, NULL };
+    struct NewGadget na1 = { 322, 72, 18, 16, (STRPTR)"AA", NULL, 10, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ta1[] = { { GTCB_Checked, g_wb_prefs.icon_font_aa ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &na1, ta1);
+    struct NewGadget ns1 = { 378, 72, 18, 16, (STRPTR)"Shadow", NULL, 11, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ts1[] = { { GTCB_Checked, g_wb_prefs.icon_font_shadow ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &ns1, ts1);
+
+    struct NewGadget ng2 = { 322, 114, 128, 22, (STRPTR)"Select Sys...", NULL, 2, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ng2, NULL);
-    struct NewGadget ng3 = { 322, 160, 122, 24, (STRPTR)"Select Scr...", NULL, 3, 0, NULL, NULL };
+    struct NewGadget na2 = { 322, 140, 18, 16, (STRPTR)"AA", NULL, 12, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ta2[] = { { GTCB_Checked, g_wb_prefs.sys_font_aa ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &na2, ta2);
+    struct NewGadget ns2 = { 378, 140, 18, 16, (STRPTR)"Shadow", NULL, 13, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ts2[] = { { GTCB_Checked, g_wb_prefs.sys_font_shadow ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &ns2, ts2);
+
+    struct NewGadget ng3 = { 322, 182, 128, 22, (STRPTR)"Select Menu...", NULL, 3, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ng3, NULL);
-    struct NewGadget ngs = { 16, 208, 90, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
+    struct NewGadget na3 = { 322, 208, 18, 16, (STRPTR)"AA", NULL, 14, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ta3[] = { { GTCB_Checked, g_wb_prefs.menu_font_aa ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &na3, ta3);
+    struct NewGadget ns3 = { 378, 208, 18, 16, (STRPTR)"Shadow", NULL, 15, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem ts3[] = { { GTCB_Checked, g_wb_prefs.menu_font_shadow ? 1U : 0U }, { TAG_DONE, 0 } };
+    g = CreateGadgetA(CHECKBOX_KIND, g, &ns3, ts3);
+
+    struct NewGadget ngs = { 16, 246, 90, 22, (STRPTR)"Save", NULL, 4, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngs, NULL);
-    struct NewGadget ngu = { 184, 208, 90, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
+    struct NewGadget ngu = { 190, 246, 90, 22, (STRPTR)"Use", NULL, 5, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngu, NULL);
-    struct NewGadget ngc = { 354, 208, 90, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
+    struct NewGadget ngc = { 364, 246, 90, 22, (STRPTR)"Cancel", NULL, 6, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
     st->glist = glist;
 
     struct TagItem wt[] = {
-        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 474 }, { WA_Height, 260 },
+        { WA_Left, 230 }, { WA_Top, 140 }, { WA_Width, 480 }, { WA_Height, 300 },
         { WA_Title, (ULONG)(uintptr_t)"Font Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)st }, { TAG_DONE, 0 }
@@ -688,6 +744,137 @@ static void sm_pref_draw(struct Window *w, struct RastPort *rp) {
     }
 }
 
+static void sm_test_revert_and_close(struct Window *tw);
+
+typedef struct sm_test_st {
+    ULONG prev_id, prev_w, prev_h, prev_flags;
+    UBYTE prev_d;
+    WORD  prev_ox, prev_oy;
+    ULONG test_id, test_w, test_h, test_flags;
+    UBYTE test_d;
+    char  label[48];
+    ULONG deadline_ms;
+    BOOL  closed;
+    struct Gadget *glist;
+} sm_test_st_t;
+
+static void sm_test_close_only(struct Window *tw) {
+    sm_test_st_t *ts = (sm_test_st_t *)tw->UserData;
+    struct Gadget *gl = ts ? ts->glist : NULL;
+    if (ts) ts->closed = TRUE;
+    tw->UserData = NULL;
+    CloseWindow(tw);
+    if (gl) FreeGadgets(gl);
+    if (ts) wb_free(ts);
+}
+
+static void sm_test_revert_and_close(struct Window *tw) {
+    sm_test_st_t *ts = (sm_test_st_t *)tw->UserData;
+    if (!ts || ts->closed) return;
+    ULONG pid = ts->prev_id, pw = ts->prev_w, ph = ts->prev_h, pfl = ts->prev_flags;
+    UBYTE pd = ts->prev_d;
+    WORD  pox = ts->prev_ox, poy = ts->prev_oy;
+    sm_test_close_only(tw);
+    wb_reconfigure_screen(pid, pw, ph, pd, pfl, pox, poy);
+}
+
+static void sm_test_draw(struct Window *tw, struct RastPort *rp) {
+    sm_test_st_t *ts = (sm_test_st_t *)tw->UserData;
+    intuition_draw_window_bg(tw, rp);
+    if (!ts) return;
+    ULONG now = wb_millis();
+    LONG rem_ms = (ts->deadline_ms > now) ? (LONG)(ts->deadline_ms - now) : 0;
+    if (rem_ms > 5000) rem_ms = 5000;
+    char line1[80], line2[64];
+    wb_snprintf(line1, sizeof(line1), "Testing: %ux%u (%ubpp)",
+                (unsigned)ts->test_w, (unsigned)ts->test_h, (unsigned)ts->test_d);
+    wb_snprintf(line2, sizeof(line2), "Reverting in %d.%d s...",
+                (int)(rem_ms / 1000), (int)((rem_ms % 1000) / 100));
+    gfx_draw_text_argb(rp, 14, 18, line1, -1, 0xFF002255U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 36, ts->label[0] ? ts->label : "ScreenMode Test", -1, 0xFF222222U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 56, line2, -1, 0xFFAA2222U, 0, FALSE);
+    LONG bw = 272;
+    gfx_fill_rect_argb(rp, 14, 66, bw, 12, 0xFFDDDDDDU);
+    gfx_draw_bevel(rp, 14, 66, bw, 12, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    LONG fw = (bw - 4) * rem_ms / 5000;
+    if (fw > 0) gfx_fill_rect_argb(rp, 16, 68, fw, 8, (rem_ms < 1500) ? 0xFFCC3333U : 0xFF3377CCU);
+}
+
+static void sm_test_tick(struct Window *tw) {
+    sm_test_st_t *ts = (sm_test_st_t *)tw->UserData;
+    if (!ts || ts->closed) return;
+    ULONG now = wb_millis();
+    if (now >= ts->deadline_ms) {
+        sm_test_revert_and_close(tw);
+        return;
+    }
+    intuition_redraw_window(tw);
+}
+
+static void sm_test_ev(struct Window *tw, struct IntuiMessage *m) {
+    sm_test_st_t *ts = (sm_test_st_t *)tw->UserData;
+    if (!ts || ts->closed) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { sm_test_revert_and_close(tw); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        if (gid == 1) { /* Keep */
+            save_sm_prefs("ENV:Sys/screenmode.prefs");
+            sm_test_close_only(tw);
+        } else if (gid == 2) { /* Revert */
+            sm_test_revert_and_close(tw);
+        }
+    }
+}
+
+static void sm_open_test_window(const sm_pref_st_t *st) {
+    if (!st || st->count <= 0) return;
+    sm_test_st_t *ts = (sm_test_st_t *)wb_zalloc(sizeof(sm_test_st_t));
+    if (!ts) return;
+    gfx_get_active_mode(&ts->prev_id, &ts->prev_w, &ts->prev_h, &ts->prev_d,
+                        &ts->prev_flags, &ts->prev_ox, &ts->prev_oy);
+    ts->test_id = st->ids[st->sel];
+    ts->test_w = st->w[st->sel];
+    ts->test_h = st->h[st->sel];
+    ts->test_d = st->edit_d ? st->edit_d : 32;
+    ts->test_flags = st->edit_flags;
+    wb_strncpy(ts->label, st->labels[st->sel], sizeof(ts->label) - 1);
+    wb_reconfigure_screen(ts->test_id, ts->test_w, ts->test_h, ts->test_d, ts->test_flags,
+                          g_wb_prefs.oscan_x, g_wb_prefs.oscan_y);
+    ts->deadline_ms = wb_millis() + 5000U;
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngk = { 14, 90, 120, 24, (STRPTR)"Keep", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngk, NULL);
+    struct NewGadget ngr = { 166, 90, 120, 24, (STRPTR)"Revert", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngr, NULL);
+    ts->glist = glist;
+
+    struct Screen *scr = intuition_get_wb_screen();
+    LONG sw = scr ? scr->Width : 800;
+    LONG sh = scr ? scr->Height : 600;
+    WORD wx = (sw > 316) ? (WORD)((sw - 310) / 2) : 8;
+    WORD wy = (sh > 160) ? (WORD)((sh - 148) / 2) : 24;
+    struct TagItem wt[] = {
+        { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy }, { WA_Width, 310 }, { WA_Height, 148 },
+        { WA_Title, (IPTR)"ScreenMode Test (5s)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)ts }, { TAG_DONE, 0 }
+    };
+    struct Window *tw = OpenWindowTagList(NULL, wt);
+    if (tw) {
+        tw->OnRedraw = sm_test_draw;
+        tw->OnEvent = sm_test_ev;
+        tw->OnClose = sm_test_revert_and_close;
+        tw->OnTick = sm_test_tick;
+    } else {
+        FreeGadgets(glist);
+        wb_reconfigure_screen(ts->prev_id, ts->prev_w, ts->prev_h, ts->prev_d,
+                              ts->prev_flags, ts->prev_ox, ts->prev_oy);
+        wb_free(ts);
+    }
+    intuition_redraw_all();
+}
+
 static void sm_pref_ev(struct Window *w, struct IntuiMessage *m) {
     sm_pref_st_t *st = (sm_pref_st_t *)w->UserData;
     if (!st) return;
@@ -731,6 +918,9 @@ static void sm_pref_ev(struct Window *w, struct IntuiMessage *m) {
             case 5: if (gt_get_val(g)) st->edit_flags |= GFX_MF_ASPECT_4_3; else st->edit_flags &= ~GFX_MF_ASPECT_4_3; break;
             case 6: if (gt_get_val(g)) st->edit_flags |= GFX_MF_SCANLINES; else st->edit_flags &= ~GFX_MF_SCANLINES; break;
             case 7: if (gt_get_val(g)) st->edit_flags |= GFX_MF_INTERLACE; else st->edit_flags &= ~GFX_MF_INTERLACE; break;
+            case 11: /* Test (5-second auto-revert timeout) */
+                sm_open_test_window(st);
+                break;
             case 8: /* Save */
             case 9: { /* Use */
                 ULONG mid = st->ids[st->sel], mw = st->w[st->sel], mh = st->h[st->sel];
@@ -802,11 +992,13 @@ void wb_app_prefs_screenmode(void) {
     struct NewGadget nglc = { 382, 250, 18, 18, (STRPTR)"Lace", NULL, 7, 0, NULL, NULL };
     struct TagItem tlc[] = { { GTCB_Checked, (st->edit_flags & GFX_MF_INTERLACE) ? 1U : 0U }, { TAG_DONE, 0 } };
     st->g_lace = g = CreateGadgetA(CHECKBOX_KIND, g, &nglc, tlc);
-    struct NewGadget ngsv = { 16, 286, 90, 22, (STRPTR)"Save", NULL, 8, 0, NULL, NULL };
+    struct NewGadget ngsv = { 16, 286, 86, 22, (STRPTR)"Save", NULL, 8, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngsv, NULL);
-    struct NewGadget ngu = { 193, 286, 90, 22, (STRPTR)"Use", NULL, 9, 0, NULL, NULL };
+    struct NewGadget ngt = { 134, 286, 86, 22, (STRPTR)"Test (5s)", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngt, NULL);
+    struct NewGadget ngu = { 252, 286, 86, 22, (STRPTR)"Use", NULL, 9, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngu, NULL);
-    struct NewGadget ngc = { 370, 286, 90, 22, (STRPTR)"Cancel", NULL, 10, 0, NULL, NULL };
+    struct NewGadget ngc = { 370, 286, 86, 22, (STRPTR)"Cancel", NULL, 10, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
     st->glist = glist;
 
@@ -833,13 +1025,47 @@ static void ptr_close(struct Window *w) {
 }
 static void ptr_draw(struct Window *w, struct RastPort *rp) {
     ptr_st_t *st = (ptr_st_t *)w->UserData;
+    int preset = st ? (st->cur % 3) : 0;
     intuition_draw_window_bg(w, rp);
-    gfx_fill_rect_argb(rp, 224, 14, 52, 42, 0xFF6688BBU);
-    gfx_draw_bevel(rp, 224, 14, 52, 42, TRUE, 0xFFFFFFFFU, 0xFF000000U);
-    ULONG c = (st && st->cur == 2) ? 0xFFFF8800U : ((st && st->cur == 1) ? 0xFF101828U : 0xFFEE3333U);
-    for (int i = 0; i < 16; i++) {
-        gfx_fill_rect_argb(rp, 238, 20 + i, (i < 10 ? i + 1 : 6), 1, c);
-        if (i > 0 && i < 10) gfx_fill_rect_argb(rp, 238, 20 + i, i, 1, 0xFF000000U);
+    gfx_fill_rect_argb(rp, 224, 14, 56, 48, 0xFF6688BBU);
+    gfx_draw_bevel(rp, 224, 14, 56, 48, TRUE, 0xFFFFFFFFU, 0xFF000000U);
+
+    /* Crisp 11x16 arrow bitmap: '.'=transparent, 'B'=outline, 'F'=fill, 'A'=accent/tip */
+    static const char *const k_arrow[16] = {
+        "B..........",
+        "BB.........",
+        "BAB........",
+        "BAAB.......",
+        "BAFOB......",
+        "BAFFOB.....",
+        "BAFFFOB....",
+        "BAFFFFOB...",
+        "BAFFFFFOB..",
+        "BAFFFFFFOB.",
+        "BAFFFBBBBB.",
+        "BABFFOB....",
+        "BB.BFFOB...",
+        "B..BFFOB...",
+        "....BFFOB..",
+        "....BBBB..."
+    };
+    ULONG c_out  = 0xFF000000U;
+    ULONG c_fill = (preset == 2) ? 0xFFFF8800U : ((preset == 1) ? 0xFF1F2937U : 0xFFEE3333U);
+    ULONG c_acc  = (preset == 2) ? 0xFF000000U : ((preset == 1) ? 0xFFFFFFFFU : 0xFFFFFFFFU);
+    ULONG c_edge = (preset == 1) ? 0xFFFFFFFFU : 0xFF000000U;
+
+    const LONG ox = 240, oy = 21, sc = 2;
+    for (int r = 0; r < 16; r++) {
+        for (int c = 0; c < 11; c++) {
+            char ch = k_arrow[r][c];
+            if (ch == '.') continue;
+            ULONG col = c_out;
+            if (ch == 'B') col = c_edge;
+            else if (ch == 'A') col = c_acc;
+            else if (ch == 'F') col = c_fill;
+            else if (ch == 'O') col = c_fill;
+            gfx_fill_rect_argb(rp, ox + c * sc, oy + r * sc, sc, sc, col);
+        }
     }
 }
 static void ptr_ev(struct Window *w, struct IntuiMessage *m) {
@@ -3716,10 +3942,10 @@ void wb_app_prefs_downloads(void) {
 
 void wb_app_amigaweb(const char *url) {
 #ifdef PFS3_FREESTANDING
-    char cmd[320];
-    if (url && url[0]) wb_snprintf(cmd, sizeof(cmd), "/usr/bin/amigaweb --url \"%s\"", url);
-    else wb_strcpy(cmd, "/usr/bin/amigaweb");
-    wb_desktop_run_command(cmd);
+    char args[280];
+    if (url && url[0]) wb_snprintf(args, sizeof(args), "--url \"%s\"", url);
+    else args[0] = '\0';
+    wb_desktop_spawn_app("/usr/bin/amigaweb", args);
 #else
     (void)url;
 #endif
@@ -4115,6 +4341,8 @@ typedef struct {
     struct Gadget *g_api;
     struct Gadget *g_lbl;
     struct Gadget *g_cid;
+    struct Gadget *g_sec;
+    struct Gadget *g_tok;
     struct Gadget *g_auto;
     gd_ini_t       cfg;
     char           status[128];
@@ -4132,6 +4360,14 @@ static void gdp_sync_from_ui(gdp_st_t *st) {
     if (st->g_cid && st->g_cid->SpecialInfo) {
         struct StringInfo *si = (struct StringInfo *)st->g_cid->SpecialInfo;
         if (si->Buffer) wb_strncpy(st->cfg.client_id, (const char *)si->Buffer, sizeof(st->cfg.client_id) - 1);
+    }
+    if (st->g_sec && st->g_sec->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)st->g_sec->SpecialInfo;
+        if (si->Buffer) wb_strncpy(st->cfg.client_secret, (const char *)si->Buffer, sizeof(st->cfg.client_secret) - 1);
+    }
+    if (st->g_tok && st->g_tok->SpecialInfo) {
+        struct StringInfo *si = (struct StringInfo *)st->g_tok->SpecialInfo;
+        if (si->Buffer) wb_strncpy(st->cfg.refresh_token, (const char *)si->Buffer, sizeof(st->cfg.refresh_token) - 1);
     }
     if (st->g_auto) st->cfg.auto_sync = gt_get_val(st->g_auto) ? TRUE : FALSE;
 }
@@ -4169,7 +4405,7 @@ static void gdp_draw(struct Window *w, struct RastPort *rp) {
     uint64_t tot = ((uint64_t)gs.total_hi << 32) | (uint64_t)gs.total_lo;
     uint64_t used = ((uint64_t)gs.used_hi << 32) | (uint64_t)gs.used_lo;
     if (tot == 0) tot = 15ULL * 1024ULL * 1024ULL * 1024ULL;
-    LONG bx = 12, by = 152, bw = iw - 24, bh = 16;
+    LONG bx = 12, by = 204, bw = iw - 24, bh = 16;
     gfx_fill_rect_argb(rp, bx, by, bw, bh, 0xFFCCCCCCU);
     gfx_draw_bevel(rp, bx, by, bw, bh, TRUE, 0xFFFFFFFFU, 0xFF555555U);
     LONG fill = (LONG)((used * (uint64_t)(bw - 4)) / tot);
@@ -4257,23 +4493,31 @@ void wb_app_prefs_gdrive(void) {
     struct TagItem t4[] = { { GTST_String, (IPTR)st->cfg.client_id }, { GTST_MaxChars, 158 }, { TAG_DONE, 0 } };
     g = st->g_cid = CreateGadgetA(STRING_KIND, g, &n4, t4);
 
-    struct NewGadget bm = { 18, 206, 108, 22, (STRPTR)"Mount", NULL, 10, 0, NULL, NULL };
+    struct NewGadget n5 = { 128, 154, 368, 20, (STRPTR)"Client Secret:", NULL, 5, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t5[] = { { GTST_String, (IPTR)st->cfg.client_secret }, { GTST_MaxChars, 158 }, { TAG_DONE, 0 } };
+    g = st->g_sec = CreateGadgetA(STRING_KIND, g, &n5, t5);
+
+    struct NewGadget n6 = { 128, 180, 368, 20, (STRPTR)"Refresh Token:", NULL, 6, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t6[] = { { GTST_String, (IPTR)st->cfg.refresh_token }, { GTST_MaxChars, 254 }, { TAG_DONE, 0 } };
+    g = st->g_tok = CreateGadgetA(STRING_KIND, g, &n6, t6);
+
+    struct NewGadget bm = { 18, 258, 108, 22, (STRPTR)"Mount", NULL, 10, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bm, NULL);
-    struct NewGadget bs = { 134, 206, 114, 22, (STRPTR)"Sync Now", NULL, 11, 0, NULL, NULL };
+    struct NewGadget bs = { 134, 258, 114, 22, (STRPTR)"Sync Now", NULL, 11, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
-    struct NewGadget bu = { 256, 206, 108, 22, (STRPTR)"Unmount", NULL, 12, 0, NULL, NULL };
+    struct NewGadget bu = { 256, 258, 108, 22, (STRPTR)"Unmount", NULL, 12, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bu, NULL);
-    struct NewGadget bo = { 372, 206, 124, 22, (STRPTR)"Open GDRIVE:", NULL, 13, 0, NULL, NULL };
+    struct NewGadget bo = { 372, 258, 124, 22, (STRPTR)"Open GDRIVE:", NULL, 13, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bo, NULL);
 
-    struct NewGadget bsv = { 18, 238, 110, 22, (STRPTR)"Save", NULL, 20, 0, NULL, NULL };
+    struct NewGadget bsv = { 18, 290, 110, 22, (STRPTR)"Save", NULL, 20, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bsv, NULL);
-    struct NewGadget bcn = { 386, 238, 110, 22, (STRPTR)"Cancel", NULL, 21, 0, NULL, NULL };
+    struct NewGadget bcn = { 386, 290, 110, 22, (STRPTR)"Cancel", NULL, 21, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &bcn, NULL);
 
     st->glist = glist;
     struct TagItem wt[] = {
-        { WA_Left, 330 }, { WA_Top, 280 }, { WA_Width, 528 }, { WA_Height, 316 },
+        { WA_Left, 280 }, { WA_Top, 180 }, { WA_Width, 528 }, { WA_Height, 368 },
         { WA_Title, (IPTR)"Google Drive Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
@@ -4338,10 +4582,10 @@ int cmd_gdriveprefs(const char *args) {
 }
 
 void wb_app_bp7ide(const char *file) {
-    char cmd[320];
-    if (file && file[0]) wb_snprintf(cmd, sizeof(cmd), "/usr/bin/bp \"%s\"", file);
-    else wb_strcpy(cmd, "/usr/bin/bp");
-    wb_desktop_run_command(cmd);
+    char args[280];
+    if (file && file[0]) wb_snprintf(args, sizeof(args), "\"%s\"", file);
+    else args[0] = '\0';
+    wb_desktop_spawn_app("/usr/bin/bp", args);
 }
 
 int cmd_bp7ide(const char *args) {
@@ -4361,10 +4605,10 @@ int cmd_fpc(const char *args) {
 }
 
 static void wb_launch_aw_app(const char *bin, const char *arg) {
-    char cmd[320];
-    if (arg && arg[0]) wb_snprintf(cmd, sizeof(cmd), "%s \"%s\"", bin, arg);
-    else wb_strcpy(cmd, bin);
-    wb_desktop_run_command(cmd);
+    char args[280];
+    if (arg && arg[0]) wb_snprintf(args, sizeof(args), "\"%s\"", arg);
+    else args[0] = '\0';
+    wb_desktop_spawn_app(bin, args);
 }
 
 void wb_app_amigawebirc(const char *arg)   { wb_launch_aw_app("/usr/bin/amigawebirc", arg); }
@@ -4438,8 +4682,561 @@ void wb_pref_save_iconset_pair(BOOL save_envarc) {
     pref_save_pair("iconset.prefs", save_envarc, wb_pref_save_iconset);
 }
 
+/* ==================== MagicMenu Preferences (SYS:Prefs/Menu) ==================== */
+static const char *const g_mm_style_lbls[5] = { "OS 3.1 Flat", "MagicMenu 3D", "Classic Retro", "Modern Shadow", NULL };
+static const char *const g_mm_hi_lbls[4]    = { "Accent Bar", "Invert Colors", "3D Raised", NULL };
+
+typedef struct mm_pref_st {
+    BOOL orig_en, orig_sticky, orig_shadow, orig_rem, orig_kbd;
+    UBYTE orig_style, orig_hi, orig_op;
+    struct Gadget *glist, *g_en, *g_sticky, *g_shadow, *g_rem, *g_kbd, *g_style, *g_hi, *g_op;
+} mm_pref_st_t;
+
+static void mm_apply_now(void) {
+    intuition_set_magicmenu_opts(g_wb_prefs.mm_enabled, g_wb_prefs.mm_sticky,
+                                 g_wb_prefs.mm_style, g_wb_prefs.mm_drop_shadow,
+                                 g_wb_prefs.mm_remember_last, g_wb_prefs.mm_keyboard_nav,
+                                 g_wb_prefs.mm_highlight_style, g_wb_prefs.mm_opacity_pct);
+}
+
+static void mm_pref_revert(const mm_pref_st_t *st) {
+    if (!st) return;
+    g_wb_prefs.mm_enabled = st->orig_en;
+    g_wb_prefs.mm_sticky = st->orig_sticky;
+    g_wb_prefs.mm_style = st->orig_style;
+    g_wb_prefs.mm_drop_shadow = st->orig_shadow;
+    g_wb_prefs.mm_remember_last = st->orig_rem;
+    g_wb_prefs.mm_keyboard_nav = st->orig_kbd;
+    g_wb_prefs.mm_highlight_style = st->orig_hi;
+    g_wb_prefs.mm_opacity_pct = st->orig_op;
+    mm_apply_now();
+}
+
+static void mm_pref_close(struct Window *w) {
+    mm_pref_st_t *st = (mm_pref_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+
+static void mm_pref_draw(struct Window *w, struct RastPort *rp) {
+    mm_pref_st_t *st = (mm_pref_st_t *)w->UserData;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    gfx_draw_text_argb(rp, 14, 16, "MagicMenu Pop-Up Menu Settings (Right-Click Anywhere):", -1,
+                       intuition_theme_accent_argb(rp), 0, FALSE);
+    char opb[40];
+    wb_snprintf(opb, sizeof(opb), "Menu Opacity: %u%%", (unsigned)g_wb_prefs.mm_opacity_pct);
+    gfx_draw_text_argb(rp, 14, 210, opb, -1, intuition_theme_text_argb(rp), 0, FALSE);
+    /* Mini live preview */
+    LONG px = 304, py = 42, pw = 128, ph = 84;
+    if (g_wb_prefs.mm_drop_shadow)
+        gfx_fill_rect_argb(rp, px + (g_wb_prefs.mm_style == 3 ? 4 : 2), py + (g_wb_prefs.mm_style == 3 ? 4 : 2),
+                           pw, ph, 0xFF222222U);
+    ULONG pbg = (g_wb_prefs.mm_style == 2) ? 0xFFFFFFFFU : 0xFFCCCCCCU;
+    ULONG pfg = (g_wb_prefs.mm_style == 2) ? 0xFF002266U : 0xFF000000U;
+    ULONG acc = intuition_theme_accent_argb(rp);
+    gfx_fill_rect_argb(rp, px, py, pw, ph, pbg);
+    gfx_draw_bevel(rp, px, py, pw, ph, FALSE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_draw_text_argb(rp, px + 10, py + 18, "Workbench", -1, pfg, 0, FALSE);
+    ULONG hbg = (g_wb_prefs.mm_highlight_style == 1) ? pfg : acc;
+    ULONG hfg = (g_wb_prefs.mm_highlight_style == 1) ? pbg : 0xFFFFFFFFU;
+    gfx_fill_rect_argb(rp, px + 2, py + 25, pw - 4, 18, hbg);
+    if (g_wb_prefs.mm_highlight_style == 2) gfx_draw_bevel(rp, px + 2, py + 25, pw - 4, 18, FALSE, 0xFFFFFFFFU, 0xFF222222U);
+    gfx_draw_text_argb(rp, px + 10, py + 38, "Window        >", -1, hfg, 0, FALSE);
+    gfx_draw_text_argb(rp, px + 10, py + 58, "Icons", -1, pfg, 0, FALSE);
+    gfx_draw_text_argb(rp, px + 10, py + 76, "Tools", -1, pfg, 0, FALSE);
+}
+
+static void mm_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    mm_pref_st_t *st = (mm_pref_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { mm_pref_revert(st); mm_pref_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        UWORD gid = g->GadgetID;
+        if (gid == 1) g_wb_prefs.mm_enabled = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 2) g_wb_prefs.mm_sticky = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 3) g_wb_prefs.mm_drop_shadow = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 4) g_wb_prefs.mm_remember_last = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 5) g_wb_prefs.mm_keyboard_nav = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 6) g_wb_prefs.mm_style = (UBYTE)(gt_get_val(g) % 4U);
+        else if (gid == 7) g_wb_prefs.mm_highlight_style = (UBYTE)(gt_get_val(g) % 3U);
+        else if (gid == 8) {
+            LONG v = (LONG)gt_get_val(g);
+            if (v < 50) v = 50;
+            if (v > 100) v = 100;
+            g_wb_prefs.mm_opacity_pct = (UBYTE)v;
+        } else if (gid == 10) { /* Save */
+            mm_apply_now();
+            pref_save_pair("menu.prefs", TRUE, wb_pref_save_menu);
+            mm_pref_close(w);
+            return;
+        } else if (gid == 11) { /* Use */
+            mm_apply_now();
+            pref_save_pair("menu.prefs", FALSE, wb_pref_save_menu);
+            mm_pref_close(w);
+            return;
+        } else if (gid == 12) { /* Cancel */
+            mm_pref_revert(st);
+            mm_pref_close(w);
+            return;
+        }
+        mm_apply_now();
+        intuition_redraw_window(w);
+    }
+}
+
+void wb_app_prefs_menu(void) {
+    mm_pref_st_t *st = (mm_pref_st_t *)wb_zalloc(sizeof(mm_pref_st_t));
+    if (!st) return;
+    st->orig_en = g_wb_prefs.mm_enabled;
+    st->orig_sticky = g_wb_prefs.mm_sticky;
+    st->orig_shadow = g_wb_prefs.mm_drop_shadow;
+    st->orig_rem = g_wb_prefs.mm_remember_last;
+    st->orig_kbd = g_wb_prefs.mm_keyboard_nav;
+    st->orig_style = g_wb_prefs.mm_style;
+    st->orig_hi = g_wb_prefs.mm_highlight_style;
+    st->orig_op = g_wb_prefs.mm_opacity_pct ? g_wb_prefs.mm_opacity_pct : 96;
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 16, 48, 18, 16, (STRPTR)"Pop-up menu at pointer", NULL, 1, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t1[] = { { GTCB_Checked, g_wb_prefs.mm_enabled ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_en = g = CreateGadgetA(CHECKBOX_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 70, 18, 16, (STRPTR)"Sticky click-to-select", NULL, 2, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t2[] = { { GTCB_Checked, g_wb_prefs.mm_sticky ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_sticky = g = CreateGadgetA(CHECKBOX_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 16, 92, 18, 16, (STRPTR)"Drop shadow under menus", NULL, 3, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t3[] = { { GTCB_Checked, g_wb_prefs.mm_drop_shadow ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_shadow = g = CreateGadgetA(CHECKBOX_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 16, 114, 18, 16, (STRPTR)"Remember last menu", NULL, 4, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t4[] = { { GTCB_Checked, g_wb_prefs.mm_remember_last ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_rem = g = CreateGadgetA(CHECKBOX_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 16, 136, 18, 16, (STRPTR)"Keyboard navigation", NULL, 5, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t5[] = { { GTCB_Checked, g_wb_prefs.mm_keyboard_nav ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_kbd = g = CreateGadgetA(CHECKBOX_KIND, g, &n5, t5);
+
+    struct NewGadget n6 = { 108, 162, 174, 22, (STRPTR)"Look:", NULL, 6, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t6[] = { { GTCY_Labels, (IPTR)g_mm_style_lbls }, { GTCY_Active, (IPTR)(g_wb_prefs.mm_style % 4U) }, { TAG_DONE, 0 } };
+    st->g_style = g = CreateGadgetA(CYCLE_KIND, g, &n6, t6);
+    struct NewGadget n7 = { 108, 190, 174, 22, (STRPTR)"Highlight:", NULL, 7, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem t7[] = { { GTCY_Labels, (IPTR)g_mm_hi_lbls }, { GTCY_Active, (IPTR)(g_wb_prefs.mm_highlight_style % 3U) }, { TAG_DONE, 0 } };
+    st->g_hi = g = CreateGadgetA(CYCLE_KIND, g, &n7, t7);
+    struct NewGadget n8 = { 150, 222, 180, 16, NULL, NULL, 8, 0, NULL, NULL };
+    struct TagItem t8[] = { { GTSL_Min, 50 }, { GTSL_Max, 100 }, { GTSL_Level, (IPTR)st->orig_op }, { TAG_DONE, 0 } };
+    st->g_op = g = CreateGadgetA(SLIDER_KIND, g, &n8, t8);
+
+    struct NewGadget bs = { 16, 256, 92, 22, (STRPTR)"Save", NULL, 10, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
+    struct NewGadget bu = { 182, 256, 92, 22, (STRPTR)"Use", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bu, NULL);
+    struct NewGadget bc = { 348, 256, 92, 22, (STRPTR)"Cancel", NULL, 12, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bc, NULL);
+    st->glist = glist;
+
+    struct TagItem wt[] = {
+        { WA_Left, 248 }, { WA_Top, 148 }, { WA_Width, 462 }, { WA_Height, 308 },
+        { WA_Title, (IPTR)"Menu Preferences (MagicMenu)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = mm_pref_draw; w->OnEvent = mm_pref_ev; w->OnClose = mm_pref_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== USB Preferences (SYS:Prefs/USB) ==================== */
+#define USB_PREFS_INI "ENVARC:Sys/usb.ini"
+typedef struct usb_pref_st {
+    BOOL auto_mount_msc;
+    BOOL enable_hid;
+    BOOL enable_midi;
+    BOOL enable_scanner;
+    BOOL enable_printer;
+    int  poll_ms;
+    char status[112];
+    struct Gadget *glist, *g_msc, *g_hid, *g_midi, *g_scan, *g_prn, *g_poll;
+} usb_pref_st_t;
+
+static void usb_ini_load(usb_pref_st_t *st) {
+    st->auto_mount_msc = TRUE;
+    st->enable_hid = TRUE;
+    st->enable_midi = TRUE;
+    st->enable_scanner = TRUE;
+    st->enable_printer = TRUE;
+    st->poll_ms = 10;
+    UBYTE *buf = NULL; ULONG len = 0;
+    if (wb_file_read_all(USB_PREFS_INI, &buf, &len) != 0 || !buf) return;
+    char *s = (char *)buf;
+    while (*s) {
+        char line[128]; size_t k = 0;
+        while (*s && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+        if (*s == '\n') s++;
+        line[k] = 0;
+        char *eq = (char *)wb_strchr(line, '=');
+        if (!eq) continue;
+        *eq++ = 0;
+        if (wb_strcmp(line, "auto_mount_msc") == 0) st->auto_mount_msc = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "enable_hid") == 0) st->enable_hid = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "enable_midi") == 0) st->enable_midi = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "enable_scanner") == 0) st->enable_scanner = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "enable_printer") == 0) st->enable_printer = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "poll_ms") == 0) { int v = wb_atoi(eq); if (v >= 2 && v <= 100) st->poll_ms = v; }
+    }
+    wb_free(buf);
+}
+
+static void usb_ini_save(const usb_pref_st_t *st) {
+    char out[256];
+    int n = wb_snprintf(out, sizeof(out),
+                        "[usb]\nauto_mount_msc=%d\nenable_hid=%d\nenable_midi=%d\nenable_scanner=%d\nenable_printer=%d\npoll_ms=%d\n",
+                        st->auto_mount_msc ? 1 : 0, st->enable_hid ? 1 : 0, st->enable_midi ? 1 : 0,
+                        st->enable_scanner ? 1 : 0, st->enable_printer ? 1 : 0, st->poll_ms);
+    if (n > 0) (void)wb_file_write_all(USB_PREFS_INI, out, (ULONG)n);
+}
+
+static void usb_pref_close(struct Window *w) {
+    usb_pref_st_t *st = (usb_pref_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+
+static void usb_pref_draw(struct Window *w, struct RastPort *rp) {
+    usb_pref_st_t *st = (usb_pref_st_t *)w->UserData;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    gfx_fill_rect_argb(rp, 10, 8, 434, 34, 0xFF1F4E8CU);
+    gfx_draw_text_argb(rp, 18, 22, "USB Subsystem (xHCI Multi-Controller + BOT MSC/HID/MIDI)", -1, 0xFFFFFFFFU, 0, FALSE);
+    gfx_draw_text_argb(rp, 18, 36, "Active classes: HID Keyboard/Mouse, Mass Storage, Printer, MIDI, Scanner", -1, 0xFFDCEBFFU, 0, FALSE);
+
+    gfx_fill_rect_argb(rp, 12, 50, 430, 86, 0xFFFFFFFFU);
+    gfx_draw_bevel(rp, 12, 50, 430, 86, TRUE, 0xFFFFFFFFU, 0xFF333333U);
+    gfx_draw_text_argb(rp, 20, 66,  "Controller: xHCI PCI (USB 3.x / 2.0 / 1.1, up to 8 host ctls)", -1, 0xFF002255U, 0, FALSE);
+    gfx_draw_text_argb(rp, 20, 84,  "USB HID:    Boot keyboard + mouse / absolute tablet ready", -1, 0xFF222222U, 0, FALSE);
+    gfx_draw_text_argb(rp, 20, 102, "USB MSC:    BOT Bulk-Only Storage (READ10/16, multi-LUN)", -1, 0xFF222222U, 0, FALSE);
+    gfx_draw_text_argb(rp, 20, 120, "Peripherals: USB Printer, USB-MIDI, Canon/HP/Epson Scanner", -1, 0xFF222222U, 0, FALSE);
+
+    char pl[48];
+    wb_snprintf(pl, sizeof(pl), "HID Poll Interval: %d ms", st->poll_ms);
+    gfx_draw_text_argb(rp, 210, 182, pl, -1, intuition_theme_text_argb(rp), 0, FALSE);
+
+    gfx_fill_rect_argb(rp, 10, 250, 434, 18, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 16, 263, st->status, -1, 0xFFFFFFFFU, 0, FALSE);
+}
+
+static void usb_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    usb_pref_st_t *st = (usb_pref_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { usb_pref_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        UWORD gid = g->GadgetID;
+        if (gid == 1) st->auto_mount_msc = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 2) st->enable_hid = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 3) st->enable_midi = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 4) st->enable_scanner = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 5) st->enable_printer = gt_get_val(g) ? TRUE : FALSE;
+        else if (gid == 6) {
+            int v = (int)gt_get_val(g);
+            if (v < 2) v = 2;
+            if (v > 100) v = 100;
+            st->poll_ms = v;
+        } else if (gid == 10) { /* Rescan Drives */
+#ifdef PFS3_FREESTANDING
+            vfs_rescan_and_mount();
+            wb_desktop_refresh_volumes();
+#endif
+            wb_strcpy(st->status, "Rescanned USB storage & refreshed Workbench volumes.");
+        } else if (gid == 11) { /* Save */
+            usb_ini_save(st);
+            usb_pref_close(w);
+            return;
+        } else if (gid == 12) { /* Cancel */
+            usb_pref_close(w);
+            return;
+        }
+        intuition_redraw_window(w);
+    }
+}
+
+void wb_app_prefs_usb(void) {
+    usb_pref_st_t *st = (usb_pref_st_t *)wb_zalloc(sizeof(usb_pref_st_t));
+    if (!st) return;
+    usb_ini_load(st);
+    wb_strcpy(st->status, "USB prefs saved to ENVARC:Sys/usb.ini");
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget n1 = { 16, 152, 18, 16, (STRPTR)"Auto-mount USB drives", NULL, 1, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t1[] = { { GTCB_Checked, st->auto_mount_msc ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_msc = g = CreateGadgetA(CHECKBOX_KIND, g, &n1, t1);
+    struct NewGadget n2 = { 16, 174, 18, 16, (STRPTR)"Enable USB HID", NULL, 2, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t2[] = { { GTCB_Checked, st->enable_hid ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_hid = g = CreateGadgetA(CHECKBOX_KIND, g, &n2, t2);
+    struct NewGadget n3 = { 16, 196, 18, 16, (STRPTR)"Enable USB MIDI", NULL, 3, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t3[] = { { GTCB_Checked, st->enable_midi ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_midi = g = CreateGadgetA(CHECKBOX_KIND, g, &n3, t3);
+    struct NewGadget n4 = { 210, 152, 18, 16, (STRPTR)"Enable USB Scanner", NULL, 4, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t4[] = { { GTCB_Checked, st->enable_scanner ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_scan = g = CreateGadgetA(CHECKBOX_KIND, g, &n4, t4);
+    struct NewGadget n5 = { 210, 174, 18, 16, (STRPTR)"Enable USB Printer", NULL, 5, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem t5[] = { { GTCB_Checked, st->enable_printer ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_prn = g = CreateGadgetA(CHECKBOX_KIND, g, &n5, t5);
+    struct NewGadget n6 = { 210, 206, 224, 16, NULL, NULL, 6, 0, NULL, NULL };
+    struct TagItem t6[] = { { GTSL_Min, 2 }, { GTSL_Max, 100 }, { GTSL_Level, (IPTR)st->poll_ms }, { TAG_DONE, 0 } };
+    st->g_poll = g = CreateGadgetA(SLIDER_KIND, g, &n6, t6);
+
+    struct NewGadget br = { 16, 232, 128, 22, (STRPTR)"Rescan Drives", NULL, 10, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &br, NULL);
+    struct NewGadget bs = { 188, 232, 112, 22, (STRPTR)"Save", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
+    struct NewGadget bc = { 324, 232, 112, 22, (STRPTR)"Cancel", NULL, 12, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bc, NULL);
+    st->glist = glist;
+
+    struct TagItem wt[] = {
+        { WA_Left, 240 }, { WA_Top, 160 }, { WA_Width, 466 }, { WA_Height, 304 },
+        { WA_Title, (IPTR)"USB Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = usb_pref_draw; w->OnEvent = usb_pref_ev; w->OnClose = usb_pref_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
+/* ==================== Network & WiFi Preferences (SYS:Prefs/Network) ==================== */
+#define NET_PREFS_INI "ENVARC:Sys/network.ini"
+static const char *const g_wifi_sec_lbls[5] = { "WPA2-PSK", "WPA3-SAE", "WPA/WPA2", "Open", NULL };
+
+typedef struct net_pref_st {
+    BOOL use_dhcp;
+    char ip[24], mask[24], gw[24], dns[24];
+    char wifi_ssid[64], wifi_psk[64];
+    int  wifi_sec;
+    BOOL wifi_auto;
+    char status[128];
+    struct Gadget *glist, *g_dhcp, *g_ip, *g_mask, *g_gw, *g_dns, *g_ssid, *g_psk, *g_sec, *g_wauto;
+} net_pref_st_t;
+
+static void net_ip_fmt(ULONG be, char *out, size_t cap) {
+    wb_snprintf(out, cap, "%u.%u.%u.%u",
+                (unsigned)(be & 0xFFU), (unsigned)((be >> 8) & 0xFFU),
+                (unsigned)((be >> 16) & 0xFFU), (unsigned)((be >> 24) & 0xFFU));
+}
+
+static void net_ini_load(net_pref_st_t *st) {
+    st->use_dhcp = TRUE;
+    wb_strcpy(st->ip, "192.168.1.50");
+    wb_strcpy(st->mask, "255.255.255.0");
+    wb_strcpy(st->gw, "192.168.1.1");
+    wb_strcpy(st->dns, "8.8.8.8");
+    st->wifi_ssid[0] = 0;
+    st->wifi_psk[0] = 0;
+    st->wifi_sec = 0;
+    st->wifi_auto = TRUE;
+    UBYTE *buf = NULL; ULONG len = 0;
+    if (wb_file_read_all(NET_PREFS_INI, &buf, &len) != 0 || !buf) return;
+    char *s = (char *)buf;
+    while (*s) {
+        char line[160]; size_t k = 0;
+        while (*s && *s != '\n' && k + 1 < sizeof(line)) line[k++] = *s++;
+        if (*s == '\n') s++;
+        line[k] = 0;
+        char *eq = (char *)wb_strchr(line, '=');
+        if (!eq) continue;
+        *eq++ = 0;
+        if (wb_strcmp(line, "dhcp") == 0) st->use_dhcp = (wb_atoi(eq) != 0);
+        else if (wb_strcmp(line, "ip") == 0 && eq[0]) wb_strncpy(st->ip, eq, sizeof(st->ip) - 1);
+        else if (wb_strcmp(line, "mask") == 0 && eq[0]) wb_strncpy(st->mask, eq, sizeof(st->mask) - 1);
+        else if (wb_strcmp(line, "gw") == 0 && eq[0]) wb_strncpy(st->gw, eq, sizeof(st->gw) - 1);
+        else if (wb_strcmp(line, "dns") == 0 && eq[0]) wb_strncpy(st->dns, eq, sizeof(st->dns) - 1);
+        else if (wb_strcmp(line, "wifi_ssid") == 0) wb_strncpy(st->wifi_ssid, eq, sizeof(st->wifi_ssid) - 1);
+        else if (wb_strcmp(line, "wifi_psk") == 0) wb_strncpy(st->wifi_psk, eq, sizeof(st->wifi_psk) - 1);
+        else if (wb_strcmp(line, "wifi_sec") == 0) st->wifi_sec = wb_atoi(eq) % 4;
+        else if (wb_strcmp(line, "wifi_auto") == 0) st->wifi_auto = (wb_atoi(eq) != 0);
+    }
+    wb_free(buf);
+}
+
+static void net_ini_save(const net_pref_st_t *st) {
+    char out[512];
+    int n = wb_snprintf(out, sizeof(out),
+                        "[network]\ndhcp=%d\nip=%s\nmask=%s\ngw=%s\ndns=%s\n"
+                        "[wifi]\nwifi_ssid=%s\nwifi_psk=%s\nwifi_sec=%d\nwifi_auto=%d\n",
+                        st->use_dhcp ? 1 : 0, st->ip, st->mask, st->gw, st->dns,
+                        st->wifi_ssid, st->wifi_psk, st->wifi_sec, st->wifi_auto ? 1 : 0);
+    if (n > 0) (void)wb_file_write_all(NET_PREFS_INI, out, (ULONG)n);
+}
+
+static void net_sync_from_ui(net_pref_st_t *st) {
+    if (st->g_dhcp) st->use_dhcp = gt_get_val(st->g_dhcp) ? TRUE : FALSE;
+    if (st->g_ip && st->g_ip->SpecialInfo) wb_strncpy(st->ip, ((struct StringInfo *)st->g_ip->SpecialInfo)->Buffer, sizeof(st->ip) - 1);
+    if (st->g_mask && st->g_mask->SpecialInfo) wb_strncpy(st->mask, ((struct StringInfo *)st->g_mask->SpecialInfo)->Buffer, sizeof(st->mask) - 1);
+    if (st->g_gw && st->g_gw->SpecialInfo) wb_strncpy(st->gw, ((struct StringInfo *)st->g_gw->SpecialInfo)->Buffer, sizeof(st->gw) - 1);
+    if (st->g_dns && st->g_dns->SpecialInfo) wb_strncpy(st->dns, ((struct StringInfo *)st->g_dns->SpecialInfo)->Buffer, sizeof(st->dns) - 1);
+    if (st->g_ssid && st->g_ssid->SpecialInfo) wb_strncpy(st->wifi_ssid, ((struct StringInfo *)st->g_ssid->SpecialInfo)->Buffer, sizeof(st->wifi_ssid) - 1);
+    if (st->g_psk && st->g_psk->SpecialInfo) wb_strncpy(st->wifi_psk, ((struct StringInfo *)st->g_psk->SpecialInfo)->Buffer, sizeof(st->wifi_psk) - 1);
+    if (st->g_sec) st->wifi_sec = (int)(gt_get_val(st->g_sec) % 4U);
+    if (st->g_wauto) st->wifi_auto = gt_get_val(st->g_wauto) ? TRUE : FALSE;
+}
+
+static void net_pref_close(struct Window *w) {
+    net_pref_st_t *st = (net_pref_st_t *)w->UserData;
+    struct Gadget *gl = st ? st->glist : NULL;
+    w->UserData = NULL; CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (st) wb_free(st);
+}
+
+static void net_pref_draw(struct Window *w, struct RastPort *rp) {
+    net_pref_st_t *st = (net_pref_st_t *)w->UserData;
+    intuition_draw_window_bg(w, rp);
+    if (!st) return;
+    k68_net_info_t ni;
+    wb_memset(&ni, 0, sizeof(ni));
+#ifdef PFS3_FREESTANDING
+    net_get_info(&ni);
+#endif
+    char sip[24], smask[24], sgw[24], sdns[24];
+    net_ip_fmt(ni.ip_be, sip, sizeof(sip));
+    net_ip_fmt(ni.mask_be, smask, sizeof(smask));
+    net_ip_fmt(ni.gw_be, sgw, sizeof(sgw));
+    net_ip_fmt(ni.dns_be, sdns, sizeof(sdns));
+
+    gfx_fill_rect_argb(rp, 10, 6, 488, 38, ni.link_up ? 0xFF1F6A45U : 0xFF1F4E8CU);
+    char hdr[112], sub[128];
+    wb_snprintf(hdr, sizeof(hdr), "Wired NIC: %s  |  MAC %02X:%02X:%02X:%02X:%02X:%02X",
+                ni.present ? (ni.link_up ? "Link UP" : "No Link") : "Not Detected",
+                ni.mac[0], ni.mac[1], ni.mac[2], ni.mac[3], ni.mac[4], ni.mac[5]);
+    wb_snprintf(sub, sizeof(sub), "IP %s  GW %s  DNS %s  (RX:%u TX:%u)",
+                sip, sgw, sdns, (unsigned)ni.rx_pkts, (unsigned)ni.tx_pkts);
+    gfx_draw_text_argb(rp, 18, 21, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
+    gfx_draw_text_argb(rp, 18, 36, sub, -1, 0xFFDCEBFFU, 0, FALSE);
+
+    gfx_draw_text_argb(rp, 14, 152, "Wi-Fi Profile (WPA/WPA2 driver requires chipset firmware):", -1, 0xFF883300U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 166, "Ethernet: Intel e1000/e1000e/I219, Realtek RTL8168/8169/8125, VirtIO-Net.", -1, 0xFF333333U, 0, FALSE);
+
+    gfx_fill_rect_argb(rp, 10, 294, 488, 18, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 16, 307, st->status, -1, 0xFFFFFFFFU, 0, FALSE);
+}
+
+static void net_pref_ev(struct Window *w, struct IntuiMessage *m) {
+    net_pref_st_t *st = (net_pref_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { net_pref_close(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        net_sync_from_ui(st);
+        if (gid == 10) { /* Apply / Renew */
+            net_ini_save(st);
+#ifdef PFS3_FREESTANDING
+            if (st->use_dhcp) {
+                int rc = net_dhcp_acquire(2500);
+                wb_strcpy(st->status, rc == 0 ? "DHCP lease acquired." : "DHCP failed (no wired link/server).");
+            } else {
+                uint32_t ip = bsd_inet_addr(st->ip);
+                uint32_t mk = bsd_inet_addr(st->mask);
+                uint32_t gw = bsd_inet_addr(st->gw);
+                uint32_t dn = bsd_inet_addr(st->dns);
+                net_set_static(ip, mk, gw, dn);
+                wb_strcpy(st->status, "Applied static IPv4 settings.");
+            }
+#else
+            wb_strcpy(st->status, "Saved settings (host preview).");
+#endif
+        } else if (gid == 11) { /* Connect WiFi */
+            net_ini_save(st);
+            wb_strcpy(st->status, "WiFi profile saved; native 802.11/WPA2 driver (e.g. iwlwifi) not yet built.");
+        } else if (gid == 12) { /* Save */
+            net_ini_save(st);
+            net_pref_close(w);
+            return;
+        } else if (gid == 13) { /* Cancel */
+            net_pref_close(w);
+            return;
+        }
+        intuition_redraw_window(w);
+    }
+}
+
+void wb_app_prefs_network(void) {
+    net_pref_st_t *st = (net_pref_st_t *)wb_zalloc(sizeof(net_pref_st_t));
+    if (!st) return;
+    net_ini_load(st);
+    wb_strcpy(st->status, "Network & Wi-Fi settings saved to ENVARC:Sys/network.ini");
+
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget nd = { 16, 56, 18, 16, (STRPTR)"Use DHCP (wired)", NULL, 1, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem td[] = { { GTCB_Checked, st->use_dhcp ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_dhcp = g = CreateGadgetA(CHECKBOX_KIND, g, &nd, td);
+
+    struct NewGadget ni = { 96, 80, 144, 20, (STRPTR)"IP Addr:", NULL, 2, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem ti[] = { { GTST_String, (IPTR)st->ip }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
+    st->g_ip = g = CreateGadgetA(STRING_KIND, g, &ni, ti);
+    struct NewGadget nm = { 340, 80, 144, 20, (STRPTR)"Netmask:", NULL, 3, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tm[] = { { GTST_String, (IPTR)st->mask }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
+    st->g_mask = g = CreateGadgetA(STRING_KIND, g, &nm, tm);
+    struct NewGadget ng = { 96, 106, 144, 20, (STRPTR)"Gateway:", NULL, 4, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tg[] = { { GTST_String, (IPTR)st->gw }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
+    st->g_gw = g = CreateGadgetA(STRING_KIND, g, &ng, tg);
+    struct NewGadget nns = { 340, 106, 144, 20, (STRPTR)"DNS:", NULL, 5, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tns[] = { { GTST_String, (IPTR)st->dns }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
+    st->g_dns = g = CreateGadgetA(STRING_KIND, g, &nns, tns);
+
+    struct NewGadget ns = { 96, 184, 200, 20, (STRPTR)"WiFi SSID:", NULL, 6, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem ts[] = { { GTST_String, (IPTR)st->wifi_ssid }, { GTST_MaxChars, 62 }, { TAG_DONE, 0 } };
+    st->g_ssid = g = CreateGadgetA(STRING_KIND, g, &ns, ts);
+    struct NewGadget nsc = { 370, 184, 114, 20, (STRPTR)"Sec:", NULL, 7, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tsc[] = { { GTCY_Labels, (IPTR)g_wifi_sec_lbls }, { GTCY_Active, (IPTR)(st->wifi_sec % 4) }, { TAG_DONE, 0 } };
+    st->g_sec = g = CreateGadgetA(CYCLE_KIND, g, &nsc, tsc);
+    struct NewGadget np = { 96, 210, 200, 20, (STRPTR)"Password:", NULL, 8, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tp[] = { { GTST_String, (IPTR)st->wifi_psk }, { GTST_MaxChars, 62 }, { TAG_DONE, 0 } };
+    st->g_psk = g = CreateGadgetA(STRING_KIND, g, &np, tp);
+    struct NewGadget nwa = { 316, 212, 18, 16, (STRPTR)"Auto-Connect", NULL, 9, PLACETEXT_RIGHT, NULL, NULL };
+    struct TagItem twa[] = { { GTCB_Checked, st->wifi_auto ? 1U : 0U }, { TAG_DONE, 0 } };
+    st->g_wauto = g = CreateGadgetA(CHECKBOX_KIND, g, &nwa, twa);
+
+    struct NewGadget ba = { 16, 248, 112, 22, (STRPTR)"Apply / DHCP", NULL, 10, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ba, NULL);
+    struct NewGadget bw = { 142, 248, 116, 22, (STRPTR)"Save WiFi", NULL, 11, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bw, NULL);
+    struct NewGadget bsv = { 272, 248, 100, 22, (STRPTR)"Save", NULL, 12, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bsv, NULL);
+    struct NewGadget bcn = { 386, 248, 100, 22, (STRPTR)"Cancel", NULL, 13, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &bcn, NULL);
+    st->glist = glist;
+
+    struct TagItem wt[] = {
+        { WA_Left, 220 }, { WA_Top, 136 }, { WA_Width, 520 }, { WA_Height, 348 },
+        { WA_Title, (IPTR)"Network & Wi-Fi Preferences" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnRedraw = net_pref_draw; w->OnEvent = net_pref_ev; w->OnClose = net_pref_close; }
+    else { FreeGadgets(glist); wb_free(st); }
+    intuition_redraw_all();
+}
+
 static const pref_cli_desc_t g_pref_cli_table[] = {
     { "font",       "font.prefs",       wb_pref_load_font,       wb_pref_save_font,       wb_app_prefs_font },
+    { "menu",       "menu.prefs",       wb_pref_load_menu,       wb_pref_save_menu,       wb_app_prefs_menu },
+    { "usb",        "usb.prefs",        NULL,                    NULL,                    wb_app_prefs_usb },
+    { "network",    "network.prefs",    NULL,                    NULL,                    wb_app_prefs_network },
+    { "wifi",        "network.prefs",    NULL,                    NULL,                    wb_app_prefs_network },
+    { "bluetooth",   "bluetooth.prefs",  NULL,                    NULL,                    wb_app_prefs_bluetooth },
+    { "joypad",      "joypad.prefs",     NULL,                    NULL,                    wb_app_prefs_joypad },
+    { "controller",  "joypad.prefs",     NULL,                    NULL,                    wb_app_prefs_joypad },
+    { "shares",      "shares.prefs",     NULL,                    NULL,                    wb_app_prefs_shares },
+    { "netannounce", "shares.prefs",     NULL,                    NULL,                    wb_app_prefs_shares },
+    { "devicesetup", "devicesetup.prefs",NULL,                    NULL,                    wb_app_prefs_devicesetup },
+    { "x86apps",     "x86apps.prefs",    NULL,                    NULL,                    wb_app_prefs_x86apps },
+    { "x64apps",     "x86apps.prefs",    NULL,                    NULL,                    wb_app_prefs_x86apps },
     { "palette",    "palette.prefs",    wb_pref_load_palette,    wb_pref_save_palette,    wb_app_prefs_palette },
     { "wbpattern",  "wbpattern.prefs",  wb_pref_load_wbpattern,  wb_pref_save_wbpattern,  wb_app_prefs_wbpattern },
     { "screenmode", "screenmode.prefs", wb_pref_load_screenmode, wb_pref_save_screenmode, wb_app_prefs_screenmode },

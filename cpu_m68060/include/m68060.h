@@ -458,6 +458,18 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define CPUCTL_MMU_ENFORCER   (1U << 0) /* Guard page 0 (except reads of $0004..$0007) */
 #define CPUCTL_MMU_FASTROM    (1U << 1) /* Write-protect shadowed Kickstart ROM */
 
+/* PV_X64 ($FF00E000): Supervised Native x86_64 App Host & Inter-CPU Message Ports */
+#define PV_X64_BASE           0xFF00E000U
+#define PV_X64_MAGIC          0x00U /* RO: 0x58363450 ("X64P") */
+#define PV_X64_COUNT          0x04U /* RO: registered x64 app count */
+#define PV_X64_CMD            0x08U /* WO: 1=INFO,2=AUTH,3=CAPS,4=SUSP,5=MSG,6=AREXX */
+#define PV_X64_ARG0           0x0CU /* RW: app index */
+#define PV_X64_ARG1           0x10U /* RW: arg (auth/caps/susp/op) */
+#define PV_X64_BUF_PA         0x14U /* RW: guest phys buffer */
+#define PV_X64_LEN            0x18U /* RW: buffer length (req_len in low 16, max in high 16 for MSG/AREXX) */
+#define PV_X64_RES            0x1CU /* RO: result (>=0 bytes, -1 err, -2 denied) */
+#define PV_X64_MAGIC_VAL      0x58363450U
+
 void m68060_set_compat_profile(m68060_cpu_t *cpu, uint32_t profile);
 
 #ifdef __cplusplus

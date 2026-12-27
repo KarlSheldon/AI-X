@@ -175,13 +175,50 @@ static int out_str_to_file_or_con(const char *to_path, const char *buf, uint32_t
 }
 
 /* ==================== Dir ==================== */
-static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs, int only_files, int inter, int depth) {
+static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs, int only_files, int inter, int wide, int depth) {
     if (depth > 8) return;
     fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
     if (!ents) return;
     int n = vfs_readdir(dir, ents, 128);
     if (n < 0) { k68_free(ents); return; }
     sort_dirents_str(ents, n, "D");
+    if (wide && !inter) {
+        if (depth > 0) kcon_printf("\n%s:\n", dir);
+        int col = 0;
+        const int col_w = 19;
+        const int cols = 4;
+        for (int i = 0; i < n; i++) {
+            if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
+            if (only_dirs && !ents[i].is_dir) continue;
+            if (only_files && ents[i].is_dir) continue;
+            char cell[64];
+            if (ents[i].is_dir) k68_snprintf(cell, sizeof(cell), "[%s]", ents[i].name);
+            else k68_snprintf(cell, sizeof(cell), "%s", ents[i].name);
+            int clen = (int)k68_strlen(cell);
+            kcon_puts(cell);
+            col++;
+            if (col >= cols) {
+                kcon_putc('\n');
+                col = 0;
+            } else {
+                int pad = col_w - clen;
+                if (pad < 1) pad = 1;
+                for (int p = 0; p < pad; p++) kcon_putc(' ');
+            }
+        }
+        if (col > 0) kcon_putc('\n');
+        if (all) {
+            for (int i = 0; i < n; i++) {
+                if (ents[i].is_dir) {
+                    if (only_dirs && !ents[i].is_dir) continue;
+                    char sub[256]; dos_join_amiga(dir, ents[i].name, sub, sizeof(sub));
+                    dir_walk(sub, NULL, 1, only_dirs, only_files, inter, 1, depth + 1);
+                }
+            }
+        }
+        k68_free(ents);
+        return;
+    }
     for (int i = 0; i < n; i++) {
         if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
         if (only_dirs && !ents[i].is_dir) continue;
@@ -205,15 +242,34 @@ static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_
         }
         if (all && ents[i].is_dir) {
             char sub[256]; dos_join_amiga(dir, ents[i].name, sub, sizeof(sub));
-            dir_walk(sub, NULL, 1, only_dirs, only_files, inter, depth + 1);
+            dir_walk(sub, NULL, 1, only_dirs, only_files, inter, 0, depth + 1);
         }
     }
     k68_free(ents);
 }
 
 int dcmd_dir(const char *args) {
-    LONG arr[6];
-    APTR ra = parse_cmd_args("DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S", arr, 6, args);
+    char cleaned[384];
+    int wide = 0;
+    size_t co = 0;
+    const char *p = args ? args : "";
+    while (*p && co + 2 < sizeof(cleaned)) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *st_tok = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        size_t tl = (size_t)(p - st_tok);
+        if (tl == 2 && (st_tok[0] == '/' || st_tok[0] == '-') && (st_tok[1] == 'w' || st_tok[1] == 'W')) {
+            wide = 1;
+            continue;
+        }
+        if (co > 0) cleaned[co++] = ' ';
+        for (size_t i = 0; i < tl && co + 1 < sizeof(cleaned); i++) cleaned[co++] = st_tok[i];
+    }
+    cleaned[co] = '\0';
+
+    LONG arr[7];
+    APTR ra = parse_cmd_args("DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S,WIDE/S", arr, 7, cleaned);
     if (!ra) { kcon_puts("DIR: bad arguments\n"); return 10; }
     const char *spec = arr[0] ? (const char *)(uintptr_t)arr[0] : g_cwd;
     const char *opt = arr[1] ? (const char *)(uintptr_t)arr[1] : "";
@@ -221,11 +277,13 @@ int dcmd_dir(const char *args) {
     int only_dirs = arr[3] ? 1 : 0;
     int only_files = arr[4] ? 1 : 0;
     int inter = arr[5] ? 1 : 0;
+    if (arr[6]) wide = 1;
     for (const char *s = opt; *s; s++) {
         if (*s == 'a' || *s == 'A') all = 1;
         else if (*s == 'd' || *s == 'D') only_dirs = 1;
         else if (*s == 'f' || *s == 'F') only_files = 1;
         else if (*s == 'i' || *s == 'I') inter = 1;
+        else if (*s == 'w' || *s == 'W') wide = 1;
     }
     char dir[256], pat[128], pbuf[256];
     if (dos_has_wildcard(spec)) {
@@ -233,7 +291,7 @@ int dcmd_dir(const char *args) {
         dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
         fs_stat_t st;
         if (vfs_stat(dir, &st) != 0) { dos_free_args(ra); g_ioerr = 205; return 10; }
-        dir_walk(dir, pbuf, all, only_dirs, only_files, inter, 0);
+        dir_walk(dir, pbuf, all, only_dirs, only_files, inter, wide, 0);
     } else {
         dos_resolve_rel(spec, dir, sizeof(dir));
         fs_stat_t st;
@@ -241,7 +299,7 @@ int dcmd_dir(const char *args) {
             kcon_printf("Could not open directory '%s'\n", spec);
             dos_free_args(ra); g_ioerr = 205; return 10;
         }
-        dir_walk(dir, NULL, all, only_dirs, only_files, inter, 0);
+        dir_walk(dir, NULL, all, only_dirs, only_files, inter, wide, 0);
     }
     dos_free_args(ra);
     return 0;

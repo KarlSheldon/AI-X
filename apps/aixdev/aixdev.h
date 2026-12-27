@@ -89,6 +89,11 @@ int aix_convert_project(const char *src_path, const char *out_dir,
 /* Project & Build helper (aixdev_project.c) */
 int aix_proj_load(const char *path, aix_project_t *proj);
 int aix_proj_save(const aix_project_t *proj);
+int aix_parse_err_line(const char *log);
+int aix_make_file_cmd(const char *path, aix_lang_t lang, char *out_cmd, size_t cmd_cap,
+                      char *out_bin, size_t bin_cap);
+int aix_make_project_cmd(const aix_project_t *proj, int rebuild, char *out_cmd, size_t cmd_cap,
+                         char *out_bin, size_t bin_cap);
 int aix_build_file(const char *path, aix_lang_t lang, char *out_log, size_t log_cap,
                    int *out_err_line, char *out_bin, size_t bin_cap);
 int aix_build_project(const aix_project_t *proj, int rebuild, char *out_log, size_t log_cap,
