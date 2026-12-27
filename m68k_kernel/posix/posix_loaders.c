@@ -10603,7 +10603,7 @@ int hunk_amiga_exec(const char *path, const char *args) {
 
     char pdir[256];
     hunk_parent_dir(path, pdir, sizeof(pdir));
-    BPTR prog_lock = pdir[0] ? dos_Lock(pdir, -2) : 0;
+    BPTR prog_lock = dos_Lock(pdir[0] ? pdir : (g_cwd[0] ? g_cwd : "SYS:"), -2);
     BPTR old_home = dos_SetProgramDir(prog_lock);
     char old_name[128]; old_name[0] = '\0';
     (void)dos_GetProgramName(old_name, sizeof(old_name));

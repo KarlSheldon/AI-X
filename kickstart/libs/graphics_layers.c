@@ -1701,7 +1701,7 @@ static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *
     if (count < 0) count = (int)wb_strlen(str);
     if (count == 0) return;
     struct TextFont *tf = get_rp_font(rp);
-    if (!tf || !tf->tf_RenderGlyph) return;
+    if (!tf || !wb_font_is_native(tf) || !tf->tf_RenderGlyph) return;
     BOOL draw_bg = (draw_mode & JAM2) != 0;
     BOOL inv = (draw_mode & INVERSVID) != 0;
     BOOL comp = (draw_mode & COMPLEMENT) != 0;
@@ -1852,7 +1852,7 @@ void GfxText(struct RastPort *rp, const char *str, ULONG count) {
 WORD TextLength(struct RastPort *rp, const char *str, ULONG count) {
     if (!str) return 0;
     struct TextFont *tf = get_rp_font(rp);
-    if (!tf || !tf->tf_RenderGlyph) return (WORD)(count * 8);
+    if (!tf || !wb_font_is_native(tf) || !tf->tf_RenderGlyph) return (WORD)(count * (tf && tf->tf_XSize ? tf->tf_XSize : 8));
     UBYTE style = (UBYTE)(tf->tf_Style | (rp ? rp->AlgoStyle : 0));
     LONG width = 0;
     ULONG prev = 0;
@@ -1900,7 +1900,7 @@ ULONG TextFit(struct RastPort *rp, const char *str, ULONG strLen, struct TextExt
     if (te) wb_memset(te, 0, sizeof(*te));
     if (!str || strLen == 0) return 0;
     struct TextFont *tf = get_rp_font(rp);
-    if (!tf || !tf->tf_RenderGlyph) return 0;
+    if (!tf || !wb_font_is_native(tf) || !tf->tf_RenderGlyph) return 0;
     UWORD h = tf->tf_YSize;
     UWORD bl = tf->tf_Baseline;
     ULONG max_w = constrainingBitWidth;

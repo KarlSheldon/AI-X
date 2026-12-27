@@ -736,6 +736,25 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
             k68_memcpy(vol, in_path, vl); vol[vl] = '\0';
             const char *rest = colon + 1;
             if (*rest == '/') rest++;
+            if (k68_stricmp(vol, "PROGDIR") == 0) {
+                extern int dos_progdir_path(char *out, size_t sz);
+                char pd[256];
+                if (dos_progdir_path(pd, sizeof(pd)) == 0 && pd[0]) {
+                    size_t pl = k68_strlen(pd);
+                    if (rest[0]) {
+                        k68_snprintf(raw, sizeof(raw), "%s%s%s",
+                                     pd, (pl > 0 && pd[pl - 1] == '/') ? "" : "/", rest);
+                    } else {
+                        k68_strncpy(raw, pd, sizeof(raw) - 1);
+                        raw[sizeof(raw) - 1] = '\0';
+                    }
+                    vfs_normalize_path(raw, out, out_sz);
+                    return 0;
+                }
+                /* Fallback to cwd when no program home dir is set */
+                vfs_translate_path(rest, cwd ? cwd : g_cwd, out, out_sz);
+                return 0;
+            }
             if (k68_stricmp(vol, "RAM") == 0) {
                 k68_snprintf(raw, sizeof(raw), rest[0] ? "/ram/%s" : "/ram", rest);
                 vfs_normalize_path(raw, out, out_sz);

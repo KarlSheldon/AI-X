@@ -238,10 +238,65 @@ static dos_lock_t *lock_from_bptr(BPTR b) {
     return lk;
 }
 
+BPTR dos_GetProgramDir(void);
+
+int dos_progdir_path(char *out, size_t sz) {
+    if (!out || sz == 0) return -1;
+    BPTR hd = dos_GetProgramDir();
+    dos_lock_t *lk = lock_from_bptr(hd);
+    if (lk && lk->path[0]) {
+        k68_strncpy(out, lk->path, sz - 1);
+        out[sz - 1] = '\0';
+        return 0;
+    }
+    return -1;
+}
+
 static void resolve_dos_path(const char *in, char *out, size_t sz) {
     if (!out || sz == 0) return;
     if (!in || !in[0]) { vfs_translate_path(g_cwd, NULL, out, sz); return; }
     vfs_translate_path(in, g_cwd, out, sz);
+}
+
+static void dos_posix_to_amiga(const char *px, char *out, size_t sz) {
+    if (!out || sz == 0) return;
+    if (!px || !px[0]) { k68_strncpy(out, "SYS:", sz - 1); out[sz - 1] = '\0'; return; }
+    if (px[0] != '/') {
+        k68_strncpy(out, px, sz - 1);
+        out[sz - 1] = '\0';
+        return;
+    }
+    if (k68_strnicmp(px, "/ram", 4) == 0 && (px[4] == '\0' || px[4] == '/')) {
+        const char *rel = (px[4] == '/') ? px + 5 : "";
+        k68_snprintf(out, sz, "RAM:%s", rel);
+        return;
+    }
+    int mc = vfs_mount_count();
+    char best_dev[24];
+    size_t best_len = 0;
+    best_dev[0] = '\0';
+    for (int i = 0; i < mc; i++) {
+        char dev[24], mp[40]; const char *fsn = NULL;
+        if (vfs_get_mount_info(i, dev, mp, &fsn) != 0) continue;
+        size_t ml = k68_strlen(mp);
+        if (ml > 0 && k68_strnicmp(px, mp, ml) == 0 &&
+            (px[ml] == '\0' || px[ml] == '/' || mp[ml - 1] == '/') && ml >= best_len) {
+            size_t dl = k68_strlen(dev);
+            if (dl > 0 && dev[dl - 1] == ':') dev[--dl] = '\0';
+            k68_strncpy(best_dev, dev, sizeof(best_dev) - 1);
+            best_dev[sizeof(best_dev) - 1] = '\0';
+            best_len = ml;
+        }
+    }
+    if (best_dev[0]) {
+        const char *rel = px + best_len;
+        while (*rel == '/') rel++;
+        k68_snprintf(out, sz, "%s:%s", best_dev, rel);
+    } else {
+        const char *rel = px;
+        while (*rel == '/') rel++;
+        k68_snprintf(out, sz, "SYS:%s", rel);
+    }
 }
 
 static int dos_pipe_find_or_alloc(const char *name, int create) {
@@ -1035,8 +1090,7 @@ BPTR dos_ParentDir(BPTR lock_b) {
 BOOL dos_NameFromLock(BPTR lock_b, STRPTR buf, LONG len) {
     dos_lock_t *lk = lock_from_bptr(lock_b);
     if (!lk || !buf || len <= 1) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
-    k68_strncpy(buf, lk->path, (size_t)len - 1);
-    buf[len - 1] = '\0';
+    dos_posix_to_amiga(lk->path, buf, (size_t)len);
     dos_set_ioerr(0);
     return TRUE;
 }
@@ -1168,8 +1222,7 @@ BPTR dos_CurrentDir(BPTR lock_b) {
     }
     dos_lock_t *lk = lock_from_bptr(lock_b);
     if (lk) {
-        k68_strncpy(g_cwd, lk->path, sizeof(g_cwd) - 1);
-        g_cwd[sizeof(g_cwd) - 1] = '\0';
+        dos_posix_to_amiga(lk->path, g_cwd, sizeof(g_cwd));
         if (pr) pr->pr_CurrentDir = lock_b;
     }
     return old;
@@ -1215,8 +1268,7 @@ BOOL dos_Info(BPTR lock_b, APTR info_data) {
 
 BOOL dos_GetCurrentDirName(STRPTR buf, LONG len) {
     if (!buf || len <= 1) return FALSE;
-    k68_strncpy(buf, g_cwd, (size_t)len - 1);
-    buf[len - 1] = '\0';
+    dos_posix_to_amiga(g_cwd, buf, (size_t)len);
     return TRUE;
 }
 

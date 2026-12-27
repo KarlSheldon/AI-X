@@ -812,7 +812,12 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             gfx_fill_rect_argb(rp, gx + 19, gy + 2, 1, gh - 4, shine);
             gfx_draw_bevel(rp, gx + 5, gy + 5, 9, gh - 10, FALSE, gink, gink);
             gfx_fill_rect_argb(rp, gx + 12, gy + gh / 2, 4, 2, gink);
-            const char *lbl = (ex->gt_Labels && ex->gt_Labels[ex->gt_Value]) ? ex->gt_Labels[ex->gt_Value] : "";
+            const char *lbl = "";
+            if (ex->gt_Labels && ex->gt_Value >= 0) {
+                int lc = 0;
+                while (ex->gt_Labels[lc] && lc < 256) lc++;
+                if (ex->gt_Value < lc) lbl = ex->gt_Labels[ex->gt_Value];
+            }
             gfx_draw_text_argb(rp, gx + 25, gy + (gh + rp->TxHeight) / 2 - 2, lbl, -1, gink, 0, FALSE);
             if (g->GadgetText && g->GadgetText->IText) {
                 WORD lw = TextLength(rp, g->GadgetText->IText, (ULONG)wb_strlen(g->GadgetText->IText));
@@ -1018,11 +1023,13 @@ static void draw_screen_bar(struct Screen *scr) {
         const char *title = (g_active_win && g_active_win->ScreenTitle) ? g_active_win->ScreenTitle :
                             (scr->Title ? scr->Title : "Ai XBench 64 v0.7");
         gfx_draw_text_argb(rp, 10, ty, title, -1, bar_fg, 0, FALSE);
-        LONG tray_w = 0;
-        if (g_tray_draw_cb) tray_w = g_tray_draw_cb(scr, rp, bh);
-        if (g_bar_right[0]) {
-            WORD rw = TextLength(rp, g_bar_right, (ULONG)wb_strlen(g_bar_right));
-            gfx_draw_text_argb(rp, scr->Width - 28 - tray_w - rw, ty, g_bar_right, -1, bar_fg, 0, FALSE);
+        if (scr == g_wb_screen) {
+            LONG tray_w = 0;
+            if (g_tray_draw_cb) tray_w = g_tray_draw_cb(scr, rp, bh);
+            if (g_bar_right[0]) {
+                WORD rw = TextLength(rp, g_bar_right, (ULONG)wb_strlen(g_bar_right));
+                gfx_draw_text_argb(rp, scr->Width - 28 - tray_w - rw, ty, g_bar_right, -1, bar_fg, 0, FALSE);
+            }
         }
         /* Screen depth gadget at top-right */
         intuition_draw_sys_image(rp, SYSIA_Depth, scr->Width - 22, 1, 20, bh - 2, FALSE);

@@ -694,6 +694,7 @@ struct TextFont *font_builtin_topaz(UWORD ysize) {
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
+    wb_font_reg_native(tf);
     return tf;
 }
 
@@ -829,6 +830,7 @@ static struct TextFont *load_hunk_diskfont(const UBYTE *buf, ULONG len, const ch
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
+    wb_font_reg_native(tf);
     return tf;
 }
 
@@ -903,6 +905,7 @@ struct TextFont *font_load_amiga_bitmap(const char *path, const char *name, UWOR
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
+    wb_font_reg_native(tf);
     return tf;
 }
 
@@ -967,6 +970,7 @@ struct TextFont *font_open_bdf_psf(const char *path, UWORD req_ysize, UBYTE styl
         tf->tf_EngineData = d;
         tf->tf_EngineClose = bmp_close;
         tf->tf_RenderGlyph = bmp_render_glyph;
+    wb_font_reg_native(tf);
         return tf;
     }
 
@@ -1094,6 +1098,7 @@ struct TextFont *font_open_bdf_psf(const char *path, UWORD req_ysize, UBYTE styl
     tf->tf_EngineData = d;
     tf->tf_EngineClose = bmp_close;
     tf->tf_RenderGlyph = bmp_render_glyph;
+    wb_font_reg_native(tf);
     return tf;
 }
 
@@ -1131,6 +1136,7 @@ struct TextFont *NewScaledDiskFont(struct TextFont *src, struct TextAttr *dstAtt
         tf->tf_EngineData = d;
         tf->tf_EngineClose = bmp_close;
         tf->tf_RenderGlyph = bmp_render_glyph;
+    wb_font_reg_native(tf);
         return tf;
     }
     struct TextAttr ta = *dstAttr;
@@ -1326,6 +1332,7 @@ struct TextFont *font_open_intellifont(const char *otag_path, const char *type_p
     tf->tf_EngineClose = cgif_close;
     tf->tf_RenderGlyph = cgif_render_glyph;
     tf->tf_KernPair = cgif_kern_pair;
+    wb_font_reg_native(tf);
     return tf;
 }
 
@@ -2089,9 +2096,39 @@ struct TextFont *OpenFont(const struct TextAttr *ta) {
     return OpenDiskFont(ta);
 }
 
+#define WB_NATIVE_FONTS_MAX 128
+static const struct TextFont *g_native_fonts[WB_NATIVE_FONTS_MAX];
+
+void wb_font_reg_native(struct TextFont *tf) {
+    if (!tf) return;
+    for (int i = 0; i < WB_NATIVE_FONTS_MAX; i++) {
+        if (g_native_fonts[i] == tf) return;
+    }
+    for (int i = 0; i < WB_NATIVE_FONTS_MAX; i++) {
+        if (!g_native_fonts[i]) { g_native_fonts[i] = tf; return; }
+    }
+}
+
+void wb_font_unreg_native(struct TextFont *tf) {
+    if (!tf) return;
+    for (int i = 0; i < WB_NATIVE_FONTS_MAX; i++) {
+        if (g_native_fonts[i] == tf) { g_native_fonts[i] = NULL; return; }
+    }
+}
+
+BOOL wb_font_is_native(const struct TextFont *tf) {
+    if (!tf) return FALSE;
+    for (int i = 0; i < WB_NATIVE_FONTS_MAX; i++) {
+        if (g_native_fonts[i] == tf) return TRUE;
+    }
+    return FALSE;
+}
+
 void CloseFont(struct TextFont *tf) {
     if (!tf) return;
     if (tf->tf_Accessors > 0) { tf->tf_Accessors--; return; }
+    if (!wb_font_is_native(tf)) return;
+    wb_font_unreg_native(tf);
     if (tf->tf_EngineClose && tf->tf_EngineData) tf->tf_EngineClose(tf->tf_EngineData);
     wb_free(tf);
 }

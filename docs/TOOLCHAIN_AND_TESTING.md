@@ -167,6 +167,84 @@ python3 scripts/test_aminet_expanded_qemu.sh --group all --include-ixemul
 - **`ApfelKiste` (`Apfelkiste030`, 1991):** Faults at `pc=0x00f80e96` (`k68_strlen`, `fa=0x2f0000d0`) after `cback.o` detach (bundles legacy `iff.library`/`color.library`).
 - **`Gzip` / `Wget` (`--include-ixemul`):** Require full upstream Geek Gadgets `ixemul.library` v48+ (direct negative vectors past `-1008`).
 
+### Wave 5 Compatibility Audit (60 User-Requested Aminet Packages, `scripts/test_aminet_wave5_qemu.sh`)
+
+All 60 user-requested Aminet archives were downloaded to `/tmp/aminet_w5_probe/` (never committed to git; legacy `[lh1]` archives `PROCALC.lzh` and `AnimPoint10.lha` extracted with `lhasa`), staged onto a 256 MiB FAT32 test disk (`AMINW5` as `DF1:`), and tested on x64 QEMU Q35+OVMF.
+
+#### Verified Results (All 60 Packages Accounted For)
+
+| Category | Package | Status | MMU | Notes |
+|---|---|---|---|---|
+| CLI / Dev | `MicroPython` | PASS | 0 | Runs `hello.py` -> `PY_W5_OK 4`; prompt stays AmigaDOS (`1.DH0:>`) |
+| CLI / Dev | `Python20` (`Python_030`) | PASS | 0 | Runs `hello.py` -> `('PY_W5_OK', 4)` |
+| CLI / Dev | `NRCOBOL` | PASS | 0 | Prints full ANSI usage banner |
+| CLI / Dev | `AKCC` (`HunkShow 6.1`) | PASS | 0 | Decodes `DF1:Act/act` hunk executable cleanly |
+| CLI / Dev | `DesignerSource` (`sizes`) | PASS | 0 | Prints 7 NDK struct sizes (`106, 232, 170, 252, 240, 952, 2382`) |
+| CLI / Dev | `gtlayout.lha` (`v47.2`) | PASS | 0 | `LoadModule RAM:gtlayout.library` + `Version` -> `47.2` |
+| CLI / Dev | `AccessTask` (`act ?`) | PASS | 0 | `No Task named '?' found.` |
+| CLI / Dev | `SmartPrompt` | PASS | 0 | `SmartPrompt: No $SPROMPT variable found!` |
+| CLI / Net | `atheros5000.lha` | PASS / HW | 0 | `wpa_passphrase` computes real PBKDF2 PSK; NIC driver is physical PCI/PCMCIA hardware-only |
+| CLI / Arc | `ccb.lha` (`DMSDescript v1.1`) | PASS | 0 | Prints ANSI color usage (`CompressorControlBox V2.3E` prints `utility.library Object not found`) |
+| CLI / Sci | `ASpice` (`SPICE 2G.6`) | RUN | 0 | With `Stack 30000` + `SPICE MOSAMP`, reads `MOSAMP.INP` and runs DC transfer analysis (times out at 30s; real run takes ~725s) |
+| CLI / ARexx | `arexxwebserver.lha`, `FileInfo.lha` | RUN | 0 | ARexx script packages; files staged and `RX` verified (`rx` server loop not exercised) |
+| CLI / Dev | `aqb-0.8.2.lha` (`aqb -h`) | TIMEOUT | 0 | Times out with zero output on `-h` |
+| CLI / Boot | `Guardhound.lha` | TIMEOUT | 0 | 316 B infinite-loop watchdog TSR (`Run >NIL: Guardhound`, no exit mechanism by design) |
+| GUI / Biz | `Bud111` (`Bud v1.11`) | PASS | 0 | Full crisp GUI window (`No budget opened`, listview + all action buttons) |
+| GUI / Biz | `Organise` (`installer_2 2.15`) | PASS | 0 | Prints full Installer USAGE cleanly (`RC=0`) |
+| GUI / Biz | `AnalytiCalc` (`Analy`) | PASS | 0 | After answering `Y`, renders full 42×7 ANSI spreadsheet |
+| GUI / Biz | `TurboCalc35`, `TurboCalc4`, `TurboCalc5` | RUN | 0 | Decoded `DisplayAlert`: `"There is not enough memory to open a window or execute the desired command."` (`RC=0`) |
+| GUI / Biz | `ProCalc` | RUN | 0 | Exits silently with `RC=0` (no window opened) |
+| GUI / Biz | `CBdemo` (`checks`) | CRASH | 1 | Opens custom screen + `"About Checks and Balances"` window, then faults in `DrawImage` (`a2=0xf8026200` from vector 4 at `0x11`, NULL deref) |
+| GUI / Web | `Amelinium` (`Amelinium_060`) | RUN | 0 | Loads with `HIGHMEM FAST 64` (`F:63/80M`) and opens window cleanly (failed `Unknown command` in default 7 MiB free ExecPool) |
+| GUI / Web | `AWeb34`, `AmiFire` | RUN | 0 | Run/exit without faults (`AmiFire` documents `AmiSSL 5` + 8 MB Fast RAM requirement) |
+| GUI / Dev | `ClassActDemo` | PASS | 0 | Opens `"ClassAct Demonstration"` window cleanly |
+| GUI / Dev | `Emperor` | RUN | 0 | Opens requester (`"Fatal initialization error 2: Emperor couldn't open message port !"`) |
+| GUI / Dev | `BGUIBuilder` | RUN | 0 | Fixed `TextLength` non-native `TextFont` crash (`0x57575757`); now runs with `MMU=0` |
+| GUI / Dev | `AmiBlitz2` (`amiblitz2`) | RUN | 0 | Fixed crash by launching `amiblitz2` instead of standalone `ped`; opens clean custom screen (`MMU=0`) |
+| GUI / Dev | `MUIBuilder` | CRASH | 1 | Faults in SAS/C `Seek` (`pc=0xd0853dd4`, `fa=0x128a3638`, invalid fd `0x420391d4`) |
+| GUI / Dev | `AmiBlitz3` | CRASH | 1 | Faults at `fa=0x494e4647` (`"INFO" - 8`) even with `HIGHMEM FAST 64` (`pc=0x800401a6`) |
+| GUI / 3D | `A-Render` (`DEFINE`) | PASS | 0 | Prints full usage message cleanly |
+| GUI / 3D | `Cinema4D` | RUN | 0 | Clean `"Not enough free memory"` requester (even with `HIGHMEM FAST 64`; likely checks `MEMF_CHIP` / Fast threshold) |
+| GUI / Gfx | `ChronoPaint` | PASS | 0 | Opens `"Chrono Paint - (unnamed)"` window with scrollbars and slider |
+| GUI / Gfx | `DiamondBOX` | RUN | 0 | Clean requester (`"Can't find file: MY SELF!!"`) |
+| GUI / Disk | `AmiPC` (`AmiPC BiBack v1.26`) | PASS | 0 | Full crisp GUI window with pixel logo + `Backup`/`Restore`/`Options`/`Quit` |
+| GUI / Emu | `A-CPC` (`A-CPC_Fastest`) | RUN | 0 | Clean requester (`"Config filename not specified."`) |
+| GUI / Emu | `AmigaZ80` | PASS | 0 | Prints full CLI option reference cleanly |
+| GUI / Emu | `ABeeb` | RUN | 0 | Runs/exits silently (`RC=0`) |
+| GUI / Math | `Abacus` (`Abacus 1.0β`) | PASS | 0 | Full crisp hex/dec scientific calculator GUI |
+| GUI / Lang | `JVP` (`JVP_DEMO`) | RUN | 0 | Opens custom 640×256 screen; prints `"Menu file not open! Freemem failed"` |
+| GUI / Util | `RscManager` (`Resources Manager`) | PASS | 0 | Full crisp tabbed MUI UI (`Used`/`Available`, listviews, cycle gadget, buttons) |
+| GUI / Util | `CPU060Ctl` (`CPU '060 Control`) | PASS | 0 | Clean cache-mode requester (`'060 Defaults`/`Stock A1200`/`All Off`) |
+| GUI / Arc | `BurnGUI` | PASS | 0 | Full tabbed MUI UI + logo (minor right-edge horizontal clipping) |
+| GUI / Util | `Chameleon` | RUN | 0 | Clean requester (`LIB - info $0`; requires 3rd-party `wbstart.library`) |
+| GUI / Util | `AppTrashcan` | RUN | 0 | Prints `"This program can only be run from the Workbench."` |
+| GUI / Boot | `AmiClock` | PASS | 0 | Crisp analog clock window with live date (`27/12/2026`) |
+| GUI / Boot | `WBSP_Prefs` (`WBStartup+Prefs`) | RUN | 0 | Clean requester (`"Couldn't lock directory."`) |
+| GUI / Boot | `CaBoom`, `PPrefs` | RUN | 0 | Run/exit without faults |
+| GUI / Boot | `ToolsDaemon` (`ToolsPrefs 2.1a`) | CRASH | 1 | Opens window, then hits same `k68_strlen` crash (`pc=0x00f80e96`, `fa=0x2f0000d0`, from `gfx_draw_text_mode`) as Wave 4 `ApfelKiste` |
+| GUI / Cdity | `AssignZ V2.10` | RUN | 0 | Clean requester (`"Could not open configfile!"`) |
+| GUI / Cdity | `BExchange 1.2` | RUN | 0 | Window opens cleanly (`MMU=0`) |
+| GUI / Cdity | `AddPower`, `AltTab`, `AnimPoint` | RUN | 0 | Run/exit without faults |
+| Non-runnable | `AmiDock.lha` (1991, Gary Knight) | N/A | — | Archive contains **no executable** (icons, brushes, config, `arp.library`, docs only) |
+| Docs-only | `Prism2SP.lha` | N/A | — | Documentation/guide only (no binary) |
+| HW-only | `xircomce2.lha` | N/A | — | Physical PCMCIA SANA-II NIC driver (`xircomce2.device`, `pccard.library`) |
+
+#### OS / ABI / Library Fixes Landed (Wave 5)
+
+1. **`dos_posix_to_amiga()` path conversion** (`kickstart/libs/dos_lib.c`) — `NameFromLock()`, `CurrentDir()`, and `GetCurrentDirName()` now convert POSIX paths back to AmigaDOS `VOL:path` form, eliminating `/mnt/df1/...` prompt leaks (verified with `MicroPython`).
+2. **`PROGDIR:` resolution across VFS & Exec** (`kickstart/libs/dos_lib.c`, `m68k_kernel/vfs/console_blk_vfs.c`, `m68k_kernel/posix/posix_loaders.c`) — exported `dos_progdir_path()`, handled `PROGDIR:` inside `vfs_translate_path()` (covering `dos.library`, `OpenLibrary`, `OpenDevice`, and locale catalogs), and set fallback `pr_HomeDir` lock to `g_cwd` in `hunk_amiga_exec()`.
+3. **Amiga `DisplayAlert()` record decoding** (`kickstart/libs/os32_intuition_ext.c`) — decodes standard binary Alert records (`UWORD x`, `UBYTE y`, NUL-terminated text, `UBYTE cont`) instead of truncating at the leading `0x00` byte (revealed TurboCalc's real error message).
+4. **Native `TextFont` pointer registry** (`kickstart/include/graphics/text.h`, `kickstart/libs/font_amiga_bullet.c`, `kickstart/libs/font_ttf_otf.c`, `kickstart/libs/graphics_layers.c`) — added `wb_font_reg_native()` / `wb_font_unreg_native()` / `wb_font_is_native()` so `TextLength()`, `TextFit()`, `gfx_draw_text_mode()`, and `CloseFont()` never dereference past offset 52 on third-party `struct TextFont` structs (eliminated `BGUIBuilder`'s `0x57575757` crash).
+5. **GadTools NDK compliance** (`kickstart/libs/gadtools_asl.c`, `kickstart/libs/intuition_lib.c`) — populated/freed `MenuItem->ItemFill` (`struct IntuiText *`) in `CreateMenusA()`/`FreeMenus()`, guarded `SpecialInfo` freeing in `FreeGadgets()` to string/integer gadgets, ignored `GTLV_Labels == ~0UL` detach sentinels, and bounds-checked `CYCLE_KIND` active label indices.
+6. **Custom screen title bars** (`kickstart/libs/intuition_lib.c`) — restricted the Workbench status tray and right-side bar text to `scr == g_wb_screen` so custom app screens (`AmiBlitz2`, `CBdemo`, `JVP`) keep clean title bars.
+
+#### Known Gaps (Wave 5)
+
+- **`ToolsDaemon` (`ToolsPrefs 2.1a`) & `ApfelKiste`:** Both fault at `pc=0x00f80e96` (`k68_strlen` called from `gfx_draw_text_mode`, `fa=0x2f0000d0`).
+- **`CBdemo` (`checks`), `MUIBuilder`, `AmiBlitz3`:** Fault in app code (`CBdemo`: NULL deref at offset 17 in `DrawImage`; `MUIBuilder`: invalid SAS/C `fd=0x420391d4` in `Seek`; `AmiBlitz3`: `"INFO" - 8`).
+- **`TurboCalc 3.5/4/5` & `Emperor`:** Report out-of-memory / message-port init errors cleanly (`MMU=0`).
+- **`Chameleon`:** Requires third-party `wbstart.library`.
+
 And VM image outputs produced in `build/linux-full/`:
 - `AmigaOS68k-AmigaDOS-USB.img` (GPT UEFI bootable USB image)
 - `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)
