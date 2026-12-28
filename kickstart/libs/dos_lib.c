@@ -1818,6 +1818,7 @@ static const char *ra_next_tok(const char **p, char *out, size_t sz, int *err) {
     } else {
         while (*s && *s != ' ' && *s != '\t' && *s != '\r' && *s != '\n') {
             if (i + 1 < sz) out[i++] = *s;
+            if (*s == '=' && s[1] == '"') { s++; break; }
             s++;
         }
     }
@@ -1888,24 +1889,30 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
         /* Keyword check (including unquoted KEYWORD=VALUE) */
         char *eq = NULL;
         const char *inline_val = NULL;
+        int kw = -1;
         if (!was_quoted) {
             eq = (char *)k68_strchr(tok, '=');
             if (eq && eq > tok) *eq = '\0';
             else eq = NULL;
-        }
-        int kw = -1;
-        for (int i = 0; i < n; i++) {
-            if (opt_match(&opts[i], tok)) { kw = i; break; }
-        }
-        if (eq) {
-            if (kw >= 0 && !opts[kw].is_s && !opts[kw].is_t) {
-                inline_val = eq + 1;
-            } else if (kw < 0) {
-                *eq = '='; /* Restore so filenames/values containing '=' stay intact */
+            for (int i = 0; i < n; i++) {
+                if (opt_match(&opts[i], tok)) { kw = i; break; }
+            }
+            if (eq) {
+                if (kw >= 0 && !opts[kw].is_s && !opts[kw].is_t) {
+                    inline_val = (eq[1] != '\0') ? (eq + 1) : NULL;
+                } else {
+                    *eq = '='; /* Restore so filenames/values containing '=' stay intact */
+                    kw = -1;
+                }
             }
         }
         if (kw >= 0) {
-            if (opts[kw].is_s || opts[kw].is_t) {
+            if (opts[kw].is_t) {
+                array[kw] = array[kw] ? 0L : -1L;
+                filled[kw] = 1;
+                continue;
+            }
+            if (opts[kw].is_s) {
                 array[kw] = -1L; /* DOSTRUE */
                 filled[kw] = 1;
                 continue;
@@ -1934,7 +1941,13 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 goto done;
             }
             if (opts[kw].is_n && ra->num_used < 64) {
-                LONG num = (LONG)k68_strtol(val, NULL, 10);
+                char *end = NULL;
+                LONG num = (LONG)k68_strtol(val, &end, 10);
+                if (!end || end == val || *end != '\0') {
+                    dos_set_ioerr(ERR_BAD_NUMBER);
+                    dos_free_args(ra);
+                    goto done;
+                }
                 ra->num_pool[ra->num_used] = num;
                 array[kw] = (LONG)(uintptr_t)&ra->num_pool[ra->num_used++];
             } else if (opts[kw].is_m && ra->multi_used + 2 < 64) {
@@ -1992,7 +2005,13 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 filled[pos_slot] = 1;
             }
         } else if (opts[pos_slot].is_n && ra->num_used < 64) {
-            LONG num = (LONG)k68_strtol(tok, NULL, 10);
+            char *end = NULL;
+            LONG num = (LONG)k68_strtol(tok, &end, 10);
+            if (!end || end == tok || *end != '\0') {
+                dos_set_ioerr(ERR_BAD_NUMBER);
+                dos_free_args(ra);
+                goto done;
+            }
             ra->num_pool[ra->num_used] = num;
             array[pos_slot] = (LONG)(uintptr_t)&ra->num_pool[ra->num_used++];
             filled[pos_slot] = 1;
