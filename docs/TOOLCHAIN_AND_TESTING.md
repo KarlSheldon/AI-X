@@ -322,6 +322,39 @@ All 5 new `.library` files are built as on-disk AmigaDOS Hunk libraries in `libs
 - **`4D-Clock`:** Renders its live-animated shaded 3D clock face and hands cleanly (`MMU=0`), partially overlapped by the covering `Ai X Shell` window at default `WA_Left/WA_Top`.
 - **`Colors-CLI-command.lha`:** AmigaOS 4.1 PowerPC ELF only (`e_machine=20`).
 
+### POSIX.1 & glibc 2.39 Linux/m68k Compliance Audit
+
+A full audit of `m68k_kernel/posix/posix_loaders.c` against POSIX.1-2008/2017/2024 and the glibc 2.39 Linux/m68k syscall ABI fixed 14 compliance gaps and expanded `tests/posix_gnu/glibc_compliance_test.c` with 20 new regression checks (bringing the suite to **128 dynamic / 127 static**):
+
+1. **Absolute timeout math (`TIMER_ABSTIME`):** Fixed `SYS_CLOCK_NANOSLEEP`/`64` (validates `clockid`, skips `rem_uva` when `TIMER_ABSTIME`), `SYS_FUTEX`/`64` `FUTEX_WAIT_BITSET`, and `SYS_TIMERFD_CREATE`/`SETTIME`/`64`.
+2. **SysV IPC big-endian m68k ABI & blocking:** Fixed `sysv_write_perm64()` 16-bit big-endian layout (`shm_nattch@+72`, `msg_cbytes@+60`, `msg_qbytes@+68`, `msg_lspid@+72`, `msg_lrpid@+76`, timestamps), cooperative blocking in `semop`/`msgsnd`/`msgrcv` (with `semtimedop` timeout), and `SEM_UNDO` tracking/reversion on exit (`proc_release_resources()`).
+3. **POSIX interval timers:** Added `SYS_TIMER_CREATE..DELETE` (`254..258`) and `SYS_TIMER_GETTIME64/SETTIME64` (`408/409`) ticking in `check_timers_and_sleepers()` with `SI_TIMER` delivery, deleted on exit and `execve`.
+4. **Queued signals (`siginfo_t`):** Added `SYS_RT_SIGQUEUEINFO` (`178`) and `SYS_RT_TGSIGQUEUEINFO` (`331`), propagating `sig_q[]` into `deliver_pending_signals()`, `SYS_RT_SIGTIMEDWAIT`/`64`, and `OF_SIGNALFD` reads (exact m68k `signalfd_siginfo` offsets).
+5. **Signal masks, `sigwait`, `sigaltstack`, `waitid`, `SA_NOCLDWAIT`:** Validated `SYS_RT_SIGPROCMASK` (`how <= 2`, `sigsetsize == 8`), `SYS_RT_SIGTIMEDWAIT`/`64` (cooperative yield, NULL timeout = infinite), `SYS_SIGALTSTACK` (`SS_ONSTACK`), `SYS_WAITID` (`WEXITED|WSTOPPED|WCONTINUED|WNOWAIT`), `SA_NOCLDWAIT`/`SIGCHLD=SIG_IGN` auto-reap in `proc_do_exit()`, and waking `WAIT_IO` waiters even for masked signals.
+6. **Robust mutexes:** Added `SYS_GET_ROBUST_LIST` (`305`) and `proc_walk_robust_list()` (`& ~1U` plus `list_op_pending`).
+7. **Resource limits (`rlimit`):** Persisted `rlim_cur[16]`/`rlim_max[16]` on `proc_t` (inherited across `fork`/`clone`, enforced in `GETRLIMIT`/`UGETRLIMIT`/`SETRLIMIT`/`PRLIMIT64`).
+8. **Credentials & scheduling:** Added saved UID/GID (`suid`/`sgid`), supplementary `groups[16]`/`ngroups`, legacy 16-bit `SYS_SETUID`/`SETGID`/`SETREUID`/`SETREGID` (`23`, `46`, `70`, `71`), and `SYS_NICE` (`34`).
+9. **`fexecve` / `execveat`:** Added `elf_read_src()`, `load_elf_into_proc_ex()`, and `SYS_EXECVEAT` (`355`) supporting in-memory ELF descriptors (`OF_MEMFD`/detached `OF_FILE`).
+10. **`/proc` readlink & `ttyname_r`:** Updated `SYS_READLINK`/`AT` with `/proc/self/` and `/proc/<pid>/{exe,cwd,fd/N}` resolution (enabling glibc `ttyname_r()` on PTYs).
+11. **Filesystem & CPU syscalls:** Added `SYS_FCHMODAT2` (`452`, `AT_SYMLINK_NOFOLLOW` -> `-EOPNOTSUPP` on symlinks), `SYS_FACCESSAT2` mode/flag checks, `SYS_STATFS`/`64` `ENOENT`, `SYS_SYNCFS` (`343`), and `SYS_GETCPU` (`314`).
+12. **Edge-triggered epoll (`EPOLLET`):** Implemented `EPOLLET` tracking in `do_epoll_scan()` and reset pipe `last_events` bits on empty/full transitions inside `wake_pipe_waiters()`.
+13. **Memory management:** Implemented `L_MAP_FIXED_NOREPLACE` and sharing-flag validation in `do_mmap_common()`, `SYS_MADVISE` (`MADV_DONTNEED`), `SYS_MINCORE` (`237`), and `SYS_MEMBARRIER` (`374`).
+14. **`AF_UNIX`, `SOCK_SEQPACKET`, `F_OFD_*`, `F_SETPIPE_SZ`:** Implemented `AF_UNIX` abstract namespace sockets and `L_SOCK_SEQPACKET` across all unix socket paths, plus `F_OFD_GETLK/SETLK/SETLKW` (`36/37/38`, `struct flock64`, `l_pid == 0`, released on `ofile_put()`) and `F_SETPIPE_SZ/GETPIPE_SZ` (`1031/1032`).
+
+#### Verified Results & Section Sizes
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `ctest --test-dir build/linux-full` | PASS (6/6) | Host unit & JIT equivalence suite |
+| `scripts/test_posix_glibc_full_qemu.sh` | PASS (0 MMU faults) | `glibc_compliance_test_dyn`: **128 passed, 0 failed**; `glibc_compliance_test_static`: **127 passed, 0 failed** (excludes dynamic-only `dlopen/dlsym`) |
+| `scripts/test_posix_concurrency_qemu.sh --only posix` | PASS (0 MMU faults) | Native guest `gcc -O0 -pthread`, `[POSIX-CONC] PASS`, `glibc_compliance_test_dyn`: **128 passed, 0 failed** |
+| `scripts/test_compliance_branding_qemu.sh` | PASS (`MMU_FAULTS=0 failures=0`) | `Version` 40.68/40.42 + Ai X branding + LVO suites |
+
+Current `kickstart31.elf` budgets:
+- `.text` + `.data` LMA: `500,306 / 524,288` B (**23,982 B free**)
+- `.extrom`: `1,029,962 / 1,048,576` B (**18,614 B free**)
+- `KRAM` (`.data + .bss`): `1,321,436 / 2,097,152` B (**~757 KiB free**)
+
 And VM image outputs produced in `build/linux-full/`:
 - `AmigaOS68k-AmigaDOS-USB.img` (GPT UEFI bootable USB image)
 - `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)
