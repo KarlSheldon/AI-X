@@ -245,6 +245,59 @@ All 60 user-requested Aminet archives were downloaded to `/tmp/aminet_w5_probe/`
 - **`TurboCalc 3.5/4/5` & `Emperor`:** Report out-of-memory / message-port init errors cleanly (`MMU=0`).
 - **`Chameleon`:** Requires third-party `wbstart.library`.
 
+### Wave 6 — 28-Package User-Requested Aminet Audit (`scripts/test_aminet_wave6_qemu.sh`)
+
+All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe/`, using `lha` for legacy `.lzh`/`.lha` and `7z` fallback for `AMFv07`/`AW2.20-Demo`), staged onto a temporary 256 MiB FAT32 test disk (`AMINW6`, `DF1:`), and tested sequentially under QEMU (`mem=2048M`, `smp=2`, `snapshot=on`). Every GUI screenshot was visually inspected.
+
+| Group | Package | Result | MMU | Notes |
+| --- | --- | --- | ---: | --- |
+| CLI | `bsh.lzh` | PASS | 0 | `bsh.library` copied to `LIBS:`; `bsh/ls DF1:Fixtures` lists files and `bsh/test -f` passes |
+| CLI | `Conman.lha` | PASS | 0 | `conhandler.library` + `ConHandler` staged; `History` reports `"Missing or invalid console handler"` (standard `CON:` active), `SetCMan` exits `0` |
+| CLI | `AmberRAM.lha` | PASS | 0 | Fixed `Mount FROM` for single-device DOSDrivers: `Mount AMBRAM: FROM DF1:Fixtures/AMBRAM` now prints `Mounted AMBRAM: (L:amber-ram-handler pri=5 stack=4096)` / `1 DOSDriver(s)`. `Info AMBRAM:` still reports device not found because `Info` lists mounted VFS volumes rather than unstarted handler processes |
+| CLI | `Blitter.lha` | TIMEOUT | 0 | Launches (`BLITTER-MFM-CODER 1.0 by CRUNCHER/ACUME`, `Free Memory(KB) : 8007`) and waits interactively at `Workspace(KB)   : ` |
+| CLI | `VersCheck.lha` | CRASH | 1 | Prints `err: OpenCatalog` then faults at `pc=0xffffffb2` (`a6=0`, LVO `-78` on NULL `gateway.library` base) even after renaming `gateway.library.060` → `gateway.library` |
+| CLI / WB | `FreeWheel.lha` | RUN / TIMEOUT | 0 | `complist` times out without output; `FreeWheel_020` (with `.info` staged) reports `"Error: Can't create WheelMouse Context"` |
+| Non-68k | `Colors-CLI-command.lha` | N/A | — | Contains an **AmigaOS 4.1 PowerPC ELF** binary (`e_machine=20`); cannot run natively on 68k |
+| GUI / CLI | `VersCheckGUI.lha` | PASS | 0 | Renders clean `"VersCheck GUI"` window with full category listview |
+| GUI / Dir | `AmyTree2022.lha` | PASS | 0 | Renders clean window with dual panes and action buttons (`OpenNode`, `CloseNode`, `Search`, `New Tree`, `ViewDT`, etc.; slight top-left title clipping with `XEN` font) |
+| GUI / Dir | `G3Files-1.0.2.lha` | PASS | 0 | Full crisp custom-screen two-panel file manager (`df1:G3Files` & `/:sys`, F1–F10 bar) |
+| GUI / Dir | `MCAmigaXPE.lha` | PASS | 0 | With `HIGHMEM FAST 64`, renders crisp `"MyCommander Amiga X-Phile Edition 1.1"` two-panel clone (`sys:` & `ram:`) |
+| GUI / Dir | `Ordering_v1.18.lha` (`OrderingPrefs`) | PASS | 0 | Fixed NDK `struct Locale` crash (`fa=0x69736800`, `"ish\0"`); now opens full custom-screen `"Ordering Preferences Editor v. 1.18"` |
+| GUI / Dir | `Ordering_v1.18.lha` (`Ordering`) | RUN | 0 | Opens `"Ordering request"` requester (`"Ordering is already running ! Do you want to run it again ?"`) on fresh boot |
+| GUI / Dir | `DiskMaster.lha` | RUN | 0 | Exits cleanly with `RC=1` in default Shell setup (see Wave 4 for earlier custom-screen run) |
+| GUI / Bench | `AmigaMARK-amigaos3.lha` | PASS | 0 | With `HIGHMEM FAST 64`, shows `"AmigaMARK · Status"` (`Checking Libraries...`), then MUI requester `"You don't have installed 'mpega.library'."` (`Resume`/`Quit`) |
+| GUI / DT | `2b_mv_os2.lha` | PASS | 0 | Fixed `ObtainDataTypeA_NDK` `DTST_FILE` `BPTR` lock crash (`pc=0x00f80e96`); resolves `DF1:Fixtures/sample.txt` cleanly with `MMU=0` and invokes `C:More` (`Unknown command C:More`) |
+| GUI / CLI | `Argue.lha` | RUN | 0 | Prints `"Bad args. Try to use tooltype/argument TEMPLATE!"` (`RC=0`) when invoked without a valid tooltype/template file |
+| GUI / ARexx | `ARexxSuperviso.lha` (`v1.20`) | PASS | 0 | Fixed `struct ReqToolsBase` (`0x2A..0x3A`) NULL `DOSBase` crash (`pc=0xffffffe2`); renders full GUI |
+| GUI / ARexx | `ArexxSuper.lha` (`v1.10`) | PASS | 0 | Fixed same `struct ReqToolsBase` crash (`pc=0xffffffe2`); renders full GUI |
+| GUI / Time | `AgClock13.lha` | RUN | 0 | Opens compact clock bar at top-left of Workbench screen (`MMU=0`) |
+| GUI / Time | `4D-Clock.lha` | RUN | 0 | Cleanly exits `RC=0`: `"Failed to open 'agl.library'"` (3rd-party GL library not bundled) |
+| GUI / WB | `2b_Spiral.lha` | CRASH | 1 | With config copied to `ENV:`, faults at `pc=0xd080c6bc`, `fa=0x0260010c` (reads `Screen->BarLayer` offset `0x14E` from NULL/vector base) |
+| GUI / WB | `AMFv07.lha` | RUN | 0 | Exits `RC=20`: `"failed to init classes."` (requires MUI `Listtree.mcc`, per `AMFv07.readme`) |
+| GUI / WB | `AmiLogo.lha` | RUN | 0 | With `AmiLogo.info` staged, runs and exits cleanly (`RC=0`, `MMU=0`) |
+| GUI / WB | `AmiMemos0.80.lha` | RUN | 0 | Prints `"Run this program from Workbench!"` (`RC=0`; WB-only launch) |
+| GUI / DTP | `AmiBookReader.lha` (9.3 MB) | PASS | 0 | Fixed `HUNK_MAX_BYTES` (`8 MiB` → `32 MiB`); with `HIGHMEM FAST 128`, loads and opens `"AmiBookReader"` window (`F:127/144M`, prints `"Warning: no free signal - starting with default stack."`) |
+| GUI / DTP | `AW2.20-Demo.lha` | RUN | 0 | With `HIGHMEM FAST 64` + `LIBS:` assigned, prints `Cannot open "wizard.library", version 42.` (`RC=900`; investigation open) |
+| GUI / DTP | `mungis.lzh` (`Mungis` & `Mungis_font`) | PASS | 0 | Both open crisp full custom screens (`Demo Mungis 1.0 beta`, `mungis font 1.0` with full drawing palette; `"Unable to read default-..."` requester) |
+| GUI / DTP | `pgs22demo.lha` (`PageStream 2.22 Demo`) | RUN | 0 | With `HIGHMEM FAST 64`, opens full custom `"PageStreamDemo v2.22"` screen (`MMU=0`) |
+
+#### OS / ABI / Library Fixes Landed (Wave 6)
+
+1. **NDK 3.1/3.2 `struct Locale` pointer layout** (`kickstart/include/libraries/locale.h`, `kickstart/libs/keymap_locale_lib.c`, `tests/workbench/test_workbench_subsystems.c`) — replaced inline `char[]` arrays with exact NDK `STRPTR` fields (`0x00`..`0xA7`) backed by private trailing buffers in `struct Locale` so `loc->loc_LocaleName` (`0x00`), `loc->loc_LanguageName` (`0x04`), etc. are real pointers (eliminated `OrderingPrefs`'s `"ish\0"` crash at `0x69736800`).
+2. **`struct ReqToolsBase` v38.x public library base pointers** (`m68k_kernel/sched/exec_core.c`) — sized `reqtools.library` `lib_PosSize = 96` and populated `IntuitionBase` (`0x2A`), `GfxBase` (`0x2E`), `DOSBase` (`0x32`), `GadToolsBase` (`0x36`), and `UtilityBase` (`0x3A`), verified against real `reqtools.library` v38 (eliminated `pc=0xffffffe2` NULL-`DOSBase` crashes in both `ARexxSuperviso` and `ArexxSuper`).
+3. **`HUNK_MAX_BYTES` raised `8 MiB` → `32 MiB`** (`m68k_kernel/posix/posix_loaders.c`) — allows large modern AmigaOS 3.2 hunk executables such as `AmiBookReader` (9.3 MB statically linked MuPDF) to load instead of reporting `Unknown command`.
+4. **`Mount FROM <single-device-DOSDriver>`** (`amigados/shell/amigados.c`) — auto-opens a mount block using the `Mount` device argument (or file stem) when key/value pairs appear without a `DEVNAME:` header line (fixes `Mount AMBRAM: FROM DF1:Fixtures/AMBRAM`).
+5. **`ObtainDataTypeA_NDK()` `DTST_FILE` `BPTR` lock resolution** (`kickstart/libs/datatypes_lib.c`) — resolves `DTST_FILE` (`type == 2`) `BPTR` `FileLock` handles via `dos_NameFromLock()` and rejects non-string `DTST_*` source types instead of calling `ext_is()` on the `BPTR` (eliminated `MultiView_OS2`'s `pc=0x00f80e96` crash).
+
+#### Known Gaps (Wave 6)
+
+- **`VersCheck`:** Still faults at `pc=0xffffffb2` (`a6=0`, LVO `-78` on NULL `gateway.library`) even when `gateway.library.060` is staged as `LIBS:gateway.library`.
+- **`2b_Spiral`:** Faults at `pc=0xd080c6bc` (`fa=0x0260010c`, reading `Screen->BarLayer` offset `0x14E` from a NULL pointer).
+- **`AW2.20-Demo` (`AmigaWriter 2.20`):** Reports `Cannot open "wizard.library", version 42.` despite `wizard.library` 42.100 being staged in `LIBS:`.
+- **`Ordering`:** Reports `"Ordering is already running !"` on fresh boot.
+- **`4D-Clock`, `AmigaMARK`, `AMFv07`:** Require external third-party libraries (`agl.library`, `mpega.library`, MUI `Listtree.mcc`).
+- **`Colors-CLI-command.lha`:** AmigaOS 4.1 PowerPC ELF only (`e_machine=20`).
+
 And VM image outputs produced in `build/linux-full/`:
 - `AmigaOS68k-AmigaDOS-USB.img` (GPT UEFI bootable USB image)
 - `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)

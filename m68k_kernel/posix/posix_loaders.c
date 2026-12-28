@@ -10244,7 +10244,7 @@ int elf32_m68k_exec(const char *path, int argc, char **argv) {
 #define HUNK_RELOC32SHORT 0x03FCU
 #define HUNK_RELRELOC32   0x03FDU
 #define HUNK_MAX_COUNT    256U
-#define HUNK_MAX_BYTES    (8U * 1024U * 1024U)
+#define HUNK_MAX_BYTES    (32U * 1024U * 1024U)
 
 static const char *hunk_basename(const char *path) {
     if (!path) return "";

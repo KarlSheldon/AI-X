@@ -4545,10 +4545,10 @@ int main(int argc, char **argv) {
 
         /* Localized GetLocaleStr & FormatDate (DE/FR/ES/IT) */
         struct Locale lde, lfr, les, lit;
-        memset(&lde, 0, sizeof(lde)); strcpy(lde.loc_LanguageName, "deutsch");
-        memset(&lfr, 0, sizeof(lfr)); strcpy(lfr.loc_LanguageName, "francais");
-        memset(&les, 0, sizeof(les)); strcpy(les.loc_LanguageName, "espanol");
-        memset(&lit, 0, sizeof(lit)); strcpy(lit.loc_LanguageName, "italiano");
+        memset(&lde, 0, sizeof(lde)); lde.loc_LanguageName = (STRPTR)"deutsch";
+        memset(&lfr, 0, sizeof(lfr)); lfr.loc_LanguageName = (STRPTR)"francais";
+        memset(&les, 0, sizeof(les)); les.loc_LanguageName = (STRPTR)"espanol";
+        memset(&lit, 0, sizeof(lit)); lit.loc_LanguageName = (STRPTR)"italiano";
         CHECK(strcmp(GetLocaleStr(&lde, 2), "Montag") == 0 &&
               strcmp(GetLocaleStr(&lde, 15), "Januar") == 0 &&
               strcmp(GetLocaleStr(&lfr, 2), "Lundi") == 0 &&

@@ -1955,6 +1955,7 @@ static struct Library *alloc_lib_with_lvos(const char *name, UWORD ver, UWORD re
     if (k68_stricmp(name, "intuition.library") == 0)     pos_sz = 96;
     else if (k68_stricmp(name, "graphics.library") == 0) pos_sz = 512;
     else if (k68_stricmp(name, "dos.library") == 0)      pos_sz = 96;
+    else if (k68_stricmp(name, "reqtools.library") == 0) pos_sz = 96;
     uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz + 64, MEMF_PUBLIC | MEMF_CLEAR);
     if (!raw) return NULL;
     struct Library *lib = (struct Library *)(raw + neg_sz);
@@ -3330,6 +3331,16 @@ void kickstart_register_all_modules(void) {
     exec_register_library("datatypes/animation.datatype",47,3, "animation.datatype 47.3", NULL, 48);
     exec_register_library("datatypes/amigaguide.datatype",47,3,"amigaguide.datatype 47.3", NULL, 48);
     exec_register_library("reqtools.library",          38, 1436,"reqtools 38.1436 (Clean-Room)", NULL, 156);
+    {
+        uint8_t *rtb = (uint8_t *)exec_find_name(&g_sysbase->LibList, "reqtools.library");
+        if (rtb) {
+            fs_wr32be(rtb + 0x2A, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "intuition.library"));
+            fs_wr32be(rtb + 0x2E, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "graphics.library"));
+            fs_wr32be(rtb + 0x32, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "dos.library"));
+            fs_wr32be(rtb + 0x36, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "gadtools.library"));
+            fs_wr32be(rtb + 0x3A, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "utility.library"));
+        }
+    }
     exec_register_library("openurl.library",           7,  11, "openurl 7.11 (AmigaWeb)", NULL, 120);
     exec_register_library("resource.library",          47, 1,  "resource 47.1 (OS3.2 ReAction)", NULL, 96);
 
