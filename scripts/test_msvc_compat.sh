@@ -120,6 +120,10 @@ check_group "CPU" -Icpu_m68060/include -Ihost_ukernel/include -D_FILE_OFFSET_BIT
 check_group "FS"  -Ifilesystems/include -D_FILE_OFFSET_BITS=64 -- "${FS_SRCS[@]}"
 check_group "WB"  -Ikickstart/include -Iworkbench/include -Ifilesystems/include -- "${WB_SRCS[@]}"
 check_group "NET" -Im68k_kernel/include -DK68_NET_HOST_TEST -- "${NET_SRCS[@]}"
+check_group "WIFI" -Ihost_ukernel/include -DWPA2_HOST_TEST -DWIFI_HOST_TEST -- \
+  host_ukernel/drivers/wpa2.c \
+  host_ukernel/drivers/wifi_drivers.c \
+  tests/net/test_wifi_wpa.c
 check_group "AIXASM" -Iapps/aixasm -Icpu_m68060/include -- \
   apps/aixasm/aixasm_syntax.c \
   apps/aixasm/aixasm_hunk.c \
@@ -248,7 +252,7 @@ for f in host_files:
             print(f"FAIL: unguarded POSIX API in {f}:{i}: {line}", file=sys.stderr)
             fail = 1
 
-# 4. Verify all 5 add_test() entries in CMakeLists.txt are outside if(UNIX)
+# 4. Verify all 7 add_test() entries in CMakeLists.txt are outside if(UNIX)
 cmake_lines = pathlib.Path("CMakeLists.txt").read_text().splitlines()
 if_stack = []
 test_count = 0
@@ -264,13 +268,13 @@ for i, line in enumerate(cmake_lines, 1):
         if any(if_stack):
             print(f"FAIL: add_test inside if(UNIX) at CMakeLists.txt:{i}: {line}", file=sys.stderr)
             fail = 1
-if test_count != 6:
-    print(f"FAIL: expected 6 add_test() entries in CMakeLists.txt, found {test_count}", file=sys.stderr)
+if test_count != 7:
+    print(f"FAIL: expected 7 add_test() entries in CMakeLists.txt, found {test_count}", file=sys.stderr)
     fail = 1
 
 if fail:
     sys.exit(1)
-print(f"[MSVC-COMPAT] Static audits PASSED (0 __attribute__, 0 unguarded POSIX APIs, {test_count}/5 add_test outside if(UNIX))")
+print(f"[MSVC-COMPAT] Static audits PASSED (0 __attribute__, 0 unguarded POSIX APIs, {test_count}/7 add_test outside if(UNIX))")
 PY
 
 if [[ "$FAIL" -ne 0 ]]; then

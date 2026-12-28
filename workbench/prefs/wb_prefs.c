@@ -5130,7 +5130,7 @@ static void net_pref_draw(struct Window *w, struct RastPort *rp) {
     gfx_draw_text_argb(rp, 18, 21, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
     gfx_draw_text_argb(rp, 18, 36, sub, -1, 0xFFDCEBFFU, 0, FALSE);
 
-    gfx_draw_text_argb(rp, 14, 152, "Wi-Fi Profile (WPA/WPA2 driver requires chipset firmware):", -1, 0xFF883300U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 152, "Wi-Fi WPA1(TKIP)/WPA2(CCMP) ready (fw in SYS:Devs/Firmware/):", -1, 0xFF1F4E8CU, 0, FALSE);
     gfx_draw_text_argb(rp, 14, 166, "Ethernet: Intel e1000/e1000e/I219, Realtek RTL8168/8169/8125, VirtIO-Net.", -1, 0xFF333333U, 0, FALSE);
 
     gfx_fill_rect_argb(rp, 10, 294, 488, 18, 0xFF2B4C7EU);
@@ -5163,7 +5163,7 @@ static void net_pref_ev(struct Window *w, struct IntuiMessage *m) {
 #endif
         } else if (gid == 11) { /* Connect WiFi */
             net_ini_save(st);
-            wb_strcpy(st->status, "WiFi profile saved; native 802.11/WPA2 driver (e.g. iwlwifi) not yet built.");
+            wb_strcpy(st->status, "Wi-Fi saved; WPA1/WPA2 ready (stage chipset fw in SYS:Devs/Firmware/).");
         } else if (gid == 12) { /* Save */
             net_ini_save(st);
             net_pref_close(w);

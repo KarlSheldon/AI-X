@@ -73,6 +73,9 @@ static void pci_probe_func(uint8_t bus, uint8_t dev, uint8_t func) {
     d->irq_pin  = (uint8_t)((intr >> 8) & 0xFF);
 
     if (d->header_type == 0) {
+        uint32_t sub = pci_cfg_read32(bus, dev, func, 0x2C);
+        d->subsys_vendor_id = (uint16_t)(sub & 0xFFFFU);
+        d->subsys_id        = (uint16_t)(sub >> 16);
         for (int b = 0; b < 6; b++) {
             uint16_t off = (uint16_t)(0x10 + b * 4);
             uint32_t bar = pci_cfg_read32(bus, dev, func, off);

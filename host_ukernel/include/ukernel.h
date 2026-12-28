@@ -259,6 +259,7 @@ void fb_register_gpu_ops(const gpu_drv_ops_t *ops);
 typedef struct {
     uint8_t  bus, dev, func;
     uint16_t vendor_id, device_id;
+    uint16_t subsys_vendor_id, subsys_id;
     uint8_t  class_code, subclass, prog_if, rev_id;
     uint8_t  header_type, irq_line, irq_pin;
     uint64_t bar[6];

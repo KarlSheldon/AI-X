@@ -145,6 +145,15 @@ if(BUILD_HOST_TESTS)
     target_compile_definitions(test_tcpip_stack PRIVATE K68_NET_HOST_TEST)
     add_test(NAME tcpip_bsdsocket_stack COMMAND test_tcpip_stack)
 
+    add_executable(test_wifi_wpa
+        host_ukernel/drivers/wpa2.c
+        host_ukernel/drivers/wifi_drivers.c
+        tests/net/test_wifi_wpa.c
+    )
+    target_include_directories(test_wifi_wpa PRIVATE host_ukernel/include)
+    target_compile_definitions(test_wifi_wpa PRIVATE WPA2_HOST_TEST WIFI_HOST_TEST)
+    add_test(NAME wifi_wpa_drivers COMMAND test_wifi_wpa)
+
     add_executable(test_aixasm
         apps/aixasm/aixasm_syntax.c
         apps/aixasm/aixasm_hunk.c
@@ -274,6 +283,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/net_e1000_virtio.c
         host_ukernel/drivers/bluetooth.c
         host_ukernel/drivers/wpa2.c
+        host_ukernel/drivers/wifi_drivers.c
         host_ukernel/x64_app_host.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c

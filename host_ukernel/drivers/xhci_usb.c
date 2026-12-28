@@ -1,4 +1,5 @@
 #include "ukernel.h"
+#include "wifi_drivers.h"
 
 /* Clean-room USB 3.x xHCI Host Controller + HID (Kbd/Mouse/Gamepad) + MSC BOT */
 typedef struct __attribute__((packed)) {
@@ -849,6 +850,9 @@ static void usb_bind_iface(uk_usb_iface_t *cur) {
                 (cur->iface_class == 0xFF &&
                  (cur->vendor_id == 0x04B8 || cur->vendor_id == 0x03F0 || cur->vendor_id == 0x04A9)))) {
         usb_scanner_bind(cur);
+    } else if (cur->iface_class == 0xFF || cur->iface_class == 0xE0 || cur->iface_class == 0x00) {
+        (void)wifi_notify_usb_dev(cur->vendor_id, cur->product_id,
+                                  cur->iface_class, cur->iface_subclass, cur->iface_proto);
     }
 }
 
