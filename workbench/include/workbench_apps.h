@@ -155,6 +155,15 @@ void wb_app_boingball(const char *arg);
 void wb_app_bobsdemo(const char *arg);
 void wb_app_pascalsprites(const char *arg);
 void wb_app_memacs(const char *arg);
+void wb_app_wbmenuprefs(const char *arg);
+
+/* Dynamic Workbench Menu Engine (ENV:Sys/wbmenus.cfg & ENVARC:Sys/wbmenus.cfg) */
+int  wb_desktop_reload_menus(void);
+int  wb_desktop_reset_menus(BOOL save_envarc);
+int  wb_desktop_export_menus(const char *path);
+int  wb_desktop_get_menu_summary(char *out, size_t cap);
+int  wb_desktop_trigger_menu(int menu_idx, int item_idx, int sub_idx);
+int  wb_desktop_show_menu(int menu_idx);
 
 typedef struct wb_downloads_prefs {
     char dir_amiga[160];

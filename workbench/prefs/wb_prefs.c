@@ -4629,6 +4629,7 @@ void wb_app_boingball(const char *arg)     { wb_launch_aw_app("/usr/bin/boingbal
 void wb_app_bobsdemo(const char *arg)      { wb_launch_aw_app("/usr/bin/bobsdemo", arg); }
 void wb_app_pascalsprites(const char *arg) { wb_launch_aw_app("/usr/bin/pascalsprites", arg); }
 void wb_app_memacs(const char *arg)        { wb_launch_aw_app("/usr/bin/memacs", arg); }
+void wb_app_wbmenuprefs(const char *arg)   { wb_launch_aw_app("/usr/bin/wbmenuedit", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4648,6 +4649,7 @@ int cmd_boingball(const char *args)     { return exec_any_binary("/usr/bin/boing
 int cmd_bobsdemo(const char *args)      { return exec_any_binary("/usr/bin/bobsdemo", (args && args[0]) ? args : ""); }
 int cmd_pascalsprites(const char *args) { return exec_any_binary("/usr/bin/pascalsprites", (args && args[0]) ? args : ""); }
 int cmd_memacs(const char *args)        { return exec_any_binary("/usr/bin/memacs", (args && args[0]) ? args : ""); }
+int cmd_wbmenuprefs(const char *args)   { return exec_any_binary("/usr/bin/wbmenuedit", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4667,6 +4669,7 @@ void wb_app_boingball(const char *arg)     { (void)arg; }
 void wb_app_bobsdemo(const char *arg)      { (void)arg; }
 void wb_app_pascalsprites(const char *arg) { (void)arg; }
 void wb_app_memacs(const char *arg)        { (void)arg; }
+void wb_app_wbmenuprefs(const char *arg)   { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */
@@ -4797,6 +4800,9 @@ static void mm_pref_ev(struct Window *w, struct IntuiMessage *m) {
             mm_pref_revert(st);
             mm_pref_close(w);
             return;
+        } else if (gid == 13) { /* Edit Menus... */
+            wb_app_wbmenuprefs(NULL);
+            return;
         }
         mm_apply_now();
         intuition_redraw_window(w);
@@ -4841,6 +4847,9 @@ void wb_app_prefs_menu(void) {
     struct NewGadget n8 = { 150, 222, 180, 16, NULL, NULL, 8, 0, NULL, NULL };
     struct TagItem t8[] = { { GTSL_Min, 50 }, { GTSL_Max, 100 }, { GTSL_Level, (IPTR)st->orig_op }, { TAG_DONE, 0 } };
     st->g_op = g = CreateGadgetA(SLIDER_KIND, g, &n8, t8);
+
+    struct NewGadget be = { 304, 152, 128, 22, (STRPTR)"Edit Menus...", NULL, 13, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &be, NULL);
 
     struct NewGadget bs = { 16, 256, 92, 22, (STRPTR)"Save", NULL, 10, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);

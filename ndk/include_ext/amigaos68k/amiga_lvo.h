@@ -330,6 +330,16 @@ int   amiga_gfx_bob_set_pixels(int handle, const void *src);
 int   amiga_gfx_bob_update(const amiga_gfx_bob_update_t *req);
 int   amiga_gfx_bob_draw_all(int screen_handle);
 unsigned long amiga_gfx_bob_collisions(void);
+
+/* Dynamic Workbench Menu Engine Bridge (SYS_AMIGA_LVO op 41) */
+#define AMIGA_LVO_WB_MENU_CTL       41
+#define AMIGA_WBM_RELOAD            0
+#define AMIGA_WBM_RESET             1
+#define AMIGA_WBM_EXPORT            2
+#define AMIGA_WBM_TRIGGER           3
+#define AMIGA_WBM_SHOW              4
+
+int   amiga_wb_menu_ctl(int subop, int a, int b, int c);
 #endif
 
 #ifdef __cplusplus

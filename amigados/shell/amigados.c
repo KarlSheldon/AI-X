@@ -1721,6 +1721,7 @@ extern int cmd_aixhelp(const char *);
 extern int cmd_mui(const char *);
 extern int cmd_psi(const char *);
 extern int cmd_memprefs(const char *);
+extern int cmd_wbmenuprefs(const char *);
 extern int wb_prefs_cli(const char *, const char *);
 
 static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] = {
@@ -1804,6 +1805,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "RXSET", rx_cli_rxset }, { "TS", c_rx_ts }, { "TE", c_rx_te },
     { "HI", c_rx_hi }, { "TCO", c_rx_tco }, { "TCC", c_rx_tcc },
     { "WAITFORPORT", rx_cli_waitforport },
+    { "WBMENUPREFS", cmd_wbmenuprefs }, { "MENUEDITOR", cmd_wbmenuprefs }, { "WBMENUEDIT", cmd_wbmenuprefs },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }
 };
@@ -1819,6 +1821,7 @@ static const char g_prefs_cmds[] =
 static const char g_wb_apps[] =
     "MULTIVIEW CLOCK CALCULATOR FONTVIEWER EXCHANGE KEYSHOW "
     "ICONEDIT TEXTEDIT MEMACS EDITPAD HDTOOLBOX INTELLIFONT "
+    "WBMENUPREFS MENUEDITOR WBMENUEDIT "
     "AMIGAGUIDE COLORS SAY INSTALLER TIME DEFICONS LACER "
     "PREPCARD BLANKER FKEY CROSSDOS HDBACKUP DISKIMAGE IHELP";
 

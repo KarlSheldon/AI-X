@@ -12126,6 +12126,19 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else {
                     res = -EINVAL;
                 }
+            } else if (d1 == 41) { /* AMIGA_LVO_WB_MENU_CTL */
+                extern int wb_desktop_reload_menus(void);
+                extern int wb_desktop_reset_menus(BOOL save_envarc);
+                extern int wb_desktop_export_menus(const char *path);
+                extern int wb_desktop_trigger_menu(int menu_idx, int item_idx, int sub_idx);
+                extern int wb_desktop_show_menu(int menu_idx);
+                int32_t subop = (int32_t)d2;
+                if (subop == 0) res = wb_desktop_reload_menus();
+                else if (subop == 1) res = wb_desktop_reset_menus(d3 ? TRUE : FALSE);
+                else if (subop == 2) res = wb_desktop_export_menus("ENV:Sys/wbmenus.cfg");
+                else if (subop == 3) res = wb_desktop_trigger_menu((int)(int32_t)d3, (int)(int32_t)d4, (int)(int32_t)d5);
+                else if (subop == 4) res = wb_desktop_show_menu((int)(int32_t)d3);
+                else res = -EINVAL;
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

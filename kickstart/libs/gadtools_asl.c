@@ -298,6 +298,11 @@ struct Menu *CreateMenusA(const struct NewMenu *nm, const struct TagItem *tags) 
             }
             sub->Flags = (UWORD)(ITEMTEXT | HIGHCOMP | ((nm[i].nm_Flags & NM_ITEMDISABLED) ? 0 : ITEMENABLED) |
                                  (nm[i].nm_Flags & (CHECKIT | CHECKED | MENUTOGGLE)));
+            sub->MutualExclude = (ULONG)nm[i].nm_MutualExclude;
+            if (nm[i].nm_CommKey && nm[i].nm_CommKey[0]) {
+                sub->Flags |= COMMSEQ;
+                sub->Command = (UBYTE)nm[i].nm_CommKey[0];
+            }
             if (!cur_it->SubItem) cur_it->SubItem = sub; else last_sub->NextItem = sub;
             last_sub = sub;
         }

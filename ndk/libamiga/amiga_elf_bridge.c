@@ -309,3 +309,7 @@ unsigned long amiga_gfx_bob_collisions(void) {
     return (unsigned long)amiga_gfx_scene_ctl(AMIGA_GFX_BOB_COLLISIONS, 0, 0, 0);
 }
 
+int amiga_wb_menu_ctl(int subop, int a, int b, int c) {
+    return (int)amiga_sys5(AMIGA_LVO_WB_MENU_CTL, (long)subop, (long)a, (long)b, (long)c);
+}
+

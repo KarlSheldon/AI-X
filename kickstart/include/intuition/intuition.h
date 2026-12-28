@@ -674,6 +674,7 @@ void intuition_set_desktop_drag(void (*on_move)(LONG mx, LONG my), void (*on_up)
 void intuition_set_screen_bar_info(const char *right_text);
 void intuition_set_default_menu(struct Menu *menu, void (*on_pick)(UWORD code));
 BOOL intuition_menu_is_open(void);
+void intuition_open_menu_preview(struct Menu *strip, int menu_idx);
 void intuition_set_font_fx(BOOL icon_aa, BOOL icon_sh, BOOL sys_aa, BOOL sys_sh, BOOL menu_aa, BOOL menu_sh);
 void intuition_set_magicmenu_opts(BOOL enabled, BOOL sticky, UBYTE style, BOOL drop_shadow,
                                   BOOL remember_last, BOOL keyboard_nav, UBYTE hi_style, UBYTE opacity_pct);

@@ -363,6 +363,31 @@ void intuition_set_pointer_hidden(BOOL h) { g_ptr_hidden = h; }
 void intuition_set_screen_blanked(BOOL b) { g_blanked = b; }
 BOOL intuition_is_screen_blanked(void) { return g_blanked; }
 BOOL intuition_menu_is_open(void) { return g_menu_open; }
+void intuition_open_menu_preview(struct Menu *strip, int menu_idx) {
+    if (!strip || menu_idx < 0) {
+        g_menu_open = FALSE;
+        g_menu_popup = FALSE;
+        g_menu_win = NULL;
+        g_open_menu_strip = NULL;
+        g_sel_menu = -1;
+        g_sel_item = -1;
+        g_sel_sub = -1;
+        intuition_redraw_all();
+        return;
+    }
+    int cnt = 0;
+    for (struct Menu *m = strip; m; m = m->NextMenu) cnt++;
+    if (cnt <= 0) return;
+    if (menu_idx >= cnt) menu_idx = cnt - 1;
+    g_menu_open = TRUE;
+    g_menu_popup = FALSE;
+    g_menu_win = NULL;
+    g_open_menu_strip = strip;
+    g_sel_menu = menu_idx;
+    g_sel_item = -1;
+    g_sel_sub = -1;
+    intuition_redraw_all();
+}
 ULONG intuition_idle_ms(void) { return wb_millis() - g_last_activity_ms; }
 void intuition_reset_idle(void) { g_last_activity_ms = wb_millis(); g_blanked = FALSE; g_ptr_hidden = FALSE; }
 struct Screen *intuition_get_wb_screen(void) { return g_wb_screen; }
