@@ -195,6 +195,309 @@ static void write_geometry(uint8_t *g, uint32_t sec_sz, uint32_t tot_sec,
     g[29] = flags;                   /* dg_Flags (1=DGF_REMOVABLE) */
 }
 
+/* ==================== audio.device Spec-Compliant Channel Manager ==================== */
+#define AUDIO_MAX_CHANS   4
+#define AUDIO_MAX_WAITERS 8
+
+static struct {
+    UWORD key[AUDIO_MAX_CHANS];
+    BYTE  prec[AUDIO_MAX_CHANS];
+    UWORD per[AUDIO_MAX_CHANS];
+    UWORD vol[AUDIO_MAX_CHANS];
+    UBYTE stopped[AUDIO_MAX_CHANS];
+    UBYTE locked_sync_mask;
+    struct IORequest *lock_req[AUDIO_MAX_CHANS];
+    struct IORequest *last_write[AUDIO_MAX_CHANS];
+    UWORD next_key;
+    struct IORequest *waiters[AUDIO_MAX_WAITERS];
+} g_aud = {
+    .key = { 0, 0, 0, 0 },
+    .prec = { ADALLOC_MINPREC, ADALLOC_MINPREC, ADALLOC_MINPREC, ADALLOC_MINPREC },
+    .per = { 322, 322, 322, 322 },
+    .vol = { 64, 64, 64, 64 },
+    .stopped = { 0, 0, 0, 0 },
+    .locked_sync_mask = 0,
+    .lock_req = { NULL, NULL, NULL, NULL },
+    .last_write = { NULL, NULL, NULL, NULL },
+    .next_key = 1,
+    .waiters = { NULL }
+};
+
+static UWORD audio_alloc_key(void) {
+    for (ULONG tries = 0; tries < 65535U; tries++) {
+        UWORD k = g_aud.next_key++;
+        if (g_aud.next_key == 0U) g_aud.next_key = 1U;
+        if (k == 0U) continue;
+        int used = 0;
+        for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+            if (g_aud.key[c] == k) { used = 1; break; }
+        }
+        if (!used) return k;
+    }
+    return 1U;
+}
+
+static void audio_stop_chan(int c) {
+    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)(1U << c));
+    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 7U);
+}
+
+static void audio_reply_req(struct IORequest *ior, LONG err) {
+    if (!ior) return;
+    ior->io_Error = (BYTE)err;
+    ior->io_Flags &= (UBYTE)~IOF_QUICK;
+    ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+    if (ior->io_Message.mn_ReplyPort) {
+        exec_reply_msg(&ior->io_Message);
+    }
+}
+
+static void audio_detach_and_reply_lock(struct IORequest *lr, LONG err) {
+    if (!lr) return;
+    for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+        if (g_aud.lock_req[c] == lr) g_aud.lock_req[c] = NULL;
+    }
+    audio_reply_req(lr, err);
+}
+
+static void audio_release_lock_chan(int c) {
+    struct IORequest *lr = g_aud.lock_req[c];
+    if (!lr) return;
+    g_aud.lock_req[c] = NULL;
+    for (int i = 0; i < AUDIO_MAX_CHANS; i++) {
+        if (g_aud.lock_req[i] == lr) return;
+    }
+    audio_reply_req(lr, 0);
+}
+
+static LONG audio_try_allocate(struct IORequest *ior, int allow_queue, int is_waiter) {
+    const UBYTE *raw = (const UBYTE *)ior;
+    UBYTE *raw_rw = (UBYTE *)ior;
+    UWORD mn_len = ior->io_Message.mn_Length;
+    int len_ok_key = (mn_len == 0U || mn_len >= 34U);
+    int len_ok_map = (mn_len == 0U || mn_len >= 42U);
+    UWORD caller_key = len_ok_key ? fs_rd16be(raw + 32) : 0U;
+    BYTE req_prec = ior->io_Message.mn_Node.ln_Pri;
+    const UBYTE *maps = len_ok_map ? (const UBYTE *)(uintptr_t)fs_rd32be(raw + 34) : NULL;
+    ULONG nmaps = len_ok_map ? fs_rd32be(raw + 38) : 0U;
+
+    int found = 0;
+    UBYTE mask = 0;
+
+    if (!maps || nmaps == 0U) {
+        found = 1;
+        mask = 0;
+    } else {
+        /* Pass 1: free or already owned by caller_key (no stealing) */
+        for (ULONG i = 0; i < nmaps; i++) {
+            UBYTE m = (UBYTE)(maps[i] & 0x0FU);
+            if (m == 0U) { found = 1; mask = 0; break; }
+            int ok = 1;
+            for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                if ((m & (1U << c)) &&
+                    !(g_aud.key[c] == 0U || (caller_key != 0U && g_aud.key[c] == caller_key))) {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok) { found = 1; mask = m; break; }
+        }
+        /* Pass 2: steal unlocked lower-precedence channels (minimize max victim prec) */
+        if (!found) {
+            int best_max_prec = 1000;
+            for (ULONG i = 0; i < nmaps; i++) {
+                UBYTE m = (UBYTE)(maps[i] & 0x0FU);
+                if (m == 0U) continue;
+                int ok = 1;
+                int max_p = -1000;
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if (!(m & (1U << c))) continue;
+                    if (g_aud.key[c] == 0U || (caller_key != 0U && g_aud.key[c] == caller_key)) continue;
+                    if (g_aud.lock_req[c] != NULL || (g_aud.locked_sync_mask & (1U << c)) ||
+                        g_aud.prec[c] >= req_prec) {
+                        ok = 0;
+                        break;
+                    }
+                    if ((int)g_aud.prec[c] > max_p) max_p = (int)g_aud.prec[c];
+                }
+                if (ok && max_p < best_max_prec) {
+                    best_max_prec = max_p;
+                    mask = m;
+                    found = 1;
+                }
+            }
+        }
+        /* Pass 3: notify async ADCMD_LOCK holders of lower-precedence steal attempt */
+        if (!found && !is_waiter) {
+            UBYTE notify_mask = 0;
+            for (ULONG i = 0; i < nmaps; i++) {
+                UBYTE m = (UBYTE)(maps[i] & 0x0FU);
+                if (m == 0U) continue;
+                int ok = 1;
+                UBYTE lk_m = 0;
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if (!(m & (1U << c))) continue;
+                    if (g_aud.key[c] == 0U || (caller_key != 0U && g_aud.key[c] == caller_key)) continue;
+                    if (g_aud.lock_req[c] != NULL && g_aud.prec[c] < req_prec) {
+                        lk_m |= (UBYTE)(1U << c);
+                    } else if (g_aud.lock_req[c] == NULL && !(g_aud.locked_sync_mask & (1U << c)) &&
+                               g_aud.prec[c] < req_prec) {
+                        continue;
+                    } else {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (ok && lk_m != 0U) {
+                    notify_mask |= lk_m;
+                }
+            }
+            for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                if ((notify_mask & (1U << c)) && g_aud.lock_req[c] != NULL) {
+                    audio_detach_and_reply_lock(g_aud.lock_req[c], ADIOERR_CHANNELSTOLEN);
+                }
+            }
+        }
+    }
+
+    if (found) {
+        UWORD key = caller_key ? caller_key : audio_alloc_key();
+        for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+            if (!(mask & (1U << c))) continue;
+            if (g_aud.key[c] != 0U && g_aud.key[c] != key) {
+                audio_stop_chan(c);
+                g_aud.last_write[c] = NULL;
+            }
+            g_aud.key[c] = key;
+            g_aud.prec[c] = req_prec;
+            g_aud.stopped[c] = 0;
+            if (g_aud.per[c] == 0U) g_aud.per[c] = 322U;
+            if (g_aud.vol[c] == 0U) g_aud.vol[c] = 64U;
+        }
+        ior->io_Unit = (struct Unit *)(uintptr_t)mask;
+        if (len_ok_key) fs_wr16be(raw_rw + 32, key);
+        ior->io_Error = 0;
+        return 0;
+    }
+
+    if (allow_queue && !(ior->io_Flags & ADIOF_NOWAIT) && !(ior->io_Flags & IOF_QUICK) &&
+        ior->io_Message.mn_ReplyPort != NULL) {
+        for (int i = 0; i < AUDIO_MAX_WAITERS; i++) {
+            if (g_aud.waiters[i] == NULL) {
+                g_aud.waiters[i] = ior;
+                ior->io_Flags &= (UBYTE)~IOF_QUICK;
+                ior->io_Message.mn_Node.ln_Type = NT_MESSAGE;
+                ior->io_Error = 0;
+                return 0;
+            }
+        }
+    }
+    if (!is_waiter) {
+        ior->io_Unit = NULL;
+        ior->io_Error = (BYTE)ADIOERR_ALLOCFAILED;
+    }
+    return ADIOERR_ALLOCFAILED;
+}
+
+static void audio_service_waiters(void) {
+    for (;;) {
+        int best_idx = -1;
+        int best_pri = -1000;
+        for (int i = 0; i < AUDIO_MAX_WAITERS; i++) {
+            struct IORequest *w = g_aud.waiters[i];
+            if (!w) continue;
+            if ((int)w->io_Message.mn_Node.ln_Pri > best_pri) {
+                /* Probe eligibility without mutating other waiters on failure */
+                best_pri = (int)w->io_Message.mn_Node.ln_Pri;
+                best_idx = i;
+            }
+        }
+        if (best_idx < 0) break;
+        int woke = 0;
+        /* Try all waiters in descending priority order */
+        UBYTE tried[AUDIO_MAX_WAITERS] = { 0 };
+        for (;;) {
+            int idx = -1;
+            int pri = -1000;
+            for (int i = 0; i < AUDIO_MAX_WAITERS; i++) {
+                if (tried[i] || !g_aud.waiters[i]) continue;
+                int p = (int)g_aud.waiters[i]->io_Message.mn_Node.ln_Pri;
+                if (p > pri) { pri = p; idx = i; }
+            }
+            if (idx < 0) break;
+            tried[idx] = 1;
+            struct IORequest *w = g_aud.waiters[idx];
+            if (audio_try_allocate(w, 0, 1) == 0) {
+                g_aud.waiters[idx] = NULL;
+                audio_reply_req(w, 0);
+                woke = 1;
+                break;
+            }
+        }
+        if (!woke) break;
+    }
+}
+
+static void audio_free_channels(struct IORequest *ior, int clear_unit) {
+    if (!ior) return;
+    const UBYTE *raw = (const UBYTE *)ior;
+    UWORD mn_len = ior->io_Message.mn_Length;
+    UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+    UWORD key = (mn_len == 0U || mn_len >= 34U) ? fs_rd16be(raw + 32) : 0U;
+    if (key != 0U && mask != 0U) {
+        for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+            if ((mask & (1U << c)) && g_aud.key[c] == key) {
+                audio_stop_chan(c);
+                g_aud.key[c] = 0U;
+                g_aud.prec[c] = ADALLOC_MINPREC;
+                g_aud.stopped[c] = 0U;
+                g_aud.locked_sync_mask &= (UBYTE)~(1U << c);
+                g_aud.last_write[c] = NULL;
+                audio_release_lock_chan(c);
+            }
+        }
+    }
+    if (clear_unit) ior->io_Unit = NULL;
+    audio_service_waiters();
+}
+
+static UBYTE audio_owned_mask(const struct IORequest *ior) {
+    if (!ior) return 0;
+    const UBYTE *raw = (const UBYTE *)ior;
+    UWORD mn_len = ior->io_Message.mn_Length;
+    UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+    UWORD key = (mn_len == 0U || mn_len >= 34U) ? fs_rd16be(raw + 32) : 0U;
+    if (key == 0U || mask == 0U) return 0;
+    UBYTE owned = 0;
+    for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+        if ((mask & (1U << c)) && g_aud.key[c] == key) owned |= (UBYTE)(1U << c);
+    }
+    return owned;
+}
+
+void audio_dev_close(struct IORequest *ior) {
+    audio_free_channels(ior, 0);
+}
+
+LONG audio_dev_abort_io(struct IORequest *ior) {
+    if (!ior) return 0;
+    for (int i = 0; i < AUDIO_MAX_WAITERS; i++) {
+        if (g_aud.waiters[i] == ior) {
+            g_aud.waiters[i] = NULL;
+            audio_reply_req(ior, IOERR_ABORTED);
+            return 0;
+        }
+    }
+    for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+        if (g_aud.lock_req[c] == ior) {
+            audio_detach_and_reply_lock(ior, IOERR_ABORTED);
+            audio_service_waiters();
+            return 0;
+        }
+    }
+    return 0;
+}
+
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (!devName || !ior) return IOERR_OPENFAIL;
     ior->io_Error = 0;
@@ -1592,131 +1895,183 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     }
 
     if (k68_stricmp(devName, "audio.device") == 0) {
-        static UWORD g_aud_key[4];
-        static UWORD g_aud_next_key = 1;
-        static UBYTE g_aud_locked = 0;
-        static UWORD g_aud_per = 322, g_aud_vol = 64;
         /* Exact NDK 3.2R4 struct IOAudio offsets (sizeof == 68):
          *   ioa_AllocKey@32 (UWORD), ioa_Data@34 (UBYTE*), ioa_Length@38 (ULONG),
-         *   ioa_Period@42 (UWORD), ioa_Volume@44 (UWORD), ioa_Cycles@46 (UWORD) */
+         *   ioa_Period@42 (UWORD), ioa_Volume@44 (UWORD), ioa_Cycles@46 (UWORD),
+         *   ioa_WriteMsg@48 (struct Message, 20 bytes) */
         const UBYTE *raw = (const UBYTE *)ior;
-        UBYTE *raw_rw = (UBYTE *)ior;
+        UWORD mn_len = ior->io_Message.mn_Length;
+        int len_ok_key = (mn_len == 0U || mn_len >= 34U);
+        int len_ok_map = (mn_len == 0U || mn_len >= 42U);
+        int len_ok_pv  = (mn_len == 0U || mn_len >= 46U);
+        UWORD key = len_ok_key ? fs_rd16be(raw + 32) : 0U;
+        UBYTE req_mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
         switch (raw_cmd) {
-            case 32U /* ADCMD_ALLOCATE */: {
-                UBYTE mask = 0;
-                if (ior->io_Message.mn_Length >= 42U) {
-                    const UBYTE *maps = (const UBYTE *)(uintptr_t)fs_rd32be(raw + 34);
-                    ULONG nmaps = fs_rd32be(raw + 38);
-                    if (maps && nmaps > 0U) {
-                        for (ULONG i = 0; i < nmaps; i++) {
-                            UBYTE m = (UBYTE)(maps[i] & 0x0FU);
-                            if (m == 0U) continue;
-                            int ok = 1;
-                            for (int c = 0; c < 4; c++) {
-                                if ((m & (1U << c)) && g_aud_key[c] != 0U) { ok = 0; break; }
-                            }
-                            if (ok) { mask = m; break; }
-                        }
-                    } else {
-                        mask = 0x01U;
-                    }
-                } else {
-                    mask = 0x01U;
+            case 32U /* ADCMD_ALLOCATE */:
+                return audio_try_allocate(ior, 1, 0);
+            case 9U /* ADCMD_FREE */:
+                audio_free_channels(ior, 1);
+                return 0;
+            case 10U /* ADCMD_SETPREC */: {
+                UBYTE owned = audio_owned_mask(ior);
+                if (req_mask != 0U && owned == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
                 }
-                if (mask == 0U) {
-                    ior->io_Error = (BYTE)ADIOERR_ALLOCFAILED;
-                    return ADIOERR_ALLOCFAILED;
-                }
-                UWORD key = fs_rd16be(raw + 32);
-                if (key == 0U) { key = g_aud_next_key++; if (g_aud_next_key == 0U) g_aud_next_key = 1U; }
-                for (int c = 0; c < 4; c++) {
-                    if (mask & (1U << c)) {
-                        g_aud_key[c] = key;
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if (owned & (1U << c)) {
+                        g_aud.prec[c] = ior->io_Message.mn_Node.ln_Pri;
                     }
                 }
-                ior->io_Unit = (struct Unit *)(uintptr_t)mask;
-                if (ior->io_Message.mn_Length >= 34U) fs_wr16be(raw_rw + 32, key);
+                audio_service_waiters();
                 return 0;
             }
-            case 9U /* ADCMD_FREE */: {
-                UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
-                UWORD key = (ior->io_Message.mn_Length >= 34U) ? fs_rd16be(raw + 32) : 0U;
-                for (int c = 0; c < 4; c++) {
-                    if ((!mask || (mask & (1U << c))) && (!key || g_aud_key[c] == key)) {
-                        g_aud_key[c] = 0U;
-                        g_aud_locked &= (UBYTE)~(1U << c);
-                    }
-                }
-                return 0;
-            }
-            case 10U /* ADCMD_SETPREC */:
-                return 0;
             case 11U /* ADCMD_FINISH */: {
-                UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
-                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, mask ? (ULONG)mask : 0x0FU);
+                UBYTE owned = audio_owned_mask(ior);
+                if (owned == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
+                }
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if (owned & (1U << c)) g_aud.last_write[c] = NULL;
+                }
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)owned);
                 pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 7U);
                 return 0;
             }
-            case 12U /* ADCMD_PERVOL */:
-                if (ior->io_Message.mn_Length >= 46U) {
+            case 12U /* ADCMD_PERVOL */: {
+                UBYTE owned = audio_owned_mask(ior);
+                if (owned == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
+                }
+                if (len_ok_pv) {
                     UWORD p = fs_rd16be(raw + 42);
                     UWORD v = fs_rd16be(raw + 44);
-                    if (p) g_aud_per = p;
-                    g_aud_vol = (v <= 64U) ? v : 64U;
-                    UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
-                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, mask ? (ULONG)mask : 0x01U);
-                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, ((ULONG)g_aud_per << 16) | (ULONG)g_aud_vol);
-                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 8U);
+                    if (v > 64U) v = 64U;
+                    for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                        if (!(owned & (1U << c))) continue;
+                        if (p) g_aud.per[c] = p;
+                        g_aud.vol[c] = v;
+                        pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)(1U << c));
+                        pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, ((ULONG)g_aud.per[c] << 16) | (ULONG)g_aud.vol[c]);
+                        pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 8U);
+                    }
                 }
                 return 0;
-            case 13U /* ADCMD_LOCK */:
-                g_aud_locked |= (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
-                return 0;
-            case 14U /* ADCMD_WAITCYCLE */:
-                return 0;
-            case CMD_READ: {
-                UBYTE mask = 0;
-                for (int c = 0; c < 4; c++) if (g_aud_key[c]) mask |= (UBYTE)(1U << c);
-                io->io_Actual = (ULONG)mask;
+            }
+            case 13U /* ADCMD_LOCK */: {
+                if (req_mask == 0U || key == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
+                }
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if ((req_mask & (1U << c)) && g_aud.key[c] != key) {
+                        ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                        return ADIOERR_NOALLOCATION;
+                    }
+                }
+                if (!(ior->io_Flags & IOF_QUICK) && ior->io_Message.mn_ReplyPort != NULL) {
+                    for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                        if (req_mask & (1U << c)) {
+                            g_aud.lock_req[c] = ior;
+                        }
+                    }
+                    ior->io_Flags &= (UBYTE)~IOF_QUICK;
+                    ior->io_Message.mn_Node.ln_Type = NT_MESSAGE;
+                    ior->io_Error = 0;
+                    return 0;
+                }
+                g_aud.locked_sync_mask |= req_mask;
                 return 0;
             }
-            case CMD_WRITE:
-                if (ior->io_Message.mn_Length >= 46U) {
+            case 14U /* ADCMD_WAITCYCLE */: {
+                UBYTE owned = audio_owned_mask(ior);
+                if (owned == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
+                }
+                return 0;
+            }
+            case CMD_READ: {
+                /* AmigaOS 3.1/3.2 spec: do NOT touch io_Actual (overlaps ioa_AllocKey@32..33).
+                 * Return pointer to current active write IOAudio in ioa_Data@34. */
+                int first = -1;
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if (req_mask & (1U << c)) { first = c; break; }
+                }
+                if (mn_len == 0U || mn_len >= 38U) {
+                    fs_wr32be((UBYTE *)ior + 34,
+                              (ULONG)(uintptr_t)((first >= 0) ? g_aud.last_write[first] : NULL));
+                }
+                return 0;
+            }
+            case CMD_WRITE: {
+                UBYTE owned = audio_owned_mask(ior);
+                if (owned == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
+                }
+                if (len_ok_map) {
                     const signed char *s8 = (const signed char *)(uintptr_t)fs_rd32be(raw + 34);
                     ULONG len = fs_rd32be(raw + 38);
-                    UWORD period = fs_rd16be(raw + 42);
-                    UWORD vol = fs_rd16be(raw + 44);
-                    if (!period) period = g_aud_per;
-                    if (vol > 64U) vol = g_aud_vol;
+                    UWORD period = len_ok_pv ? fs_rd16be(raw + 42) : 0U;
+                    UWORD vol = len_ok_pv ? fs_rd16be(raw + 44) : 64U;
+                    if (vol > 64U) vol = 64U;
                     if (s8 && len > 0U) {
-                        UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
-                        if (mask == 0U) mask = 1U;
                         ULONG pa = k68_pv_buf_to_pa(s8);
                         ULONG plen = (len > 65536U) ? 65536U : len;
-                        for (int c = 0; c < 4; c++) {
-                            if (mask & (1U << c)) {
-                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)c);
-                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, pa);
-                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG2, plen);
-                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG3, ((ULONG)period << 16) | (ULONG)vol);
-                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 6U);
+                        for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                            if (!(owned & (1U << c))) continue;
+                            g_aud.last_write[c] = ior;
+                            if ((ior->io_Flags & ADIOF_PERVOL) || g_aud.per[c] == 0U) {
+                                if (period) g_aud.per[c] = period;
+                                g_aud.vol[c] = vol;
                             }
+                            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)c);
+                            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, pa);
+                            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG2, plen);
+                            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG3, ((ULONG)g_aud.per[c] << 16) | (ULONG)g_aud.vol[c]);
+                            pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 6U);
                         }
                         pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, 512U);
                         pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 4U);
                     }
+                    if ((ior->io_Flags & ADIOF_WRITEMESSAGE) && (mn_len == 0U || mn_len >= 68U)) {
+                        struct Message *wm = (struct Message *)(void *)((UBYTE *)ior + 48);
+                        if (wm->mn_ReplyPort) {
+                            wm->mn_Node.ln_Type = NT_REPLYMSG;
+                            exec_reply_msg(wm);
+                        }
+                    }
                 }
                 return 0;
+            }
             case CMD_STOP:
             case CMD_FLUSH:
             case CMD_RESET:
-            case CMD_START:
+            case CMD_START: {
+                UBYTE owned = audio_owned_mask(ior);
+                if (req_mask != 0U && key != 0U && owned == 0U) {
+                    ior->io_Error = (BYTE)ADIOERR_NOALLOCATION;
+                    return ADIOERR_NOALLOCATION;
+                }
+                UBYTE target = owned ? owned : 0x0FU;
+                for (int c = 0; c < AUDIO_MAX_CHANS; c++) {
+                    if (target & (1U << c)) {
+                        g_aud.stopped[c] = (raw_cmd == CMD_STOP) ? 1U : 0U;
+                        if (raw_cmd == CMD_FLUSH || raw_cmd == CMD_RESET) {
+                            g_aud.last_write[c] = NULL;
+                        }
+                    }
+                }
                 if (raw_cmd != CMD_START) {
-                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, 0x0FU);
+                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)target);
                     pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 7U);
-                    pv_w32(KPV_AUD_BASE + 0x00, 4);
+                    if (target == 0x0FU) pv_w32(KPV_AUD_BASE + 0x00, 4);
                 }
                 return 0;
+            }
             case NSCMD_DEVICEQUERY: {
                 static const UWORD cmds[] = {
                     CMD_RESET, CMD_READ, CMD_WRITE, CMD_STOP, CMD_START, CMD_FLUSH,

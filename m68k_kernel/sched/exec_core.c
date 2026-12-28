@@ -89,7 +89,7 @@ extern void lvo2_exec_getmsg(void), lvo2_exec_replymsg(void), lvo2_exec_waitport
 extern void lvo2_exec_addlib(void), lvo2_exec_remlib(void), lvo2_exec_oldopenlib(void);
 extern void lvo2_exec_setfunc(void), lvo2_exec_sumlib(void);
 extern void lvo2_exec_adddev(void), lvo2_exec_remdev(void), lvo2_exec_opendev(void), lvo2_exec_closedev(void);
-extern void lvo2_exec_doio(void), lvo2_exec_sendio(void), lvo2_exec_checkio(void), lvo2_exec_waitio(void), lvo2_exec_abortio(void);
+extern void lvo2_exec_doio(void), lvo2_exec_beginio(void), lvo2_exec_sendio(void), lvo2_exec_checkio(void), lvo2_exec_waitio(void), lvo2_exec_abortio(void);
 extern void lvo2_exec_addres(void), lvo2_exec_remres(void), lvo2_exec_openres(void);
 extern void lvo2_exec_rawdofmt(void), lvo2_exec_typeofmem(void);
 extern void lvo2_exec_initsem(void), lvo2_exec_obtsem(void), lvo2_exec_relsem(void), lvo2_exec_attsem(void);
@@ -1586,12 +1586,17 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     } else if (k68_stricmp(lookup, "audio.device") == 0) {
         ior->io_Device = dev;
         ior->io_Error = 0;
-        ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
-        if (ior->io_Message.mn_Length >= 42U && fs_rd32be(((const UBYTE *)ior) + 38) != 0U) {
+        ior->io_Unit = NULL;
+        if ((ior->io_Message.mn_Length == 0U || ior->io_Message.mn_Length >= 42U) &&
+            fs_rd32be(((const UBYTE *)ior) + 38) != 0U) {
+            UBYTE old_flags = ior->io_Flags;
+            ior->io_Flags = (UBYTE)(old_flags | ADIOF_NOWAIT | IOF_QUICK);
             ior->io_Command = 32U; /* ADCMD_ALLOCATE */
             LONG arc = sys_dev_dispatch("audio.device", ior);
             if (arc != 0) {
                 ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+                ior->io_Unit = NULL;
+                ior->io_Error = (BYTE)arc;
                 return arc;
             }
         }
@@ -1616,9 +1621,12 @@ void exec_close_device(struct IORequest *ior) {
         ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
         return;
     }
-    if (ior->io_Device->dd_Library.lib_Node.ln_Name &&
-        k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
-        ahi_dev_close(ior);
+    if (ior->io_Device->dd_Library.lib_Node.ln_Name) {
+        if (k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
+            ahi_dev_close(ior);
+        } else if (k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "audio.device") == 0) {
+            audio_dev_close(ior);
+        }
     }
     if (ior->io_Device->dd_Library.lib_OpenCnt > 0) ior->io_Device->dd_Library.lib_OpenCnt--;
     ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
@@ -1674,6 +1682,56 @@ LONG exec_do_io(struct IORequest *ior) {
     return rc;
 }
 
+void exec_begin_io(struct IORequest *ior) {
+    if (!ior || !ior->io_Device ||
+        ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL) {
+        return;
+    }
+    if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
+        (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+        return;
+    }
+    const char *dname = ior->io_Device->dd_Library.lib_Node.ln_Name;
+    if (dname && !(ior->io_Flags & IOF_QUICK) &&
+        k68_stricmp(dname, "timer.device") == 0 && ior->io_Command == 9U /* TR_ADDREQUEST */) {
+        const uint32_t *tv = (const uint32_t *)((const uint8_t *)ior + sizeof(struct IORequest));
+        uint32_t dur_ms = tv[0] * 1000U + tv[1] / 1000U;
+        if (dur_ms > 10000U) dur_ms = 10000U;
+        if (dur_ms > 0U) {
+            int slot = async_tmr_find(ior);
+            if (slot < 0) {
+                for (int i = 0; i < MAX_ASYNC_TMRS; i++) {
+                    if (!g_async_tmrs[i].active) { slot = i; break; }
+                }
+            }
+            if (slot >= 0) {
+                g_async_tmrs[slot].ior = ior;
+                g_async_tmrs[slot].start_ms = pv_r32(KPV_RTC_BASE + 0x08);
+                g_async_tmrs[slot].dur_ms = dur_ms;
+                g_async_tmrs[slot].active = 1;
+                ior->io_Error = 0;
+                ior->io_Message.mn_Node.ln_Type = NT_MESSAGE;
+                return;
+            }
+        }
+    }
+    ior->io_Message.mn_Node.ln_Type = 0;
+    if (dname) {
+        (void)sys_dev_dispatch(dname, ior);
+    }
+    if (ior->io_Message.mn_Node.ln_Type == NT_MESSAGE) {
+        return;
+    }
+    if (ior->io_Flags & IOF_QUICK) {
+        ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+        return;
+    }
+    ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+    if (ior->io_Message.mn_ReplyPort) {
+        exec_reply_msg(&ior->io_Message);
+    }
+}
+
 void exec_send_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device ||
         ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL) {
@@ -1708,8 +1766,12 @@ void exec_send_io(struct IORequest *ior) {
             }
         }
     }
+    ior->io_Message.mn_Node.ln_Type = 0;
     if (dname) {
         (void)sys_dev_dispatch(dname, ior);
+    }
+    if (ior->io_Message.mn_Node.ln_Type == NT_MESSAGE) {
+        return;
     }
     ior->io_Flags &= (UBYTE)~IOF_QUICK;
     ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
@@ -1754,6 +1816,11 @@ LONG exec_wait_io(struct IORequest *ior) {
 
 LONG exec_abort_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device) return 0;
+    if (ior->io_Device != (struct Device *)(uintptr_t)0xFFFFFFFFUL &&
+        ior->io_Device->dd_Library.lib_Node.ln_Name &&
+        k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "audio.device") == 0) {
+        return audio_dev_abort_io(ior);
+    }
     int slot = async_tmr_find(ior);
     if (slot >= 0) {
         g_async_tmrs[slot].active = 0;
@@ -3112,6 +3179,8 @@ void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id
     struct Library *dev = alloc_lib_with_lvos(name, ver, rev, id, nsz, NT_DEVICE);
     if (!dev) return;
     uint8_t *b = (uint8_t *)dev;
+    set_lvo(b, 30, (APTR)lvo2_exec_beginio);
+    set_lvo(b, 36, (APTR)lvo2_exec_abortio);
     if (k68_stricmp(name, "timer.device") == 0) {
         set_lvo(b, 42, (APTR)lvo2_tmr_addtime);
         set_lvo(b, 48, (APTR)lvo2_tmr_subtime);

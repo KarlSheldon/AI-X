@@ -105,6 +105,42 @@ static LONG lvo_waitio(void *ior) {
                      : "+d"(d0), "+a"(a1) : "a"(a5) : "d1","a0","cc","memory");
     return (LONG)d0;
 }
+static void *lvo_checkio(void *ior) {
+    register void *a1 __asm__("a1") = ior;
+    register ULONG d0 __asm__("d0") = 0;
+    register void *a5 __asm__("a5") = g_sys;
+    __asm__ volatile("move.l %%a6,-(%%sp)\n\tmovea.l %%a5,%%a6\n\tjsr -468(%%a6)\n\tmovea.l (%%sp)+,%%a6"
+                     : "+d"(d0), "+a"(a1) : "a"(a5) : "d1","a0","cc","memory");
+    return (void *)d0;
+}
+static LONG lvo_abortio(void *ior) {
+    register void *a1 __asm__("a1") = ior;
+    register ULONG d0 __asm__("d0") = 0;
+    register void *a5 __asm__("a5") = g_sys;
+    __asm__ volatile("move.l %%a6,-(%%sp)\n\tmovea.l %%a5,%%a6\n\tjsr -480(%%a6)\n\tmovea.l (%%sp)+,%%a6"
+                     : "+d"(d0), "+a"(a1) : "a"(a5) : "d1","a0","cc","memory");
+    return (LONG)d0;
+}
+static void lvo_beginio(void *ior) {
+    struct IORequest *r = (struct IORequest *)ior;
+    register void *a1 __asm__("a1") = ior;
+    register void *a5 __asm__("a5") = r->io_Device;
+    __asm__ volatile("move.l %%a6,-(%%sp)\n\tmovea.l %%a5,%%a6\n\tjsr -30(%%a6)\n\tmovea.l (%%sp)+,%%a6"
+                     : "+a"(a1) : "a"(a5) : "d0","d1","a0","cc","memory");
+}
+static struct MsgPort *lvo_createmsgport(void) {
+    register ULONG d0 __asm__("d0") = 0;
+    register void *a5 __asm__("a5") = g_sys;
+    __asm__ volatile("move.l %%a6,-(%%sp)\n\tmovea.l %%a5,%%a6\n\tjsr -666(%%a6)\n\tmovea.l (%%sp)+,%%a6"
+                     : "+d"(d0) : "a"(a5) : "d1","a0","a1","cc","memory");
+    return (struct MsgPort *)d0;
+}
+static void lvo_deletemsgport(struct MsgPort *mp) {
+    register void *a0 __asm__("a0") = mp;
+    register void *a5 __asm__("a5") = g_sys;
+    __asm__ volatile("move.l %%a6,-(%%sp)\n\tmovea.l %%a5,%%a6\n\tjsr -672(%%a6)\n\tmovea.l (%%sp)+,%%a6"
+                     : "+a"(a0) : "a"(a5) : "d0","d1","a1","cc","memory");
+}
 static void dos_putstr(const char *s) {
     register const char *d1 __asm__("d1") = s;
     register void *a5 __asm__("a5") = g_dos;
@@ -352,27 +388,190 @@ int main(void) {
         } else check(0, "parallel.device OpenDevice");
     }
 
-    /* 4. audio.device IOAudio ADCMD_ALLOCATE / FREE + SendIO/WaitIO */
+    /* 4. audio.device IOAudio ADCMD_ALLOCATE / FREE / SETPREC / LOCK / BeginIO / CloseDevice */
     dos_putstr("  [STEP] 4 audio\n");
     {
         UBYTE chans[1] = { 1 };
+        UBYTE map4[4] = { 1, 2, 4, 8 };
         struct IOAudio aud;
         zero(&aud, sizeof(aud));
         aud.ioa_Request.io_Message.mn_Length = sizeof(aud);
         aud.ioa_Data = chans;
         aud.ioa_Length = 1;
         if (lvo_opendev("audio.device", 0, &aud, 0) == 0) {
+            /* Re-allocating already-owned channel with same ioa_AllocKey succeeds */
             aud.ioa_Request.io_Command = ADCMD_ALLOCATE;
             LONG rc1 = lvo_doio(&aud);
             check(rc1 == 0 && aud.ioa_AllocKey != 0 && (ULONG)aud.ioa_Request.io_Unit == 1,
                   "audio.device ADCMD_ALLOCATE");
+            UWORD k0 = aud.ioa_AllocKey;
             aud.ioa_Request.io_Command = CMD_READ;
             LONG rc2 = lvo_doio(&aud);
-            check(rc2 == 0 && (((struct IOStdReq *)&aud)->io_Actual & 1) != 0, "audio.device channel mask active");
-            aud.ioa_Request.io_Command = ADCMD_FREE;
-            lvo_sendio(&aud);
-            check(lvo_waitio(&aud) == 0, "audio.device ADCMD_FREE via SendIO/WaitIO");
+            int rd_before = (rc2 == 0 && aud.ioa_AllocKey == k0 && aud.ioa_Data == NULL);
+            static BYTE smp[16] = { 0, 16, 32, 16, 0, -16, -32, -16, 0, 16, 32, 16, 0, -16, -32, -16 };
+            aud.ioa_Request.io_Command = CMD_WRITE;
+            aud.ioa_Request.io_Flags = ADIOF_PERVOL;
+            aud.ioa_Data = (UBYTE *)smp;
+            aud.ioa_Length = sizeof(smp);
+            aud.ioa_Period = 400;
+            aud.ioa_Volume = 32;
+            LONG wrc = lvo_doio(&aud);
+            aud.ioa_Request.io_Command = CMD_READ;
+            LONG rc3 = lvo_doio(&aud);
+            check(rd_before && wrc == 0 && rc3 == 0 &&
+                  aud.ioa_AllocKey == k0 && aud.ioa_Data == (UBYTE *)&aud,
+                  "audio.device CMD_READ preserves ioa_AllocKey + tracks ioa_Data");
+            aud.ioa_Data = chans;
+            aud.ioa_Length = 1;
+
+            /* Busy channel rejection with ADIOF_NOWAIT */
+            struct IOAudio a2;
+            zero(&a2, sizeof(a2));
+            a2.ioa_Request.io_Message.mn_Length = sizeof(a2);
+            if (lvo_opendev("audio.device", 0, &a2, 0) == 0) {
+                a2.ioa_Request.io_Command = ADCMD_ALLOCATE;
+                a2.ioa_Request.io_Flags = ADIOF_NOWAIT;
+                a2.ioa_Data = chans;
+                a2.ioa_Length = 1;
+                LONG brc = lvo_doio(&a2);
+                check(brc == ADIOERR_ALLOCFAILED && a2.ioa_Request.io_Unit == NULL,
+                      "audio.device busy ADIOF_NOWAIT -> ADIOERR_ALLOCFAILED");
+
+                /* Map fallback {1,2,4,8} picks ch1 (mask 2) with distinct key */
+                a2.ioa_Request.io_Flags = ADIOF_NOWAIT;
+                a2.ioa_Data = map4;
+                a2.ioa_Length = 4;
+                LONG mrc = lvo_doio(&a2);
+                check(mrc == 0 && (ULONG)a2.ioa_Request.io_Unit == 2 &&
+                      a2.ioa_AllocKey != 0 && a2.ioa_AllocKey != aud.ioa_AllocKey,
+                      "audio.device map fallback picks ch1 with distinct key");
+
+                /* ADCMD_SETPREC + higher-precedence stealing + stolen owner ADIOERR_NOALLOCATION */
+                aud.ioa_Request.io_Message.mn_Node.ln_Pri = 0;
+                aud.ioa_Request.io_Command = ADCMD_SETPREC;
+                LONG sp_rc = lvo_doio(&aud);
+                struct IOAudio thief;
+                zero(&thief, sizeof(thief));
+                thief.ioa_Request.io_Message.mn_Length = sizeof(thief);
+                thief.ioa_Request.io_Message.mn_Node.ln_Pri = 10;
+                if (sp_rc == 0 && lvo_opendev("audio.device", 0, &thief, 0) == 0) {
+                    thief.ioa_Request.io_Command = ADCMD_ALLOCATE;
+                    thief.ioa_Request.io_Flags = ADIOF_NOWAIT;
+                    thief.ioa_Data = chans;
+                    thief.ioa_Length = 1;
+                    LONG st_rc = lvo_doio(&thief);
+                    aud.ioa_Request.io_Command = ADCMD_PERVOL;
+                    aud.ioa_Period = 400; aud.ioa_Volume = 32;
+                    LONG pv_rc = lvo_doio(&aud);
+                    check(st_rc == 0 && (ULONG)thief.ioa_Request.io_Unit == 1 &&
+                          pv_rc == ADIOERR_NOALLOCATION,
+                          "audio.device SETPREC + steal + ADIOERR_NOALLOCATION");
+                    lvo_closedev(&thief); /* auto-free via CloseDevice */
+                } else {
+                    check(0, "audio.device SETPREC + steal setup");
+                }
+                lvo_closedev(&a2);
+            } else {
+                check(0, "audio.device second OpenDevice");
+            }
+
+            /* Re-open aud fresh on ch0 after CloseDevice auto-freed thief */
             lvo_closedev(&aud);
+
+            /* ADCMD_LOCK via SendIO + higher-prec BeginIO -> CHANNELSTOLEN + waiter wakeup */
+            struct MsgPort *mp = lvo_createmsgport();
+            if (mp) {
+                struct IOAudio own, lk, wq;
+                zero(&own, sizeof(own)); zero(&lk, sizeof(lk)); zero(&wq, sizeof(wq));
+                own.ioa_Request.io_Message.mn_Length = sizeof(own);
+                own.ioa_Request.io_Message.mn_ReplyPort = mp;
+                own.ioa_Request.io_Message.mn_Node.ln_Pri = 0;
+                own.ioa_Data = chans; own.ioa_Length = 1;
+                int lock_ok = 0;
+                if (lvo_opendev("audio.device", 0, &own, 0) == 0 && (ULONG)own.ioa_Request.io_Unit == 1) {
+                    lk = own;
+                    lk.ioa_Request.io_Message.mn_ReplyPort = mp;
+                    lk.ioa_Request.io_Command = ADCMD_LOCK;
+                    lvo_sendio(&lk);
+                    int lk_pend = (lvo_checkio(&lk) == NULL);
+
+                    wq.ioa_Request.io_Message.mn_Length = sizeof(wq);
+                    wq.ioa_Request.io_Message.mn_ReplyPort = mp;
+                    wq.ioa_Request.io_Message.mn_Node.ln_Pri = 10;
+                    wq.ioa_Length = 0;
+                    if (lvo_opendev("audio.device", 0, &wq, 0) == 0) {
+                        wq.ioa_Request.io_Command = ADCMD_ALLOCATE;
+                        wq.ioa_Request.io_Flags = 0; /* async wait, no ADIOF_NOWAIT, no IOF_QUICK */
+                        wq.ioa_Data = chans; wq.ioa_Length = 1;
+                        lvo_beginio(&wq);
+                        int lk_stolen = (lvo_checkio(&lk) != NULL && lvo_waitio(&lk) == ADIOERR_CHANNELSTOLEN);
+                        int wq_pend = (lvo_checkio(&wq) == NULL);
+
+                        own.ioa_Request.io_Command = ADCMD_FREE;
+                        lvo_sendio(&own);
+                        LONG fr_rc = lvo_waitio(&own);
+                        int wq_woke = (lvo_checkio(&wq) != NULL && lvo_waitio(&wq) == 0 &&
+                                       (ULONG)wq.ioa_Request.io_Unit == 1);
+                        lock_ok = (lk_pend && lk_stolen && wq_pend && fr_rc == 0 && wq_woke);
+                        if (!wq_woke) lvo_abortio(&wq);
+                        lvo_closedev(&wq);
+                    }
+                    lvo_closedev(&own);
+                }
+                check(lock_ok, "audio.device ADCMD_LOCK CHANNELSTOLEN + async BeginIO waiter wakeup");
+
+                /* Direct BeginIO IOF_QUICK | ADIOF_NOWAIT + CloseDevice auto-free */
+                struct IOAudio bq;
+                zero(&bq, sizeof(bq));
+                bq.ioa_Request.io_Message.mn_Length = sizeof(bq);
+                bq.ioa_Request.io_Message.mn_ReplyPort = mp;
+                int bq_ok = 0;
+                if (lvo_opendev("audio.device", 0, &bq, 0) == 0) {
+                    bq.ioa_Request.io_Command = ADCMD_ALLOCATE;
+                    bq.ioa_Request.io_Flags = IOF_QUICK | ADIOF_NOWAIT;
+                    bq.ioa_Data = chans; bq.ioa_Length = 1;
+                    lvo_beginio(&bq);
+                    int got = (bq.ioa_Request.io_Error == 0 && (ULONG)bq.ioa_Request.io_Unit == 1);
+                    lvo_closedev(&bq);
+                    /* Channel 0 must be free again after CloseDevice */
+                    struct IOAudio chk;
+                    zero(&chk, sizeof(chk));
+                    chk.ioa_Request.io_Message.mn_Length = sizeof(chk);
+                    chk.ioa_Data = chans; chk.ioa_Length = 1;
+                    int freed = (lvo_opendev("audio.device", 0, &chk, 0) == 0 && (ULONG)chk.ioa_Request.io_Unit == 1);
+                    if (freed) {
+                        chk.ioa_Request.io_Command = ADCMD_FREE;
+                        lvo_sendio(&chk);
+                        freed = (lvo_waitio(&chk) == 0);
+                        lvo_closedev(&chk);
+                    }
+                    bq_ok = (got && freed);
+                }
+                check(bq_ok, "audio.device direct BeginIO + CloseDevice auto-free");
+                lvo_deletemsgport(mp);
+            } else {
+                check(0, "audio.device CreateMsgPort");
+            }
+
+            /* OpenDevice with mn_Length==0 & ioa_Length==1, plus ioa_Length==0 -> io_Unit==0 */
+            struct IOAudio z0, z1;
+            zero(&z0, sizeof(z0)); zero(&z1, sizeof(z1));
+            z0.ioa_Request.io_Message.mn_Length = 0;
+            z0.ioa_Data = chans; z0.ioa_Length = 1;
+            LONG z0_rc = lvo_opendev("audio.device", 0, &z0, 0);
+            int z0_ok = (z0_rc == 0 && z0.ioa_AllocKey != 0 && (ULONG)z0.ioa_Request.io_Unit == 1);
+            if (z0_rc == 0) lvo_closedev(&z0);
+            z1.ioa_Request.io_Message.mn_Length = sizeof(z1);
+            z1.ioa_Data = NULL; z1.ioa_Length = 0;
+            LONG z1_rc = lvo_opendev("audio.device", 0, &z1, 0);
+            int z1_ok = 0;
+            if (z1_rc == 0) {
+                z1.ioa_Request.io_Command = ADCMD_ALLOCATE;
+                z1.ioa_Data = NULL; z1.ioa_Length = 0;
+                z1_ok = (lvo_doio(&z1) == 0 && z1.ioa_AllocKey != 0 && z1.ioa_Request.io_Unit == NULL);
+                lvo_closedev(&z1);
+            }
+            check(z0_ok && z1_ok, "audio.device mn_Length==0 open + ioa_Length==0 alloc");
         } else check(0, "audio.device OpenDevice");
     }
 

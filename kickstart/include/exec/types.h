@@ -453,6 +453,13 @@ struct ColorWheelRGB {
 #define IOERR_SELFTEST       (-7)
 #define TDERR_WriteProt      28
 #define TDERR_DiskChanged    29
+#define ADALLOC_MINPREC      (-128)
+#define ADALLOC_MAXPREC      127
+#define ADIOF_PERVOL         (1U << 4)
+#define ADIOF_SYNCCYCLE      (1U << 5)
+#define ADIOF_NOWAIT         (1U << 6)
+#define ADIOF_WRITEMESSAGE   (1U << 7)
+#define ADIOERR_NOALLOCATION (-10)
 #define ADIOERR_ALLOCFAILED  (-11)
 #define ADIOERR_CHANNELSTOLEN (-12)
 

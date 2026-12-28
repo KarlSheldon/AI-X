@@ -297,6 +297,9 @@ int  dos_find_mounted_dev(const char *dev_name, dos_mount_spec_t *out);
 
 /* Device/Resource dispatch hooks implemented in sys_libs_devices.c / os32_libs_ext.c */
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior);
+void audio_dev_close(struct IORequest *ior);
+LONG audio_dev_abort_io(struct IORequest *ior);
+void exec_begin_io(struct IORequest *ior);
 void sys_libs_register_all(void);
 int  tf_unit_rw(int unit, int is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
 int  tf_unit_get_info(int unit, int *has_media, int *is_ro, uint32_t *media_size, uint32_t *chgnum);
