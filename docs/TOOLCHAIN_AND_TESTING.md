@@ -359,3 +359,27 @@ And VM image outputs produced in `build/linux-full/`:
 - `AmigaOS68k-AmigaDOS-USB.img` (GPT UEFI bootable USB image)
 - `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)
 - `AmigaOS68k-Workbench32.{iso,-VMware.zip,qcow2}` (Live ISO, VMware, QEMU)
+
+### PDF Reader Scaling, Typography & Stability Fixes (`AmigaPDF 2.0` / `AiXHelp 1.0`)
+
+Fixed scaling, proportional text spacing, rotation, search highlight contrast, and intermittent corruption across the kernel blit/chrome path, shared PDF engine (`pdf_core.h`/`pdf_core.c`), and both viewers (`amigapdf.c`, `aixhelp.c`):
+
+1. **Kernel blit & chrome stability:**
+   - `m68k_kernel/gui/gels_bobs_engine.c`: Added `>= 0x80000000U` HighMem PA guard returning `FALSE` in `gfx_pv_fill_rect()`, `gfx_pv_blit_argb()`, and `gfx_pv_blit_masked()` so CPU fallback executes cleanly instead of silently dropping HighMem blits.
+   - `m68k_kernel/posix/posix_loaders.c`: Added `buf_cap` reuse (with free-before-retry on growth OOM) in `amiga_wb_win_blit()` and emitted `EXT_EV_RESIZE` after `AMIGA_LVO_WB_WIN_CHROME` layout updates.
+2. **Proportional typography & rotation (`apps/amigawork/amigapdf/pdf_core.c`):**
+   - Clean-room TrueType outline rasterizer (4×4 supersampled non-zero winding scanline alpha, bounded 512-slot / 512 KiB glyph cache, BE byte-shift reads for m68k safety) paired with exact ISO 32000-1 Base-14 AFM proportional metrics and an area-filtered box-resampling fallback over `g_bp_ascii_8x16` (preserves thin `-`/`=` strokes at small sizes).
+   - Floating-point pen advancement, 4-way rotation (`0°/90°/180°/270°`) for glyphs, search highlights, and `pdf_hit_link()`, plus non-overlapping per-slice highlight ink coloring (dark ink inside yellow/amber hit boxes while preserving original PDF ink outside, e.g. white text on dark banners).
+3. **Parser hardening & speed:**
+   - Last-`trailer` lookup, direct/indirect `/Length`, single/array `/Filter` (`FlateDecode`/`RunLengthDecode`/`ASCIIHexDecode`/`ASCII85Decode`) with strict error handling (no raw compressed byte fallthrough), NUL-terminated `decode_rle()`, page-tree inheritance (`/MediaBox`/`/CropBox`/`/Rotate`/`/Resources`), `/Resources -> /Font -> /BaseFont` mapping, 32-deep `q`/`Q` state stack (`ctm`, colors, `line_w`, font, `Tc`/`Tw`/`Tz`/`TL`/`Ts`), `TJ` kerning, `W`/`W*` clip discard, `BI..ID..EI` inline-image skipping, fast clean-room `pc_parse_float()`, and 1-byte scanner guards before `memcmp`.
+4. **Dynamic viewport & viewer polish (`amigapdf.c`, `aixhelp.c`):**
+   - Dynamic `g_fb` sizing matching chrome-adjusted `GZZHeight` (`584` initial client height with `toolbar.library` menu+toolbar so the bottom status bar is never clipped), `AMIGA_WB_EV_RESIZE` handling, `PDF_FIT_WIDTH`/`PAGE`/`ACTUAL` modes, zoom `25..400%`, clamped V/H scrolling & scrollbars, paper+viewport clipping, lazy raster `amiga_dt_decode_argb()`, and `g_doc` NULL guards.
+
+#### Verified Results
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `tests/test_pdf_core_host.c` | PASS (0 warnings) | All 10 manuals, exact search counts, proportional widths (`MMMM=39.98 > 2.5*iiii=10.66`), small `-`/`=` ink, 4-way rotation + `pdf_hit_link()`, stress parser, partial highlight ink (`amber=3487 dark_in_hit=4647 white_suffix=18547`), zero bleed |
+| `ctest --test-dir build/linux-full` | PASS (6/6) | Host unit & JIT equivalence suite (`2.60s`) |
+| `scripts/test_pdf_help_qemu.sh` | PASS (`MMU_FAULTS=0 failures=0`) | All 7 CLI checks (`SetCPU: 9`, `toolbar.library: 9`, `amigaconv: 11`) + 3 GUI/ARexx checks (`amigapdf2_gui`, `amigapdf2_spread`, `aixhelp_gui`) |
+| Live QEMU zoom & rotate captures | PASS (`MMU_FAULTS=0`) | Verified `amigapdf2_zoom150.png` (`150%`) and `amigapdf2_rot90.png` (`90° --fit-page`) |

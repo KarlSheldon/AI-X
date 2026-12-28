@@ -5793,6 +5793,7 @@ typedef struct wb_ext_win {
     uint32_t          owner_pid;
     struct Window    *win;
     ULONG            *buf;
+    ULONG             buf_cap;
     ULONG             w;
     ULONG             h;
     ext_win_chrome_t *chrome;
@@ -9647,8 +9648,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ew->owner_pid = p->tgid;
                 ew->w = req_w;
                 ew->h = req_h;
-                ew->buf = (ULONG *)exec_alloc_vec(req_w * req_h * 4U, MEMF_PUBLIC);
-                if (!ew->buf) { ew->used = false; res = -ENOMEM; break; }
+                ew->buf_cap = req_w * req_h * 4U;
+                ew->buf = (ULONG *)exec_alloc_vec(ew->buf_cap, MEMF_PUBLIC);
+                if (!ew->buf) { ew->buf_cap = 0; ew->used = false; res = -ENOMEM; break; }
                 k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
                 struct TagItem wt[9];
                 int wti = 0;
@@ -9664,7 +9666,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (d4 & 4U) { wt[wti].ti_Tag = WA_WindowMenu; wt[wti].ti_Data = 1; wti++; }
                 wt[wti].ti_Tag = TAG_DONE;  wt[wti].ti_Data = 0;
                 ew->win = OpenWindowTagList(NULL, wt);
-                if (!ew->win) { exec_free_vec(ew->buf); ew->buf = NULL; ew->used = false; res = -ENOMEM; break; }
+                if (!ew->win) { exec_free_vec(ew->buf); ew->buf = NULL; ew->buf_cap = 0; ew->used = false; res = -ENOMEM; break; }
                 ew->win->UserData = ew;
                 ew->win->OnRedraw = ext_win_on_redraw;
                 ew->win->OnEvent  = ext_win_on_event;
@@ -9679,13 +9681,22 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 if (ew->owner_pid != p->tgid) { res = -EPERM; break; }
                 ULONG bw = d4, bh = d5;
                 if (!d3 || bw == 0 || bh == 0 || bw > 1280U || bh > 1024U) { res = -EINVAL; break; }
-                if (bw != ew->w || bh != ew->h || !ew->buf) {
-                    ULONG *nb = (ULONG *)exec_alloc_vec(bw * bh * 4U, MEMF_PUBLIC);
+                ULONG total_bytes = bw * bh * 4U;
+                if (!ew->buf || total_bytes > ew->buf_cap) {
+                    ULONG *nb = (ULONG *)exec_alloc_vec(total_bytes, MEMF_PUBLIC);
+                    if (!nb && ew->buf) {
+                        exec_free_vec(ew->buf);
+                        ew->buf = NULL;
+                        ew->buf_cap = 0;
+                        nb = (ULONG *)exec_alloc_vec(total_bytes, MEMF_PUBLIC);
+                    }
                     if (!nb) { res = -ENOMEM; break; }
                     if (ew->buf) exec_free_vec(ew->buf);
-                    ew->buf = nb; ew->w = bw; ew->h = bh;
+                    ew->buf = nb;
+                    ew->buf_cap = total_bytes;
                 }
-                ULONG total_bytes = bw * bh * 4U;
+                ew->w = bw;
+                ew->h = bh;
                 if (u_copy_from(p, ew->buf, d3, (size_t)total_bytes) != 0) { res = -EFAULT; break; }
                 if (ew->win->WScreen && ew->win->WScreen->FirstWindow != ew->win) {
                     intuition_redraw_all();
@@ -10375,6 +10386,14 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = ok ? 0 : -ENOENT;
                 } else {
                     res = -EINVAL;
+                }
+                if (res == 0 && subop >= 0 && subop <= 3 && ew->win) {
+                    ext_wb_ev_t rev;
+                    k68_memset(&rev, 0, sizeof(rev));
+                    rev.type = EXT_EV_RESIZE;
+                    rev.w = (ew->win->GZZWidth > 0) ? (uint32_t)ew->win->GZZWidth : 0U;
+                    rev.h = (ew->win->GZZHeight > 0) ? (uint32_t)ew->win->GZZHeight : 0U;
+                    ext_win_push_ev(ew, &rev);
                 }
             } else if (d1 == 38) { /* AMIGA_LVO_GPU_BLT_CTL */
                 int subop = (int)d2;
