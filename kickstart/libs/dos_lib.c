@@ -337,6 +337,27 @@ static void dos_spool_append(dos_fh_t *fh, const uint8_t *data, LONG len) {
 }
 
 /* ==================== File I/O ==================== */
+#define DOS_MAX_NOTIFY 8
+static APTR g_dos_notifies[DOS_MAX_NOTIFY];
+
+static void dos_notify_fire(const char *px) {
+    if (!px || !px[0]) return;
+    for (int i = 0; i < DOS_MAX_NOTIFY; i++) {
+        uint8_t *nr = (uint8_t *)g_dos_notifies[i];
+        if (!nr) continue;
+        const char *nm = (const char *)(uintptr_t)fs_rd32be(nr + 0);
+        const char *fn = (const char *)(uintptr_t)fs_rd32be(nr + 4);
+        if ((fn && k68_stricmp(fn, px) == 0) || (nm && k68_stricmp(nm, px) == 0)) {
+            ULONG fl = fs_rd32be(nr + 12);
+            if (fl & 0x02U /* NRF_SEND_SIGNAL */) {
+                struct Task *tk = (struct Task *)(uintptr_t)fs_rd32be(nr + 16);
+                UBYTE sb = nr[20];
+                if (tk && sb < 32) exec_signal_task(tk, 1UL << sb);
+            }
+        }
+    }
+}
+
 BPTR dos_Open(const char *name, LONG mode) {
     if (!g_fhs) dos_lib_init();
     if (!name || !name[0]) { dos_set_ioerr(ERR_BAD_STREAM_NAME); return 0; }
@@ -625,6 +646,7 @@ BPTR dos_Open(const char *name, LONG mode) {
             }
         }
         fh->size = 0;
+        dos_notify_fire(px);
     } else {
         if (!exists) {
             uint32_t wr = 0;
@@ -1267,6 +1289,7 @@ LONG dos_DeleteFile(const char *name) {
     if (vfs_stat(px, &st) != 0) { dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return FALSE; }
     int rc = (st.mode & FS_MODE_IFDIR) ? vfs_rmdir(px) : vfs_unlink(px);
     if (rc != 0) { dos_set_ioerr(ERR_DELETE_PROTECTED); return FALSE; }
+    dos_notify_fire(px);
     dos_set_ioerr(0);
     return TRUE;
 }
@@ -3358,8 +3381,15 @@ void dos_ExAllEnd(BPTR lock_b, APTR buf, LONG size, LONG data, APTR ctrl) {
 }
 
 BOOL dos_ChangeMode(LONG type, BPTR obj, LONG newmode) {
-    (void)type; (void)obj; (void)newmode;
-    return TRUE;
+    if (type == 0 /* CHANGE_LOCK */) {
+        dos_lock_t *lk = lock_from_bptr(obj);
+        if (!lk) { dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return FALSE; }
+        lk->fl_Access = newmode;
+        dos_set_ioerr(0);
+        return TRUE;
+    }
+    dos_set_ioerr(ERR_ACTION_NOT_KNOWN);
+    return FALSE;
 }
 
 APTR dos_GetConsoleTask(void) {
@@ -3407,11 +3437,36 @@ void dos_FreeDeviceProc(APTR dp) {
     if (dp) exec_free_mem(dp, 16);
 }
 
-BOOL dos_StartNotify(APTR nr) { (void)nr; return TRUE; }
-void dos_EndNotify(APTR nr) { (void)nr; }
+BOOL dos_StartNotify(APTR nr) {
+    if (!nr) return FALSE;
+    for (int i = 0; i < DOS_MAX_NOTIFY; i++) {
+        if (g_dos_notifies[i] == nr) return TRUE;
+    }
+    for (int i = 0; i < DOS_MAX_NOTIFY; i++) {
+        if (!g_dos_notifies[i]) {
+            g_dos_notifies[i] = nr;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+void dos_EndNotify(APTR nr) {
+    if (!nr) return;
+    for (int i = 0; i < DOS_MAX_NOTIFY; i++) {
+        if (g_dos_notifies[i] == nr) g_dos_notifies[i] = NULL;
+    }
+}
 
 BOOL dos_SetOwner(const char *name, LONG owner_info) {
-    (void)name; (void)owner_info;
+    (void)owner_info;
+    char px[192];
+    resolve_dos_path(name, px, sizeof(px));
+    fs_stat_t st;
+    if (vfs_stat(px, &st) != 0) {
+        dos_set_ioerr(ERR_OBJECT_NOT_FOUND);
+        return FALSE;
+    }
+    dos_set_ioerr(0);
     return TRUE;
 }
 

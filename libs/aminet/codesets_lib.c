@@ -53,8 +53,12 @@ struct cs_codeset {
     ULONG MIBenum;
 };
 
+#define CS_LIST_MAX 16
+
 struct cs_list {
     struct List list;
+    struct cs_codeset *items[CS_LIST_MAX];
+    ULONG count;
 };
 
 #define CS_MAX_ALLOCS 128
@@ -529,9 +533,44 @@ void c_cs_list_delete(const struct TagItem *tags) {
     cs_free_track(l);
 }
 ULONG c_cs_list_add(struct cs_list *l, const struct TagItem *tags) {
-    (void)l; (void)tags; return TRUE;
+    if (!l) return FALSE;
+    struct cs_codeset *cs = (struct cs_codeset *)(uintptr_t)am_tag_get(tags, CSA_SourceCodeset, 0);
+    if (!cs) cs = (struct cs_codeset *)(uintptr_t)am_tag_get(tags, CSA_DestCodeset, 0);
+    if (!cs) {
+        ULONG mib = am_tag_get(tags, CSA_SourceMIBenum, 0);
+        if (mib) {
+            for (int i = 0; i < 6; i++) {
+                if (g_cs[i].MIBenum == mib) { cs = &g_cs[i]; break; }
+            }
+        }
+    }
+    if (!cs) return FALSE;
+    for (ULONG i = 0; i < l->count; i++) {
+        if (l->items[i] == cs) return TRUE;
+    }
+    if (l->count >= CS_LIST_MAX) return FALSE;
+    l->items[l->count++] = cs;
+    return TRUE;
 }
-ULONG c_cs_list_remove(const struct TagItem *tags) { (void)tags; return TRUE; }
+ULONG c_cs_list_remove(const struct TagItem *tags) {
+    struct cs_list *l = (struct cs_list *)(uintptr_t)am_tag_get(tags, CSA_CodesetList, 0);
+    if (!l) return FALSE;
+    struct cs_codeset *cs = (struct cs_codeset *)(uintptr_t)am_tag_get(tags, CSA_SourceCodeset, 0);
+    if (!cs) cs = (struct cs_codeset *)(uintptr_t)am_tag_get(tags, CSA_DestCodeset, 0);
+    if (!cs) {
+        l->count = 0;
+        return TRUE;
+    }
+    for (ULONG i = 0; i < l->count; i++) {
+        if (l->items[i] == cs) {
+            for (ULONG j = i; j + 1 < l->count; j++) l->items[j] = l->items[j + 1];
+            l->count--;
+            l->items[l->count] = NULL;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
 
 AMINET_LIB_BASE_STUBS(cs, cs_init)
 LVO_FN0(lvo_cs_priv1,    c_cs_private1)

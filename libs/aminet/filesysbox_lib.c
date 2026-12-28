@@ -103,7 +103,18 @@ void c_FbxCleanupFS(struct FbxFS *fs) {
 
 /* LVO -54: FbxReturnMountMsg(a0=msg, d0=r1, d1=r2) */
 void c_FbxReturnMountMsg(APTR msg, LONG r1, LONG r2) {
-    (void)msg; (void)r1; (void)r2;
+    if (!msg) return;
+    struct Message *m = (struct Message *)msg;
+    UBYTE *dp = (UBYTE *)m->mn_Node.ln_Name;
+    if (dp) {
+        am_wr32be(dp + 12, (ULONG)r1); /* dp_Res1 */
+        am_wr32be(dp + 16, (ULONG)r2); /* dp_Res2 */
+    }
+    if (g_sysbase && m->mn_ReplyPort) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)m;
+        (void)__amiga_lvo_call(g_sysbase, -378 /* ReplyMsg */, &r);
+    }
 }
 
 /* LVO -60: FbxFuseVersion() */

@@ -129,8 +129,10 @@ struct Window *BuildSysRequest(struct Window *win, APTR body, APTR posText, APTR
     return win;
 }
 
+extern void intuition_free_easy_req(struct Window *win);
+
 void FreeSysRequest(struct Window *win) {
-    (void)win;
+    intuition_free_easy_req(win);
 }
 
 LONG MakeScreen(struct Screen *scr) {

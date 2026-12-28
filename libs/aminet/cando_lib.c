@@ -352,16 +352,6 @@ struct Library *cando_init(struct CanDoBase *cb, APTR seg, struct Library *sysba
 
 /* ==================== Clean-Room IFF FORM....DECK Parser ==================== */
 
-static int cd_is_printable_str(const UBYTE *buf, ULONG len, ULONG max_len) {
-    if (len == 0 || len > max_len) return 0;
-    for (ULONG i = 0; i < len; i++) {
-        UBYTE c = buf[i];
-        if (c == 0) return i > 0;
-        if (c < 0x20 || c > 0x7E) return 0;
-    }
-    return 1;
-}
-
 static void cd_add_button_unique(struct CanDoDeck *d, const char *label) {
     if (!d || !label || !label[0] || d->btn_count >= CD_MAX_BUTTONS) return;
     ULONG len = am_strlen(label);
@@ -949,14 +939,23 @@ APTR c_ShowDeckBrush(CONST_STRPTR path) {
     return br;
 }
 
+typedef LONG (*cd_evt_cb_t)(ULONG evt_id, APTR data);
+
 LONG c_DispatchEvent(ULONG evt_id, APTR data) {
-    (void)evt_id; (void)data;
-    return g_callback ? 1 : 0;
+    if (!g_callback) return 0;
+    return ((cd_evt_cb_t)g_callback)(evt_id, data);
 }
 
 LONG c_SendARexxCmd(CONST_STRPTR cmd) {
-    (void)cmd;
-    return 0;
+    if (!cmd || !cmd[0] || !g_cd || !g_cd->DOSBase) return 0;
+    char buf[256];
+    am_strcpy(buf, "RX ");
+    ULONG pos = 3;
+    for (ULONG i = 0; cmd[i] && pos + 1 < sizeof(buf); i++) {
+        buf[pos++] = cmd[i];
+    }
+    buf[pos] = '\0';
+    return am_dos_Execute(g_cd->DOSBase, buf, 0, 0) ? 1 : 0;
 }
 
 APTR c_RegisterCallback(APTR fn) {

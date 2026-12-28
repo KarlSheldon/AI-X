@@ -71,12 +71,20 @@ struct xfdScanHook {
     APTR xfdsh_Data;
 };
 
-static ULONG g_obj_tag[4] = { 0, 0, 0, 0 }; /* unused */
+struct xfdScanNode {
+    struct xfdScanNode *xfdsn_Next;
+    APTR   xfdsn_Save;
+    ULONG  xfdsn_SaveLen;
+    STRPTR xfdsn_PackerName;
+    UWORD  xfdsn_PackerFlags;
+    UWORD  xfdsn_Pad;
+};
+
 static struct Library *g_pp = NULL;
 static struct Library *g_xpk = NULL;
 
 struct Library *xfd_init(struct Library *lib, APTR seg, struct Library *sysbase) {
-    (void)seg; (void)g_obj_tag;
+    (void)seg;
     g_sysbase = sysbase;
     lib->lib_Version = 39;
     lib->lib_Revision = 15;
@@ -279,8 +287,69 @@ ULONG c_xfdObjectType(APTR obj) {
     if (!obj) return 0;
     return (((ULONG *)obj) - 2)[0];
 }
-ULONG c_xfd_false(void) { return FALSE; }
-void  c_xfd_noop(void) {}
+BOOL c_xfdRecogLinker(struct xfdLinkerInfo *li) {
+    if (!li || !li->xfdli_Buffer) {
+        if (li) li->xfdli_Error = XFDERR_NOSOURCE;
+        return FALSE;
+    }
+    const UBYTE *b = (const UBYTE *)li->xfdli_Buffer;
+    if (li->xfdli_BufLen >= 8 && am_rd32be(b) == 0x000003F3UL) {
+        li->xfdli_LinkerName = "Amiga Hunk";
+        li->xfdli_Error = XFDERR_OK;
+        return TRUE;
+    }
+    li->xfdli_Error = XFDERR_UNKNOWN;
+    return FALSE;
+}
+
+BOOL c_xfdUnlink(struct xfdLinkerInfo *li) {
+    if (!li || !li->xfdli_Buffer) {
+        if (li) li->xfdli_Error = XFDERR_NOSOURCE;
+        return FALSE;
+    }
+    li->xfdli_Error = XFDERR_NOTSUPPORTED;
+    return FALSE;
+}
+
+UWORD c_xfdScanData(const UBYTE *buf, ULONG len, struct xfdScanNode **listp, ULONG flags, struct xfdScanHook *hook) {
+    (void)flags; (void)hook;
+    if (listp) *listp = NULL;
+    if (!buf || !len) return XFDERR_NOSOURCE;
+    if (!listp) return XFDERR_OK;
+    struct xfdScanNode *head = NULL, *tail = NULL;
+    ULONG nodes = 0;
+    for (ULONG i = 0; i + 4 <= len && nodes < 64; i++) {
+        int k = xfd_detect(buf + i, len - i);
+        if (!k) continue;
+        STRPTR pname = NULL;
+        if (k == 1) pname = "PowerPacker 2.0";
+        else if (k == 2) pname = "XPK";
+        else if (k == 3) pname = "GZip";
+        else if (k == 4) pname = "File Imploder";
+        struct xfdScanNode *sn = (struct xfdScanNode *)am_AllocMem(sizeof(*sn), MEMF_PUBLIC | MEMF_CLEAR);
+        if (!sn) break;
+        sn->xfdsn_Save = (APTR)(uintptr_t)(buf + i);
+        sn->xfdsn_SaveLen = len - i;
+        sn->xfdsn_PackerName = pname;
+        sn->xfdsn_PackerFlags = XFDPFF_DATA;
+        if (!head) head = sn;
+        else tail->xfdsn_Next = sn;
+        tail = sn;
+        nodes++;
+        i += (k == 3) ? 17U : 3U;
+    }
+    *listp = head;
+    return XFDERR_OK;
+}
+
+void c_xfdFreeScanList(struct xfdScanNode *list) {
+    while (list) {
+        struct xfdScanNode *nx = list->xfdsn_Next;
+        am_FreeMem(list, sizeof(*list));
+        list = nx;
+    }
+}
+
 APTR c_xfdInitScanHook(APTR entry, APTR data) {
     struct xfdScanHook *sh = (struct xfdScanHook *)c_xfdAllocObject(XFDOBJ_SCANHOOK);
     if (sh) { sh->xfdsh_Entry = entry; sh->xfdsh_Data = data; }
@@ -304,10 +373,10 @@ LVO_FN3(lvo_xfd_thf,   c_xfdTestHunkStructureFlags, "%a0", "%d0", "%d1")
 LVO_FN4(lvo_xfd_strip, c_xfdStripHunks, "%a0", "%d0", "%a1", "%d1")
 LVO_FN1(lvo_xfd_aobj,  c_xfdAllocObject, "%d0")
 LVO_FN1(lvo_xfd_fobj,  c_xfdFreeObject, "%a1")
-LVO_FN0(lvo_xfd_recl,  c_xfd_false)
-LVO_FN0(lvo_xfd_unlk,  c_xfd_false)
-LVO_FN0(lvo_xfd_scan,  c_xfd_false)
-LVO_FN0(lvo_xfd_fscan, c_xfd_noop)
+LVO_FN1(lvo_xfd_recl,  c_xfdRecogLinker, "%a0")
+LVO_FN1(lvo_xfd_unlk,  c_xfdUnlink, "%a0")
+LVO_FN5(lvo_xfd_scan,  c_xfdScanData, "%a0", "%d0", "%a1", "%d1", "%a2")
+LVO_FN1(lvo_xfd_fscan, c_xfdFreeScanList, "%a1")
 LVO_FN1(lvo_xfd_otyp,  c_xfdObjectType, "%a1")
 LVO_FN2(lvo_xfd_ishk,  c_xfdInitScanHook, "%a0", "%a1")
 

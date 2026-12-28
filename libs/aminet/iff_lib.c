@@ -356,7 +356,54 @@ BOOL c_IFFL_SaveBitMap(CONST_STRPTR name, struct iff_BitMap *bm, WORD *ctab, ULO
 }
 
 LONG c_IFFL_IFFError(void) { return g_iff_err; }
-BOOL c_IFFL_ModifyFrame(APTR mod, struct iff_BitMap *bm) { (void)mod; (void)bm; return FALSE; }
+BOOL c_IFFL_ModifyFrame(APTR mod, struct iff_BitMap *bm) {
+    if (!mod || !bm || !bm->BytesPerRow || !bm->Rows) return FALSE;
+    const UBYTE *base = (const UBYTE *)mod;
+    ULONG bpr = (ULONG)bm->BytesPerRow;
+    ULONG rows = (ULONG)bm->Rows;
+    ULONG planes = (ULONG)bm->Depth;
+    if (planes > 8) planes = 8;
+    for (ULONG p = 0; p < planes; p++) {
+        ULONG poff = am_rd32be(base + p * 4UL);
+        if (!poff || !bm->Planes[p]) continue;
+        const UBYTE *src = base + poff;
+        UBYTE *dst_plane = bm->Planes[p];
+        for (ULONG col = 0; col < bpr; col++) {
+            UBYTE op_cnt = *src++;
+            ULONG y = 0;
+            UBYTE *dst = dst_plane + col;
+            for (UBYTE k = 0; k < op_cnt; k++) {
+                UBYTE op = *src++;
+                if (op & 0x80U) {
+                    ULONG cnt = (ULONG)(op & 0x7FU);
+                    for (ULONG i = 0; i < cnt; i++) {
+                        UBYTE b = *src++;
+                        if (y < rows) {
+                            *dst = b;
+                            dst += bpr;
+                            y++;
+                        }
+                    }
+                } else if (op == 0U) {
+                    ULONG cnt = (ULONG)(*src++);
+                    UBYTE val = *src++;
+                    for (ULONG i = 0; i < cnt; i++) {
+                        if (y < rows) {
+                            *dst = val;
+                            dst += bpr;
+                            y++;
+                        }
+                    }
+                } else {
+                    ULONG skip = (ULONG)op;
+                    y += skip;
+                    dst += skip * bpr;
+                }
+            }
+        }
+    }
+    return TRUE;
+}
 ULONG c_iffl_resv(void) { return 0; }
 
 AMINET_LIB_BASE_STUBS(iffl, iffl_init)

@@ -103,10 +103,88 @@ ULONG c_BGUI_RequestA(APTR win, APTR estruct, APTR args) {
 }
 
 ULONG c_BGUI_Help(APTR w, CONST_STRPTR nm, CONST_STRPTR nd, ULONG line) {
-    (void)w; (void)nm; (void)nd; (void)line; return 0;
+    (void)line;
+    if (!nm || !nm[0]) return 0;
+    struct Library *ag = am_OpenLibrary("amigaguide.library", 34);
+    if (!ag) return 0;
+    struct {
+        APTR   nag_Lock;
+        STRPTR nag_Name;
+        APTR   nag_Screen;
+        STRPTR nag_PubScreen;
+        STRPTR nag_HostPort;
+        STRPTR nag_ClientPort;
+        STRPTR nag_BaseName;
+        ULONG  nag_Flags;
+        STRPTR nag_Context;
+        STRPTR nag_Node;
+        LONG   nag_Line;
+        APTR   nag_Extens;
+        APTR   nag_Client;
+    } nag;
+    memset(&nag, 0, sizeof(nag));
+    nag.nag_Name = (STRPTR)nm;
+    nag.nag_Node = (STRPTR)(nd ? nd : "MAIN");
+    (void)w;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = (ULONG)(uintptr_t)&nag;
+    r.a[1] = 0;
+    APTR h = (APTR)(uintptr_t)__amiga_lvo_call(ag, -54 /* OpenAmigaGuideA */, &r);
+    if (h) {
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)h;
+        (void)__amiga_lvo_call(ag, -66 /* CloseAmigaGuide */, &r);
+    }
+    am_CloseLibrary(ag);
+    return h ? 1UL : 0UL;
 }
-APTR c_BGUI_LockWindow(APTR win) { return win; }
-void c_BGUI_UnlockWindow(APTR lock) { (void)lock; }
+
+typedef struct { APTR win; LONG count; } bg_wlock_t;
+static bg_wlock_t g_bg_wlocks[16];
+
+static void bg_set_busy(APTR win, BOOL busy) {
+    if (!g_int) g_int = am_OpenLibrary("intuition.library", 36);
+    if (!g_int || !win) return;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    if (busy) {
+        struct TagItem bt[2] = { { TAG_USER + 99U + 0x33U, TRUE }, { TAG_DONE, 0 } };
+        r.a[0] = (ULONG)(uintptr_t)win;
+        r.a[1] = (ULONG)(uintptr_t)bt;
+        (void)__amiga_lvo_call(g_int, -816 /* SetWindowPointerA */, &r);
+    } else {
+        r.a[0] = (ULONG)(uintptr_t)win;
+        (void)__amiga_lvo_call(g_int, -60 /* ClearPointer */, &r);
+    }
+}
+
+APTR c_BGUI_LockWindow(APTR win) {
+    if (!win) return NULL;
+    int free_i = -1;
+    for (int i = 0; i < 16; i++) {
+        if (g_bg_wlocks[i].win == win) { g_bg_wlocks[i].count++; return win; }
+        if (!g_bg_wlocks[i].win && free_i < 0) free_i = i;
+    }
+    if (free_i >= 0) {
+        g_bg_wlocks[free_i].win = win;
+        g_bg_wlocks[free_i].count = 1;
+        bg_set_busy(win, TRUE);
+    }
+    return win;
+}
+void c_BGUI_UnlockWindow(APTR lock) {
+    if (!lock) return;
+    for (int i = 0; i < 16; i++) {
+        if (g_bg_wlocks[i].win == lock) {
+            g_bg_wlocks[i].count--;
+            if (g_bg_wlocks[i].count <= 0) {
+                g_bg_wlocks[i].win = NULL;
+                g_bg_wlocks[i].count = 0;
+                bg_set_busy(lock, FALSE);
+            }
+            return;
+        }
+    }
+}
 
 ULONG c_BGUI_DoGadgetMethodA(APTR obj, APTR win, APTR req, APTR msg) {
     if (!g_int || !obj || !msg) return 0;
@@ -145,10 +223,26 @@ void c_BGUI_FreeBitMap(APTR bm) {
     r.a[0] = (ULONG)(uintptr_t)bm;
     (void)__amiga_lvo_call(g_gfx, -924 /* FreeBitMap */, &r);
 }
-APTR c_BGUI_CreateRPortBitMap(APTR rp, ULONG w, ULONG h, ULONG d) {
-    (void)rp; return c_BGUI_AllocBitMap(w, h, d, 0, NULL);
+APTR c_BGUI_CreateRPortBitMap(APTR rp_unused, ULONG w, ULONG h, ULONG d) {
+    (void)rp_unused;
+    if (!g_gfx) g_gfx = am_OpenLibrary("graphics.library", 39);
+    if (!g_gfx) return NULL;
+    APTR bm = c_BGUI_AllocBitMap(w, h, d, 0, NULL);
+    if (!bm) return NULL;
+    UBYTE *rp = (UBYTE *)am_AllocMem(100, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!rp) { c_BGUI_FreeBitMap(bm); return NULL; }
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[1] = (ULONG)(uintptr_t)rp;
+    (void)__amiga_lvo_call(g_gfx, -198 /* InitRastPort */, &r);
+    *(APTR *)(rp + 4) = bm; /* RastPort->BitMap */
+    return rp;
 }
-void c_BGUI_FreeRPortBitMap(APTR rp) { (void)rp; }
+void c_BGUI_FreeRPortBitMap(APTR rp) {
+    if (!rp) return;
+    APTR bm = *(APTR *)((UBYTE *)rp + 4);
+    if (bm) c_BGUI_FreeBitMap(bm);
+    am_FreeMem(rp, 100);
+}
 
 void c_BGUI_InfoTextSize(APTR rp, CONST_STRPTR txt, ULONG *wp, ULONG *hp) {
     (void)rp;
@@ -190,8 +284,39 @@ void c_BGUI_FillRectPattern(APTR rp, APTR pat, LONG x1, LONG y1, LONG x2, LONG y
     r.a[1] = (ULONG)(uintptr_t)rp; r.d[0] = (ULONG)x1; r.d[1] = (ULONG)y1; r.d[2] = (ULONG)x2; r.d[3] = (ULONG)y2;
     (void)__amiga_lvo_call(g_gfx, -306 /* RectFill */, &r);
 }
-void c_BGUI_PostRender(APTR cl, APTR obj, APTR gpr) { (void)cl; (void)obj; (void)gpr; }
-APTR c_BGUI_MakeClassA(const struct TagItem *tags) { (void)tags; return bg_make_stub_class(BGUI_BASE_GADGET); }
+void c_BGUI_PostRender(APTR cl, APTR obj, APTR gpr) {
+    (void)cl;
+    if (!obj || !gpr || !g_gfx) return;
+    APTR rp = *(APTR *)((UBYTE *)gpr + 8); /* gpRender.gpr_RPort */
+    if (!rp) return;
+    WORD l = *(WORD *)((UBYTE *)obj + 4);
+    WORD t = *(WORD *)((UBYTE *)obj + 6);
+    WORD w = *(WORD *)((UBYTE *)obj + 8);
+    WORD h = *(WORD *)((UBYTE *)obj + 10);
+    if (w < 2 || h < 2) return;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[1] = (ULONG)(uintptr_t)rp; r.d[0] = 2;
+    (void)__amiga_lvo_call(g_gfx, -342 /* SetAPen */, &r);
+    memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)rp; r.d[0] = (ULONG)l; r.d[1] = (ULONG)(t + h - 1);
+    (void)__amiga_lvo_call(g_gfx, -240 /* Move */, &r);
+    memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)rp; r.d[0] = (ULONG)l; r.d[1] = (ULONG)t;
+    (void)__amiga_lvo_call(g_gfx, -246 /* Draw */, &r);
+    memset(&r, 0, sizeof(r)); r.a[1] = (ULONG)(uintptr_t)rp; r.d[0] = (ULONG)(l + w - 1); r.d[1] = (ULONG)t;
+    (void)__amiga_lvo_call(g_gfx, -246 /* Draw */, &r);
+}
+APTR c_BGUI_MakeClassA(const struct TagItem *tags) {
+    if (!g_int) g_int = am_OpenLibrary("intuition.library", 36);
+    if (!g_int) return NULL;
+    CONST_STRPTR name = (CONST_STRPTR)(uintptr_t)am_tag_get(tags, TAG_USER + 0x20001U, 0);
+    CONST_STRPTR super = (CONST_STRPTR)(uintptr_t)am_tag_get(tags, TAG_USER + 0x20002U, (ULONG)(uintptr_t)"gadgetclass");
+    ULONG inst_sz = am_tag_get(tags, TAG_USER + 0x20003U, 16);
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = (ULONG)(uintptr_t)name;
+    r.a[1] = (ULONG)(uintptr_t)super;
+    r.a[2] = 0;
+    r.d[0] = inst_sz;
+    return (APTR)(uintptr_t)__amiga_lvo_call(g_int, -678 /* MakeClass */, &r);
+}
 BOOL c_BGUI_FreeClass(APTR cl) {
     if (!g_int || !cl) return FALSE;
     am_regs_t r; memset(&r, 0, sizeof(r));

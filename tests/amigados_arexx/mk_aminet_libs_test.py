@@ -493,6 +493,262 @@ int test_main(void) {
         }
     }
 
+    /* 17. De-stubbed Wave 1 & Wave 2 live checks */
+    {
+        /* gtlayout.library: LT_NewMenuTagList / LT_GetMenuItem / LT_DisposeMenu / LockWindow */
+        struct Library *gtl = am_OpenLibrary("gtlayout.library", 0);
+        if (!gtl) { fail("open gtlayout s17"); return 20; }
+        struct TagItem mtags[] = {
+            { TAG_USER + 100U, (ULONG)(uintptr_t)"File" },
+            { TAG_USER + 101U, (ULONG)(uintptr_t)"Open" },
+            { TAG_USER + 103U, 42U },
+            { TAG_DONE, 0 }
+        };
+        APTR menu = (APTR)(uintptr_t)call1(gtl, -234 /* LT_NewMenuTagList */, (ULONG)(uintptr_t)mtags);
+        if (!menu) { fail("LT_NewMenuTagList"); return 20; }
+        APTR mi = (APTR)(uintptr_t)call2_a0a1(gtl, -246 /* LT_GetMenuItem */, (ULONG)(uintptr_t)menu, 42U);
+        if (!mi) { fail("LT_GetMenuItem"); return 20; }
+        (void)call1(gtl, -222 /* LT_DisposeMenu */, (ULONG)(uintptr_t)menu);
+        (void)call1(gtl, -150 /* LT_LockWindow */, 0);
+        (void)call1(gtl, -156 /* LT_UnlockWindow */, 0);
+        (void)call1(gtl, -162 /* LT_DeleteWindowLock */, 0);
+        am_CloseLibrary(gtl);
+    }
+    {
+        /* triton.library: TR_CreateApp / OpenProject / SendMessage / GetMsg / ReplyMsg / GetPen / CloseProject / DeleteApp */
+        struct Library *tr = am_OpenLibrary("triton.library", 0);
+        if (!tr) { fail("open triton s17"); return 20; }
+        struct TagItem atags[] = { { TAG_DONE, 0 } };
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)atags;
+        APTR app = (APTR)(uintptr_t)__amiga_lvo_call(tr, -96 /* TR_CreateApp */, &r);
+        if (!app) { fail("TR_CreateApp"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)app;
+        r.a[0] = (ULONG)(uintptr_t)atags;
+        APTR proj = (APTR)(uintptr_t)__amiga_lvo_call(tr, -30 /* TR_OpenProject */, &r);
+        if (!proj) { fail("TR_OpenProject s17"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)proj;
+        r.d[0] = 7U; r.d[1] = 0x1234U; r.a[1] = 0;
+        (void)__amiga_lvo_call(tr, -162 /* TR_SendMessage */, &r);
+        memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)app;
+        APTR tmsg = (APTR)(uintptr_t)__amiga_lvo_call(tr, -108 /* TR_GetMsg */, &r);
+        if (!tmsg) { fail("TR_GetMsg after TR_SendMessage"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)tmsg;
+        (void)__amiga_lvo_call(tr, -114 /* TR_ReplyMsg */, &r);
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)proj; r.d[0] = 1; r.d[1] = 0;
+        (void)__amiga_lvo_call(tr, -210 /* TR_GetPen */, &r);
+        (void)call1(tr, -36 /* TR_CloseProject */, (ULONG)(uintptr_t)proj);
+        memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)app;
+        (void)__amiga_lvo_call(tr, -102 /* TR_DeleteApp */, &r);
+        am_CloseLibrary(tr);
+    }
+    {
+        /* identify.library: IdHardwareUpdate / IdAlert / IdFunction / IdExpansion */
+        struct Library *idl = am_OpenLibrary("identify.library", 0);
+        if (!idl) { fail("open identify s17"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        (void)__amiga_lvo_call(idl, -60 /* IdHardwareUpdate */, &r);
+        char dead[64], subsys[64], fname[64], manuf[64];
+        dead[0] = 0; subsys[0] = 0; fname[0] = 0; manuf[0] = 0;
+        struct TagItem altags[] = {
+            { TAG_USER + 0xCD450000UL + 14UL, (ULONG)(uintptr_t)dead },
+            { TAG_USER + 0xCD450000UL + 15UL, (ULONG)(uintptr_t)subsys },
+            { TAG_USER + 0xCD450000UL + 4UL, 63UL },
+            { TAG_DONE, 0 }
+        };
+        (void)call_d0a0(idl, -42 /* IdAlert */, 0x81000005UL, (ULONG)(uintptr_t)altags);
+        if (!dead[0] || !subsys[0]) { fail("IdAlert empty strings"); return 20; }
+        struct TagItem fntags[] = {
+            { TAG_USER + 0xCD450000UL + 18UL, (ULONG)(uintptr_t)fname },
+            { TAG_USER + 0xCD450000UL + 4UL, 63UL },
+            { TAG_DONE, 0 }
+        };
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)"exec.library";
+        r.d[0] = (ULONG)-552;
+        r.a[1] = (ULONG)(uintptr_t)fntags;
+        (void)__amiga_lvo_call(idl, -48 /* IdFunction */, &r);
+        if (am_strcmp(fname, "OpenLibrary") != 0) { fail("IdFunction exec -552"); return 20; }
+        struct TagItem extags[] = {
+            { TAG_USER + 0xCD450000UL + 5UL, 514UL },
+            { TAG_USER + 0xCD450000UL + 2UL, (ULONG)(uintptr_t)manuf },
+            { TAG_USER + 0xCD450000UL + 4UL, 63UL },
+            { TAG_DONE, 0 }
+        };
+        (void)call1(idl, -30 /* IdExpansion */, (ULONG)(uintptr_t)extags);
+        if (manuf[0] != 'C' || manuf[1] != 'o') { fail("IdExpansion Commodore 514"); return 20; }
+        am_CloseLibrary(idl);
+    }
+    {
+        /* guigfx.library: MakePictureA / CreatePictureBitMapA / PenShareMap / AddPictureA / RemColorHandle */
+        struct Library *gg = am_OpenLibrary("guigfx.library", 20);
+        struct Library *gfx = am_OpenLibrary("graphics.library", 39);
+        if (!gg || !gfx) { fail("open guigfx/gfx s17"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = 0; r.d[0] = 16; r.d[1] = 16; r.a[1] = 0;
+        APTR pic = (APTR)(uintptr_t)__amiga_lvo_call(gg, -30 /* MakePictureA */, &r);
+        if (!pic) { fail("MakePictureA s17"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[0] = 0; r.a[1] = (ULONG)(uintptr_t)pic; r.a[2] = 0;
+        APTR bm = (APTR)(uintptr_t)__amiga_lvo_call(gg, -114 /* CreatePictureBitMapA */, &r);
+        if (!bm) { fail("CreatePictureBitMapA"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)bm;
+        (void)__amiga_lvo_call(gfx, -924 /* FreeBitMap */, &r);
+        APTR psm = (APTR)(uintptr_t)call1(gg, -84 /* CreatePenShareMapA */, 0);
+        if (!psm) { fail("CreatePenShareMapA s17"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)psm; r.a[1] = (ULONG)(uintptr_t)pic; r.a[2] = 0;
+        APTR ch = (APTR)(uintptr_t)__amiga_lvo_call(gg, -60 /* AddPictureA */, &r);
+        if (!ch) { fail("AddPictureA s17"); return 20; }
+        (void)call1(gg, -78 /* RemColorHandle */, (ULONG)(uintptr_t)ch);
+        (void)call1(gg, -90 /* DeletePenShareMap */, (ULONG)(uintptr_t)psm);
+        (void)call1(gg, -54 /* DeletePicture */, (ULONG)(uintptr_t)pic);
+        am_CloseLibrary(gfx);
+        am_CloseLibrary(gg);
+    }
+    {
+        /* ixemul.library: ix_getpid / ix_chdir / ix_getcwd */
+        struct Library *ix = am_OpenLibrary("ixemul.library", 0);
+        if (!ix) { fail("open ixemul s17"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.d[1] = 0;
+        ULONG orig_cd = __amiga_lvo_call(g_dos, -126 /* CurrentDir */, &r);
+        r.d[1] = orig_cd;
+        (void)__amiga_lvo_call(g_dos, -126 /* CurrentDir */, &r);
+        memset(&r, 0, sizeof(r));
+        LONG pid = (LONG)__amiga_lvo_call(ix, -156 /* ix_getpid */, &r);
+        if (pid == 0 || pid == 42) { fail("ix_getpid live task"); return 20; }
+        LONG cr = (LONG)call1(ix, -114 /* ix_chdir */, (ULONG)(uintptr_t)"RAM:");
+        if (cr != 0) { fail("ix_chdir RAM:"); return 20; }
+        char cwd[64]; cwd[0] = 0;
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)cwd; r.d[0] = sizeof(cwd);
+        (void)__amiga_lvo_call(ix, -108 /* ix_getcwd */, &r);
+        if (!(cwd[0] == 'R' && cwd[1] == 'A' && cwd[2] == 'M')) { fail("ix_getcwd RAM:"); return 20; }
+        (void)call1(ix, -114 /* ix_chdir */, (ULONG)(uintptr_t)"SYS:");
+        memset(&r, 0, sizeof(r));
+        r.d[1] = orig_cd;
+        (void)__amiga_lvo_call(g_dos, -126 /* CurrentDir */, &r);
+        memset(&r, 0, sizeof(r));
+        r.d[1] = (ULONG)(uintptr_t)"SYS:";
+        (void)__amiga_lvo_call(g_dos, -558 /* SetCurrentDirName */, &r);
+        am_CloseLibrary(ix);
+    }
+    {
+        /* ptreplay.library: PTSetPri / PTGetPri clamping */
+        struct Library *pt = am_OpenLibrary("ptreplay.library", 0);
+        if (!pt) { fail("open ptreplay s17"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.d[0] = 10; (void)__amiga_lvo_call(pt, -150 /* PTSetPri */, &r);
+        memset(&r, 0, sizeof(r));
+        LONG p1 = (LONG)__amiga_lvo_call(pt, -156 /* PTGetPri */, &r);
+        if (p1 != 10) { fail("PTGetPri == 10"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.d[0] = 200; (void)__amiga_lvo_call(pt, -150 /* PTSetPri */, &r);
+        memset(&r, 0, sizeof(r));
+        LONG p2 = (LONG)__amiga_lvo_call(pt, -156 /* PTGetPri */, &r);
+        if (p2 != 127) { fail("PTGetPri clamp 127"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.d[0] = 0; (void)__amiga_lvo_call(pt, -150 /* PTSetPri */, &r);
+        am_CloseLibrary(pt);
+    }
+    {
+        /* jpeg.library: GetJPEGMarkerA / AllocBufferFromJPEGA / FreeJPEGBuffer */
+        struct Library *jpg = am_OpenLibrary("jpeg.library", 6);
+        if (!jpg) { fail("open jpeg s17"); return 20; }
+        const ULONG JPG_TB = TAG_USER + 0x80000UL;
+        UBYTE rgb[8 * 8 * 3];
+        for (ULONG i = 0; i < sizeof(rgb); i++) rgb[i] = (UBYTE)(i & 0xFFU);
+        APTR ch = NULL;
+        struct TagItem ct[] = { { TAG_DONE, 0 } };
+        if (call2_a0a1(jpg, -48 /* AllocJPEGCompressA */, (ULONG)(uintptr_t)&ch, (ULONG)(uintptr_t)ct) != 0 || !ch) {
+            fail("AllocJPEGCompressA s17"); return 20;
+        }
+        UBYTE *jmem = NULL; ULONG jsz = 0;
+        struct TagItem ctags[] = {
+            { JPG_TB + 12UL /* SrcRGBBuffer */, (ULONG)(uintptr_t)rgb },
+            { JPG_TB + 20UL /* Width */, 8UL },
+            { JPG_TB + 21UL /* Height */, 8UL },
+            { JPG_TB + 24UL /* ColourSpace */, 2UL /* RGB */ },
+            { JPG_TB + 3UL  /* DestMemStream */, (ULONG)(uintptr_t)&jmem },
+            { JPG_TB + 4UL  /* DestMemStreamSize */, (ULONG)(uintptr_t)&jsz },
+            { TAG_DONE, 0 }
+        };
+        if (call2_a0a1(jpg, -60 /* CompressJPEGA */, (ULONG)(uintptr_t)ch, (ULONG)(uintptr_t)ctags) != 0 || !jmem || jsz < 32) {
+            fail("CompressJPEGA s17"); return 20;
+        }
+        (void)call1(jpg, -54 /* FreeJPEGCompress */, (ULONG)(uintptr_t)ch);
+        APTR dh = NULL;
+        struct TagItem dinit[] = {
+            { JPG_TB + 1UL /* SrcMemStream */, (ULONG)(uintptr_t)jmem },
+            { JPG_TB + 2UL /* SrcMemStreamSize */, jsz },
+            { TAG_DONE, 0 }
+        };
+        if (call2_a0a1(jpg, -30 /* AllocJPEGDecompressA */, (ULONG)(uintptr_t)&dh, (ULONG)(uintptr_t)dinit) != 0 || !dh) {
+            fail("AllocJPEGDecompressA s17"); return 20;
+        }
+        ULONG mexists = 0, mlen = 0; UBYTE *mdata = NULL;
+        struct TagItem mtags[] = {
+            { JPG_TB + 30UL /* Marker */, 0xE0UL },
+            { JPG_TB + 31UL /* MarkerExists */, (ULONG)(uintptr_t)&mexists },
+            { JPG_TB + 32UL /* MarkerLength */, (ULONG)(uintptr_t)&mlen },
+            { JPG_TB + 33UL /* MarkerData */, (ULONG)(uintptr_t)&mdata },
+            { TAG_DONE, 0 }
+        };
+        if (call2_a0a1(jpg, -84 /* GetJPEGMarkerA */, (ULONG)(uintptr_t)dh, (ULONG)(uintptr_t)mtags) != 0 || !mexists || mlen < 14 || !mdata) {
+            fail("GetJPEGMarkerA APP0"); return 20;
+        }
+        UBYTE *abuf = NULL;
+        struct TagItem btags[] = {
+            { JPG_TB + 7UL /* DestRGBBuffer */, (ULONG)(uintptr_t)&abuf },
+            { TAG_DONE, 0 }
+        };
+        if (call2_a0a1(jpg, -66 /* AllocBufferFromJPEGA */, (ULONG)(uintptr_t)dh, (ULONG)(uintptr_t)btags) != 0 || !abuf) {
+            fail("AllocBufferFromJPEGA"); return 20;
+        }
+        (void)call1(jpg, -72 /* FreeJPEGBuffer */, (ULONG)(uintptr_t)abuf);
+        (void)call1(jpg, -36 /* FreeJPEGDecompress */, (ULONG)(uintptr_t)dh);
+        am_CloseLibrary(jpg);
+    }
+    {
+        /* xfdmaster.library: xfdScanData / xfdFreeScanList */
+        struct Library *xfd = am_OpenLibrary("xfdmaster.library", 39);
+        if (!xfd) { fail("open xfdmaster s17"); return 20; }
+        const char sample[] = "abcPP20xxxxXPKFyyyy";
+        APTR slist = NULL;
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)sample;
+        r.d[0] = sizeof(sample) - 1;
+        r.a[1] = (ULONG)(uintptr_t)&slist;
+        r.d[1] = 0; r.a[2] = 0;
+        ULONG xrc = __amiga_lvo_call(xfd, -138 /* xfdScanData */, &r);
+        int scnt = 0;
+        for (APTR n = slist; n && scnt < 8; n = (APTR)(uintptr_t)am_rd32be((const UBYTE *)n)) scnt++;
+        if (xrc != 0 || scnt != 2) { fail("xfdScanData 2 nodes"); return 20; }
+        memset(&r, 0, sizeof(r));
+        r.a[1] = (ULONG)(uintptr_t)slist;
+        (void)__amiga_lvo_call(xfd, -144 /* xfdFreeScanList */, &r);
+        am_CloseLibrary(xfd);
+    }
+    {
+        /* bgui.library: BGUI_CreateRPortBitMap / BGUI_FreeRPortBitMap */
+        struct Library *bg = am_OpenLibrary("bgui.library", 0);
+        if (!bg) { fail("open bgui s17"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = 0; r.d[0] = 32; r.d[1] = 32; r.d[2] = 4;
+        APTR rp = (APTR)(uintptr_t)__amiga_lvo_call(bg, -96 /* BGUI_CreateRPortBitMap */, &r);
+        if (!rp) { fail("BGUI_CreateRPortBitMap"); return 20; }
+        (void)call1(bg, -102 /* BGUI_FreeRPortBitMap */, (ULONG)(uintptr_t)rp);
+        am_CloseLibrary(bg);
+    }
+
     puts_dos("[AMINET-LIBS] PASS\n");
     am_CloseLibrary(g_dos);
     return 0;

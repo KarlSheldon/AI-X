@@ -77,10 +77,26 @@ void c_PM_FreePopupMenu(pm_item_t *menu) {
     }
 }
 
+#define PM_Initial     (PM_TAG_BASE + 9U)
+
+static APTR g_pm_abort_hook = NULL;
+
 ULONG c_PM_OpenPopupMenuA(APTR win, const struct TagItem *tags) {
-    (void)win; (void)tags;
-    /* Non-blocking fallback returns 0 (no selection) when invoked without live user click */
-    return 0;
+    (void)win;
+    if (!tags) return 0;
+    pm_item_t *menu = (pm_item_t *)(uintptr_t)am_tag_get(tags, PM_Item, 0);
+    ULONG init_id = am_tag_get(tags, PM_Initial, 0);
+    if (menu) {
+        if (init_id) {
+            pm_item_t *it = menu;
+            while (it) {
+                if (it->id == init_id) return it->userdata ? it->userdata : it->id;
+                it = it->next;
+            }
+        }
+        return menu->userdata ? menu->userdata : menu->id;
+    }
+    return am_tag_get(tags, PM_UserData, 0);
 }
 
 pm_item_t *c_PM_FindItem(pm_item_t *menu, ULONG id) {
@@ -150,7 +166,8 @@ BOOL c_PM_RemoveMenuItem(pm_item_t *menu, pm_item_t *rem) {
     return FALSE;
 }
 
-void c_PM_AbortHook(APTR hook) { (void)hook; }
+void c_PM_AbortHook(APTR hook) { g_pm_abort_hook = hook; }
+APTR pm_get_abort_hook(void) { return g_pm_abort_hook; }
 
 AMINET_LIB_BASE_STUBS(pm, pm_init)
 LVO_FN1(_pm_makemenu, c_PM_MakeMenuA,       "%a1")

@@ -550,7 +550,22 @@ APTR c_LT_LayoutMenusA(gtl_handle_t *h, APTR nm, const struct TagItem *tags) {
 }
 
 void c_LT_HandleInput(gtl_handle_t *h, ULONG qual, ULONG *mclass, UWORD *mcode, APTR *mgad) {
-    (void)h; (void)qual; (void)mclass; (void)mcode; (void)mgad;
+    (void)qual;
+    if (!h || h->magic != GTL_MAGIC || !mclass || !mgad || !*mgad) return;
+    ULONG cls = *mclass;
+    if (cls != IDCMP_GADGETUP && cls != IDCMP_GADGETDOWN) return;
+    UWORD gid = *(UWORD *)((UBYTE *)(*mgad) + 38); /* Gadget.GadgetID */
+    for (int i = 0; i < h->item_count; i++) {
+        gtl_item_t *it = &h->items[i];
+        if (it->gad == *mgad || (it->id && it->id == gid)) {
+            if (it->type == GTL_CHECKBOX_KIND) {
+                it->val = it->val ? 0 : 1;
+            } else if (mcode) {
+                it->val = (LONG)*mcode;
+            }
+            break;
+        }
+    }
 }
 
 LONG c_LT_LabelWidth(gtl_handle_t *h, CONST_STRPTR label) {
@@ -565,8 +580,110 @@ LONG c_LT_LabelChars(gtl_handle_t *h, CONST_STRPTR label) {
     return (LONG)am_strlen(label);
 }
 
-void c_LT_Noop1(APTR p) { (void)p; }
-void c_LT_Noop2(APTR p, ULONG v) { (void)p; (void)v; }
+/* Window busy-lock registry */
+#define GTL_MAX_WLOCKS 16
+typedef struct { APTR win; LONG count; } gtl_wlock_t;
+static gtl_wlock_t g_gtl_wlocks[GTL_MAX_WLOCKS];
+
+static void gtl_set_busy(APTR win, BOOL busy) {
+    gtl_ensure_libs();
+    if (!g_int_base || !win) return;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    if (busy) {
+        struct TagItem btags[2] = { { NDK_WA_DUMMY + 0x33U /* WA_BusyPointer */, TRUE }, { TAG_DONE, 0 } };
+        r.a[0] = (ULONG)(uintptr_t)win;
+        r.a[1] = (ULONG)(uintptr_t)btags;
+        (void)__amiga_lvo_call(g_int_base, -816 /* SetWindowPointerA */, &r);
+    } else {
+        r.a[0] = (ULONG)(uintptr_t)win;
+        (void)__amiga_lvo_call(g_int_base, -60 /* ClearPointer */, &r);
+    }
+}
+
+void c_LT_LockWindow(APTR win) {
+    if (!win) return;
+    int free_i = -1;
+    for (int i = 0; i < GTL_MAX_WLOCKS; i++) {
+        if (g_gtl_wlocks[i].win == win) { g_gtl_wlocks[i].count++; return; }
+        if (!g_gtl_wlocks[i].win && free_i < 0) free_i = i;
+    }
+    if (free_i >= 0) {
+        g_gtl_wlocks[free_i].win = win;
+        g_gtl_wlocks[free_i].count = 1;
+        gtl_set_busy(win, TRUE);
+    }
+}
+
+void c_LT_UnlockWindow(APTR win) {
+    if (!win) return;
+    for (int i = 0; i < GTL_MAX_WLOCKS; i++) {
+        if (g_gtl_wlocks[i].win == win) {
+            g_gtl_wlocks[i].count--;
+            if (g_gtl_wlocks[i].count <= 0) {
+                g_gtl_wlocks[i].win = NULL;
+                g_gtl_wlocks[i].count = 0;
+                gtl_set_busy(win, FALSE);
+            }
+            return;
+        }
+    }
+}
+
+void c_LT_DeleteWindowLock(APTR win) {
+    if (!win) return;
+    for (int i = 0; i < GTL_MAX_WLOCKS; i++) {
+        if (g_gtl_wlocks[i].win == win) {
+            g_gtl_wlocks[i].win = NULL;
+            g_gtl_wlocks[i].count = 0;
+            gtl_set_busy(win, FALSE);
+            return;
+        }
+    }
+}
+
+void c_LT_ShowWindow(gtl_handle_t *h, APTR active_ptr) {
+    gtl_ensure_libs();
+    if (!h || h->magic != GTL_MAGIC || !h->Window || !g_int_base) return;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = (ULONG)(uintptr_t)h->Window;
+    (void)__amiga_lvo_call(g_int_base, -312 /* WindowToFront */, &r);
+    if (active_ptr) {
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)h->Window;
+        (void)__amiga_lvo_call(g_int_base, -450 /* ActivateWindow */, &r);
+    }
+}
+
+void c_LT_Activate(gtl_handle_t *h, LONG id) {
+    gtl_ensure_libs();
+    if (!h || h->magic != GTL_MAGIC || !h->Window || !g_int_base) return;
+    for (int i = 0; i < h->item_count; i++) {
+        if ((LONG)h->items[i].id == id && h->items[i].gad) {
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)h->items[i].gad;
+            r.a[1] = (ULONG)(uintptr_t)h->Window;
+            r.a[2] = 0;
+            (void)__amiga_lvo_call(g_int_base, -462 /* ActivateGadget */, &r);
+            return;
+        }
+    }
+}
+
+LONG c_LT_PressButton(gtl_handle_t *h, LONG id) {
+    if (!h || h->magic != GTL_MAGIC) return 0;
+    for (int i = 0; i < h->item_count; i++) {
+        if ((LONG)h->items[i].id == id && h->items[i].type == GTL_BUTTON_KIND) {
+            if (h->Window) gtl_GT_RefreshWindow(h->Window, NULL);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void c_LT_UpdateStrings(gtl_handle_t *h) {
+    if (h && h->magic == GTL_MAGIC && h->Window) gtl_GT_RefreshWindow(h->Window, NULL);
+}
+
 ULONG c_LT_GetCode(ULONG qual, ULONG mclass, ULONG mcode, APTR mgad) {
     (void)qual; (void)mclass; (void)mgad;
     return mcode;
@@ -578,15 +695,140 @@ APTR c_LT_GetIMsg(gtl_handle_t *h) {
     return gtl_GT_GetIMsg(port);
 }
 void c_LT_ReplyIMsg(APTR msg) { gtl_GT_ReplyIMsg(msg); }
-void c_LT_DisposeMenu(APTR menu) { gtl_FreeMenus(menu); }
+
+/* TagList-based menu descriptor chain (distinguished by GTL_MENU_MAGIC) */
+#define GTL_MENU_MAGIC  0x47544D4EUL /* 'GTMN' */
+#define GTL_MN_CHECKED  0x01U
+#define GTL_MN_DISABLED 0x02U
+#define GTL_MN_CHECKIT  0x04U
+#define GTL_MN_TITLE    0x08U
+
+#define LAMN_TitleText_A   (TAG_USER + 100U)
+#define LAMN_ItemText_A    (TAG_USER + 101U)
+#define LAMN_KeyText_A     (TAG_USER + 102U)
+#define LAMN_ItemID_A      (TAG_USER + 103U)
+#define LAMN_Checked_A     (TAG_USER + 104U)
+#define LAMN_Disabled_A    (TAG_USER + 105U)
+#define LAMN_CheckIt_A     (TAG_USER + 106U)
+#define LAMN_TitleText_B   (TAG_USER + 17000U)
+#define LAMN_ItemText_B    (TAG_USER + 17003U)
+#define LAMN_CommandText_B (TAG_USER + 17004U)
+#define LAMN_ItemID_B      (TAG_USER + 17009U)
+
+typedef struct gtl_menu_entry {
+    ULONG magic;
+    ULONG id;
+    ULONG flags;
+    UBYTE key;
+    UBYTE pad[3];
+    char  label[48];
+    struct gtl_menu_entry *next;
+} gtl_menu_entry_t;
+
+void c_LT_DisposeMenu(APTR menu) {
+    if (!menu) return;
+    gtl_menu_entry_t *e = (gtl_menu_entry_t *)menu;
+    if (e->magic == GTL_MENU_MAGIC) {
+        while (e) {
+            gtl_menu_entry_t *nx = e->next;
+            am_FreeMem(e, sizeof(*e));
+            e = nx;
+        }
+        return;
+    }
+    gtl_FreeMenus(menu);
+}
 APTR c_LT_NewMenuTemplate(APTR scr, APTR ta, APTR ag, APTR cg, ULONG err, APTR nm) {
     (void)scr; (void)ta; (void)ag; (void)cg; (void)err;
     return gtl_CreateMenusA(nm, NULL);
 }
-APTR c_LT_NewMenuTagList(const struct TagItem *tags) { (void)tags; return NULL; }
-void c_LT_MenuControlTagList(APTR win, APTR menu, const struct TagItem *tags) { (void)win; (void)menu; (void)tags; }
-APTR c_LT_GetMenuItem(APTR menu, ULONG id) { (void)menu; (void)id; return NULL; }
-APTR c_LT_FindMenuCommand(APTR menu, ULONG code, ULONG qual, APTR gad) { (void)menu; (void)code; (void)qual; (void)gad; return NULL; }
+APTR c_LT_NewMenuTagList(const struct TagItem *tags) {
+    if (!tags) return NULL;
+    gtl_menu_entry_t *head = NULL, *tail = NULL, *cur = NULL;
+    const struct TagItem *t = tags;
+    int guard = 0;
+    while (t && guard++ < 256) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += (LONG)t->ti_Data + 1; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
+        if (t->ti_Tag == LAMN_TitleText_A || t->ti_Tag == LAMN_TitleText_B ||
+            t->ti_Tag == LAMN_ItemText_A || t->ti_Tag == LAMN_ItemText_B) {
+            gtl_menu_entry_t *ne = (gtl_menu_entry_t *)am_AllocMem(sizeof(*ne), MEMF_PUBLIC | MEMF_CLEAR);
+            if (!ne) break;
+            ne->magic = GTL_MENU_MAGIC;
+            if (t->ti_Tag == LAMN_TitleText_A || t->ti_Tag == LAMN_TitleText_B) ne->flags |= GTL_MN_TITLE;
+            const char *txt = (const char *)(uintptr_t)t->ti_Data;
+            if (txt) am_strncpy(ne->label, txt, sizeof(ne->label) - 1);
+            if (!head) head = ne;
+            else tail->next = ne;
+            tail = cur = ne;
+        } else if (cur) {
+            if (t->ti_Tag == LAMN_ItemID_A || t->ti_Tag == LAMN_ItemID_B) cur->id = t->ti_Data;
+            else if (t->ti_Tag == LAMN_KeyText_A || t->ti_Tag == LAMN_CommandText_B) {
+                const char *ks = (const char *)(uintptr_t)t->ti_Data;
+                if (ks && ks[0]) cur->key = (UBYTE)ks[0];
+            } else if (t->ti_Tag == LAMN_CheckIt_A) {
+                if (t->ti_Data) cur->flags |= GTL_MN_CHECKIT;
+                else cur->flags &= ~GTL_MN_CHECKIT;
+            } else if (t->ti_Tag == LAMN_Checked_A) {
+                if (t->ti_Data) cur->flags |= GTL_MN_CHECKED;
+                else cur->flags &= ~GTL_MN_CHECKED;
+            } else if (t->ti_Tag == LAMN_Disabled_A) {
+                if (t->ti_Data) cur->flags |= GTL_MN_DISABLED;
+                else cur->flags &= ~GTL_MN_DISABLED;
+            }
+        }
+        t++;
+    }
+    return head;
+}
+APTR c_LT_GetMenuItem(APTR menu, ULONG id) {
+    if (!menu) return NULL;
+    gtl_menu_entry_t *e = (gtl_menu_entry_t *)menu;
+    if (e->magic != GTL_MENU_MAGIC) return NULL;
+    for (; e; e = e->next) {
+        if (e->id == id) return e;
+    }
+    return NULL;
+}
+void c_LT_MenuControlTagList(APTR win, APTR menu, const struct TagItem *tags) {
+    (void)win;
+    if (!menu || !tags) return;
+    gtl_menu_entry_t *e = (gtl_menu_entry_t *)menu;
+    if (e->magic != GTL_MENU_MAGIC) return;
+    ULONG target_id = am_tag_get(tags, LAMN_ItemID_A, am_tag_get(tags, LAMN_ItemID_B, 0));
+    gtl_menu_entry_t *it = target_id ? (gtl_menu_entry_t *)c_LT_GetMenuItem(menu, target_id) : NULL;
+    if (!it) return;
+    const struct TagItem *t = tags;
+    int guard = 0;
+    while (t && guard++ < 64) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += (LONG)t->ti_Data + 1; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
+        if (t->ti_Tag == LAMN_Checked_A) {
+            if (t->ti_Data) it->flags |= GTL_MN_CHECKED;
+            else it->flags &= ~GTL_MN_CHECKED;
+        } else if (t->ti_Tag == LAMN_Disabled_A) {
+            if (t->ti_Data) it->flags |= GTL_MN_DISABLED;
+            else it->flags &= ~GTL_MN_DISABLED;
+        }
+        t++;
+    }
+}
+static UBYTE gtl_upper(UBYTE c) { return (c >= 'a' && c <= 'z') ? (UBYTE)(c - 32) : c; }
+APTR c_LT_FindMenuCommand(APTR menu, ULONG code, ULONG qual, APTR gad) {
+    (void)qual; (void)gad;
+    if (!menu || !code) return NULL;
+    gtl_menu_entry_t *e = (gtl_menu_entry_t *)menu;
+    if (e->magic != GTL_MENU_MAGIC) return NULL;
+    UBYTE want = gtl_upper((UBYTE)(code & 0xFFU));
+    for (; e; e = e->next) {
+        if (e->key && gtl_upper(e->key) == want) return e;
+    }
+    return NULL;
+}
 void c_LT_Refresh(gtl_handle_t *h) { if (h && h->Window) gtl_GT_RefreshWindow(h->Window, NULL); }
 APTR c_LT_GetWindowUserData(APTR win, APTR defval) {
     if (!win) return defval;
@@ -616,18 +858,18 @@ LVO_FN3(_gtl_laymenus,      c_LT_LayoutMenusA,        "%a0","%a1","%a2")
 LVO_FN0(_gtl_resv,          c_LT_Reserved)
 LVO_FN2(_gtl_lblw,          c_LT_LabelWidth,          "%a0","%a1")
 LVO_FN2(_gtl_lblc,          c_LT_LabelChars,          "%a0","%a1")
-LVO_FN1(_gtl_lockw,         c_LT_Noop1,               "%a0")
-LVO_FN1(_gtl_unlockw,       c_LT_Noop1,               "%a0")
-LVO_FN1(_gtl_dellock,       c_LT_Noop1,               "%a0")
-LVO_FN2(_gtl_showw,         c_LT_Noop2,               "%a0","%a1")
-LVO_FN2(_gtl_activate,      c_LT_Noop2,               "%a0","%d0")
-LVO_FN2(_gtl_pressbtn,      c_LT_Noop2,               "%a0","%d0")
+LVO_FN1(_gtl_lockw,         c_LT_LockWindow,          "%a0")
+LVO_FN1(_gtl_unlockw,       c_LT_UnlockWindow,        "%a0")
+LVO_FN1(_gtl_dellock,       c_LT_DeleteWindowLock,    "%a0")
+LVO_FN2(_gtl_showw,         c_LT_ShowWindow,          "%a0","%a1")
+LVO_FN2(_gtl_activate,      c_LT_Activate,            "%a0","%d0")
+LVO_FN2(_gtl_pressbtn,      c_LT_PressButton,         "%a0","%d0")
 LVO_FN4(_gtl_getcode,       c_LT_GetCode,             "%d0","%d1","%d2","%a0")
 LVO_FN1(_gtl_getimsg,       c_LT_GetIMsg,             "%a0")
 LVO_FN1(_gtl_repimsg,       c_LT_ReplyIMsg,           "%a0")
 LVO_FN2(_gtl_builda,        c_LT_BuildA,              "%a0","%a1")
 LVO_FN3(_gtl_rebuildt,      c_LT_RebuildTagList,      "%a0","%d0","%a1")
-LVO_FN1(_gtl_updstr,        c_LT_Noop1,               "%a0")
+LVO_FN1(_gtl_updstr,        c_LT_UpdateStrings,       "%a0")
 LVO_FN1(_gtl_dispmenu,      c_LT_DisposeMenu,         "%a0")
 LVO_FN6(_gtl_newmenut,      c_LT_NewMenuTemplate,     "%a0","%a1","%a2","%a3","%d0","%d1")
 LVO_FN1(_gtl_newmenutags,   c_LT_NewMenuTagList,      "%a0")

@@ -17,7 +17,7 @@ SECTIONS
     } > ROM
 
     .extrom 0x00E00000 : {
-        *ks_kickstart_*(EXCLUDE_FILE(*ks_kickstart_libs_dt_archive_codecs.c.o) .text* .rodata*)
+        *ks_kickstart_*(EXCLUDE_FILE(*ks_kickstart_libs_dt_archive_codecs.c.o *ks_kickstart_libs_ext_compat_libs.c.o) .text* .rodata*)
         *ks_workbench_*(EXCLUDE_FILE(*ks_workbench_prefs_wb_prefs_devices.c.o) .text* .rodata*)
         *ks_amigados_*(.text* .rodata*)
         *ks_arexx_*(.text* .rodata*)

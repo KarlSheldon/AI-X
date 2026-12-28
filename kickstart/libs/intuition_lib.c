@@ -2774,70 +2774,15 @@ static void format_easy_body(char *out, size_t cap, const char *fmt, const APTR 
     out[o] = 0;
 }
 
+void intuition_free_easy_req(struct Window *win);
+
 LONG EasyRequestArgs(struct Window *parent, const struct EasyStruct *es, ULONG *idcmpPtr, const APTR args) {
-    (void)parent; (void)idcmpPtr;
-    struct Screen *scr = active_screen();
-    if (!es || !scr) return 0;
-    req_state_t rs; wb_memset(&rs, 0, sizeof(rs));
-    char body_buf[512];
-    format_easy_body(body_buf, sizeof(body_buf), es->es_TextFormat ? es->es_TextFormat : "", args);
-    rs.body = body_buf;
-    const char *gf = es->es_GadgetFormat ? es->es_GadgetFormat : "OK";
-    while (*gf && rs.nbtns < 4) {
-        const char *bar = wb_strchr(gf, '|');
-        size_t l = bar ? (size_t)(bar - gf) : wb_strlen(gf);
-        if (l > 23) l = 23;
-        wb_memcpy(rs.btns[rs.nbtns], gf, l);
-        rs.btns[rs.nbtns][l] = 0;
-        rs.nbtns++;
-        if (!bar) break;
-        gf = bar + 1;
-    }
-    int lines = 1;
-    for (const char *p = rs.body; *p; p++) if (*p == '\n') lines++;
-    WORD w = 380, h = (WORD)(68 + lines * 14);
-    if (h < 108) h = 108;
-    struct Gadget gads[4]; struct IntuiText gtxt[4];
-    wb_memset(gads, 0, sizeof(gads)); wb_memset(gtxt, 0, sizeof(gtxt));
-    for (int i = 0; i < rs.nbtns; i++) {
-        gtxt[i].IText = rs.btns[i];
-        gads[i].LeftEdge = (WORD)(16 + i * ((w - 32) / rs.nbtns));
-        gads[i].TopEdge = (WORD)(h - 32);
-        gads[i].Width = (WORD)(((w - 32) / rs.nbtns) - 10);
-        gads[i].Height = 20;
-        gads[i].GadgetText = &gtxt[i];
-        gt_gadget_ext_t *gex = gt_ensure_ext(&gads[i]);
-        if (gex) gex->gt_Kind = BUTTON_KIND;
-        /* Amiga NDK: rightmost gadget (and sole 1-button gadget) returns 0 */
-        gads[i].GadgetID = (UWORD)((i == rs.nbtns - 1) ? 0 : (i + 1));
-        if (i + 1 < rs.nbtns) gads[i].NextGadget = &gads[i + 1];
-    }
-    struct TagItem tags[] = {
-        { WA_CustomScreen, (IPTR)(uintptr_t)scr },
-        { WA_Left, (ULONG)((scr->Width - w) / 2) },
-        { WA_Top,  (ULONG)((scr->Height - h) / 2) },
-        { WA_Width, (ULONG)w }, { WA_Height, (ULONG)h },
-        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "Ai XBench 64 v0.7 Request") },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
-        { WA_Gadgets, (ULONG)(uintptr_t)(rs.nbtns ? &gads[0] : NULL) },
-        { WA_UserData, (ULONG)(uintptr_t)&rs },
-        { TAG_DONE, 0 }
-    };
-    struct Window *rw = OpenWindowTagList(NULL, tags);
-    if (!rw) {
-        for (int i = 0; i < rs.nbtns; i++) gt_free_ext(&gads[i]);
-        return 0;
-    }
-    rw->OnRedraw = req_draw; rw->OnEvent = req_ev; rw->OnClose = req_close;
-    ActivateWindow(rw);
-    intuition_redraw_all();
-    while (!rs.done) {
-        intuition_poll_input();
-        intuition_process_tick();
-    }
-    CloseWindow(rw);
-    for (int i = 0; i < rs.nbtns; i++) gt_free_ext(&gads[i]);
-    return rs.result;
+    struct Window *rw = BuildEasyRequestArgs(parent, es, idcmpPtr ? *idcmpPtr : 0U, args);
+    if (!rw) return 0;
+    LONG res = -2;
+    while (res == -2) res = SysReqHandler(rw, idcmpPtr, TRUE);
+    intuition_free_easy_req(rw);
+    return (res < 0) ? 0 : res;
 }
 
 BOOL AutoRequest(struct Window *win, struct IntuiText *body, struct IntuiText *pos, struct IntuiText *neg, ULONG pf, ULONG nf, UWORD w, UWORD h) {
@@ -4253,11 +4198,34 @@ void ReportMouse(LONG flag, struct Window *win) {
 }
 
 void SetPointer(struct Window *win, UWORD *ptr, LONG height, LONG width, LONG xOffset, LONG yOffset) {
-    (void)win; (void)ptr; (void)height; (void)width; (void)xOffset; (void)yOffset;
+    if (!win) return;
+    win->Pointer   = ptr;
+    win->PtrHeight = (BYTE)height;
+    win->PtrWidth  = (BYTE)width;
+    win->XOffset   = (BYTE)xOffset;
+    win->YOffset   = (BYTE)yOffset;
 }
 
-void ClearPointer(struct Window *win) { (void)win; g_busy = FALSE; }
-void SetWindowPointerA(struct Window *win, const struct TagItem *tags) { (void)win; (void)tags; }
+void ClearPointer(struct Window *win) {
+    SetPointer(win, NULL, 0, 0, 0, 0);
+    g_busy = FALSE;
+}
+
+void SetWindowPointerA(struct Window *win, const struct TagItem *tags) {
+    const struct TagItem *t = tags;
+    int guard = 0;
+    while (t && guard++ < 64) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
+        if (t->ti_Tag == (TAG_USER + 99U + 0x33U)) { /* WA_BusyPointer */
+            g_busy = t->ti_Data ? TRUE : FALSE;
+        } else if (t->ti_Tag == (TAG_USER + 99U + 0x31U) && win) { /* WA_Pointer */
+            win->Pointer = (UWORD *)(uintptr_t)t->ti_Data;
+        }
+        t++;
+    }
+}
 void ScreenToBack(struct Screen *scr) {
     if (!scr) return;
     screen_append(scr);
@@ -4421,14 +4389,94 @@ BOOL DoubleClick(ULONG ss, ULONG sm, ULONG cs, ULONG cm) {
 ULONG LockIBase(ULONG dontknow) { (void)dontknow; return ++g_ib_lock; }
 void UnlockIBase(ULONG ibLock) { (void)ibLock; if (g_ib_lock > 0) g_ib_lock--; }
 
+typedef struct {
+    req_state_t rs;
+    ULONG magic;
+    char body_buf[512];
+    struct Gadget gads[4];
+    struct IntuiText gtxt[4];
+} easy_req_ctx_t;
+
+void intuition_free_easy_req(struct Window *win) {
+    if (!win || win->OnRedraw != req_draw || !win->UserData) return;
+    easy_req_ctx_t *ctx = (easy_req_ctx_t *)win->UserData;
+    if (ctx->magic != 0x45525143UL) return;
+    ctx->magic = 0;
+    win->UserData = NULL;
+    CloseWindow(win);
+    for (int i = 0; i < ctx->rs.nbtns; i++) gt_free_ext(&ctx->gads[i]);
+    wb_free(ctx);
+}
+
 struct Window *BuildEasyRequestArgs(struct Window *parent, const struct EasyStruct *es, ULONG idcmp, const APTR args) {
-    (void)parent; (void)es; (void)idcmp; (void)args;
-    return NULL;
+    (void)parent; (void)idcmp;
+    struct Screen *scr = active_screen();
+    if (!es || !scr) return NULL;
+    easy_req_ctx_t *ctx = (easy_req_ctx_t *)wb_zalloc(sizeof(easy_req_ctx_t));
+    if (!ctx) return NULL;
+    ctx->magic = 0x45525143UL;
+    format_easy_body(ctx->body_buf, sizeof(ctx->body_buf), es->es_TextFormat ? es->es_TextFormat : "", args);
+    ctx->rs.body = ctx->body_buf;
+    const char *gf = es->es_GadgetFormat ? es->es_GadgetFormat : "OK";
+    while (*gf && ctx->rs.nbtns < 4) {
+        const char *bar = wb_strchr(gf, '|');
+        size_t l = bar ? (size_t)(bar - gf) : wb_strlen(gf);
+        if (l > 23) l = 23;
+        wb_memcpy(ctx->rs.btns[ctx->rs.nbtns], gf, l);
+        ctx->rs.btns[ctx->rs.nbtns][l] = 0;
+        ctx->rs.nbtns++;
+        if (!bar) break;
+        gf = bar + 1;
+    }
+    int lines = 1;
+    for (const char *p = ctx->rs.body; *p; p++) if (*p == '\n') lines++;
+    WORD w = 380, h = (WORD)(68 + lines * 14);
+    if (h < 108) h = 108;
+    for (int i = 0; i < ctx->rs.nbtns; i++) {
+        ctx->gtxt[i].IText = ctx->rs.btns[i];
+        ctx->gads[i].LeftEdge = (WORD)(16 + i * ((w - 32) / ctx->rs.nbtns));
+        ctx->gads[i].TopEdge = (WORD)(h - 32);
+        ctx->gads[i].Width = (WORD)(((w - 32) / ctx->rs.nbtns) - 10);
+        ctx->gads[i].Height = 20;
+        ctx->gads[i].GadgetText = &ctx->gtxt[i];
+        gt_gadget_ext_t *gex = gt_ensure_ext(&ctx->gads[i]);
+        if (gex) gex->gt_Kind = BUTTON_KIND;
+        ctx->gads[i].GadgetID = (UWORD)((i == ctx->rs.nbtns - 1) ? 0 : (i + 1));
+        if (i + 1 < ctx->rs.nbtns) ctx->gads[i].NextGadget = &ctx->gads[i + 1];
+    }
+    struct TagItem tags[] = {
+        { WA_CustomScreen, (IPTR)(uintptr_t)scr },
+        { WA_Left, (ULONG)((scr->Width - w) / 2) },
+        { WA_Top,  (ULONG)((scr->Height - h) / 2) },
+        { WA_Width, (ULONG)w }, { WA_Height, (ULONG)h },
+        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "Ai XBench 64 v0.7 Request") },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)(ctx->rs.nbtns ? &ctx->gads[0] : NULL) },
+        { WA_UserData, (ULONG)(uintptr_t)ctx },
+        { TAG_DONE, 0 }
+    };
+    struct Window *rw = OpenWindowTagList(NULL, tags);
+    if (!rw) {
+        for (int i = 0; i < ctx->rs.nbtns; i++) gt_free_ext(&ctx->gads[i]);
+        wb_free(ctx);
+        return NULL;
+    }
+    rw->OnRedraw = req_draw; rw->OnEvent = req_ev; rw->OnClose = req_close;
+    ActivateWindow(rw);
+    intuition_redraw_all();
+    return rw;
 }
 
 LONG SysReqHandler(struct Window *win, ULONG *idcmpPtr, BOOL waitInput) {
-    (void)win; (void)idcmpPtr; (void)waitInput;
-    return -1;
+    (void)idcmpPtr;
+    if (!win || !win->UserData) return -1;
+    easy_req_ctx_t *ctx = (easy_req_ctx_t *)win->UserData;
+    if (waitInput && !ctx->rs.done) {
+        intuition_poll_input();
+        intuition_process_tick();
+    }
+    if (ctx->rs.done) return ctx->rs.result;
+    return -2;
 }
 
 BOOL ResetMenuStrip(struct Window *win, struct Menu *menu) {

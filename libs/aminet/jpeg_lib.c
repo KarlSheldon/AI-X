@@ -71,17 +71,6 @@ static const UBYTE g_std_q_zz[64] = {
    121,112,100,120, 92,101,103, 99
 };
 
-static const UBYTE g_zz[64] = {
-     0, 1, 8,16, 9, 2, 3,10,
-    17,24,32,25,18,11, 4, 5,
-    12,19,26,33,40,48,41,34,
-    27,20,13, 6, 7,14,21,28,
-    35,42,49,56,57,50,43,36,
-    29,22,15,23,30,37,44,51,
-    58,59,52,45,38,31,39,46,
-    53,60,61,54,47,55,62,63
-};
-
 /* Parse SOF0/SOF1/SOF2 + DQT from JFIF stream */
 static int jpg_parse_info(jpg_handle_t *h) {
     if (!h || !h->src_mem || h->src_sz < 4) return 0;
@@ -529,10 +518,54 @@ ULONG c_CompressJPEGA(jpg_handle_t *h, const struct TagItem *tags) {
     return JPERR_BADDATA;
 }
 
+#define JPG_Marker        (JPG_TB + 30UL)
+#define JPG_MarkerExists  (JPG_TB + 31UL)
+#define JPG_MarkerLength  (JPG_TB + 32UL)
+#define JPG_MarkerData    (JPG_TB + 33UL)
+#define JPG_BUF_MAGIC     0x4A504246UL /* 'JPBF' */
+
+typedef struct {
+    ULONG magic;
+    ULONG total_sz;
+} jpg_buf_hdr_t;
+
 ULONG c_AllocBufferFromJPEGA(jpg_handle_t *h, const struct TagItem *tags) {
-    (void)h; (void)tags; return JPERR_BADDATA;
+    if (!h || !h->src_mem) return JPERR_BADDATA;
+    if (!h->sof_parsed && !jpg_parse_info(h)) return JPERR_BADDATA;
+    UBYTE **destp = (UBYTE **)(uintptr_t)am_tag_get(tags, JPG_DestRGBBuffer, 0);
+    if (!destp) return JPERR_BADDATA;
+    *destp = NULL;
+    ULONG rgb_sz = h->width * h->height * h->bpp;
+    if (!rgb_sz || rgb_sz > 16U * 1024U * 1024U) return JPERR_BADDATA;
+    ULONG total = (ULONG)sizeof(jpg_buf_hdr_t) + rgb_sz;
+    jpg_buf_hdr_t *hdr = (jpg_buf_hdr_t *)am_AllocMem(total, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!hdr) return JPERR_NOMEM;
+    hdr->magic = JPG_BUF_MAGIC;
+    hdr->total_sz = total;
+    UBYTE *payload = (UBYTE *)(hdr + 1);
+    struct TagItem dt[5];
+    dt[0].ti_Tag = JPG_DestRGBBuffer; dt[0].ti_Data = (ULONG)(uintptr_t)payload;
+    dt[1].ti_Tag = JPG_Width;         dt[1].ti_Data = am_tag_get(tags, JPG_Width, 0);
+    dt[2].ti_Tag = JPG_Height;        dt[2].ti_Data = am_tag_get(tags, JPG_Height, 0);
+    dt[3].ti_Tag = JPG_BytesPerPixel; dt[3].ti_Data = am_tag_get(tags, JPG_BytesPerPixel, 0);
+    dt[4].ti_Tag = TAG_DONE;          dt[4].ti_Data = 0;
+    ULONG rc = c_DecompressJPEGA(h, dt);
+    if (rc != JPERR_NONE) {
+        hdr->magic = 0;
+        am_FreeMem(hdr, total);
+        return rc;
+    }
+    *destp = payload;
+    return JPERR_NONE;
 }
-void c_FreeJPEGBuffer(APTR buf) { (void)buf; }
+void c_FreeJPEGBuffer(APTR buf) {
+    if (!buf) return;
+    jpg_buf_hdr_t *hdr = ((jpg_buf_hdr_t *)buf) - 1;
+    if (hdr->magic != JPG_BUF_MAGIC || hdr->total_sz < sizeof(jpg_buf_hdr_t)) return;
+    ULONG total = hdr->total_sz;
+    hdr->magic = 0;
+    am_FreeMem(hdr, total);
+}
 
 ULONG c_GetJPEGInfoA(jpg_handle_t *h, const struct TagItem *tags) {
     if (!h) return JPERR_BADDATA;
@@ -552,7 +585,37 @@ ULONG c_GetJPEGInfoA(jpg_handle_t *h, const struct TagItem *tags) {
 }
 
 ULONG c_GetJPEGMarkerA(jpg_handle_t *h, const struct TagItem *tags) {
-    (void)h; (void)tags; return JPERR_NONE;
+    if (!h || !h->src_mem || h->src_sz < 4) return JPERR_BADDATA;
+    UBYTE target = (UBYTE)(am_tag_get(tags, JPG_Marker, 0) & 0xFFU);
+    ULONG *existsp = (ULONG *)(uintptr_t)am_tag_get(tags, JPG_MarkerExists, 0);
+    ULONG *lenp    = (ULONG *)(uintptr_t)am_tag_get(tags, JPG_MarkerLength, 0);
+    UBYTE **datap  = (UBYTE **)(uintptr_t)am_tag_get(tags, JPG_MarkerData, 0);
+    if (existsp) *existsp = 0;
+    if (lenp) *lenp = 0;
+    if (datap) *datap = NULL;
+    const UBYTE *p = h->src_mem;
+    ULONG n = h->src_sz;
+    if (p[0] != 0xFF || p[1] != 0xD8) return JPERR_BADDATA;
+    ULONG pos = 2;
+    while (pos + 2 <= n) {
+        if (p[pos] != 0xFF) { pos++; continue; }
+        while (pos < n && p[pos] == 0xFF) pos++;
+        if (pos >= n) break;
+        UBYTE mk = p[pos++];
+        if (mk == 0xD9 || mk == 0xDA) break;
+        if (mk == 0xD8 || mk == 0x01 || (mk >= 0xD0 && mk <= 0xD7)) continue;
+        if (pos + 2 > n) break;
+        ULONG mlen = am_rd16be(p + pos);
+        if (mlen < 2 || pos + mlen > n) break;
+        if (mk == target) {
+            if (existsp) *existsp = 1;
+            if (lenp) *lenp = mlen - 2;
+            if (datap) *datap = (UBYTE *)(uintptr_t)(p + pos + 2);
+            return JPERR_NONE;
+        }
+        pos += mlen;
+    }
+    return JPERR_NONE;
 }
 
 AMINET_LIB_BASE_STUBS(jpg, jpg_init)

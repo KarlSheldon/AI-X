@@ -303,11 +303,31 @@ void c_TT_DoneRastPort(APTR rp) {
     for (int i = 0; i < 8; i++) if (g_rp_states[i].rp == rp) { g_rp_states[i].rp = NULL; g_rp_states[i].font = NULL; }
 }
 
-APTR c_TT_AllocRequest(void) { return am_AllocMem(32, MEMF_PUBLIC | MEMF_CLEAR); }
-APTR c_TT_RequestA(APTR req, const struct TagItem *tags) { (void)req; (void)tags; return NULL; }
-void c_TT_FreeRequest(APTR req) { if (req) am_FreeMem(req, 32); }
+typedef struct {
+    struct TagItem tags[3];
+    ULONG font_size;
+    ULONG font_style;
+} tt_req_t;
+
+APTR c_TT_AllocRequest(void) { return am_AllocMem(sizeof(tt_req_t), MEMF_PUBLIC | MEMF_CLEAR); }
+APTR c_TT_RequestA(APTR req_ptr, const struct TagItem *tags) {
+    tt_req_t *req = (tt_req_t *)req_ptr;
+    if (!req) return NULL;
+    req->font_size  = am_tag_get(tags, TT_FontSize, 12);
+    req->font_style = am_tag_get(tags, TT_FontStyle, 0);
+    req->tags[0].ti_Tag = TT_FontSize;  req->tags[0].ti_Data = req->font_size;
+    req->tags[1].ti_Tag = TT_FontStyle; req->tags[1].ti_Data = req->font_style;
+    req->tags[2].ti_Tag = TAG_DONE;     req->tags[2].ti_Data = 0;
+    return req->tags;
+}
+void c_TT_FreeRequest(APTR req) { if (req) am_FreeMem(req, sizeof(tt_req_t)); }
 STRPTR *c_TT_ObtainFamilyListA(const struct TagItem *tags) { (void)tags; return g_families; }
-void c_TT_FreeFamilyList(STRPTR *list) { (void)list; }
+void c_TT_FreeFamilyList(STRPTR *list) {
+    if (!list || list == g_families) return;
+    ULONG count = 0;
+    while (list[count] && count < 1024U) count++;
+    am_FreeMem(list, (count + 1U) * sizeof(STRPTR));
+}
 
 AMINET_LIB_BASE_STUBS(tte, tte_init)
 LVO_FN1(lvo_tte_open,    c_TT_OpenFontA,        "%a0")

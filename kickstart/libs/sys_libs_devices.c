@@ -1891,17 +1891,54 @@ void misc_FreeMiscResource(ULONG unitNum) {
     if (unitNum < 4) g_misc_owners[unitNum] = NULL;
 }
 
-UWORD potgo_AllocPotBits(ULONG bits) { return (UWORD)(bits & 0xFFFFU); }
-void  potgo_FreePotBits(ULONG bits)  { (void)bits; }
+static UWORD g_potgo_alloc = 0;
+UWORD potgo_AllocPotBits(ULONG bits) {
+    UWORD req = (UWORD)(bits & 0xFFFFU);
+    UWORD got = (UWORD)(req & (UWORD)~g_potgo_alloc);
+    g_potgo_alloc |= got;
+    return got;
+}
+void  potgo_FreePotBits(ULONG bits) {
+    g_potgo_alloc &= (UWORD)~(bits & 0xFFFFU);
+}
 void  potgo_WritePotgo(ULONG word, ULONG mask) { g_potgo_bits = (g_potgo_bits & ~mask) | (word & mask); }
 
-APTR  cia_AddICRVector(LONG icrBit, APTR interrupt) { (void)icrBit; (void)interrupt; return NULL; }
-void  cia_RemICRVector(LONG icrBit, APTR interrupt) { (void)icrBit; (void)interrupt; }
-WORD  cia_AbleICR(LONG mask) { (void)mask; return 0; }
-WORD  cia_SetICR(LONG mask)  { (void)mask; return 0; }
+static APTR  g_cia_vec[5];
+static UBYTE g_cia_mask = 0;
+static UBYTE g_cia_icr = 0;
+APTR  cia_AddICRVector(LONG icrBit, APTR interrupt) {
+    if (icrBit < 0 || icrBit >= 5) return interrupt;
+    if (g_cia_vec[icrBit]) return g_cia_vec[icrBit];
+    g_cia_vec[icrBit] = interrupt;
+    g_cia_mask |= (UBYTE)(1U << icrBit);
+    return NULL;
+}
+void  cia_RemICRVector(LONG icrBit, APTR interrupt) {
+    if (icrBit >= 0 && icrBit < 5 && g_cia_vec[icrBit] == interrupt) {
+        g_cia_vec[icrBit] = NULL;
+        g_cia_mask &= (UBYTE)~(1U << icrBit);
+    }
+}
+static WORD cia_mask_op(UBYTE *reg, LONG mask) {
+    WORD old = (WORD)*reg;
+    if (mask & 0x80L) *reg |= (UBYTE)(mask & 0x1FL);
+    else if (mask)    *reg &= (UBYTE)~(mask & 0x1FL);
+    return old;
+}
+WORD  cia_AbleICR(LONG mask) { return cia_mask_op(&g_cia_mask, mask); }
+WORD  cia_SetICR(LONG mask)  { return cia_mask_op(&g_cia_icr, mask); }
 
-BOOL  disk_AllocUnit(LONG unitNum) { (void)unitNum; return TRUE; }
-void  disk_FreeUnit(LONG unitNum)  { (void)unitNum; }
+static UBYTE g_disk_alloc = 0;
+BOOL  disk_AllocUnit(LONG unitNum) {
+    if (unitNum < 0 || unitNum >= 4) return FALSE;
+    UBYTE bit = (UBYTE)(1U << unitNum);
+    if (g_disk_alloc & bit) return FALSE;
+    g_disk_alloc |= bit;
+    return TRUE;
+}
+void  disk_FreeUnit(LONG unitNum) {
+    if (unitNum >= 0 && unitNum < 4) g_disk_alloc &= (UBYTE)~(1U << unitNum);
+}
 APTR  disk_GetUnit(APTR uptr)      { return uptr; }
 void  disk_GiveUnit(void)          { }
 LONG  disk_GetUnitID(LONG unitNum) { (void)unitNum; return 0; } /* DRT_AMIGA */
