@@ -43,6 +43,8 @@ static void tb_host_menu_cb(struct Window *w, int menu_idx) {
 #include "libraries/scanner_vendors.h"
 #include "libraries/mui_clean.h"
 #include "devices/narrator_synth.h"
+#include "graphics/clip.h"
+#include "libraries/asl.h"
 #include "wb_prefs_iff.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
@@ -5262,6 +5264,26 @@ int main(int argc, char **argv) {
                   "iconset.prefs round-trip preserved override & borderless flags");
             remove(ipf);
         }
+    }
+
+    /* Wave 7 Aminet regression tests: struct Layer Width/Height/LayerInfo + ASLFR NDK tags & NULL guards */
+    {
+        struct Layer_Info *w7_li = NewLayerInfo();
+        CHECK(w7_li != NULL, "W7 NewLayerInfo");
+        struct Layer *w7_l = CreateUpfrontLayer(w7_li, NULL, 10, 20, 109, 99, LAYERSIMPLE, NULL);
+        CHECK(w7_l != NULL, "W7 CreateUpfrontLayer");
+        CHECK(w7_l->LayerInfo == w7_li, "W7 Layer.LayerInfo preserved");
+        CHECK(w7_l->Width == 100 && w7_l->Height == 80, "W7 Layer initial Width/Height");
+        CHECK(SizeLayer(0, w7_l, 20, 15) == TRUE, "W7 SizeLayer");
+        CHECK(w7_l->Width == 120 && w7_l->Height == 95, "W7 Layer Width/Height after SizeLayer");
+        CHECK(MoveSizeLayer(w7_l, 5, 5, -10, -5) == TRUE, "W7 MoveSizeLayer");
+        CHECK(w7_l->Width == 110 && w7_l->Height == 90, "W7 Layer Width/Height after MoveSizeLayer");
+        DisposeLayerInfo(NULL); /* must be safe no-op */
+        DisposeLayerInfo(w7_li);
+
+        CHECK(ASLFR_InitialPattern == (ASL_TB + 10U), "W7 ASLFR_InitialPattern == ASL_TB+10");
+        CHECK(ASLFR_DoMultiSelect == (ASL_TB + 45U), "W7 ASLFR_DoMultiSelect == ASL_TB+45");
+        CHECK(ASLFR_DoPatterns == (ASL_TB + 46U), "W7 ASLFR_DoPatterns == ASL_TB+46");
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

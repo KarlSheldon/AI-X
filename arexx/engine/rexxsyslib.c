@@ -821,7 +821,7 @@ struct MsgPort *arexx_register_port(const char *name, arexx_port_handler_fn fn, 
     if (slot < 0) return NULL;
     k68_strncpy(g_rx_hosts[slot].name, name, sizeof(g_rx_hosts[slot].name) - 1U);
     g_rx_hosts[slot].name[sizeof(g_rx_hosts[slot].name) - 1U] = '\0';
-    g_rx_hosts[slot].mp = exec_create_port(g_rx_hosts[slot].name, 0);
+    g_rx_hosts[slot].mp = exec_create_sys_port(g_rx_hosts[slot].name, 0);
     g_rx_hosts[slot].fn = fn;
     g_rx_hosts[slot].user_data = user_data;
     g_rx_hosts[slot].is_async = 0;

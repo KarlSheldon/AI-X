@@ -1721,45 +1721,63 @@ static const char *ra_next_tok(const char **p, char *out, size_t sz, int *err) {
     return out;
 }
 
+#define DOS_MAX_TMPL_OPTS 64
+
 LONG dos_FindArg(const char *keyword, const char *tmpl) {
     if (!keyword || !tmpl) return -1;
-    tmpl_opt_t opts[24];
-    int n = parse_template(tmpl, opts, 24);
+    tmpl_opt_t *opts = (tmpl_opt_t *)exec_alloc_mem(sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!opts) return -1;
+    int n = parse_template(tmpl, opts, DOS_MAX_TMPL_OPTS);
+    LONG found = -1;
     for (int i = 0; i < n; i++) {
-        if (opt_match(&opts[i], keyword)) return i;
+        if (opt_match(&opts[i], keyword)) { found = i; break; }
     }
-    return -1;
+    exec_free_mem(opts, sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS);
+    return found;
 }
 
 APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
     if (!tmpl || !array) { dos_set_ioerr(ERR_BAD_TEMPLATE); return NULL; }
-    tmpl_opt_t opts[24];
-    int n = parse_template(tmpl, opts, 24);
+    tmpl_opt_t *opts = (tmpl_opt_t *)exec_alloc_mem(sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS, MEMF_PUBLIC | MEMF_CLEAR);
+    int *filled = (int *)exec_alloc_mem(sizeof(int) * DOS_MAX_TMPL_OPTS, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!opts || !filled) {
+        if (opts) exec_free_mem(opts, sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS);
+        if (filled) exec_free_mem(filled, sizeof(int) * DOS_MAX_TMPL_OPTS);
+        dos_set_ioerr(ERR_NO_FREE_STORE);
+        return NULL;
+    }
+    int n = parse_template(tmpl, opts, DOS_MAX_TMPL_OPTS);
     dos_rdargs_int_t *ra = (dos_rdargs_int_t *)exec_alloc_mem(sizeof(*ra), MEMF_PUBLIC | MEMF_CLEAR);
-    if (!ra) { dos_set_ioerr(ERR_NO_FREE_STORE); return NULL; }
-    ra->str_pool   = (char *)exec_alloc_mem(1024, MEMF_PUBLIC | MEMF_CLEAR);
-    ra->num_pool   = (LONG *)exec_alloc_mem(sizeof(LONG) * 32, MEMF_PUBLIC | MEMF_CLEAR);
-    ra->multi_pool = (APTR *)exec_alloc_mem(sizeof(APTR) * 48, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ra) {
+        exec_free_mem(opts, sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS);
+        exec_free_mem(filled, sizeof(int) * DOS_MAX_TMPL_OPTS);
+        dos_set_ioerr(ERR_NO_FREE_STORE);
+        return NULL;
+    }
+    ra->str_pool   = (char *)exec_alloc_mem(2048, MEMF_PUBLIC | MEMF_CLEAR);
+    ra->num_pool   = (LONG *)exec_alloc_mem(sizeof(LONG) * 64, MEMF_PUBLIC | MEMF_CLEAR);
+    ra->multi_pool = (APTR *)exec_alloc_mem(sizeof(APTR) * 64, MEMF_PUBLIC | MEMF_CLEAR);
     ra->array = array;
     ra->nargs = n;
     if (!ra->str_pool || !ra->num_pool || !ra->multi_pool) {
+        exec_free_mem(opts, sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS);
+        exec_free_mem(filled, sizeof(int) * DOS_MAX_TMPL_OPTS);
         dos_free_args(ra);
         dos_set_ioerr(ERR_NO_FREE_STORE);
         return NULL;
     }
-    int filled[24];
-    k68_memset(filled, 0, sizeof(filled));
     const char *p = cmdline ? cmdline : "";
     char tok[192];
     int terr = 0;
 
+    dos_rdargs_int_t *ret = NULL;
     while (1) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p || *p == '\n' || *p == '\r') break;
         const char *tok_start = p;
         int was_quoted = (*p == '"');
         if (!ra_next_tok(&p, tok, sizeof(tok), &terr)) {
-            if (terr) { dos_set_ioerr(terr); dos_free_args(ra); return NULL; }
+            if (terr) { dos_set_ioerr(terr); dos_free_args(ra); goto done; }
             break;
         }
         /* Keyword check (including unquoted KEYWORD=VALUE) */
@@ -1792,7 +1810,7 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 if (!inline_val) { while (*src_f == ' ' || *src_f == '\t') src_f++; }
                 size_t l = k68_strlen(src_f);
                 char *dst = ra->str_pool + ra->pool_used;
-                if (ra->pool_used + l + 1 < 1024) {
+                if (ra->pool_used + l + 1 < 2048) {
                     k68_strcpy(dst, src_f);
                     ra->pool_used += l + 1;
                     array[kw] = (LONG)(uintptr_t)dst;
@@ -1808,15 +1826,15 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
             } else if (!ra_next_tok(&p, val, sizeof(val), &terr)) {
                 dos_set_ioerr(terr ? terr : ERR_KEY_NEEDS_ARG);
                 dos_free_args(ra);
-                return NULL;
+                goto done;
             }
-            if (opts[kw].is_n && ra->num_used < 32) {
+            if (opts[kw].is_n && ra->num_used < 64) {
                 LONG num = (LONG)k68_strtol(val, NULL, 10);
                 ra->num_pool[ra->num_used] = num;
                 array[kw] = (LONG)(uintptr_t)&ra->num_pool[ra->num_used++];
-            } else if (opts[kw].is_m && ra->multi_used + 2 < 48) {
+            } else if (opts[kw].is_m && ra->multi_used + 2 < 64) {
                 size_t l = k68_strlen(val);
-                if (ra->pool_used + l + 1 < 1024) {
+                if (ra->pool_used + l + 1 < 2048) {
                     char *dst = ra->str_pool + ra->pool_used;
                     k68_strcpy(dst, val);
                     ra->pool_used += l + 1;
@@ -1826,7 +1844,7 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 }
             } else {
                 size_t l = k68_strlen(val);
-                if (ra->pool_used + l + 1 < 1024) {
+                if (ra->pool_used + l + 1 < 2048) {
                     char *dst = ra->str_pool + ra->pool_used;
                     k68_strcpy(dst, val);
                     ra->pool_used += l + 1;
@@ -1845,11 +1863,11 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
         if (pos_slot < 0) {
             dos_set_ioerr(ERR_TOO_MANY_ARGS);
             dos_free_args(ra);
-            return NULL;
+            goto done;
         }
         if (opts[pos_slot].is_f) {
             size_t l = k68_strlen(tok_start);
-            if (ra->pool_used + l + 1 < 1024) {
+            if (ra->pool_used + l + 1 < 2048) {
                 char *dst = ra->str_pool + ra->pool_used;
                 k68_strcpy(dst, tok_start);
                 ra->pool_used += l + 1;
@@ -1859,7 +1877,7 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
             break;
         } else if (opts[pos_slot].is_m) {
             size_t l = k68_strlen(tok);
-            if (ra->pool_used + l + 1 < 1024 && ra->multi_used + 2 < 48) {
+            if (ra->pool_used + l + 1 < 2048 && ra->multi_used + 2 < 64) {
                 char *dst = ra->str_pool + ra->pool_used;
                 k68_strcpy(dst, tok);
                 ra->pool_used += l + 1;
@@ -1868,14 +1886,14 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
                 ra->multi_pool[ra->multi_used] = NULL;
                 filled[pos_slot] = 1;
             }
-        } else if (opts[pos_slot].is_n && ra->num_used < 32) {
+        } else if (opts[pos_slot].is_n && ra->num_used < 64) {
             LONG num = (LONG)k68_strtol(tok, NULL, 10);
             ra->num_pool[ra->num_used] = num;
             array[pos_slot] = (LONG)(uintptr_t)&ra->num_pool[ra->num_used++];
             filled[pos_slot] = 1;
         } else {
             size_t l = k68_strlen(tok);
-            if (ra->pool_used + l + 1 < 1024) {
+            if (ra->pool_used + l + 1 < 2048) {
                 char *dst = ra->str_pool + ra->pool_used;
                 k68_strcpy(dst, tok);
                 ra->pool_used += l + 1;
@@ -1888,19 +1906,23 @@ APTR dos_read_args(const char *tmpl, LONG *array, const char *cmdline) {
         if (opts[i].is_a && !filled[i]) {
             dos_set_ioerr(ERR_REQUIRED_ARG_MISSING);
             dos_free_args(ra);
-            return NULL;
+            goto done;
         }
     }
     dos_set_ioerr(0);
-    return ra;
+    ret = ra;
+done:
+    exec_free_mem(opts, sizeof(tmpl_opt_t) * DOS_MAX_TMPL_OPTS);
+    exec_free_mem(filled, sizeof(int) * DOS_MAX_TMPL_OPTS);
+    return ret;
 }
 
 void dos_free_args(APTR rdargs) {
     if (!rdargs) return;
     dos_rdargs_int_t *ra = (dos_rdargs_int_t *)rdargs;
-    if (ra->str_pool)   exec_free_mem(ra->str_pool, 1024);
-    if (ra->num_pool)   exec_free_mem(ra->num_pool, sizeof(LONG) * 32);
-    if (ra->multi_pool) exec_free_mem(ra->multi_pool, sizeof(APTR) * 48);
+    if (ra->str_pool)   exec_free_mem(ra->str_pool, 2048);
+    if (ra->num_pool)   exec_free_mem(ra->num_pool, sizeof(LONG) * 64);
+    if (ra->multi_pool) exec_free_mem(ra->multi_pool, sizeof(APTR) * 64);
     exec_free_mem(ra, sizeof(*ra));
 }
 
@@ -3254,8 +3276,7 @@ BOOL dos_ChangeMode(LONG type, BPTR obj, LONG newmode) {
 
 APTR dos_GetConsoleTask(void) {
     if (!g_dos_con_task) {
-        struct MsgPort *mp = exec_create_port(NULL, 0);
-        if (mp) { mp->mp_Flags = 2U; /* PA_IGNORE */ g_dos_con_task = mp; }
+        g_dos_con_task = exec_create_sys_port(NULL, 0);
     }
     return g_dos_con_task;
 }
@@ -3271,8 +3292,7 @@ APTR dos_SetConsoleTask(APTR task) {
 
 APTR dos_GetFileSysTask(void) {
     if (!g_dos_fs_task) {
-        struct MsgPort *mp = exec_create_port(NULL, 0);
-        if (mp) { mp->mp_Flags = 2U; /* PA_IGNORE */ g_dos_fs_task = mp; }
+        g_dos_fs_task = exec_create_sys_port(NULL, 0);
     }
     return g_dos_fs_task;
 }

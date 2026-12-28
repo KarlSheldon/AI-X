@@ -435,3 +435,66 @@ Major upgrade to the browser engine, web DataTypes, and supporting network/docum
 | Live QEMU Layout Showcase (`amigaweb_v2_layout_showcase.png`) | PASS (`MMU=0`) | `@media` light mode, CSS `var()` + fallback, Flexbox navbar, centered `680px` card, inline SVG data URI, 3-col Grid, float/clear, `<hr>`, 2-pass table (`init_ms=740`, `net_ms=4890`, `parse_ms=3430`, `layout_ms=6000`) |
 | Popular Sites QEMU Matrix | **7/7 OK (`MMU=0`)** | `google_default` (`56.8s`), `example` (`35.8s`), `hackernews` (`53.3s`), `aminet` (`66.3s`), `cnn_lite` (`47.6s`), `duckduckgo_html` (`41.9s`), `wikipedia_amiga` (`132.8s`, `js_ms=350`, `rules=707`, light mode, non-red buttons) |
 
+### Wave 7 Aminet Compatibility Suite (30 Packages: Drivers, Commodities, Boot Tools, Business, Text, Graphics)
+
+Live QEMU test harness: `scripts/test_aminet_wave7_qemu.sh` (temporary 256 MiB FAT32 disk `AMINW7` with `sample.txt`, `sample.guide`, and 4-bitplane uncompressed `sample.ilbm` fixtures; third-party Aminet archives are **never** committed to git).
+
+#### OS / ABI Gaps Fixed & New Clean-Room Library
+
+1. **`struct Layer` NDK 3.1/3.2 ABI Layout (`kickstart/include/graphics/clip.h`, `kickstart/libs/graphics_layers.c`):**
+   - Aligned `struct Layer` to exact AmigaOS 3.1/3.2 m68k field offsets (`LayerInfo` at `68`/`0x44` — previously `56`/`0x38`, `BackFill` at `118`, `ClipRegion` at `126`, `Width`/`Height` at `134`/`136`, `DamageList` at `156`, internal `Locked` at `160`), with `#ifdef __m68k__` `_Static_assert` guards.
+   - Initialized `l->Width`/`l->Height` in `create_layer_common()` and kept them updated in `SizeLayer()` / `MoveSizeLayer()`.
+   - Added Kickstart ROM-range guard (`0x00E00000..0x00FFFFFF`) in `DisposeLayerInfo()` to avoid faulting when `bgui.library` passes low-memory vector `0x44` (`_vec_default`) read from a `NULL` `Layer *`.
+2. **`asl.library` NDK Tag Constants & NULL Guards (`kickstart/include/libraries/asl.h`, `kickstart/libs/gadtools_asl.c`):**
+   - Fixed swapped NDK tag numbers: `ASLFR_InitialPattern = ASL_TB + 10U` (`0x8008000a`), `ASLFR_DoMultiSelect = ASL_TB + 45U` (`0x8008002d`), `ASLFR_DoPatterns = ASL_TB + 46U` (`0x8008002e`). Previously `AddBase` crashed at `0x80080004` in `k68_strncpy` because `ASLFR_DoPatterns` was mistaken for `ASLFR_InitialPattern`.
+   - Added `NULL` guards for title/drawer/file/pattern/font-name string tags in `AllocAslRequest()` so apps passing `{ ASLFR_TitleText, 0 }` or `{ ASLFR_InitialPattern, 0 }` fall back cleanly.
+3. **Exec `g_root_proc` User Signal Exhaustion (`m68k_kernel/sched/exec_core.c`, `m68k_kernel/include/k68_kernel.h`, `arexx/engine/rexxsyslib.c`, `arexx/engine/arexx_int.h`, `kickstart/libs/dos_lib.c`, `kickstart/libs/workbench_lib.c`):**
+   - Added `exec_create_sys_port()` (`PA_IGNORE`, `mp_SigBit = 0`, no task signal consumed) and switched boot/system ports (`arexx_register_port()`, `WORKBENCH`, `dos_GetConsoleTask()`, `dos_GetFileSysTask()`) off `g_root_proc.pr_Task.tc_SigAlloc`. Previously all 16 user signal bits (`16..31`) were exhausted at boot, breaking `Activity` (`Could not allocate signal`), `Annotate 3.1.1` (`ARexx Port Not Available.`), `AKeys`, and `AmigaTEd48`.
+   - Sign-extended `AllocSignal(BYTE sigNum)` low byte per NDK ABI, made `exec_create_port()` fail cleanly returning `NULL` if `AllocSignal(-1)` fails, and guarded `exec_delete_port()` to only free signals on `PA_SIGNAL` ports.
+4. **`dos.library` `ReadArgs()` / `FindArg()` 24-Option Truncation (`kickstart/libs/dos_lib.c`):**
+   - Raised template limit from `24` to `64` options (`DOS_MAX_TMPL_OPTS`), heap-allocating `opts` and `filled` via `exec_alloc_mem()`/`exec_free_mem()` for 68k stack safety and expanding `str_pool`/`num_pool`/`multi_pool` (`2048`/`64`/`64`). Fixed `Next` failing with `wrong number of arguments` on its 29-option template ending in `FILE`.
+5. **Clean-Room On-Disk `gtlayout.library` v47.2 (`libs/aminet/gtlayout_lib.c`, `CMakeLists.txt`):**
+   - Added on-disk Amiga Hunk shared library (**0 B ROM cost**, **26** total on-disk Aminet `.library` files staged in `SYS:Libs/`), implementing all 44 public `gtlayout_lib.fd` LVO slots (`-30..-282`) backed by `intuition.library` + `gadtools.library`. Unblocked `Benoit`.
+
+#### Verified Results (5/5 Groups, 30 Packages, `MMU=0`)
+
+| Group | Package | Result | Faults | Notes |
+| --- | --- | --- | --- | --- |
+| Drivers | `CgxBenchmark.lha` | PASS | 0 | Interactive prompt handled via `Echo n \| CgxBenchmark-68k` |
+| Drivers | `ahiusr_4.18.lha` | PASS/RUN | 0 | `AddAudioModes ?` PASS; `AHI_MUI` GUI renders cleanly (`Intel HDA Out`); `AHI_BGUI` fixed (0 faults via `DisposeLayerInfo` ROM guard) |
+| Drivers | `NewMouse12.lha` | RUN | 0 | `NewMouse.020` resident input driver daemon |
+| Drivers | `AtapiMagic.lha` | PASS | 0 | `LoadModule` RomTag module (`atapimagic 47.1`), verified via `Version` (no `$VER:` string) |
+| Drivers | `cnetdevice.lha` | PASS | 0 | `card_info` gracefully reports no PCMCIA card inserted |
+| Commodities | `Activity.lha` | RUN | 0 | Fixed by `exec_create_sys_port()`; live window (`L:0 R:0 K:0`) |
+| Commodities | `AddTools_1.20.lha` | RUN | 0 | Resident WB Tools-menu commodity |
+| Commodities | `AKeys.lha` | RUN | 0 | Opens `"AKeys Options"` GUI (`_Hide`/`_About`/`_Quit`) |
+| Commodities | `Altabber.lha` | RUN | 0 | `Altabber-020` resident Alt-Tab commodity |
+| Commodities | `Yak212.lha` | RUN | 0 | GadTools prefs + WBStartup open requester (`ENV:Yak.prefs`) |
+| Boot Tools | `68060fix.lha` | PASS | 0 | `NoBypass` executes cleanly |
+| Boot Tools | `2b_ColourLock.lha` | RUN | 0 | Live ASL file requester on `SYS:Samples` |
+| Boot Tools | `StackAttack2.lha` | PASS | 0 | `StackAttack_020 ?` |
+| Boot Tools | `FastIPrefs4035.lha` | RUN | 0 | `WBPattern` exits cleanly (`RC=20`, 0 faults) |
+| Boot Tools | `LoadModule.lha` | PASS | 0 | `LoadModule LIST` (`No resident modules installed.`) & `ExtractModule ?` |
+| Business | `AddBase.lha` | RUN | 0 | Fixed by `asl.h` tags + NULL guards; full `"AddressBase"` GUI + ASL requester |
+| Business | `a-gene.lha` | RUN | 0 | `A-GENE` runs cleanly (0 faults) |
+| Business | `EasyCalc2.0f.lha` | RUN | 0 | Opens custom screen + `"Untitled-1"` window |
+| Business | `ABank_11.lha` | RUN | 0 | `ABank` runs cleanly (0 faults) |
+| Business | `AmiCash.lha` | RUN | 0 | `AmiCash` exits cleanly (`RC=0`, 0 faults) |
+| Text | `AmigaTEd48.lha` | RUN | 0 | Unblocked by `exec_create_sys_port()`; `DeckBrowser v3.006` window with scrollbars |
+| Text | `Annotate_usr.lha` | RUN | 0 | Fixed by `exec_create_sys_port()`; opens `"Annotate 3.1.1"` editor window |
+| Text | `Next.lha` | RUN | 0 | Fixed by 64-option `dos_ReadArgs()`; opens viewer window on `sample.txt` |
+| Text | `adoc.lha` *(sub for Perl `ag2html.pl`)* | RUN | 0 | `ADoc v5.02` opens custom screen + index creation requester |
+| Text | `abanner.lha` | PASS | 0 | Prints ASCII banner `"AI X"` |
+| Graphics | `AmiDraw.lha` | RUN | 0 | Opens `"Amidraw_0.04(BETA)"` canvas + `X:`/`Y:`/`Zoom`/`+`/`-` |
+| Graphics | `AmiCAD_2.27.lha` | RUN | 0 | `AmiCAD_020` runs cleanly (0 faults) |
+| Graphics | `ALook31.lha` | RUN | 0 | Opens custom screen for `sample.ilbm` |
+| Graphics | `AGAiff29.lha` | RUN | 0 | Runs cleanly (`Unknown command STARTUP` for optional ARexx script) |
+| Graphics | `Benoit-V2_0.lha` | RUN | 0 | Unblocked by clean-room `gtlayout.library` v47.2; opens main + layout windows |
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `ninja -C build/linux-full` | PASS | `26` on-disk Aminet `.library` files staged; `.extrom` = `1,043,162 / 1,048,576` B (`5,414` B free), `.text+.data` = `500,650 / 524,288` B (`23,638` B free), `.bss` = `1,318,092` B |
+| `ctest --test-dir build/linux-full` | PASS (6/6) | Includes Wave 7 `struct Layer` & `ASLFR_*` regression checks in `workbench_subsystems` (`3.14s`) |
+| `./scripts/test_msvc_compat.sh` | PASS | Strict C11 + `-fms-compatibility -Werror=vla` across all 6 host targets |
+| Wave 7 QEMU (5 sequential groups) | **PASS (`MMU=0`)** | `drivers` (`7/7`), `cdity_boot` (`12/12`), `biz` (`5/5`), `text` (`5/5`), `gfx` (`5/5`) — `0` `[68060 MMU FAULT]` |
+

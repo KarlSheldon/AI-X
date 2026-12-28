@@ -527,6 +527,7 @@ if(BUILD_M68K_OS)
         "agl.library:agl_lib.c:"
         "aglu.library:aglu_lib.c:"
         "aglut.library:aglut_lib.c:"
+        "gtlayout.library:gtlayout_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})

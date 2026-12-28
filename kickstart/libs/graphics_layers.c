@@ -1978,7 +1978,13 @@ struct Layer_Info *NewLayerInfo(void) {
     return li;
 }
 void DisposeLayerInfo(struct Layer_Info *li) {
+    ULONG a = (ULONG)(uintptr_t)li;
     if (!li) return;
+#ifdef PFS3_FREESTANDING
+    if (a >= 0x00E00000U && a < 0x01000000U) return;
+#else
+    (void)a;
+#endif
     while (li->top_layer) DeleteLayer(0, li->top_layer);
     wb_free(li);
 }
@@ -2078,6 +2084,8 @@ static struct Layer *create_layer_common(struct Layer_Info *li, struct BitMap *b
     if (!l) return NULL;
     l->bounds.MinX = (WORD)x0; l->bounds.MinY = (WORD)y0;
     l->bounds.MaxX = (WORD)x1; l->bounds.MaxY = (WORD)y1;
+    l->Width = (WORD)(x1 - x0 + 1);
+    l->Height = (WORD)(y1 - y0 + 1);
     l->Flags = (UWORD)flags;
     l->LayerInfo = li;
     l->rp = (struct RastPort *)wb_zalloc(sizeof(struct RastPort));
@@ -2158,6 +2166,8 @@ BOOL SizeLayer(LONG dummy, struct Layer *l, LONG dx, LONG dy) {
     (void)dummy; if (!l) return FALSE;
     l->bounds.MaxX = (WORD)(l->bounds.MaxX + dx);
     l->bounds.MaxY = (WORD)(l->bounds.MaxY + dy);
+    l->Width = (WORD)(l->bounds.MaxX - l->bounds.MinX + 1);
+    l->Height = (WORD)(l->bounds.MaxY - l->bounds.MinY + 1);
     Layer_RebuildClipRects(l->LayerInfo);
     return TRUE;
 }
@@ -2167,6 +2177,8 @@ BOOL MoveSizeLayer(struct Layer *l, LONG dx, LONG dy, LONG dw, LONG dh) {
     l->bounds.MinY = (WORD)(l->bounds.MinY + dy);
     l->bounds.MaxX = (WORD)(l->bounds.MaxX + dx + dw);
     l->bounds.MaxY = (WORD)(l->bounds.MaxY + dy + dh);
+    l->Width = (WORD)(l->bounds.MaxX - l->bounds.MinX + 1);
+    l->Height = (WORD)(l->bounds.MaxY - l->bounds.MinY + 1);
     Layer_RebuildClipRects(l->LayerInfo);
     return TRUE;
 }
@@ -3279,4 +3291,11 @@ BOOL SetLayerInfoBounds(struct Layer_Info *li, const struct Rectangle *bounds) {
     (void)li; (void)bounds;
     return TRUE;
 }
+
+#ifdef __m68k__
+_Static_assert(offsetof(struct Layer, LayerInfo) == 68, "NDK Layer.LayerInfo");
+_Static_assert(offsetof(struct Layer, BackFill) == 118, "NDK Layer.BackFill");
+_Static_assert(offsetof(struct Layer, ClipRegion) == 126, "NDK Layer.ClipRegion");
+_Static_assert(offsetof(struct Layer, DamageList) == 156, "NDK Layer.DamageList");
+#endif
 

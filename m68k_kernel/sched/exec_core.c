@@ -990,11 +990,12 @@ void exec_signal_task(struct Task *t, ULONG sigSet) {
 
 LONG exec_alloc_signal(LONG sigNum) {
     struct Task *t = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
-    if (sigNum >= 0 && sigNum < 32) {
-        ULONG bit = 1UL << sigNum;
+    LONG s = (LONG)(signed char)(sigNum & 0xFF);
+    if (s >= 0 && s < 32) {
+        ULONG bit = 1UL << s;
         if (t->tc_SigAlloc & bit) return -1;
         t->tc_SigAlloc |= bit;
-        return sigNum;
+        return s;
     }
     for (int i = 31; i >= 16; i--) {
         ULONG bit = 1UL << i;
@@ -1351,19 +1352,44 @@ void  exec_cache_clear_u(void) {
 ULONG exec_cache_control(ULONG bits, ULONG mask) { (void)bits; (void)mask; return 0x00008001U; }
 
 /* ==================== Exec Message Ports & IORequests ==================== */
-struct MsgPort *exec_create_port(const char *name, BYTE pri) {
+struct MsgPort *exec_create_sys_port(const char *name, BYTE pri) {
     struct MsgPort *mp = (struct MsgPort *)exec_alloc_mem(sizeof(struct MsgPort), MEMF_PUBLIC | MEMF_CLEAR);
     if (!mp) return NULL;
     if (name) {
         char *nc = (char *)exec_alloc_mem((ULONG)k68_strlen(name) + 1, MEMF_PUBLIC);
+        if (!nc) { exec_free_mem(mp, sizeof(struct MsgPort)); return NULL; }
+        k68_strcpy(nc, name);
+        mp->mp_Node.ln_Name = nc;
+    }
+    mp->mp_Node.ln_Type = NT_MSGPORT;
+    mp->mp_Node.ln_Pri = pri;
+    mp->mp_Flags = 2U; /* PA_IGNORE — does not consume task user signal bits */
+    mp->mp_SigBit = 0;
+    mp->mp_SigTask = NULL;
+    exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
+    if (name) exec_add_tail(&g_sysbase->PortList, &mp->mp_Node);
+    return mp;
+}
+
+struct MsgPort *exec_create_port(const char *name, BYTE pri) {
+    LONG sb = exec_alloc_signal(-1);
+    if (sb < 0) return NULL;
+    struct MsgPort *mp = (struct MsgPort *)exec_alloc_mem(sizeof(struct MsgPort), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!mp) { exec_free_signal(sb); return NULL; }
+    if (name) {
+        char *nc = (char *)exec_alloc_mem((ULONG)k68_strlen(name) + 1, MEMF_PUBLIC);
+        if (!nc) {
+            exec_free_mem(mp, sizeof(struct MsgPort));
+            exec_free_signal(sb);
+            return NULL;
+        }
         k68_strcpy(nc, name);
         mp->mp_Node.ln_Name = nc;
     }
     mp->mp_Node.ln_Type = NT_MSGPORT;
     mp->mp_Node.ln_Pri = pri;
     mp->mp_Flags = 0; /* PA_SIGNAL */
-    LONG sb = exec_alloc_signal(-1);
-    mp->mp_SigBit = (UBYTE)(sb >= 0 ? sb : 0);
+    mp->mp_SigBit = (UBYTE)sb;
     mp->mp_SigTask = g_sysbase->ThisTask ? g_sysbase->ThisTask : &g_root_proc.pr_Task;
     exec_new_list(&mp->mp_MsgList, NT_MESSAGE);
     if (name) exec_add_tail(&g_sysbase->PortList, &mp->mp_Node);
@@ -1374,7 +1400,7 @@ struct MsgPort *exec_create_msgport(void) { return exec_create_port(NULL, 0); }
 void exec_delete_port(struct MsgPort *mp) {
     if (!mp) return;
     if (mp->mp_Node.ln_Name) exec_remove(&mp->mp_Node);
-    if (mp->mp_SigBit >= 16) exec_free_signal((LONG)mp->mp_SigBit);
+    if (mp->mp_Flags == 0 /* PA_SIGNAL */ && mp->mp_SigBit >= 16) exec_free_signal((LONG)mp->mp_SigBit);
     exec_free_mem(mp, sizeof(struct MsgPort));
 }
 void exec_delete_msgport(struct MsgPort *mp) { exec_delete_port(mp); }

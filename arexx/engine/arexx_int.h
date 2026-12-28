@@ -154,6 +154,7 @@ void        rxs_split_cmd_pub(const char *line, char *verb, size_t vsz, const ch
 
 struct MsgPort *exec_find_port(const char *name);
 struct MsgPort *exec_create_msgport(void);
+struct MsgPort *exec_create_sys_port(const char *name, BYTE pri);
 void            exec_delete_msgport(struct MsgPort *mp);
 
 #endif /* AMIGAOS68K_AREXX_INT_H */

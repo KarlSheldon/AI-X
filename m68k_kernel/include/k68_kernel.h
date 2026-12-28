@@ -177,6 +177,7 @@ struct Task *exec_find_task(const char *name);
 BYTE exec_set_task_pri(struct Task *t, LONG pri);
 void exec_signal_task(struct Task *t, ULONG sigSet);
 struct MsgPort *exec_create_port(const char *name, BYTE pri);
+struct MsgPort *exec_create_sys_port(const char *name, BYTE pri);
 void exec_delete_port(struct MsgPort *mp);
 void exec_put_msg(struct MsgPort *mp, struct Message *msg);
 struct Message *exec_get_msg(struct MsgPort *mp);
