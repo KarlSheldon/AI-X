@@ -406,7 +406,7 @@ def main():
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
-                       "boingball", "bobsdemo", "pascalsprites"):
+                       "boingball", "bobsdemo", "pascalsprites", "memacs"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -428,6 +428,13 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("aixasm", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "memacs")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("MEmacs", "emacs", "uemacs"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("memacs", sp)
         # Stage 68060 assembly system includes (.i) and example sources
         _repo_root_asm = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         asm_inc_src = os.path.join(_repo_root_asm, "ndk", "include_asm")

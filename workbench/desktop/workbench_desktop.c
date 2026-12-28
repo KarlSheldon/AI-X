@@ -1356,7 +1356,10 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "RexxMast") == 0) { wb_app_rexxmast(); return; }
     if (wb_stricmp(base, "Calculator") == 0) { wb_app_calculator(); return; }
     if (wb_stricmp(base, "IconEdit") == 0) { wb_app_iconedit(NULL); return; }
-    if (wb_stricmp(base, "TextEdit") == 0 || wb_stricmp(base, "MEmacs") == 0 || wb_stricmp(base, "EditPad") == 0) {
+    if (wb_stricmp(base, "MEmacs") == 0 || wb_stricmp(base, "MicroEmacs") == 0 || wb_stricmp(base, "Emacs") == 0) {
+        wb_app_memacs("SYS:Samples/readme.txt"); return;
+    }
+    if (wb_stricmp(base, "TextEdit") == 0 || wb_stricmp(base, "EditPad") == 0) {
         wb_app_textedit("SYS:Samples/readme.txt"); return;
     }
     if (wb_stricmp(base, "Colors") == 0) { wb_app_colors(); return; }
@@ -1582,7 +1585,7 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
         if (wb_stricmp(app_name, "MultiView") == 0) { wb_app_multiview(arg); return; }
         if (wb_stricmp(app_name, "More") == 0) { wb_app_more(arg); return; }
         if (wb_stricmp(app_name, "AmigaGuide") == 0) { wb_app_amigaguide(arg); return; }
-        if (wb_stricmp(app_name, "TextEdit") == 0 || wb_stricmp(app_name, "MEmacs") == 0 || wb_stricmp(app_name, "EditPad") == 0) {
+        if (wb_stricmp(app_name, "TextEdit") == 0 || wb_stricmp(app_name, "EditPad") == 0) {
             wb_app_textedit(arg); return;
         }
         if (wb_stricmp(app_name, "IconEdit") == 0) { wb_app_iconedit(arg); return; }
@@ -1593,6 +1596,7 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
         if (wb_stricmp(app_name, "PrintPreview") == 0) { wb_app_print_preview(arg, NULL, NULL, 0, 0); return; }
         if (wb_stricmp(app_name, "PrintFiles") == 0) { wb_app_printfiles(arg); return; }
     }
+    if (wb_stricmp(app_name, "MEmacs") == 0 || wb_stricmp(app_name, "MicroEmacs") == 0 || wb_stricmp(app_name, "Emacs") == 0) { wb_app_memacs(arg); return; }
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }

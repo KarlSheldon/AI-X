@@ -1337,7 +1337,29 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(pascalsprites_m68k ALL DEPENDS ${PASCALSPRITES_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN})
+        set(MEMACS_BIN ${CMAKE_BINARY_DIR}/memacs)
+        add_custom_command(
+            OUTPUT ${MEMACS_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/memacs
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/memacs/me_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/memacs/me_cmds.c
+                    ${CMAKE_SOURCE_DIR}/apps/memacs/me_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${MEMACS_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${MEMACS_BIN} ${MEMACS_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${MEMACS_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/memacs/me.h
+                    ${CMAKE_SOURCE_DIR}/apps/memacs/me_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/memacs/me_cmds.c
+                    ${CMAKE_SOURCE_DIR}/apps/memacs/me_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(memacs_m68k ALL DEPENDS ${MEMACS_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

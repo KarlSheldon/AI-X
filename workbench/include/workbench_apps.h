@@ -154,6 +154,7 @@ void wb_app_sysspeed(const char *arg);
 void wb_app_boingball(const char *arg);
 void wb_app_bobsdemo(const char *arg);
 void wb_app_pascalsprites(const char *arg);
+void wb_app_memacs(const char *arg);
 
 typedef struct wb_downloads_prefs {
     char dir_amiga[160];
