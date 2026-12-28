@@ -1555,7 +1555,7 @@ def main():
 
     cmd_help_extra = {
         "Copy": ("FROM/A,TO/A,ALL/S,CLONE/S,QUIET/S", "Copies files or entire directory trees.", "Copy S:Startup-Sequence RAM:Backup"),
-        "Dir": ("DIR,ALL/S,FILES/S,DIRS/S", "Displays filenames in a drawer or volume.", "Dir SYS:Tools"),
+        "Dir": ("DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S,WIDE/S", "Displays drawers and files via Lock/Examine/ExNext (supports ROOT:, OPT A|D|F|I|W, INTER E/B/T/D/C/Q, WIDE or /W, and LS alias).", "Dir SYS: OPT A"),
         "List": ("DIR,ALL/S,FILES/S,DIRS/S,LFORMAT/K", "Displays detailed file info (size, bits, date).", "List SYS:C"),
         "DiskDoctor": ("VOL,CHECK/S,REPAIR/S", "Validates volume structure and .info icon headers.", "DiskDoctor DH0: CHECK"),
         "FastMemFirst": ("", "Prioritizes Fast/HighMem RAM ahead of Chip RAM.", "FastMemFirst"),

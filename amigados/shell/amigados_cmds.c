@@ -175,19 +175,155 @@ static int out_str_to_file_or_con(const char *to_path, const char *buf, uint32_t
 }
 
 /* ==================== Dir ==================== */
-static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs, int only_files, int inter, int wide, int depth) {
-    if (depth > 8) return;
-    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
-    if (!ents) return;
-    int n = vfs_readdir(dir, ents, 128);
-    if (n < 0) { k68_free(ents); return; }
+extern int dos_ext_is_root_path(const char *name);
+#ifndef ACCESS_READ
+#define ACCESS_READ (-2L)
+#endif
+
+static int g_dir_broke = 0;
+
+static void dir_put_spaces(int n) {
+    for (int i = 0; i < n; i++) kcon_putc(' ');
+}
+
+static void dir_child_path(const char *dir, const char *name, char *out, size_t osz) {
+    if (dos_ext_is_root_path(dir)) k68_snprintf(out, osz, "%s:", name);
+    else dos_join_amiga(dir, name, out, osz);
+}
+
+static int dir_read_via_dos(const char *path, fs_dirent_t *ents, int max_e,
+                            int *is_file_out, char *single_name, size_t sn_sz) {
+    BPTR lk = dos_Lock(path, ACCESS_READ);
+    if (!lk) {
+        LONG err = dos_ioerr();
+        g_ioerr = err ? (int)err : 205;
+        return -1;
+    }
+    uint8_t fib[260];
+    if (!dos_Examine(lk, fib)) {
+        LONG err = dos_ioerr();
+        g_ioerr = err ? (int)err : 205;
+        dos_UnLock(lk);
+        return -1;
+    }
+    LONG etype = (LONG)fs_rd32be(fib + 4);
+    if (etype < 0) {
+        if (is_file_out) *is_file_out = 1;
+        if (single_name && sn_sz > 0) {
+            k68_strncpy(single_name, (const char *)(fib + 8), sn_sz - 1);
+            single_name[sn_sz - 1] = '\0';
+        }
+        dos_UnLock(lk);
+        return 1;
+    }
+    if (is_file_out) *is_file_out = 0;
+    int n = 0;
+    while (n < max_e && dos_ExNext(lk, fib)) {
+        k68_memset(&ents[n], 0, sizeof(ents[n]));
+        k68_strncpy(ents[n].name, (const char *)(fib + 8), sizeof(ents[n].name) - 1);
+        ents[n].is_dir = ((LONG)fs_rd32be(fib + 4) > 0) ? 1 : 0;
+        ents[n].size = fs_rd32be(fib + 124);
+        ents[n].ino = fs_rd32be(fib + 0);
+        n++;
+    }
+    dos_UnLock(lk);
+    return n;
+}
+
+static int dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs,
+                    int only_files, int inter, int wide, int depth);
+
+static int dir_inter_prompt(const char *dir, const char *name, int is_dir,
+                            const char *parsed_pat, int all, int only_dirs,
+                            int only_files, int depth) {
+    for (;;) {
+        if (dos_CheckSignal(0x1000UL)) {
+            kcon_puts("***Break\n");
+            g_dir_broke = 1;
+            return 2;
+        }
+        dir_put_spaces(depth * 5 + (is_dir ? 5 : 2));
+        kcon_printf(is_dir ? "%s (dir) ? " : "%s ? ", name);
+        char ans[128];
+        ans[0] = '\0';
+        kcon_readline(ans, sizeof(ans));
+        const char *a = ans;
+        while (*a == ' ' || *a == '\t') a++;
+        if (!*a) return 0;
+        char ch = *a;
+        if (ch == 'q' || ch == 'Q') return 2;
+        if (ch == 'b' || ch == 'B') return 1;
+        if (ch == 'e' || ch == 'E') {
+            if (!is_dir) {
+                kcon_puts("Not a directory\n");
+                continue;
+            }
+            char sub[256];
+            dir_child_path(dir, name, sub, sizeof(sub));
+            int rc = dir_walk(sub, parsed_pat, all, only_dirs, only_files, 1, 0, depth + 1);
+            return (rc == 2) ? 2 : 0;
+        }
+        if (ch == 't' || ch == 'T') {
+            if (is_dir) {
+                kcon_puts("Can't type a directory\n");
+                continue;
+            }
+            char fp[256];
+            dir_child_path(dir, name, fp, sizeof(fp));
+            dcmd_type(fp);
+            return 0;
+        }
+        if (ch == 'd' || ch == 'D') {
+            char fp[256];
+            dir_child_path(dir, name, fp, sizeof(fp));
+            if (!dos_DeleteFile(fp)) {
+                kcon_printf("Could not delete '%s'\n", name);
+            }
+            return 0;
+        }
+        if (ch == 'c' || ch == 'C') {
+            a++;
+            while (*a == ' ' || *a == '\t') a++;
+            if (*a) (void)dos_run_command_line(a);
+            continue;
+        }
+        if (ch == '?') {
+            kcon_puts("E=Enter, B=Back, T=Type, D=Delete, C <cmd>=Command, Q=Quit, <Ret>=Next\n");
+            continue;
+        }
+        return 0;
+    }
+}
+
+static int dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs,
+                    int only_files, int inter, int wide, int depth) {
+    if (depth > 8) return 0;
+    if (dos_CheckSignal(0x1000UL)) {
+        kcon_puts("***Break\n");
+        g_dir_broke = 1;
+        return 2;
+    }
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
+    if (!ents) return 0;
+    int is_file = 0;
+    char sname[128];
+    int n = dir_read_via_dos(dir, ents, 512, &is_file, sname, sizeof(sname));
+    if (n < 0 || is_file) { k68_free(ents); return 0; }
     sort_dirents_str(ents, n, "D");
+
     if (wide && !inter) {
         if (depth > 0) kcon_printf("\n%s:\n", dir);
         int col = 0;
         const int col_w = 19;
         const int cols = 4;
         for (int i = 0; i < n; i++) {
+            if (dos_CheckSignal(0x1000UL)) {
+                if (col > 0) kcon_putc('\n');
+                kcon_puts("***Break\n");
+                g_dir_broke = 1;
+                k68_free(ents);
+                return 2;
+            }
             if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
             if (only_dirs && !ents[i].is_dir) continue;
             if (only_files && ents[i].is_dir) continue;
@@ -203,49 +339,118 @@ static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_
             } else {
                 int pad = col_w - clen;
                 if (pad < 1) pad = 1;
-                for (int p = 0; p < pad; p++) kcon_putc(' ');
+                dir_put_spaces(pad);
             }
         }
         if (col > 0) kcon_putc('\n');
         if (all) {
             for (int i = 0; i < n; i++) {
                 if (ents[i].is_dir) {
-                    if (only_dirs && !ents[i].is_dir) continue;
-                    char sub[256]; dos_join_amiga(dir, ents[i].name, sub, sizeof(sub));
-                    dir_walk(sub, NULL, 1, only_dirs, only_files, inter, 1, depth + 1);
+                    char sub[256];
+                    dir_child_path(dir, ents[i].name, sub, sizeof(sub));
+                    if (dir_walk(sub, parsed_pat, 1, only_dirs, only_files, 0, 1, depth + 1) == 2) {
+                        k68_free(ents);
+                        return 2;
+                    }
                 }
             }
         }
         k68_free(ents);
-        return;
+        return 0;
     }
+
+    if (inter) {
+        for (int i = 0; i < n; i++) {
+            if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
+            if (only_dirs && !ents[i].is_dir) continue;
+            if (only_files && ents[i].is_dir) continue;
+            int rc = dir_inter_prompt(dir, ents[i].name, ents[i].is_dir,
+                                      parsed_pat, all, only_dirs, only_files, depth);
+            if (rc == 1) { k68_free(ents); return 0; }
+            if (rc == 2) { k68_free(ents); return 2; }
+        }
+        k68_free(ents);
+        return 0;
+    }
+
+    /* Standard AmigaDOS 3.1/3.2 output: Pass 1 = drawers (5-space indent per level) */
     for (int i = 0; i < n; i++) {
-        if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
-        if (only_dirs && !ents[i].is_dir) continue;
-        if (only_files && ents[i].is_dir) continue;
-        for (int k = 0; k < depth; k++) kcon_puts("  ");
-        kcon_printf("  %s%s", ents[i].name, ents[i].is_dir ? " (dir)" : "");
-        if (inter) {
-            kcon_puts(" ? ");
-            char ans[16]; ans[0] = '\0';
-            kcon_readline(ans, sizeof(ans));
-            if (ans[0] == 'q' || ans[0] == 'Q') { k68_free(ents); return; }
-            if (ans[0] == 't' || ans[0] == 'T') {
-                char fp[256]; dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
-                dcmd_type(fp);
-            } else if (ans[0] == 'd' || ans[0] == 'D') {
-                char fp[256]; dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
-                vfs_unlink(fp);
-            }
-        } else {
-            kcon_putc('\n');
+        if (!ents[i].is_dir) continue;
+        if (dos_CheckSignal(0x1000UL)) {
+            kcon_puts("***Break\n");
+            g_dir_broke = 1;
+            k68_free(ents);
+            return 2;
         }
-        if (all && ents[i].is_dir) {
-            char sub[256]; dos_join_amiga(dir, ents[i].name, sub, sizeof(sub));
-            dir_walk(sub, NULL, 1, only_dirs, only_files, inter, 0, depth + 1);
+        int matched = (!parsed_pat || !parsed_pat[0] || dos_match_pattern(parsed_pat, ents[i].name, TRUE));
+        if (!only_files && matched) {
+            dir_put_spaces(depth * 5 + 5);
+            kcon_printf("%s (dir)\n", ents[i].name);
+        }
+        if (all) {
+            char sub[256];
+            dir_child_path(dir, ents[i].name, sub, sizeof(sub));
+            if (dir_walk(sub, parsed_pat, 1, only_dirs, only_files, 0, 0, depth + 1) == 2) {
+                k68_free(ents);
+                return 2;
+            }
         }
     }
+
+    /* Pass 2 = files (2-column layout within 78 columns) */
+    if (!only_dirs) {
+        int base_ind = depth * 5 + 2;
+        int col_w = 34;
+        int two_col = (base_ind + col_w + 10 <= 78);
+        int col = 0, prev_len = 0;
+        for (int i = 0; i < n; i++) {
+            if (ents[i].is_dir) continue;
+            if (dos_CheckSignal(0x1000UL)) {
+                if (col == 1) kcon_putc('\n');
+                kcon_puts("***Break\n");
+                g_dir_broke = 1;
+                k68_free(ents);
+                return 2;
+            }
+            if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
+            int flen = (int)k68_strlen(ents[i].name);
+            if (col == 1 && (flen >= col_w || base_ind + col_w + flen > 78)) {
+                kcon_putc('\n');
+                col = 0;
+            }
+            if (col == 0) {
+                dir_put_spaces(base_ind);
+                kcon_puts(ents[i].name);
+                if (two_col && flen < col_w) {
+                    col = 1;
+                    prev_len = flen;
+                } else {
+                    kcon_putc('\n');
+                }
+            } else {
+                int pad = col_w - prev_len;
+                if (pad < 2) pad = 2;
+                dir_put_spaces(pad);
+                kcon_puts(ents[i].name);
+                kcon_putc('\n');
+                col = 0;
+            }
+        }
+        if (col == 1) kcon_putc('\n');
+    }
+
     k68_free(ents);
+    return 0;
+}
+
+static void dir_print_lock_err(const char *spec) {
+    LONG err = dos_ioerr();
+    g_ioerr = err ? (int)err : 205;
+    char fbuf[96];
+    fbuf[0] = '\0';
+    dos_Fault(g_ioerr, NULL, fbuf, sizeof(fbuf));
+    kcon_printf("Could not get information for %s\n", spec);
+    if (fbuf[0]) kcon_printf("%s\n", fbuf);
 }
 
 int dcmd_dir(const char *args) {
@@ -285,24 +490,56 @@ int dcmd_dir(const char *args) {
         else if (*s == 'i' || *s == 'I') inter = 1;
         else if (*s == 'w' || *s == 'W') wide = 1;
     }
+
+    g_dir_broke = 0;
     char dir[256], pat[128], pbuf[256];
     if (dos_has_wildcard(spec)) {
         dos_split_dir_pat(spec, dir, sizeof(dir), pat, sizeof(pat));
         dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-        fs_stat_t st;
-        if (vfs_stat(dir, &st) != 0) { dos_free_args(ra); g_ioerr = 205; return 10; }
-        dir_walk(dir, pbuf, all, only_dirs, only_files, inter, wide, 0);
+        BPTR lk = dos_Lock(dir, ACCESS_READ);
+        if (!lk) {
+            dir_print_lock_err(spec);
+            dos_free_args(ra);
+            return 10;
+        }
+        dos_UnLock(lk);
+        (void)dir_walk(dir, pbuf, all, only_dirs, only_files, inter, wide, 0);
     } else {
         dos_resolve_rel(spec, dir, sizeof(dir));
-        fs_stat_t st;
-        if (vfs_stat(dir, &st) != 0) {
-            kcon_printf("Could not open directory '%s'\n", spec);
-            dos_free_args(ra); g_ioerr = 205; return 10;
+        BPTR lk = dos_Lock(dir, ACCESS_READ);
+        if (!lk) {
+            dir_print_lock_err(spec);
+            dos_free_args(ra);
+            return 10;
         }
-        dir_walk(dir, NULL, all, only_dirs, only_files, inter, wide, 0);
+        uint8_t fib[260];
+        if (!dos_Examine(lk, fib)) {
+            dos_UnLock(lk);
+            dir_print_lock_err(spec);
+            dos_free_args(ra);
+            return 10;
+        }
+        LONG etype = (LONG)fs_rd32be(fib + 4);
+        dos_UnLock(lk);
+        if (etype < 0) {
+            if (!only_dirs) {
+                const char *fname = (const char *)(fib + 8);
+                if (inter) {
+                    char parent[256], unused[128];
+                    dos_split_dir_pat(dir, parent, sizeof(parent), unused, sizeof(unused));
+                    (void)dir_inter_prompt(parent, fname, 0, NULL, all, only_dirs, only_files, 0);
+                } else if (wide) {
+                    kcon_printf("%s\n", fname);
+                } else {
+                    kcon_printf("  %s\n", fname);
+                }
+            }
+        } else {
+            (void)dir_walk(dir, NULL, all, only_dirs, only_files, inter, wide, 0);
+        }
     }
     dos_free_args(ra);
-    return 0;
+    return g_dir_broke ? 5 : 0;
 }
 
 /* ==================== List ==================== */

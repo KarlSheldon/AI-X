@@ -1065,7 +1065,27 @@ BPTR dos_Lock(const char *name, LONG mode) {
         st.mode = FS_MODE_IFDIR | 0555U;
         st.ino = 0x726F6F74U;
     } else {
-        resolve_dos_path(name, px, sizeof(px));
+        const char *target = name;
+        char rvol[192];
+        if (name && k68_strnicmp(name, "ROOT:", 5) == 0 && name[5] != '\0') {
+            const char *s = name + 5;
+            while (*s == '/') s++;
+            const char *sl = k68_strchr(s, '/');
+            if (sl) {
+                size_t vl = (size_t)(sl - s);
+                if (vl > 0 && vl + 1 < sizeof(rvol)) {
+                    k68_memcpy(rvol, s, vl);
+                    rvol[vl] = ':';
+                    k68_strncpy(rvol + vl + 1, sl + 1, sizeof(rvol) - vl - 2);
+                    rvol[sizeof(rvol) - 1] = '\0';
+                    target = rvol;
+                }
+            } else if (*s) {
+                k68_snprintf(rvol, sizeof(rvol), "%s:", s);
+                target = rvol;
+            }
+        }
+        resolve_dos_path(target, px, sizeof(px));
         if (vfs_stat(px, &st) != 0) { dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0; }
     }
     for (int i = 0; i < DOS_MAX_LOCKS; i++) {
@@ -1170,9 +1190,9 @@ BOOL dos_Examine(BPTR lock_b, APTR fib_p) {
         fill_fib_from_stat((uint8_t *)fib_p, "ROOT", &st, 0x726F6F74U);
         if (lk->entries) { k68_free(lk->entries); lk->entries = NULL; }
         lk->ent_count = 0; lk->ent_idx = 0;
-        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
         if (ents) {
-            int n = dos_ext_root_fill_entries(ents, 128);
+            int n = dos_ext_root_fill_entries(ents, 512);
             if (n > 0) { lk->entries = ents; lk->ent_count = n; }
             else k68_free(ents);
         }
@@ -1186,9 +1206,9 @@ BOOL dos_Examine(BPTR lock_b, APTR fib_p) {
     if (lk->entries) { k68_free(lk->entries); lk->entries = NULL; }
     lk->ent_count = 0; lk->ent_idx = 0;
     if (st.mode & FS_MODE_IFDIR) {
-        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
         if (ents) {
-            int n = vfs_readdir(lk->path, ents, 128);
+            int n = vfs_readdir(lk->path, ents, 512);
             if (n > 0) { lk->entries = ents; lk->ent_count = n; }
             else k68_free(ents);
         }
