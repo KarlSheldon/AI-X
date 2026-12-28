@@ -10812,17 +10812,17 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         uint32_t init_fn = ai[3];
         if (pos_sz < sizeof(struct Library)) pos_sz = sizeof(struct Library);
 
-        void *fns[256];
+        void *fns[512];
         uint32_t nfn = 0;
         if (ft_ptr) {
             uint16_t *wft = (uint16_t *)(uintptr_t)ft_ptr;
             if (wft[0] == 0xFFFFU) {
-                for (uint32_t k = 1; nfn < 256 && wft[k] != 0xFFFFU; k++) {
+                for (uint32_t k = 1; nfn < 512 && wft[k] != 0xFFFFU; k++) {
                     fns[nfn++] = (void *)((uint8_t *)(uintptr_t)ft_ptr + (int16_t)wft[k]);
                 }
             } else {
                 uint32_t *lft = (uint32_t *)(uintptr_t)ft_ptr;
-                for (uint32_t k = 0; nfn < 256 && lft[k] != 0xFFFFFFFFU; k++) {
+                for (uint32_t k = 0; nfn < 512 && lft[k] != 0xFFFFFFFFU; k++) {
                     fns[nfn++] = (void *)(uintptr_t)lft[k];
                 }
             }

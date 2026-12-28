@@ -216,7 +216,7 @@ All 60 user-requested Aminet archives were downloaded to `/tmp/aminet_w5_probe/`
 | GUI / Util | `RscManager` (`Resources Manager`) | PASS | 0 | Full crisp tabbed MUI UI (`Used`/`Available`, listviews, cycle gadget, buttons) |
 | GUI / Util | `CPU060Ctl` (`CPU '060 Control`) | PASS | 0 | Clean cache-mode requester (`'060 Defaults`/`Stock A1200`/`All Off`) |
 | GUI / Arc | `BurnGUI` | PASS | 0 | Full tabbed MUI UI + logo (minor right-edge horizontal clipping) |
-| GUI / Util | `Chameleon` | RUN | 0 | Clean requester (`LIB - info $0`; requires 3rd-party `wbstart.library`) |
+| GUI / Util | `Chameleon` | RUN | 0 | Clean-room `wbstart.library 2.0` opens cleanly; displays `"Chameleon 1.1 (3.10.97)"` requester `"Could not find icon - check tooltypes."` on CLI launch |
 | GUI / Util | `AppTrashcan` | RUN | 0 | Prints `"This program can only be run from the Workbench."` |
 | GUI / Boot | `AmiClock` | PASS | 0 | Crisp analog clock window with live date (`27/12/2026`) |
 | GUI / Boot | `WBSP_Prefs` (`WBStartup+Prefs`) | RUN | 0 | Clean requester (`"Couldn't lock directory."`) |
@@ -243,7 +243,7 @@ All 60 user-requested Aminet archives were downloaded to `/tmp/aminet_w5_probe/`
 - **`ToolsDaemon` (`ToolsPrefs 2.1a`) & `ApfelKiste`:** Both fault at `pc=0x00f80e96` (`k68_strlen` called from `gfx_draw_text_mode`, `fa=0x2f0000d0`).
 - **`CBdemo` (`checks`), `MUIBuilder`, `AmiBlitz3`:** Fault in app code (`CBdemo`: NULL deref at offset 17 in `DrawImage`; `MUIBuilder`: invalid SAS/C `fd=0x420391d4` in `Seek`; `AmiBlitz3`: `"INFO" - 8`).
 - **`TurboCalc 3.5/4/5` & `Emperor`:** Report out-of-memory / message-port init errors cleanly (`MMU=0`).
-- **`Chameleon`:** Requires third-party `wbstart.library`.
+- **`Chameleon`:** `wbstart.library 2.0` loads cleanly (`MMU=0`); CLI launch displays `"Could not find icon - check tooltypes."` (expects WBStartup/icon tooltype lookup).
 
 ### Wave 6 — 28-Package User-Requested Aminet Audit (`scripts/test_aminet_wave6_qemu.sh`)
 
@@ -265,15 +265,15 @@ All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe
 | GUI / Dir | `Ordering_v1.18.lha` (`OrderingPrefs`) | PASS | 0 | Fixed NDK `struct Locale` crash (`fa=0x69736800`, `"ish\0"`); now opens full custom-screen `"Ordering Preferences Editor v. 1.18"` |
 | GUI / Dir | `Ordering_v1.18.lha` (`Ordering`) | PASS | 0 | Fixed `LockPubScreen()` returning Workbench for unknown names; now opens full custom dual-pane `"Ordering v. 1.18"` file manager screen with no false already-running requester |
 | GUI / Dir | `DiskMaster.lha` | RUN | 0 | Exits cleanly with `RC=1` in default Shell setup (see Wave 4 for earlier custom-screen run) |
-| GUI / Bench | `AmigaMARK-amigaos3.lha` | PASS | 0 | With `HIGHMEM FAST 64`, shows `"AmigaMARK · Status"` (`Checking Libraries...`), then MUI requester `"You don't have installed 'mpega.library'."` (`Resume`/`Quit`) |
+| GUI / Bench | `AmigaMARK-amigaos3.lha` | PASS | 0 | With `HIGHMEM FAST 64` and clean-room `mpega.library 2.0`, passes library check and displays MUI `"AmigaMARK · Request"` (`"INFORMATION — This is your first start of AmigaMARK."`, `Continue`/`No space`) |
 | GUI / DT | `2b_mv_os2.lha` | PASS | 0 | Fixed `ObtainDataTypeA_NDK` `DTST_FILE` `BPTR` lock crash (`pc=0x00f80e96`); resolves `DF1:Fixtures/sample.txt` cleanly with `MMU=0` and invokes `C:More` (`Unknown command C:More`) |
 | GUI / CLI | `Argue.lha` | RUN | 0 | Prints `"Bad args. Try to use tooltype/argument TEMPLATE!"` (`RC=0`) when invoked without a valid tooltype/template file |
 | GUI / ARexx | `ARexxSuperviso.lha` (`v1.20`) | PASS | 0 | Fixed `struct ReqToolsBase` (`0x2A..0x3A`) NULL `DOSBase` crash (`pc=0xffffffe2`); renders full GUI |
 | GUI / ARexx | `ArexxSuper.lha` (`v1.10`) | PASS | 0 | Fixed same `struct ReqToolsBase` crash (`pc=0xffffffe2`); renders full GUI |
 | GUI / Time | `AgClock13.lha` | RUN | 0 | Opens compact clock bar at top-left of Workbench screen (`MMU=0`) |
-| GUI / Time | `4D-Clock.lha` | RUN | 0 | Cleanly exits `RC=0`: `"Failed to open 'agl.library'"` (3rd-party GL library not bundled) |
+| GUI / Time | `4D-Clock.lha` | PASS | 0 | With clean-room StormMesa `agl`/`aglu`/`aglut.library 3.0`, opens an Intuition window and renders a live-animated shaded 3D clock face and hands (partially overlapped by the covering `Ai X Shell` window at default `WA_Left/WA_Top`) |
 | GUI / WB | `2b_Spiral.lha` | PASS | 0 | Fixed `dos_ReadItem()` (`-810`) + unsigned `CS_Length` check + `Screen->BarLayer`; parses `ENV:Spiral.config`, locks `Workbench`, and runs cleanly in the background (`MMU=0`) |
-| GUI / WB | `AMFv07.lha` | RUN | 0 | Exits `RC=20`: `"failed to init classes."` (requires MUI `Listtree.mcc`, per `AMFv07.readme`) |
+| GUI / WB | `AMFv07.lha` | PASS | 0 | With clean-room `Listtree.mcc` + `iffparse.library` EOC deferral + planar `AllocBitMap`/`InitBitMap` fixes, opens full `"Amiga File Manager"` MUI window with all 9 custom IFF Bodychunk toolbar icons, dual-pane `Listtree.mcc` + `Name / Size Date` list (`MMU=0`) |
 | GUI / WB | `AmiLogo.lha` | RUN | 0 | With `AmiLogo.info` staged, runs and exits cleanly (`RC=0`, `MMU=0`) |
 | GUI / WB | `AmiMemos0.80.lha` | RUN | 0 | Prints `"Run this program from Workbench!"` (`RC=0`; WB-only launch) |
 | GUI / DTP | `AmiBookReader.lha` (9.3 MB) | PASS | 0 | Fixed `HUNK_MAX_BYTES` (`8 MiB` → `32 MiB`); with `HIGHMEM FAST 128`, loads and opens `"AmiBookReader"` window (`F:127/144M`, prints `"Warning: no free signal - starting with default stack."`) |
@@ -301,11 +301,25 @@ An automated audit verified all 43 `exec_core.c` LVO dispatch tables (zero overf
 6. **`dos_ReadItem()` (`dos.library` LVO `-810`)** (`kickstart/libs/dos_lib.c`) — replaced stub with full NDK `ReadItem()` parser (`ITEM_EQUAL`, `ITEM_ERROR`, `ITEM_NOTHING`, `ITEM_UNQUOTED`, `ITEM_QUOTED`, escapes, comments, `CSource`/`Input()`), using unsigned `(ULONG)cur >= (ULONG)len` bounds so Amiga E apps passing `FGets()`'s `0xD0xxxxxx` pointer as `CS_Length` work cleanly (fixed `2b_Spiral`).
 7. **Multi-assign `LIBS:` expansion & stack safety** (`m68k_kernel/include/k68_kernel.h`, `m68k_kernel/vfs/console_blk_vfs.c`, `amigados/shell/amigados_cmds.c`, `kickstart/libs/dos_lib.c`, `kickstart/libs/font_amiga_bullet.c`, `m68k_kernel/posix/posix_loaders.c`) — raised `K68_ASSIGN_MAX_EXTRA` from `3` → `12` (so multiple user `Assign LIBS: <dir> ADD` entries coexist alongside `/sys/Classes` and `/sys/MUI/Libs`), bumped `MatchFirst` `dirs[]` to `13`, reported errors when `ASSIGN ADD` fails, and added `vfs_assign_count()`/`vfs_assign_get()` so callers iterate without putting large `k68_assign_t` arrays on the m68k stack.
 
+#### Clean-Room Native Libraries & Classes (25 On-Disk Hunk `.library` Files)
+
+All 5 new `.library` files are built as on-disk AmigaDOS Hunk libraries in `libs/aminet/` (**0 B ROM cost**, automatically staged into `SYS:Libs/` by `image/mkusbimg.py`), and `Listtree.mcc` is registered natively in `kickstart/libs/mui_mcc.c`:
+
+1. **`wbstart.library` v2.2** (`libs/aminet/wbstart_lib.c`) — `WBStartTagList` (`-36`, `WBStart_Name`..`WBStart_ArgumentList` per public spec), launching Workbench targets via `dos.library` `SystemTagList`. Verified with `Chameleon` (`MMU=0`).
+2. **`mpega.library` v2.4** (`libs/aminet/mpega_lib.c`) — `MPEGA_open`..`MPEGA_scale` (`-30..-66`), ID3v2 skip, MPEG-1/2 Layer I/II/III sync/frame parser, exact `MPEGA_STREAM` layout (`ms_duration@+14`), bounded PCM output and `MPEGA_ERR_EOF`. Verified with `AmigaMARK` (`MMU=0`).
+3. **`agl.library` / `aglu.library` / `aglut.library` v3.0** (`libs/aminet/stormmesa_internal.h`, `agl_lib.c`, `aglu_lib.c`, `aglut_lib.c`) — clean-room StormMesa 3.1 OpenGL/GLU/GLUT trio with LVO tables verified programmatically against public `agl`/`aglu`/`aglut` `.fd` specs (490 / 45 / 115 slots). Includes Z-buffered software 3D rasterizer, matrix stacks, lighting, display lists, quadrics, Intuition window creation, `cybergraphics.library` `WritePixelArray` buffer swaps, and cooperative `glutMainLoop`. Verified live with `4D-Clock` (`MMU=0`).
+4. **`Listtree.mcc` v17.30** (`kickstart/libs/mui_mcc.c`) — built-in `MUIC_Listtree` subclassing `MUIC_List` with public `MUIM_Listtree_*` / `MUIA_Listtree_*` IDs and exact `MUIS_Listtree_TreeNode` prefix layout. Verified live with `AMFv07` (`MMU=0`).
+5. **`hunk_load_resident()` LVO table cap** (`m68k_kernel/posix/posix_loaders.c`) — raised `fns[256]` → `fns[512]` so libraries with >256 LVOs (e.g. `agl.library`, 490 LVOs) load completely.
+6. **Three additional NDK 3.1/3.2 bugs fixed during `AMFv07` bring-up:**
+   - **`iffparse.library` `ParseIFF()` (`IFFPARSE_RAWSTEP`/`STEP`)** (`kickstart/libs/iffparse_lib.c`) — converted `iff_AtChunkEnd` to a 2-state deferral (`1` = emit `IFFERR_EOC` leaving chunk on stack and stream positioned for `ReadChunkBytes()`, `2` = call `PopChunk()` on the next `ParseIFF()` call). Previously `PopChunk()` ran immediately on `IFFERR_EOC`, causing `AMF.any` to read `"CMAP"` (`0x434d4150`) instead of `BMHD`.
+   - **`graphics.library` `AllocBitMap()` / `FreeBitMap()`** (`kickstart/libs/graphics_layers.c`) — allocates real planar `struct BitMap` buffers (`BytesPerRow = ((sx + 15) / 16) * 2`, `Planes[0..depth-1]`, contiguous block freed by `FreeBitMap`) when `depth <= 8`, no `BMF_SPECIALFMT`, and no RTG `friend_bm`, with bounds checks (`1..4096`). Previously returned RTG ARGB32 bitmaps with `Planes[] = NULL`, causing `AMF.any`'s plane copy loop to march from `0x00000000` into `0x00307abe` and overwrite the 68060 MMU page tables.
+   - **`graphics.library` `InitBitMap()`** (`kickstart/libs/graphics_layers.c`) — no longer zeroes `bm->Planes[0..7]`, matching AmigaOS 3.1/3.2 NDK `graphics/InitBitMap`.
+
 #### Known Gaps (Wave 6)
 
 - **`AW2.20-Demo` (`AmigaWriter 2.20`):** All three bundled libraries load cleanly (`wizard.library 42.100`, `ewplugin.library 2.101`, `awapp.library 2.102`), but without pre-loading via `Version` before `HIGHMEM FAST 64` it still prints `Cannot open "wizard.library", version 42.`; with pre-load it exits quietly with no GUI window opened yet.
 - **`2b_mv_os2` (`MultiView_OS2`):** Resolves `sample.txt` cleanly (`MMU=0`) and invokes `C:More`, which is not yet installed.
-- **`4D-Clock`, `AmigaMARK`, `AMFv07`:** Require external third-party libraries (`agl.library`, `mpega.library`, MUI `Listtree.mcc`).
+- **`4D-Clock`:** Renders its live-animated shaded 3D clock face and hands cleanly (`MMU=0`), partially overlapped by the covering `Ai X Shell` window at default `WA_Left/WA_Top`.
 - **`Colors-CLI-command.lha`:** AmigaOS 4.1 PowerPC ELF only (`e_machine=20`).
 
 And VM image outputs produced in `build/linux-full/`:
