@@ -462,7 +462,7 @@ if(BUILD_M68K_OS)
         COMMAND ${M68K_GCC} -m68060 -nostdlib -Wl,--build-id=none -Wl,--gc-sections -T ${CMAKE_SOURCE_DIR}/m68k_kernel/kickstart31.ld
                 ${KS_OBJS} -lgcc -o ${KS_ELF}
         COMMAND ${M68K_OBJCOPY} -O binary -j .vectors -j .text -j .data --pad-to=0x01000000 --gap-fill=0xFF ${KS_ELF} ${KS_ROM}
-        COMMAND ${M68K_OBJCOPY} -O binary -j .extrom --pad-to=0x00F00000 --gap-fill=0xFF ${KS_ELF} ${KS_EXT}
+        COMMAND ${M68K_OBJCOPY} -O binary -j .extrom --pad-to=0x00F80000 --gap-fill=0xFF ${KS_ELF} ${KS_EXT}
         DEPENDS ${KS_OBJS} m68k_kernel/kickstart31.ld
         VERBATIM
     )
@@ -534,6 +534,10 @@ if(BUILD_M68K_OS)
         "screennotify.library:screennotify_lib.c:"
         "ptreplay.library:ptreplay_lib.c:"
         "rexxtricks.library:rexxtricks_lib.c:"
+        "rexxsupport.library:rexxsupport_lib.c:"
+        "rexxmathlib.library:rexxmathlib_lib.c:"
+        "rexxdossupport.library:rexxdossupport_lib.c:"
+        "rexxreqtools.library:rexxreqtools_lib.c:"
         "ixemul.library:ixemul_lib.c:"
         "Compressors/xpkNONE.library:xpk_sublibs.c:-DXPK_SUB_NONE"
         "Compressors/xpkSQSH.library:xpk_sublibs.c:-DXPK_SUB_SQSH"

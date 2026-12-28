@@ -10476,7 +10476,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     uint32_t cnt = 0;
                     static const struct { uint32_t base, sz; const char *nm; } sys_regs[4] = {
                         { 0x00F80000U, 0x00080000U, "Kickstart31 ROM" },
-                        { 0x00E00000U, 0x00100000U, "Kickstart31 ExtROM" },
+                        { 0x00E00000U, 0x00180000U, "Kickstart31 ExtROM" },
                         { 0x00100000U, 0x00200000U, "Kernel RAM" },
                         { 0x00000000U, 0x00001000U, "Vectors/ExecBase" }
                     };
@@ -10542,7 +10542,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                         uint32_t pa = 0;
                         if (req.pid == 0) {
                             bool ok_rd = (va < 0x00300000U) ||
-                                         (va >= 0x00E00000U && va < 0x00F00000U) ||
+                                         (va >= 0x00E00000U && va < 0x00F80000U) ||
                                          (va >= 0x00F80000U && va < 0x01000000U) ||
                                          (va >= 0x01000000U && va < 0x04000000U);
                             bool ok_wr = (va >= 0x00100000U && va < 0x002D0000U) ||

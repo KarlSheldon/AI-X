@@ -500,7 +500,7 @@ static void populate_shared_maps(uint32_t root, bool is_super) {
         uint32_t fl = 0;
         if (!is_super) {
             if (pa == 0x00BFD000U || pa == 0x00BFE000U || pa == 0x00DC0000U || pa == 0x00DFF000U) fl = 0x40U;
-            else if (pa >= 0x00E00000U && pa < 0x00F00000U) fl = PTE_WP;
+            else if (pa >= 0x00E00000U && pa < 0x00F80000U) fl = PTE_WP;
             else if (pa >= 0x00F80000U) fl = PTE_WP;
             else if (pa == 0) fl = PTE_WP;
             else fl = PTE_SUPER;

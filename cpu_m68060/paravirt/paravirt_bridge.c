@@ -14,7 +14,7 @@
 #define ROM_BASE       0x00F80000U
 #define ROM_SIZE       (512U * 1024U)
 #define EXT_BASE       0x00E00000U
-#define EXT_SIZE       (1024U * 1024U)
+#define EXT_SIZE       (1536U * 1024U)
 
 #define PV_BLK_CACHE_SLOTS 4096U /* 4096 x 4 KiB = 16 MiB direct-mapped write-through block cache */
 

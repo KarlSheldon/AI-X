@@ -240,7 +240,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_SYS_ROM_BASE    0x08 /* RO: 0x00F80000 */
 #define PV_SYS_ROM_SIZE    0x0C /* RO: 512KB */
 #define PV_SYS_EXT_BASE    0x10 /* RO: 0x00E00000 */
-#define PV_SYS_EXT_SIZE    0x14 /* RO: 1MB */
+#define PV_SYS_EXT_SIZE    0x14 /* RO: 1.5MB */
 #define PV_SYS_KMOD_COUNT  0x18 /* RO */
 #define PV_SYS_CMD         0x20 /* WO: 1=poweroff, 2=reboot, 3=kmod_info, 4=kmod_unload, 5=cpu_info */
 #define PV_SYS_ARG0        0x24

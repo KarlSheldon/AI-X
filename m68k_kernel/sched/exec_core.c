@@ -3301,8 +3301,6 @@ void kickstart_register_all_modules(void) {
     exec_register_library("utility.library",           47, 3,  "utility 47.3 (OS3.2)",   NULL, 468);
     exec_register_library("expansion.library",         47, 1,  "expansion 47.1 (OS3.2)", NULL, 240);
     exec_register_library("rexxsyslib.library",        47, 1,  "rexxsyslib 47.1 (OS3.2)",NULL, 528);
-    exec_register_library("rexxsupport.library",       34, 2,  "rexxsupport 34.2",       NULL, 120);
-    exec_register_library("rexxmathlib.library",       1,  31, "rexxmathlib 1.31",       NULL, 120);
     exec_register_library("mathffp.library",           47, 1,  "mathffp 47.1 (OS3.2)",   NULL, 180);
     exec_register_library("mathtrans.library",         47, 1,  "mathtrans 47.1 (OS3.2)", NULL, 180);
     exec_register_library("mathieeesingbas.library",   47, 1,  "mathieeesingbas 47.1 (OS3.2)", NULL, 180);
