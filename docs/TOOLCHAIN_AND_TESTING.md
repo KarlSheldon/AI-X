@@ -383,3 +383,26 @@ Fixed scaling, proportional text spacing, rotation, search highlight contrast, a
 | `ctest --test-dir build/linux-full` | PASS (6/6) | Host unit & JIT equivalence suite (`2.60s`) |
 | `scripts/test_pdf_help_qemu.sh` | PASS (`MMU_FAULTS=0 failures=0`) | All 7 CLI checks (`SetCPU: 9`, `toolbar.library: 9`, `amigaconv: 11`) + 3 GUI/ARexx checks (`amigapdf2_gui`, `amigapdf2_spread`, `aixhelp_gui`) |
 | Live QEMU zoom & rotate captures | PASS (`MMU_FAULTS=0`) | Verified `amigapdf2_zoom150.png` (`150%`) and `amigapdf2_rot90.png` (`90° --fit-page`) |
+
+### Klatt-80 5-Formant Narrator Speech Overhaul (`narrator.device`, `translator.library`, `SPEAK:`, `Say`)
+
+Replaced the Q14 signed-shift parallel bandpass synthesizer (which exhibited `-949..-2156` DC limit-cycle drift, phase-cancellation notches, missing CV transitions, inter-phoneme zero chops, and `-42..-58 dB` inaudible stop bursts) with a clean-room IEEE-754 `float` **Klatt-80 5-formant cascade + 2-band parallel fricative/burst** engine:
+
+1. **DSP Engine (`kickstart/libs/narrator_synth.c`, `kickstart/include/devices/narrator_synth.h`):**
+   - Zero-`-lm`, zero-VLA clean-room `ns_cosf`/`ns_sinf`/`ns_expf` math with unity-DC-gain all-pole cascade (`R1..R5`), nasal pole/zero anti-resonator (`M/N/NG`), `+6 dB/oct` lip-radiation pre-emphasis (`c - 0.96*prev_casc`), opposite-sign dual-band parallel fricatives/bursts, and a 1-pole output DC blocker.
+   - Analytical zero-integral Rosenberg/LF glottal flow derivative (`ta=0.014f`) with natural aspiration breathiness, 32-sample (2.0 ms) coefficient updates, smooth ~2.5 ms parameter slewing (no zero dips between voiced phonemes), bidirectional consonant-vowel locus transitions (including context-adapted velars `K/G/NG` and coarticulated `HH`), and crisp stop closure + transient burst + VOT aspiration.
+   - Added `NARRATOR_MODE_NATURAL/ROBOTIC/MANUAL`, `narrator_synth_phonemes_ex(..., mode, volume_64, ...)`, classic Amiga unspaced phoneme aliases (`/H`, `/C`, `AX`, `IX`, `OH`, `DX`, `NX`, `UL/UM/UN`, `Q/QX`, `#`), stress digits `0..9` + automatic word stress + pre-pausal lengthening, and an expanded English-to-ARPAbet dictionary + 2-digit/`v0.7` number rules + LTS suffix fixes (`-le`, `-ed`, `-es`, `kn/gn/wr/mb`, `ew/all/alk/oor/air/ear`).
+2. **Device & Handler Wiring:**
+   - `kickstart/libs/sys_libs_devices.c`: `narrator.device` `CMD_WRITE` now reads NDK `narrator_rb` `mode`, `volume`, and `sampfreq` fields and invokes `narrator_synth_phonemes_ex()`.
+   - `kickstart/libs/dos_lib.c`: Raised `SPEAK:` synthesis buffer cap from `16000` (1.0 s) to `80000` (5.0 s) so full sentences are no longer truncated.
+   - `workbench/utilities/wb_utilities.c`: Updated `Say` status text to `"Klatt 5-formant narrator.device ready (16 kHz)."`.
+
+#### Verified Results
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `ctest --test-dir build/linux-full` | PASS (6/6) | Expanded `workbench_subsystems`: per-phoneme DC `|mean| < 50`, stop bursts >= 15% vowel RMS & `T > K > P`, fricatives `S > SH`, continuous voicing (`L OW`), classic Amiga notation, `ROBOTIC` mode, `volume=32` scaling, expanded translator |
+| `./scripts/test_msvc_compat.sh` | PASS | Strict C11 + `-fms-compatibility -Werror=vla` including `kickstart/libs/narrator_synth.c` |
+| `kickstart31.elf` budgets | PASS | `.extrom` `1,039,238 / 1,048,576` B (`9,338` B free), `.text+.data` LMA `500,406 / 524,288` B, `KRAM` `1,321,500 / 2,097,152` B |
+| `./scripts/test_audio_qemu.sh` | PASS | One-shot HDA playback, close-stops-sound, replay, and WAV checks (`54s`) |
+| Live QEMU `Say` + `SPEAK:` HDA WAV capture | PASS (`MMU_FAULTS=0`) | `3/3` DMA playback+completion (`7.345 s`, `dc=-0.53`, `clips=0`, exact 1:6 linear QEMU `hda-duplex` match to host RMS/peak across all 3 phrases) |

@@ -645,12 +645,12 @@ BOOL dos_Close(BPTR fh_b) {
         } else {
             (void)trans_Translate((const char *)fh->spool_buf, (LONG)fh->spool_len, ph, sizeof(ph));
         }
-        /* Cap synthesis to 1.0 s (16000 samples @ 16 kHz) so headless shells return promptly */
-        int16_t *pcm = (int16_t *)k68_malloc(16000U * sizeof(int16_t));
+        /* Cap synthesis to 5.0 s (80000 samples @ 16 kHz) so normal sentences finish cleanly */
+        int16_t *pcm = (int16_t *)k68_malloc(80000U * sizeof(int16_t));
         if (pcm) {
             ULONG n = narrator_synth_phonemes(ph, fh->speak_pitch ? fh->speak_pitch : 100,
                                               fh->speak_speed ? fh->speak_speed : 100,
-                                              fh->speak_female ? TRUE : FALSE, pcm, 16000U);
+                                              fh->speak_female ? TRUE : FALSE, pcm, 80000U);
             if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
             k68_free(pcm);
         }
