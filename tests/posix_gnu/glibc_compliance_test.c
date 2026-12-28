@@ -58,6 +58,26 @@
 #include <sys/personality.h>
 #include <linux/futex.h>
 #include <linux/capability.h>
+#include <pwd.h>
+#include <shadow.h>
+#include <mntent.h>
+#include <utmpx.h>
+#include <paths.h>
+#include <pty.h>
+#include <semaphore.h>
+#include <fenv.h>
+#include <ucontext.h>
+#include <glob.h>
+#include <fnmatch.h>
+#include <ftw.h>
+#include <wordexp.h>
+#include <malloc.h>
+#include <aio.h>
+#include <link.h>
+#include <sys/auxv.h>
+#include <sys/statvfs.h>
+#include <sys/timex.h>
+#include <sys/pidfd.h>
 #include <stddef.h>
 #include <grp.h>
 
@@ -98,6 +118,34 @@ static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 static int cmp_int(const void *a, const void *b) {
     return (*(const int *)a - *(const int *)b);
+}
+
+static volatile int g_coro_val = 0;
+static ucontext_t g_uctx_main, g_uctx_coro;
+static void coro_fn(void) {
+    g_coro_val = 1234;
+    swapcontext(&g_uctx_coro, &g_uctx_main);
+}
+static int g_nftw_cnt = 0;
+static int nftw_cb(const char *fpath, const struct stat *sb, int typeflag, struct FTW *ftwbuf) {
+    (void)fpath; (void)sb; (void)typeflag; (void)ftwbuf;
+    g_nftw_cnt++;
+    return 0;
+}
+static int phdr_cb(struct dl_phdr_info *info, size_t size, void *data) {
+    (void)info; (void)size;
+    (*(int *)data)++;
+    return 0;
+}
+static int g_tn_ready_fd = -1;
+static int g_tn_go_fd = -1;
+static void *thr_name_fn(void *arg) {
+    (void)arg;
+    pthread_setname_np(pthread_self(), "selfwrk");
+    char b = 'R';
+    if (g_tn_ready_fd >= 0) (void)write(g_tn_ready_fd, &b, 1);
+    if (g_tn_go_fd >= 0) (void)read(g_tn_go_fd, &b, 1);
+    return NULL;
 }
 
 static uint64_t now_ns_mono(void) {
@@ -2375,6 +2423,272 @@ int main(int argc, char **argv) {
               vsz == 9 && vrd == 9 && memcmp(vbuf, "VMSPLICE!", 9) == 0 &&
               ok_c3 && pers_old >= 0 && cap_rc == 0 && cdat[0].effective != 0,
               "process_vm_readv/writev + vmsplice + clone3 + personality + capget");
+    }
+
+    /* ==================== glibc 2.39 Deep Compliance Suite ==================== */
+    {
+        /* 28. pthread_setname_np/getname_np + pthread_getattr_np (via /proc/self/task + maps) */
+        int ok_ptn = 0;
+        char tnm[32] = {0}, wnm[32] = {0};
+        if (pthread_setname_np(pthread_self(), "mainthr") == 0 &&
+            pthread_getname_np(pthread_self(), tnm, sizeof(tnm)) == 0 &&
+            strcmp(tnm, "mainthr") == 0) {
+            int p_rdy[2], p_go[2];
+            if (pipe(p_rdy) == 0 && pipe(p_go) == 0) {
+                g_tn_ready_fd = p_rdy[1];
+                g_tn_go_fd = p_go[0];
+                pthread_t wt;
+                if (pthread_create(&wt, NULL, thr_name_fn, NULL) == 0) {
+                    char hb = 0;
+                    int r_ok = (read(p_rdy[0], &hb, 1) == 1);
+                    char wself[32] = {0};
+                    int g0 = pthread_getname_np(wt, wself, sizeof(wself));
+                    int s1 = pthread_setname_np(wt, "bossname");
+                    int g1 = pthread_getname_np(wt, wnm, sizeof(wnm));
+                    hb = 'G';
+                    (void)write(p_go[1], &hb, 1);
+                    pthread_join(wt, NULL);
+                    pthread_attr_t pa;
+                    void *sa = NULL; size_t ss = 0;
+                    int ok_ga = (pthread_getattr_np(pthread_self(), &pa) == 0 &&
+                                 pthread_attr_getstack(&pa, &sa, &ss) == 0 && ss > 0);
+                    if (ok_ga) pthread_attr_destroy(&pa);
+                    ok_ptn = (r_ok && g0 == 0 && strcmp(wself, "selfwrk") == 0 &&
+                              s1 == 0 && g1 == 0 && strcmp(wnm, "bossname") == 0 && ok_ga);
+                }
+                close(p_rdy[0]); close(p_rdy[1]);
+                close(p_go[0]); close(p_go[1]);
+                g_tn_ready_fd = g_tn_go_fd = -1;
+            }
+        }
+        CHECK(ok_ptn, "pthread_setname_np/getname_np + pthread_getattr_np");
+
+        /* 29. pidfd_getpid() (/proc/self/fdinfo/N) + getlogin_r() (/proc/self/loginuid) */
+        int ok_pfg = 0;
+        int spfd = (int)syscall(434 /* SYS_pidfd_open */, getpid(), 0);
+        pid_t gpid = (spfd >= 0) ? pidfd_getpid(spfd) : -1;
+        if (spfd >= 0) close(spfd);
+        char lgn[64] = {0};
+        int lrc = getlogin_r(lgn, sizeof(lgn));
+        ok_pfg = (gpid == getpid() && lrc == 0 && strcmp(lgn, "root") == 0);
+        CHECK(ok_pfg, "pidfd_getpid() + getlogin_r()");
+
+        /* 30. getloadavg() + get_nprocs() + get_nprocs_conf() + sysconf(_SC_NGROUPS_MAX) + /proc/loadavg */
+        double ld[3] = {0, 0, 0};
+        int nld = getloadavg(ld, 3);
+        int np = get_nprocs();
+        int npc = get_nprocs_conf();
+        long ngm = sysconf(_SC_NGROUPS_MAX);
+        char la_buf[64] = {0};
+        int lfd = open("/proc/loadavg", O_RDONLY);
+        ssize_t lrd = (lfd >= 0) ? read(lfd, la_buf, sizeof(la_buf) - 1) : -1;
+        if (lfd >= 0) close(lfd);
+        CHECK(nld == 3 && ld[0] > 0.0 && np == 1 && npc == 1 && ngm == 16 && lrd > 5,
+              "getloadavg() + get_nprocs() + sysconf(NGROUPS_MAX) + /proc/loadavg");
+
+        /* 31. IANA Timezones (tzset / localtime_r) on 2024-01-01 00:00:00 UTC */
+        time_t fixed = (time_t)1704067200;
+        struct tm t_utc, t_ny, t_tyo, t_lon;
+        setenv("TZ", "UTC", 1); tzset(); localtime_r(&fixed, &t_utc);
+        setenv("TZ", "America/New_York", 1); tzset(); localtime_r(&fixed, &t_ny);
+        setenv("TZ", "Asia/Tokyo", 1); tzset(); localtime_r(&fixed, &t_tyo);
+        setenv("TZ", "Europe/London", 1); tzset(); localtime_r(&fixed, &t_lon);
+        setenv("TZ", "UTC", 1); tzset();
+        CHECK(t_utc.tm_hour == 0 && t_ny.tm_hour == 19 && t_tyo.tm_hour == 9 && t_lon.tm_hour == 0,
+              "IANA tzset/localtime_r (UTC, New_York, Tokyo, London)");
+
+        /* 32. Locales (en_US.UTF-8, en_GB.UTF-8, newlocale/strcoll_l) + expanded gconv iconv */
+        const char *l_us = setlocale(LC_ALL, "en_US.UTF-8");
+        const char *l_gb = setlocale(LC_ALL, "en_GB.UTF-8");
+        setlocale(LC_ALL, "C");
+        locale_t nl = newlocale(LC_COLLATE_MASK, "en_US.UTF-8", (locale_t)0);
+        int sc_ok = 0;
+        if (nl != (locale_t)0) {
+            locale_t ol = uselocale(nl);
+            sc_ok = (strcoll_l("apple", "banana", nl) < 0);
+            uselocale(ol);
+            freelocale(nl);
+        }
+        const char *gconv_sets[] = { "ISO-8859-2", "CP1251", "IBM437", "UNICODE", "UTF-7", "CP1252", NULL };
+        int gc_ok = 1;
+        for (int i = 0; gconv_sets[i]; i++) {
+            iconv_t cd = iconv_open(gconv_sets[i], "UTF-8");
+            if (cd == (iconv_t)-1) { gc_ok = 0; break; }
+            char inb[] = "Hello", outb[32] = {0};
+            char *ip = inb, *op = outb;
+            size_t il = 5, ol = sizeof(outb);
+            size_t ir = iconv(cd, &ip, &il, &op, &ol);
+            iconv_close(cd);
+            if (ir == (size_t)-1 || ol == sizeof(outb)) { gc_ok = 0; break; }
+        }
+        CHECK(l_us != NULL && l_gb != NULL && sc_ok && gc_ok,
+              "locales (en_US/en_GB.UTF-8, strcoll_l) + iconv gconv suite");
+
+        /* 33. /etc & /var glibc database APIs */
+        struct passwd *pw = getpwuid(0);
+        struct group *gr = getgrgid(0);
+        struct spwd *spw = getspnam("root");
+        int shell_ok = 0;
+        setusershell();
+        char *sh;
+        while ((sh = getusershell()) != NULL) {
+            if (strcmp(sh, "/bin/bash") == 0) shell_ok = 1;
+        }
+        endusershell();
+        struct netent *ne = getnetbyname("loopback");
+        int mnt_ok = 0;
+        FILE *mf = setmntent(_PATH_MOUNTED, "r");
+        if (mf) {
+            struct mntent *me;
+            while ((me = getmntent(mf)) != NULL) {
+                if (strcmp(me->mnt_dir, "/") == 0) mnt_ok = 1;
+            }
+            endmntent(mf);
+        }
+        struct utmpx ux;
+        memset(&ux, 0, sizeof(ux));
+        ux.ut_type = USER_PROCESS;
+        ux.ut_pid = getpid();
+        strcpy(ux.ut_line, "tty0");
+        strcpy(ux.ut_id, "t0");
+        strcpy(ux.ut_user, "root");
+        setutxent();
+        struct utmpx *up = pututxline(&ux);
+        setutxent();
+        struct utmpx *ug = getutxent();
+        endutxent();
+        struct servent *sv = getservbyname("https", "tcp");
+        struct protoent *pe_v6 = getprotobyname("icmpv6");
+        CHECK(pw && strcmp(pw->pw_name, "root") == 0 &&
+              gr && strcmp(gr->gr_name, "root") == 0 &&
+              spw && strcmp(spw->sp_namp, "root") == 0 &&
+              shell_ok && ne != NULL && mnt_ok &&
+              up != NULL && ug != NULL &&
+              sv && ntohs(sv->s_port) == 443 &&
+              pe_v6 && pe_v6->p_proto == 58,
+              "/etc & /var DBs (passwd/group/shadow/shells/networks/mtab/utmpx/services)");
+
+        /* 34. openpty/grantpt/unlockpt/ptsname_r + statvfs + named sem_open */
+        int pm = -1, ps = -1, ok_pty = 0;
+        char pnm[64] = {0};
+        if (openpty(&pm, &ps, pnm, NULL, NULL) == 0 && pm >= 0 && ps >= 0) {
+            char prn[64] = {0};
+            if (ptsname_r(pm, prn, sizeof(prn)) == 0 && strncmp(prn, "/dev/pts/", 9) == 0) {
+                char sb = 'Z', rb = 0;
+                if (write(pm, &sb, 1) == 1 && read(ps, &rb, 1) == 1 && rb == 'Z') ok_pty = 1;
+            }
+            close(ps); close(pm);
+        }
+        struct statvfs svfs;
+        int ok_svfs = (statvfs("/", &svfs) == 0 && svfs.f_bsize > 0 && svfs.f_blocks > 0);
+        sem_unlink("/glt_sem_test");
+        sem_t *sem = sem_open("/glt_sem_test", O_CREAT | O_EXCL, 0644, 1);
+        int ok_sem = 0;
+        if (sem != SEM_FAILED) {
+            if (sem_wait(sem) == 0 && sem_post(sem) == 0) ok_sem = 1;
+            sem_close(sem);
+            sem_unlink("/glt_sem_test");
+        }
+        CHECK(ok_pty && ok_svfs && ok_sem, "openpty/ptsname_r + statvfs + POSIX sem_open");
+
+        /* 35. <fenv.h> rounding modes + <ucontext.h> makecontext/swapcontext */
+        int r_old = fegetround();
+        int ok_fe = (fesetround(FE_TOWARDZERO) == 0 && fegetround() == FE_TOWARDZERO &&
+                     fesetround(FE_TONEAREST) == 0 && fegetround() == FE_TONEAREST);
+        fesetround(r_old);
+        char cstk[16384];
+        int ok_uc = 0;
+        g_coro_val = 0;
+        if (getcontext(&g_uctx_coro) == 0) {
+            g_uctx_coro.uc_stack.ss_sp = cstk;
+            g_uctx_coro.uc_stack.ss_size = sizeof(cstk);
+            g_uctx_coro.uc_link = &g_uctx_main;
+            makecontext(&g_uctx_coro, coro_fn, 0);
+            if (swapcontext(&g_uctx_main, &g_uctx_coro) == 0 && g_coro_val == 1234) ok_uc = 1;
+        }
+        CHECK(ok_fe && ok_uc, "fenv rounding modes + makecontext/swapcontext");
+
+        /* 36. fmemopen + open_memstream + glob/fnmatch/nftw/scandir/realpath/wordexp + introspection + aio */
+        char mbuf[32] = "hello";
+        FILE *fm = fmemopen(mbuf, sizeof(mbuf), "r");
+        char mrb[16] = {0};
+        size_t fmr = fm ? fread(mrb, 1, 5, fm) : 0;
+        if (fm) fclose(fm);
+        char *ms_ptr = NULL; size_t ms_sz = 0;
+        FILE *oms = open_memstream(&ms_ptr, &ms_sz);
+        if (oms) { fprintf(oms, "A=%d", 42); fclose(oms); }
+        int ok_ms = (fmr == 5 && strcmp(mrb, "hello") == 0 && ms_ptr && strcmp(ms_ptr, "A=42") == 0);
+        free(ms_ptr);
+
+        glob_t gl;
+        int ok_gl = (glob("/etc/host*", 0, NULL, &gl) == 0 && gl.gl_pathc >= 1);
+        globfree(&gl);
+        int ok_fn = (fnmatch("*.conf", "nsswitch.conf", 0) == 0);
+        g_nftw_cnt = 0;
+        int ok_tw = (nftw("/etc/ssl", nftw_cb, 8, 0) == 0 || nftw("/tmp", nftw_cb, 8, 0) == 0) && g_nftw_cnt > 0;
+        struct dirent **nl_sc = NULL;
+        int nsc = scandir("/etc", &nl_sc, NULL, alphasort);
+        if (nsc > 0) { for (int i = 0; i < nsc; i++) free(nl_sc[i]); free(nl_sc); }
+        char rpb[PATH_MAX] = {0};
+        int ok_rp = (realpath("/etc/../etc/hosts", rpb) != NULL && strcmp(rpb, "/etc/hosts") == 0);
+        wordexp_t we;
+        int ok_we = (wordexp("one two three", &we, 0) == 0 && we.we_wordc == 3);
+        if (ok_we) wordfree(&we);
+        uint32_t ar = arc4random();
+        uint8_t ent[8] = {0};
+        int ok_ent = (getentropy(ent, sizeof(ent)) == 0 && (ar != 0 || ent[0] != ent[1]));
+        struct mallinfo2 mi2 = mallinfo2();
+        unsigned long pg_ax = getauxval(AT_PAGESZ);
+        int phdr_n = 0;
+        dl_iterate_phdr(phdr_cb, &phdr_n);
+        int ok_dla = 1;
+#ifndef STATIC_BUILD
+        Dl_info dli;
+        ok_dla = (dladdr((void *)printf, &dli) != 0 && dli.dli_fname != NULL);
+#endif
+        const char *afp = "/tmp/glt_aio";
+        int afd = open(afp, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int ok_aio = 0;
+        if (afd >= 0) {
+            char aw[] = "AIO_DATA", ar_b[16] = {0};
+            struct aiocb cb;
+            memset(&cb, 0, sizeof(cb));
+            cb.aio_fildes = afd; cb.aio_buf = aw; cb.aio_nbytes = 8;
+            if (aio_write(&cb) == 0) {
+                while (aio_error(&cb) == EINPROGRESS) usleep(1000);
+                if (aio_return(&cb) == 8) {
+                    memset(&cb, 0, sizeof(cb));
+                    cb.aio_fildes = afd; cb.aio_buf = ar_b; cb.aio_nbytes = 8;
+                    if (aio_read(&cb) == 0) {
+                        while (aio_error(&cb) == EINPROGRESS) usleep(1000);
+                        if (aio_return(&cb) == 8 && memcmp(ar_b, "AIO_DATA", 8) == 0) ok_aio = 1;
+                    }
+                }
+            }
+            close(afd);
+            unlink(afp);
+        }
+        CHECK(ok_ms && ok_gl && ok_fn && ok_tw && nsc > 0 && ok_rp && ok_we &&
+              ok_ent && mi2.arena > 0 && pg_ax == 4096UL && phdr_n > 0 && ok_dla && ok_aio,
+              "fmemopen/open_memstream/glob/nftw/scandir/realpath/wordexp/auxv/dladdr/aio");
+
+        /* 37. clock_adjtime + pkey_alloc/pkey_mprotect/pkey_free + SYS_rseq */
+        struct timex tx;
+        memset(&tx, 0, sizeof(tx));
+        int ca_rc = clock_adjtime(CLOCK_REALTIME, &tx);
+        int pk = (int)syscall(382 /* SYS_pkey_alloc */, 0, 0);
+        void *pmem = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        int pkm = (pk > 0 && pmem != MAP_FAILED) ? (int)syscall(381 /* SYS_pkey_mprotect */, pmem, 4096, PROT_READ, pk) : -1;
+        int pkf = (pk > 0) ? (int)syscall(383 /* SYS_pkey_free */, pk) : -1;
+        if (pmem != MAP_FAILED) munmap(pmem, 4096);
+        struct { uint32_t cpu_id_start, cpu_id; uint64_t rseq_cs; uint32_t flags, pad[3]; } __attribute__((aligned(32))) rsq;
+        memset(&rsq, 0, sizeof(rsq));
+        long rq_reg = syscall(384 /* SYS_rseq */, &rsq, 32, 0, 0x53053053U);
+        long rq_unr = (rq_reg == 0) ? syscall(384 /* SYS_rseq */, &rsq, 32, 1, 0x53053053U) : -1;
+        /* If glibc already registered rseq for this thread, -EBUSY is also valid! */
+        int ok_rseq = ((rq_reg == 0 && rq_unr == 0) || (rq_reg == -1 && errno == EBUSY));
+        CHECK(ca_rc == 0 && pk > 0 && pkm == 0 && pkf == 0 && ok_rseq,
+              "clock_adjtime + pkey_alloc/mprotect/free + rseq");
     }
 
     printf("[GLIBC-TEST] SUMMARY: %d passed, %d failed\n", g_pass, g_fail);

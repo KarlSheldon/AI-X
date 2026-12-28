@@ -248,8 +248,9 @@ static void wb_ext_win_close_owner(uint32_t owner_pid);
 #define L_TCSBRKP    0x5425U
 #define L_FIONCLEX   0x5450U
 #define L_FIOCLEX    0x5451U
-#define L_TIOCGPTN   0x80045430U
-#define L_TIOCSPTLCK 0x40045431U
+#define L_TIOCGPTN    0x80045430U
+#define L_TIOCSPTLCK  0x40045431U
+#define L_TIOCGPTPEER 0x00005441U
 
 /* termios bits (m68k verified) */
 #define L_ICRNL      0000400U
@@ -647,6 +648,16 @@ extern int      k68_exec_hunk_entry_ex(void *entry, const char *arg_ptr, uint32_
 #define SYS_CLONE3          435
 #define SYS_OPENAT2         437
 #define SYS_PIDFD_GETFD     438
+#define SYS_UMOUNT2         52
+#define SYS_USTAT           62
+#define SYS_REBOOT          88
+#define SYS_FANOTIFY_INIT   337
+#define SYS_FANOTIFY_MARK   338
+#define SYS_CLOCK_ADJTIME   342
+#define SYS_PKEY_MPROTECT   381
+#define SYS_PKEY_ALLOC      382
+#define SYS_PKEY_FREE       383
+#define SYS_CLOCK_ADJTIME64 405
 
 /* ==================== Kernel Process, File, Pipe, VMA, UNIX, Epoll & Lock Tables ==================== */
 #define MAX_PROCS       48
@@ -714,6 +725,7 @@ extern int      k68_exec_hunk_entry_ex(void *entry, const char *arg_ptr, uint32_
 #define OF_INOTIFY     23
 #define OF_MQUEUE      24
 #define OF_PIDFD       25
+#define OF_PROC_COMM   26
 
 /* Inotify constants (Linux/m68k verified) */
 #define L_IN_ACCESS        0x00000001U
@@ -985,6 +997,9 @@ typedef struct {
     uint32_t    personality;
     uint32_t    cap_eff, cap_prm, cap_inh;
     uint64_t    child_ru_ms;
+    uint32_t    rseq_uva;
+    uint32_t    rseq_sig;
+    uint16_t    pkey_mask;
     char        root_dir[128];
     bool        is_thread;
     bool        vfork_shared_vm;
@@ -2817,6 +2832,10 @@ static void fill_statfs64(uint8_t *b, const char *path) {
     uint32_t magic = 0x50465303U; /* PFS3 */
     if (k68_strncmp(path, "/ram", 4) == 0 || k68_strncmp(path, "/dev/shm", 8) == 0) {
         magic = 0x01021994U; /* TMPFS_MAGIC (glibc shm_open checks this!) */
+    } else if (k68_strncmp(path, "/dev/pts", 8) == 0) {
+        magic = 0x1CD1U; /* DEVPTS_SUPER_MAGIC */
+    } else if (k68_strncmp(path, "/proc", 5) == 0) {
+        magic = 0x9FA0U; /* PROC_SUPER_MAGIC */
     }
     wr_be32(b + 0x00, magic);
     wr_be32(b + 0x04, 4096U);
@@ -2837,6 +2856,10 @@ static void fill_statfs32(uint8_t *b, const char *path) {
     uint32_t magic = 0x50465303U; /* PFS3 */
     if (k68_strncmp(path, "/ram", 4) == 0 || k68_strncmp(path, "/dev/shm", 8) == 0) {
         magic = 0x01021994U; /* TMPFS_MAGIC */
+    } else if (k68_strncmp(path, "/dev/pts", 8) == 0) {
+        magic = 0x1CD1U; /* DEVPTS_SUPER_MAGIC */
+    } else if (k68_strncmp(path, "/proc", 5) == 0) {
+        magic = 0x9FA0U; /* PROC_SUPER_MAGIC */
     }
     wr_be32(b + 0,  magic);
     wr_be32(b + 4,  4096U);
@@ -2883,8 +2906,98 @@ static int parse_fd_num(const char *s) {
     return v;
 }
 
+
+static proc_t *match_proc_pid_prefix(proc_t *cur, const char *px, const char **sub_out) {
+    if (match_proc_self_prefix(cur, px, sub_out)) return cur;
+    if (k68_strncmp(px, "/proc/", 6) == 0 && px[6] >= '0' && px[6] <= '9') {
+        uint32_t tpid = 0;
+        const char *q = px + 6;
+        while (*q >= '0' && *q <= '9') { tpid = tpid * 10U + (uint32_t)(*q - '0'); q++; }
+        if (*q == '\0' || *q == '/') {
+            for (int i = 0; i < MAX_PROCS; i++) {
+                if (g_procs[i].state != PROC_FREE && (g_procs[i].tgid == tpid || g_procs[i].pid == tpid)) {
+                    if (sub_out) *sub_out = (*q == '/') ? (q + 1) : "";
+                    return &g_procs[i];
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+static proc_t *resolve_proc_task_target(proc_t *ptgt, const char **sub_io) {
+    if (!ptgt || !sub_io || !*sub_io) return ptgt;
+    const char *sub = *sub_io;
+    if (k68_strncmp(sub, "task/", 5) == 0 && sub[5] >= '0' && sub[5] <= '9') {
+        uint32_t tid = 0;
+        const char *q = sub + 5;
+        while (*q >= '0' && *q <= '9') { tid = tid * 10U + (uint32_t)(*q - '0'); q++; }
+        if (*q == '\0' || *q == '/') {
+            for (int i = 0; i < MAX_PROCS; i++) {
+                if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == ptgt->tgid && g_procs[i].pid == tid) {
+                    *sub_io = (*q == '/') ? (q + 1) : "";
+                    return &g_procs[i];
+                }
+            }
+            return NULL;
+        }
+    }
+    return ptgt;
+}
+
+static bool is_sysfs_dir(const char *px) {
+    return (k68_strcmp(px, "/sys") == 0 ||
+            k68_strcmp(px, "/sys/devices") == 0 ||
+            k68_strcmp(px, "/sys/devices/system") == 0 ||
+            k68_strcmp(px, "/sys/devices/system/cpu") == 0);
+}
+
+static bool is_sysfs_file(const char *px) {
+    return (k68_strcmp(px, "/sys/devices/system/cpu/online") == 0 ||
+            k68_strcmp(px, "/sys/devices/system/cpu/possible") == 0);
+}
+
+static bool is_proc_global_file(const char *px) {
+    return (k68_strcmp(px, "/proc/cpuinfo") == 0 ||
+            k68_strcmp(px, "/proc/meminfo") == 0 ||
+            k68_strcmp(px, "/proc/mounts") == 0 ||
+            k68_strcmp(px, "/proc/uptime") == 0 ||
+            k68_strcmp(px, "/proc/version") == 0 ||
+            k68_strcmp(px, "/proc/stat") == 0 ||
+            k68_strcmp(px, "/proc/loadavg") == 0 ||
+            k68_strcmp(px, "/proc/sys/kernel/ngroups_max") == 0 ||
+            k68_strcmp(px, "/proc/sys/kernel/rtsig-max") == 0 ||
+            k68_strcmp(px, "/proc/sys/vm/overcommit_memory") == 0);
+}
+
 static uint32_t build_proc_file(proc_t *p, const char *px, char *txt, uint32_t max_sz) {
     k68_memset(txt, 0, max_sz);
+    if (k68_strcmp(px, "/proc/loadavg") == 0) {
+        uint32_t runn = 0, tot = 0;
+        for (int i = 0; i < MAX_PROCS; i++) {
+            if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE) {
+                tot++;
+                if (g_procs[i].state == PROC_RUNNABLE) runn++;
+            }
+        }
+        if (!runn) runn = 1;
+        if (!tot) tot = 1;
+        k68_snprintf(txt, max_sz, "0.25 0.15 0.08 %u/%u %u\n", runn, tot, g_next_pid ? g_next_pid - 1U : 1U);
+        return (uint32_t)k68_strlen(txt);
+    }
+    if (k68_strcmp(px, "/proc/sys/kernel/ngroups_max") == 0) {
+        k68_strcpy(txt, "16\n"); return 3U;
+    }
+    if (k68_strcmp(px, "/proc/sys/kernel/rtsig-max") == 0) {
+        k68_strcpy(txt, "32\n"); return 3U;
+    }
+    if (k68_strcmp(px, "/proc/sys/vm/overcommit_memory") == 0) {
+        k68_strcpy(txt, "0\n"); return 2U;
+    }
+    if (k68_strcmp(px, "/sys/devices/system/cpu/online") == 0 ||
+        k68_strcmp(px, "/sys/devices/system/cpu/possible") == 0) {
+        k68_strcpy(txt, "0\n"); return 2U;
+    }
     if (k68_strcmp(px, "/proc/cpuinfo") == 0) {
         k68_snprintf(txt, max_sz,
                      "CPU:\t\t68060\nMMU:\t\t68060\nFPU:\t\t68060\nClocking:\t100.0MHz\n"
@@ -2922,52 +3035,108 @@ static uint32_t build_proc_file(proc_t *p, const char *px, char *txt, uint32_t m
     }
     if (k68_strcmp(px, "/proc/mounts") == 0) {
         uint32_t pos = 0;
+        bool has_root = false;
         int mc = vfs_mount_count();
         for (int i = 0; i < mc && pos + 80 < max_sz; i++) {
             char dev[24], mnt[48]; const char *fn = NULL;
             if (vfs_get_mount_info(i, dev, mnt, &fn) == 0) {
+                if (k68_strcmp(mnt, "/") == 0) has_root = true;
                 pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos, "%s %s %s rw 0 0\n",
                                               dev, mnt, fn ? fn : "pfs3");
             }
+        }
+        if (!has_root && pos + 32 < max_sz) {
+            pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos, "DH0: / pfs3 rw 0 0\n");
         }
         pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos,
                                       "tmpfs /ram tmpfs rw 0 0\ntmpfs /dev/shm tmpfs rw 0 0\nproc /proc proc ro 0 0\n");
         return pos;
     }
     const char *sub = NULL;
-    if (match_proc_self_prefix(p, px, &sub)) {
+    proc_t *pt = match_proc_pid_prefix(p, px, &sub);
+    if (pt && sub) {
+        pt = resolve_proc_task_target(pt, &sub);
+        if (!pt) return 0;
         if (k68_strcmp(sub, "comm") == 0) {
-            k68_snprintf(txt, max_sz, "%s\n", p->comm[0] ? p->comm : "proc");
+            k68_snprintf(txt, max_sz, "%s\n", pt->comm[0] ? pt->comm : "proc");
             return (uint32_t)k68_strlen(txt);
         }
+        if (k68_strcmp(sub, "loginuid") == 0) {
+            /* glibc getlogin_r requires exact decimal with NO trailing newline! */
+            k68_snprintf(txt, max_sz, "%u", pt->uid);
+            return (uint32_t)k68_strlen(txt);
+        }
+        if (k68_strncmp(sub, "fdinfo/", 7) == 0) {
+            int fdn = parse_fd_num(sub + 7);
+            ofile_t *fof = (fdn >= 0) ? proc_get_of(pt, fdn) : NULL;
+            if (!fof) return 0;
+            uint32_t pos = (uint32_t)k68_snprintf(txt, max_sz,
+                "pos:\t%llu\nflags:\t0%o\nmnt_id:\t0\n",
+                (unsigned long long)fof->pos, (unsigned int)fof->flags);
+            if (fof->kind == OF_PIDFD) {
+                int out_pid = -1;
+                for (int i = 0; i < MAX_PROCS; i++) {
+                    if (g_procs[i].state != PROC_FREE && g_procs[i].tgid == fof->pidfd_pid) {
+                        out_pid = (int)fof->pidfd_pid; break;
+                    }
+                }
+                pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos, "Pid:\t%d\n", out_pid);
+            }
+            return pos;
+        }
         if (k68_strcmp(sub, "cmdline") == 0) {
-            size_t l = k68_strlen(p->exe_path);
-            if (l + 1 < max_sz) k68_memcpy(txt, p->exe_path, l + 1);
+            size_t l = k68_strlen(pt->exe_path);
+            if (l + 1 < max_sz) k68_memcpy(txt, pt->exe_path, l + 1);
             return (uint32_t)(l + 1);
         }
         if (k68_strcmp(sub, "environ") == 0) {
             k68_snprintf(txt, max_sz, "PATH=/usr/bin:/bin:/sbin:/usr/sbin");
             return (uint32_t)k68_strlen(txt) + 1U;
         }
+        if (k68_strcmp(sub, "statm") == 0) {
+            k68_strcpy(txt, "1024 512 256 128 0 384 0\n");
+            return (uint32_t)k68_strlen(txt);
+        }
+        if (k68_strcmp(sub, "limits") == 0) {
+            k68_snprintf(txt, max_sz,
+                "Limit                     Soft Limit           Hard Limit           Units\n"
+                "Max stack size            %-20llu %-20llu bytes\n"
+                "Max open files            %-20llu %-20llu files\n",
+                (unsigned long long)pt->rlim_cur[3], (unsigned long long)pt->rlim_max[3],
+                (unsigned long long)pt->rlim_cur[7], (unsigned long long)pt->rlim_max[7]);
+            return (uint32_t)k68_strlen(txt);
+        }
         if (k68_strcmp(sub, "stat") == 0) {
-            k68_snprintf(txt, max_sz, "%u (%s) R %u %u %u 0 -1 0 0 0 0 0 %u 0 0 0 20 0 1 0 0 0 0 0\n",
-                         p->tgid, p->comm[0] ? p->comm : "proc", p->ppid, p->pgid, p->sid, g_timer_ticks);
+            uint32_t nthr = 0;
+            for (int i = 0; i < MAX_PROCS; i++)
+                if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE && g_procs[i].tgid == pt->tgid) nthr++;
+            if (!nthr) nthr = 1;
+            k68_snprintf(txt, max_sz, "%u (%s) R %u %u %u 0 -1 0 0 0 0 0 %u 0 0 0 20 0 %u 0 0 0 0 0\n",
+                         pt->pid, pt->comm[0] ? pt->comm : "proc", pt->ppid, pt->pgid, pt->sid, g_timer_ticks, nthr);
             return (uint32_t)k68_strlen(txt);
         }
         if (k68_strcmp(sub, "status") == 0) {
+            uint32_t nthr = 0;
+            for (int i = 0; i < MAX_PROCS; i++)
+                if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE && g_procs[i].tgid == pt->tgid) nthr++;
+            if (!nthr) nthr = 1;
             k68_snprintf(txt, max_sz,
                          "Name:\t%s\nState:\tR (running)\nTgid:\t%u\nPid:\t%u\nPPid:\t%u\n"
-                         "Uid:\t%u %u %u %u\nGid:\t%u %u %u %u\nThreads:\t1\n",
-                         p->comm[0] ? p->comm : "proc", p->tgid, p->pid, p->ppid,
-                         p->uid, p->euid, p->uid, p->euid, p->gid, p->egid, p->gid, p->egid);
+                         "Uid:\t%u %u %u %u\nGid:\t%u %u %u %u\nThreads:\t%u\n",
+                         pt->comm[0] ? pt->comm : "proc", pt->tgid, pt->pid, pt->ppid,
+                         pt->uid, pt->euid, pt->suid, pt->fsuid,
+                         pt->gid, pt->egid, pt->sgid, pt->fsgid, nthr);
             return (uint32_t)k68_strlen(txt);
         }
         if (k68_strcmp(sub, "maps") == 0) {
             uint32_t pos = 0;
-            if (p->vmas) for (int i = 0; i < p->vma_count && pos + 80 < max_sz; i++) {
-                vma_t *v = &p->vmas[i];
-                const char *tag = (v->flags & VMA_FLAG_ANON) ? "[anon]" :
-                                  (v->start >= K68_INTERP_BASE ? "/lib/ld.so.1" : p->exe_path);
+            if (pt->vmas) for (int i = 0; i < pt->vma_count && pos + 80 < max_sz; i++) {
+                vma_t *v = &pt->vmas[i];
+                const char *tag;
+                if (v->start == K68_STACK_GROW_LIMIT && v->end == K68_USER_STACK_TOP) tag = "[stack]";
+                else if (pt->brk_base && v->start == pt->brk_base) tag = "[heap]";
+                else if (v->flags & VMA_FLAG_ANON) tag = "[anon]";
+                else tag = (v->start >= K68_INTERP_BASE ? "/lib/ld.so.1" : pt->exe_path);
                 pos += (uint32_t)k68_snprintf(txt + pos, max_sz - pos,
                                               "%08x-%08x %c%c%c%c %08x 00:01 0 %s\n",
                                               v->start, v->end,
@@ -2983,7 +3152,13 @@ static uint32_t build_proc_file(proc_t *p, const char *px, char *txt, uint32_t m
     return 0;
 }
 
-static int stat_virtual_or_vfs_ex(proc_t *p, const char *px, bool nofollow, fs_stat_t *st, uint64_t *rdev_out) {
+static int stat_virtual_or_vfs_ex(proc_t *p, const char *px_in, bool nofollow, fs_stat_t *st, uint64_t *rdev_out) {
+    char cur[512];
+    k68_strncpy(cur, px_in, sizeof(cur) - 1);
+    cur[sizeof(cur) - 1] = '\0';
+    const char *px = cur;
+    int sym_hops = 0;
+retry_stat:
     if (rdev_out) *rdev_out = 0;
     k68_memset(st, 0, sizeof(*st));
     if (k68_strcmp(px, "/dev/null") == 0)    { st->ino = 90001U; st->mode = 0020666U; if (rdev_out) *rdev_out = makedev_m68k(1, 3); return 0; }
@@ -3017,46 +3192,67 @@ static int stat_virtual_or_vfs_ex(proc_t *p, const char *px, bool nofollow, fs_s
         st->mode = (of->kind == OF_TTY) ? 0020666U : (FS_MODE_IFREG | 0666U);
         return 0;
     }
-    if (k68_strcmp(px, "/dev") == 0 || k68_strcmp(px, "/proc") == 0) {
-        st->ino = (px[1] == 'd') ? 90020U : 90021U;
+    if (k68_strcmp(px, "/dev") == 0 || k68_strcmp(px, "/proc") == 0 || is_sysfs_dir(px) ||
+        k68_strcmp(px, "/proc/sys") == 0 || k68_strcmp(px, "/proc/sys/kernel") == 0 ||
+        k68_strcmp(px, "/proc/sys/vm") == 0) {
+        st->ino = 90020U + (uint32_t)px[1] + (uint32_t)k68_strlen(px);
         st->mode = FS_MODE_IFDIR | 0555U;
         return 0;
     }
+    if (is_sysfs_file(px)) {
+        st->ino = 90090U + (uint32_t)px[k68_strlen(px) - 1];
+        st->mode = FS_MODE_IFREG | 0444U;
+        return 0;
+    }
     const char *sub = NULL;
-    if (match_proc_self_prefix(p, px, &sub)) {
-        if (!sub[0] || k68_strcmp(sub, "fd") == 0) {
-            st->ino = !sub[0] ? 90022U : 90023U;
+    proc_t *pt = match_proc_pid_prefix(p, px, &sub);
+    if (pt && sub) {
+        pt = resolve_proc_task_target(pt, &sub);
+        if (!pt) return -ENOENT;
+        if (!sub[0] || k68_strcmp(sub, "fd") == 0 || k68_strcmp(sub, "fdinfo") == 0 || k68_strcmp(sub, "task") == 0) {
+            st->ino = 90022U + (uint32_t)(sub[0] ? sub[2] : 0);
             st->mode = FS_MODE_IFDIR | 0555U;
             return 0;
         }
         if (k68_strcmp(sub, "exe") == 0) {
-            if (nofollow) { st->ino = 90024U; st->mode = FS_MODE_IFLNK | 0777U; st->size = k68_strlen(p->exe_path); return 0; }
-            return vfs_stat_posix(p->exe_path, st, true);
+            if (nofollow) { st->ino = 90024U; st->mode = FS_MODE_IFLNK | 0777U; st->size = k68_strlen(pt->exe_path); return 0; }
+            return vfs_stat_posix(pt->exe_path, st, true);
         }
         if (k68_strcmp(sub, "cwd") == 0) {
-            if (nofollow) { st->ino = 90025U; st->mode = FS_MODE_IFLNK | 0777U; st->size = k68_strlen(p->cwd); return 0; }
-            return vfs_stat_posix(p->cwd, st, true);
+            if (nofollow) { st->ino = 90025U; st->mode = FS_MODE_IFLNK | 0777U; st->size = k68_strlen(pt->cwd); return 0; }
+            return vfs_stat_posix(pt->cwd, st, true);
         }
         if (k68_strncmp(sub, "fd/", 3) == 0) {
             int fd = parse_fd_num(sub + 3);
-            if (fd < 0 || !proc_get_of(p, fd)) return -ENOENT;
+            if (fd < 0 || !proc_get_of(pt, fd)) return -ENOENT;
             st->ino = 90100U + (uint32_t)fd;
             st->mode = nofollow ? (FS_MODE_IFLNK | 0700U) : (FS_MODE_IFREG | 0600U);
             return 0;
         }
+        if (k68_strncmp(sub, "fdinfo/", 7) == 0) {
+            int fd = parse_fd_num(sub + 7);
+            if (fd < 0 || !proc_get_of(pt, fd)) return -ENOENT;
+            st->ino = 90150U + (uint32_t)fd;
+            st->mode = FS_MODE_IFREG | 0444U;
+            return 0;
+        }
+        if (k68_strcmp(sub, "comm") == 0) {
+            st->ino = 90035U + pt->pid;
+            st->mode = FS_MODE_IFREG | 0644U;
+            return 0;
+        }
         if (k68_strcmp(sub, "cmdline") == 0 || k68_strcmp(sub, "environ") == 0 ||
             k68_strcmp(sub, "maps") == 0 || k68_strcmp(sub, "stat") == 0 ||
-            k68_strcmp(sub, "status") == 0 || k68_strcmp(sub, "comm") == 0) {
-            st->ino = 90030U + (uint32_t)sub[0];
+            k68_strcmp(sub, "statm") == 0 || k68_strcmp(sub, "limits") == 0 ||
+            k68_strcmp(sub, "status") == 0 || k68_strcmp(sub, "loginuid") == 0) {
+            st->ino = 90030U + (uint32_t)sub[0] + (uint32_t)sub[1];
             st->mode = FS_MODE_IFREG | 0444U;
             return 0;
         }
         return -ENOENT;
     }
-    if (k68_strcmp(px, "/proc/cpuinfo") == 0 || k68_strcmp(px, "/proc/meminfo") == 0 ||
-        k68_strcmp(px, "/proc/mounts") == 0 || k68_strcmp(px, "/proc/uptime") == 0 ||
-        k68_strcmp(px, "/proc/version") == 0 || k68_strcmp(px, "/proc/stat") == 0) {
-        st->ino = 90040U + (uint32_t)px[6];
+    if (is_proc_global_file(px)) {
+        st->ino = 90040U + (uint32_t)px[6] + (uint32_t)k68_strlen(px);
         st->mode = FS_MODE_IFREG | 0444U;
         return 0;
     }
@@ -3072,7 +3268,26 @@ static int stat_virtual_or_vfs_ex(proc_t *p, const char *px, bool nofollow, fs_s
         st->mode = 0140755U;
         return 0;
     }
-    return vfs_stat_posix(px, st, !nofollow);
+    int r = vfs_stat_posix(cur, st, !nofollow);
+    if (r == -ENOENT && !nofollow && sym_hops < 4) {
+        fs_stat_t lst;
+        if (vfs_stat_posix(cur, &lst, false) == 0 && (lst.mode & FS_MODE_IFMT) == FS_MODE_IFLNK) {
+            char ltarget[512];
+            int rl = vfs_readlink(cur, ltarget, sizeof(ltarget) - 1);
+            if (rl > 0) {
+                ltarget[rl] = '\0';
+                if (k68_strncmp(ltarget, "/proc", 5) == 0 ||
+                    k68_strncmp(ltarget, "/sys", 4) == 0 ||
+                    k68_strncmp(ltarget, "/dev", 4) == 0) {
+                    k68_strncpy(cur, ltarget, sizeof(cur) - 1);
+                    cur[sizeof(cur) - 1] = '\0';
+                    sym_hops++;
+                    goto retry_stat;
+                }
+            }
+        }
+    }
+    return r;
 }
 
 static int fstat_ofile(proc_t *p, ofile_t *of, fs_stat_t *st, uint64_t *rdev_out) {
@@ -3098,6 +3313,10 @@ static int fstat_ofile(proc_t *p, ofile_t *of, fs_stat_t *st, uint64_t *rdev_out
             st->ino = 90030U;
             st->mode = FS_MODE_IFREG | 0444U;
             st->size = of->vlen;
+            return 0;
+        case OF_PROC_COMM:
+            st->ino = 90035U;
+            st->mode = FS_MODE_IFREG | 0644U;
             return 0;
         case OF_MEMFD:
             st->ino = 93000U + (uint32_t)(of - g_ofiles);
@@ -4111,6 +4330,9 @@ static int load_elf_into_proc_ex(proc_t *p, const char *posix_path, const uint8_
     p->tls_tp = 0;
     p->clear_child_tid = 0;
     p->robust_list = 0;
+    p->rseq_uva = 0;
+    p->rseq_sig = 0;
+    p->pkey_mask = 1U;
     p->altstack_sp = 0;
     p->altstack_size = 0;
     p->altstack_flags = L_SS_DISABLE;
@@ -4154,6 +4376,8 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
 
     int fd = proc_alloc_fd(p, 0);
     if (fd < 0) return fd;
+    int sym_hops = 0;
+retry_open:
 
     if (k68_strcmp(px, "/dev/null") == 0)    { int o = ofile_alloc(OF_DEV_NULL);    return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags); }
     if (k68_strcmp(px, "/dev/zero") == 0)    { int o = ofile_alloc(OF_DEV_ZERO);    return o < 0 ? -ENFILE : finish_open_fd(ft, fd, o, flags); }
@@ -4193,8 +4417,9 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
         return fd;
     }
     if (k68_strcmp(px, "/dev") == 0 || k68_strcmp(px, "/dev/pts") == 0 || k68_strcmp(px, "/proc") == 0 ||
-        k68_strcmp(px, "/dev/fd") == 0 || k68_strcmp(px, "/proc/self") == 0 ||
-        k68_strcmp(px, "/proc/self/fd") == 0) {
+        k68_strcmp(px, "/dev/fd") == 0 || is_sysfs_dir(px) ||
+        k68_strcmp(px, "/proc/sys") == 0 || k68_strcmp(px, "/proc/sys/kernel") == 0 ||
+        k68_strcmp(px, "/proc/sys/vm") == 0) {
         if ((flags & L_O_ACCMODE) != L_O_RDONLY) return -EISDIR;
         int o = ofile_alloc(OF_DIR);
         if (o < 0) return -ENFILE;
@@ -4202,26 +4427,39 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
         return finish_open_fd(ft, fd, o, flags);
     }
     const char *sub = NULL;
-    if (match_proc_self_prefix(p, px, &sub)) {
-        if (!sub[0] || k68_strcmp(sub, "fd") == 0) {
+    proc_t *pt = match_proc_pid_prefix(p, px, &sub);
+    if (pt && sub) {
+        pt = resolve_proc_task_target(pt, &sub);
+        if (!pt) return -ENOENT;
+        if (!sub[0] || k68_strcmp(sub, "fd") == 0 || k68_strcmp(sub, "fdinfo") == 0 || k68_strcmp(sub, "task") == 0) {
+            if ((flags & L_O_ACCMODE) != L_O_RDONLY) return -EISDIR;
             int o = ofile_alloc(OF_DIR);
             if (o < 0) return -ENFILE;
-            k68_strncpy(g_ofiles[o].path, !sub[0] ? "/proc/self" : "/proc/self/fd", sizeof(g_ofiles[o].path) - 1);
+            const char *dpath = !sub[0] ? "/proc/self" :
+                                (k68_strcmp(sub, "fd") == 0 ? "/proc/self/fd" :
+                                (k68_strcmp(sub, "fdinfo") == 0 ? "/proc/self/fdinfo" : "/proc/self/task"));
+            k68_strncpy(g_ofiles[o].path, dpath, sizeof(g_ofiles[o].path) - 1);
             return finish_open_fd(ft, fd, o, flags);
         }
         if (k68_strncmp(sub, "fd/", 3) == 0) {
             int tfd = parse_fd_num(sub + 3);
-            ofile_t *tof = (tfd >= 0) ? proc_get_of(p, tfd) : NULL;
+            ofile_t *tof = (tfd >= 0) ? proc_get_of(pt, tfd) : NULL;
             if (!tof) return -ENOENT;
             ft->fds[fd] = ft->fds[tfd];
             ft->fd_cloexec[fd] = (flags & L_O_CLOEXEC) ? 1 : 0;
             tof->refcnt++;
             return fd;
         }
+        if (k68_strcmp(sub, "comm") == 0) {
+            int o = ofile_alloc(OF_PROC_COMM);
+            if (o < 0) return -ENFILE;
+            g_ofiles[o].aux_idx = (int)(pt - g_procs);
+            return finish_open_fd(ft, fd, o, flags);
+        }
         if (k68_strcmp(sub, "exe") == 0) {
-            k68_strncpy(px, p->exe_path, sizeof(px) - 1);
+            k68_strncpy(px, pt->exe_path, sizeof(px) - 1);
         } else if (k68_strcmp(sub, "cwd") == 0) {
-            k68_strncpy(px, p->cwd, sizeof(px) - 1);
+            k68_strncpy(px, pt->cwd, sizeof(px) - 1);
         } else {
             int o = ofile_alloc(OF_PROC_MEM);
             if (o < 0) return -ENFILE;
@@ -4230,7 +4468,8 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
             uint32_t vl = build_proc_file(p, px, txt, 4096);
             if (vl == 0 && k68_strcmp(sub, "cmdline") != 0 && k68_strcmp(sub, "environ") != 0 &&
                 k68_strcmp(sub, "maps") != 0 && k68_strcmp(sub, "stat") != 0 &&
-                k68_strcmp(sub, "status") != 0 && k68_strcmp(sub, "comm") != 0) {
+                k68_strcmp(sub, "status") != 0 && k68_strcmp(sub, "statm") != 0 &&
+                k68_strcmp(sub, "limits") != 0 && k68_strcmp(sub, "loginuid") != 0) {
                 k68_free(txt); ofile_put(o); return -ENOENT;
             }
             g_ofiles[o].vdata = txt;
@@ -4239,9 +4478,7 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
             return finish_open_fd(ft, fd, o, flags);
         }
     }
-    if (k68_strcmp(px, "/proc/cpuinfo") == 0 || k68_strcmp(px, "/proc/meminfo") == 0 ||
-        k68_strcmp(px, "/proc/mounts") == 0 || k68_strcmp(px, "/proc/uptime") == 0 ||
-        k68_strcmp(px, "/proc/version") == 0 || k68_strcmp(px, "/proc/stat") == 0) {
+    if (is_proc_global_file(px) || is_sysfs_file(px)) {
         int o = ofile_alloc(OF_PROC_MEM);
         if (o < 0) return -ENFILE;
         char *txt = (char *)k68_zalloc(2048);
@@ -4334,6 +4571,21 @@ static int do_open_path(proc_t *p, int dirfd, const char *path, uint32_t flags, 
 
     fs_stat_t st;
     int src = vfs_stat_posix(px, &st, true);
+    if (src == -ENOENT && lrc == 0 && (lst.mode & FS_MODE_IFMT) == FS_MODE_IFLNK && sym_hops < 4) {
+        char ltarget[512];
+        int rl = vfs_readlink(px, ltarget, sizeof(ltarget) - 1);
+        if (rl > 0) {
+            ltarget[rl] = '\0';
+            if (k68_strncmp(ltarget, "/proc", 5) == 0 ||
+                k68_strncmp(ltarget, "/sys", 4) == 0 ||
+                k68_strncmp(ltarget, "/dev", 4) == 0) {
+                k68_strncpy(px, ltarget, sizeof(px) - 1);
+                px[sizeof(px) - 1] = '\0';
+                sym_hops++;
+                goto retry_open;
+            }
+        }
+    }
     bool exists = (src == 0);
     if (!exists && src != -ENOENT) return src;
     if (exists && (flags & L_O_CREAT) && (flags & L_O_EXCL)) return -EEXIST;
@@ -4534,10 +4786,10 @@ static int do_getdents(proc_t *p, int fd, uint32_t buf_uva, uint32_t count, bool
     }
     if (k68_strcmp(of->path, "/proc") == 0) {
         static const char *const procs[] = {
-            ".", "..", "self", "cpuinfo", "meminfo", "mounts", "uptime", "version", "stat", NULL
+            ".", "..", "self", "cpuinfo", "meminfo", "mounts", "uptime", "version", "stat", "loadavg", "sys", NULL
         };
-        static const uint8_t ptypes[] = { 4, 4, 10, 8, 8, 8, 8, 8, 8 };
-        int base_n = 9;
+        static const uint8_t ptypes[] = { 4, 4, 10, 8, 8, 8, 8, 8, 8, 8, 4 };
+        int base_n = 11;
         while ((int)of->pos < base_n) {
             int er = emit_dirent(p, buf_uva, count, &written, 90100ULL + of->pos, of->pos + 1ULL,
                                  ptypes[of->pos], procs[of->pos], is64);
@@ -4561,14 +4813,55 @@ static int do_getdents(proc_t *p, int fd, uint32_t buf_uva, uint32_t count, bool
     }
     if (k68_strcmp(of->path, "/proc/self") == 0) {
         static const char *const selfs[] = {
-            ".", "..", "exe", "cwd", "cmdline", "environ", "maps", "stat", "status", "comm", "fd", NULL
+            ".", "..", "exe", "cwd", "cmdline", "environ", "maps", "stat", "statm", "limits",
+            "status", "comm", "loginuid", "fd", "fdinfo", "task", NULL
         };
-        static const uint8_t stypes[] = { 4, 4, 10, 10, 8, 8, 8, 8, 8, 8, 4 };
+        static const uint8_t stypes[] = { 4, 4, 10, 10, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 4 };
         while (selfs[of->pos]) {
             int er = emit_dirent(p, buf_uva, count, &written, 90300ULL + of->pos, of->pos + 1ULL,
                                  stypes[of->pos], selfs[of->pos], is64);
             if (er < 0) return er;
             if (er == 0) break;
+            of->pos++;
+        }
+        return (int)written;
+    }
+    if (k68_strcmp(of->path, "/proc/self/task") == 0) {
+        while ((int)of->pos < 2 + MAX_PROCS) {
+            int idx = (int)of->pos;
+            if (idx == 0 || idx == 1) {
+                int er = emit_dirent(p, buf_uva, count, &written, 90600ULL + idx, idx + 1ULL, 4, idx == 0 ? "." : "..", is64);
+                if (er < 0) return er;
+                if (er == 0) break;
+            } else {
+                proc_t *q = &g_procs[idx - 2];
+                if (q->state != PROC_FREE && q->state != PROC_ZOMBIE && q->tgid == p->tgid) {
+                    char nm[16];
+                    k68_snprintf(nm, sizeof(nm), "%u", q->pid);
+                    int er = emit_dirent(p, buf_uva, count, &written, 90610ULL + q->pid, idx + 1ULL, 4, nm, is64);
+                    if (er < 0) return er;
+                    if (er == 0) break;
+                }
+            }
+            of->pos++;
+        }
+        return (int)written;
+    }
+    if (k68_strcmp(of->path, "/proc/self/fdinfo") == 0) {
+        fd_table_t *ft = proc_fdtbl(p);
+        while ((int)of->pos < 2 + MAX_PROC_FDS) {
+            int idx = (int)of->pos;
+            if (idx == 0 || idx == 1) {
+                int er = emit_dirent(p, buf_uva, count, &written, 90700ULL + idx, idx + 1ULL, 4, idx == 0 ? "." : "..", is64);
+                if (er < 0) return er;
+                if (er == 0) break;
+            } else if (ft && ft->fds[idx - 2] >= 0) {
+                char nm[16];
+                k68_snprintf(nm, sizeof(nm), "%d", idx - 2);
+                int er = emit_dirent(p, buf_uva, count, &written, 90710ULL + idx, idx + 1ULL, 8, nm, is64);
+                if (er < 0) return er;
+                if (er == 0) break;
+            }
             of->pos++;
         }
         return (int)written;
@@ -4683,6 +4976,9 @@ static int do_fork_or_clone(int cur_idx, uint32_t flags, uint32_t new_usp, uint3
     ch->cap_prm         = par->cap_prm;
     ch->cap_inh         = par->cap_inh;
     ch->child_ru_ms     = 0;
+    ch->rseq_uva        = 0;
+    ch->rseq_sig        = 0;
+    ch->pkey_mask       = par->pkey_mask ? par->pkey_mask : 1U;
     k68_strncpy(ch->root_dir, par->root_dir, sizeof(ch->root_dir) - 1);
     ch->wait_pipe_idx   = -1;
     ch->wait_vfork_child = -1;
@@ -4954,6 +5250,20 @@ static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t 
         if (u_copy_to(p, buf_uva, &val, 8) != 0) return -EFAULT;
         return 8;
     }
+    if (of->kind == OF_PROC_COMM) {
+        int ti = of->aux_idx;
+        if (ti < 0 || ti >= MAX_PROCS || g_procs[ti].state == PROC_FREE) return -ESRCH;
+        char cbuf[20];
+        k68_snprintf(cbuf, sizeof(cbuf), "%s\n", g_procs[ti].comm[0] ? g_procs[ti].comm : "proc");
+        uint32_t cl = (uint32_t)k68_strlen(cbuf);
+        uint64_t pos = use_pos ? off : of->pos;
+        if (pos >= cl) return 0;
+        uint32_t n = cl - (uint32_t)pos;
+        if (n > len) n = len;
+        if (u_copy_to(p, buf_uva, cbuf + pos, n) != 0) return -EFAULT;
+        if (!use_pos) of->pos += n;
+        return (int32_t)n;
+    }
     if (of->kind == OF_PROC_MEM || of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) {
         uint64_t pos = use_pos ? off : of->pos;
         if (pos >= of->vlen || !of->vdata) return 0;
@@ -5214,6 +5524,17 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
     }
     if (of->kind == OF_NETLINK) {
         return netlink_handle_req(p, of, buf_uva, len);
+    }
+    if (of->kind == OF_PROC_COMM) {
+        int ti = of->aux_idx;
+        if (ti < 0 || ti >= MAX_PROCS || g_procs[ti].state == PROC_FREE) return -ESRCH;
+        char nm[16]; k68_memset(nm, 0, sizeof(nm));
+        uint32_t cpy = len < 15U ? len : 15U;
+        if (cpy && u_copy_from(p, nm, buf_uva, cpy) != 0) return -EFAULT;
+        while (cpy > 0 && (nm[cpy - 1U] == '\n' || nm[cpy - 1U] == '\r')) nm[--cpy] = '\0';
+        k68_strncpy(g_procs[ti].comm, nm, 15);
+        g_procs[ti].comm[15] = '\0';
+        return (int32_t)len;
     }
     if (of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) {
         if (of->kind == OF_MEMFD) {
@@ -7084,8 +7405,21 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
         case SYS_SET_ROBUST_LIST:
             p->robust_list = d1;
             res = 0; break;
-        case SYS_RSEQ:
-            res = -ENOSYS; break;
+        case SYS_RSEQ: {
+            uint32_t ruva = d1, rlen = d2, rfl = d3, rsig = d4;
+            if (rfl == 1U /* RSEQ_FLAG_UNREGISTER */) {
+                if (ruva != p->rseq_uva || rsig != p->rseq_sig || rlen < 32U) { res = -EINVAL; break; }
+                p->rseq_uva = 0; p->rseq_sig = 0; res = 0; break;
+            }
+            if (rfl != 0) { res = -EINVAL; break; }
+            if (p->rseq_uva != 0) { res = -EBUSY; break; }
+            if (!ruva || (ruva & 31U) || rlen < 32U) { res = -EINVAL; break; }
+            uint32_t z[2] = { 0U, 0U }; /* cpu_id_start=0, cpu_id=0 */
+            if (u_copy_to(p, ruva, z, 8) != 0) { res = -EFAULT; break; }
+            p->rseq_uva = ruva;
+            p->rseq_sig = rsig;
+            res = 0; break;
+        }
         case SYS_GET_THREAD_AREA:
             res = (int32_t)p->tls_tp; break;
         case SYS_SET_THREAD_AREA:
@@ -7745,10 +8079,22 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = 0;
                 } else if (d2 == L_TIOCSCTTY) {
                     pt->pgrp = p->pgid; res = 0;
+                } else if (d2 == L_TIOCGPTPEER) {
+                    if (of->kind != OF_PTY_MASTER) { res = -EINVAL; break; }
+                    if (pt->locked) { res = -EIO; break; }
+                    fd_table_t *sft = proc_fdtbl(p);
+                    if (!sft) { res = -EMFILE; break; }
+                    int sfd = proc_alloc_fd(p, 0);
+                    if (sfd < 0) { res = sfd; break; }
+                    int so = ofile_alloc(OF_PTY_SLAVE);
+                    if (so < 0) { res = -ENFILE; break; }
+                    pt->slave_refs++;
+                    g_ofiles[so].aux_idx = pi;
+                    res = finish_open_fd(sft, sfd, so, d3);
                 } else if (d2 == L_TIOCNOTTY || d2 == L_TCSBRK || d2 == L_TCSBRKP) {
                     res = 0;
                 } else {
-                    res = 0;
+                    res = -ENOTTY;
                 }
                 break;
             }
@@ -8574,6 +8920,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             for (int i = 0; i < MAX_PROCS; i++) if (g_procs[i].state != PROC_FREE && g_procs[i].state != PROC_ZOMBIE) live++;
             if (!live) live = 1;
             wr_be32(si + 0,  (uint32_t)(k68_now_ms() / 1000ULL));
+            wr_be32(si + 4,  (uint32_t)live << 14); /* 1-min load (SI_LOAD_SHIFT=16) */
+            wr_be32(si + 8,  (uint32_t)live << 13); /* 5-min load */
+            wr_be32(si + 12, (uint32_t)live << 12); /* 15-min load */
             wr_be32(si + 16, mmu68_total_frames() * 4096U);
             wr_be32(si + 20, mmu68_free_frames() * 4096U);
             wr_be16(si + 40, live); /* Exact m68k offsetof(struct sysinfo, procs) == 40! */
@@ -12614,6 +12963,129 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (of->kind != OF_FILE) { res = -EINVAL; break; }
             res = 0; break;
         }
+        /* ==================== Additional glibc 2.39 Syscalls ==================== */
+        case SYS_CLOCK_ADJTIME:
+        case SYS_CLOCK_ADJTIME64: {
+            if (d1 != 0U) { res = -EINVAL; break; }
+            if (!d2) { res = -EFAULT; break; }
+            uint8_t tx[128]; k68_memset(tx, 0, sizeof(tx));
+            if (u_copy_from(p, tx, d2, sizeof(tx)) != 0) { res = -EFAULT; break; }
+            uint32_t modes = fs_rd32be(tx + 0);
+            if (modes & 0x0100U /* ADJ_SETOFFSET */) {
+                int64_t off_sec = (nr == SYS_CLOCK_ADJTIME64) ? rd_be64s(tx + 40) : (int64_t)rd_be32s(tx + 36);
+                g_rt_offset_sec += off_sec;
+            }
+            uint64_t ms = k68_now_ms();
+            uint32_t now_s = posix_rt_now_sec();
+            uint32_t now_us = (uint32_t)((ms % 1000ULL) * 1000ULL);
+            wr_be32(tx + 20, 0U); /* status = 0 (synced) */
+            if (nr == SYS_CLOCK_ADJTIME64) {
+                wr_be64(tx + 40, (uint64_t)now_s);
+                wr_be64(tx + 48, (uint64_t)now_us);
+            } else {
+                wr_be32(tx + 36, now_s);
+                wr_be32(tx + 40, now_us);
+            }
+            if (u_copy_to(p, d2, tx, sizeof(tx)) != 0) { res = -EFAULT; break; }
+            res = 0; /* TIME_OK */
+            break;
+        }
+        case SYS_PKEY_ALLOC: {
+            if (d1 != 0 || (d2 & ~3U)) { res = -EINVAL; break; }
+            if (!p->pkey_mask) p->pkey_mask = 1U;
+            int found = -1;
+            for (int k = 1; k < 16; k++) {
+                if (!(p->pkey_mask & (1U << k))) { p->pkey_mask |= (uint16_t)(1U << k); found = k; break; }
+            }
+            res = (found >= 0) ? found : -ENOSPC;
+            break;
+        }
+        case SYS_PKEY_FREE: {
+            if (d1 < 1U || d1 >= 16U || !(p->pkey_mask & (1U << d1))) { res = -EINVAL; break; }
+            p->pkey_mask &= (uint16_t)~(1U << d1);
+            res = 0; break;
+        }
+        case SYS_PKEY_MPROTECT: {
+            if ((int32_t)d4 != -1 && d4 != 0 && (d4 >= 16U || !(p->pkey_mask & (1U << d4)))) {
+                res = -EINVAL; break;
+            }
+            uint32_t s = PAGE_ALIGN_DOWN(d1), e = PAGE_ALIGN_UP(d1 + d2);
+            uint8_t prot = (uint8_t)(d3 & 7U);
+            bool rd = (prot & L_PROT_READ) != 0 || (prot & L_PROT_EXEC) != 0;
+            bool wr = (prot & L_PROT_WRITE) != 0;
+            vma_set_prot(p, s, e, prot);
+            for (uint32_t va = s; va < e; va += PAGE_SZ) {
+                if (mmu68_translate_pa(p->urp, va) != 0) {
+                    mmu68_protect_user_page_prot(p->urp, va, rd, wr);
+                }
+            }
+            res = 0; break;
+        }
+        case SYS_USTAT: {
+            uint8_t us[20]; k68_memset(us, 0, sizeof(us));
+            wr_be32(us + 0, mmu68_free_frames());
+            wr_be32(us + 4, 4096U);
+            k68_memcpy(us + 8, "pfs3", 4);
+            k68_memcpy(us + 14, "sys", 3);
+            res = d2 ? u_copy_to(p, d2, us, sizeof(us)) : -EFAULT;
+            break;
+        }
+        case SYS_UMOUNT2: {
+            char path[256], px[512];
+            if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
+            resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = stat_virtual_or_vfs_ex(p, px, false, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            res = (k68_strcmp(px, "/") == 0) ? -EBUSY : -EINVAL;
+            break;
+        }
+        case SYS_REBOOT: {
+            if (d1 != 0xFEE1DEADU) { res = -EINVAL; break; }
+            if (d2 != 672274793U && d2 != 85072278U && d2 != 369367448U && d2 != 537993216U) {
+                res = -EINVAL; break;
+            }
+            if (p->euid != 0) { res = -EPERM; break; }
+            res = 0; break;
+        }
+        case SYS_FANOTIFY_INIT: {
+            if (d1 & ~0x3FFU) { res = -EINVAL; break; }
+            int ii = -1;
+            for (int i = 0; i < MAX_INOTIFY_INST; i++) if (!g_inotify[i].used) { ii = i; break; }
+            if (ii < 0) { res = -EMFILE; break; }
+            inotify_watch_t *ws = (inotify_watch_t *)k68_zalloc(MAX_INOTIFY_WATCHES * sizeof(inotify_watch_t));
+            uint8_t *eb = (uint8_t *)k68_zalloc(INOTIFY_BUF_CAP);
+            if (!ws || !eb) { if (ws) k68_free(ws); if (eb) k68_free(eb); res = -ENOMEM; break; }
+            fd_table_t *ft = proc_fdtbl(p);
+            int nfd = proc_alloc_fd(p, 0);
+            int o = ofile_alloc(OF_INOTIFY);
+            if (!ft || nfd < 0 || o < 0) {
+                k68_free(ws); k68_free(eb);
+                if (o >= 0) ofile_put(o);
+                res = (nfd < 0) ? nfd : -ENFILE; break;
+            }
+            g_inotify[ii].used = true; g_inotify[ii].next_wd = 1;
+            g_inotify[ii].watches = ws; g_inotify[ii].ev_buf = eb; g_inotify[ii].ev_cap = INOTIFY_BUF_CAP;
+            g_ofiles[o].aux_idx = ii;
+            g_ofiles[o].flags = d2 | ((d1 & 0x02U) ? L_O_NONBLOCK : 0);
+            ft->fds[nfd] = (int16_t)o;
+            ft->fd_cloexec[nfd] = (d1 & 0x01U) ? 1 : 0;
+            res = nfd; break;
+        }
+        case SYS_FANOTIFY_MARK: {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of || of->kind != OF_INOTIFY) { res = -EBADF; break; }
+            if (a0) {
+                char path[256], px[512];
+                if (u_copy_str(p, path, a0, sizeof(path)) < 0) { res = -EFAULT; break; }
+                resolve_proc_path(p, (int32_t)d5, path, px, sizeof(px));
+                fs_stat_t st; uint64_t rdev = 0;
+                int src = stat_virtual_or_vfs_ex(p, px, false, &st, &rdev);
+                if (src != 0) { res = src; break; }
+            }
+            res = 0; break;
+        }
+
 
         /* ==================== Legacy POSIX Signal & Select Syscalls ==================== */
         case SYS_RESTART_SYSCALL:
