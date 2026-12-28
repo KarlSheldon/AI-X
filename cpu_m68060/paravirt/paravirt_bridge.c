@@ -2,11 +2,13 @@
 #include "m68060.h"
 #include "pv_hmem.h"
 #include "gpu_hw.h"
+#include "amiga_chipset_hle.h"
 
 /* Paravirtualized MC68060 -> x86_64 Microkernel Bridge ($FF000000 - $FFFFFFFF)
  * Allocates 68060 guest RAM + Kickstart 3.1 ROMs, wires all PV_* MMIO registers
- * (PV_SYS, PV_SER, PV_FB, PV_HID, PV_BLK, PV_AUDIO, PV_PRN, PV_RTC, PV_TIMER),
- * and runs the emulated MC68060 CPU! */
+ * (PV_SYS, PV_SER, PV_FB, PV_HID, PV_BLK, PV_AUDIO, PV_PRN, PV_RTC, PV_TIMER,
+ * PV_CHIPSET), and routes Amiga OCS/ECS/AGA custom chips, dual CIA-8520, and
+ * BattClock RTC through the host HLE chipset engine! */
 
 #define GUEST_RAM_SIZE (64U * 1024U * 1024U) /* 64 MiB guest physical RAM */
 #define ROM_BASE       0x00F80000U
@@ -54,17 +56,20 @@ typedef struct {
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
     uint64_t boot_epoch;
-    uint16_t custom_dmacon, custom_intena, custom_intreq;
+    bool     paula_aud_open;
 } pv_state_t;
 
 static pv_state_t g_pv;
 static m68060_cpu_t g_cpu;
 static pv_hmem_t g_hmem; /* PV_HMEM: extended PC memory (RAM-disk extents + 2 GiB bank window) */
+static amiga_chipset_hle_t g_chipset;
 
 static uint8_t *pv_phys_to_host(void *ctx, uint32_t paddr, uint32_t size, bool *out_ro) {
     pv_state_t *s = (pv_state_t *)ctx;
     if (paddr >= PV_BASE) return NULL;
-    if (paddr >= 0x00DFF000U && paddr < 0x00E00000U) return NULL;
+    if (paddr >= 0x00BFD000U && paddr < 0x00BFF000U) return NULL; /* CIA-B & CIA-A */
+    if (paddr >= 0x00DC0000U && paddr < 0x00DC1000U) return NULL; /* BattClock RTC */
+    if (paddr >= 0x00DFF000U && paddr < 0x00E00000U) return NULL; /* Custom Chips */
     if (pv_hmem_in_window(paddr)) { /* $80000000..$FEFFFFFF: selected high-memory bank */
         if (out_ro) *out_ro = false;
         return pv_hmem_translate(&g_hmem, paddr, size);
@@ -90,25 +95,19 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
     uint32_t off  = paddr & 0xFFFU;
 
     if (page == 0x00DFF000U) {
-        uint64_t ms = timer_ms();
-        uint32_t line = (uint32_t)((ms * 15625ULL / 1000ULL) % 312ULL);
-        switch (off) {
-            case 0x002U: return (uint32_t)(s->custom_dmacon & 0x3FFFU); /* DMACONR: BBUSY=0 */
-            case 0x004U: return 0x2000U | ((line >> 8) & 1U);           /* VPOSR: AGA Lisa */
-            case 0x006U: return ((line & 0xFFU) << 8) | ((uint32_t)(ms * 227ULL) & 0xFFU); /* VHPOSR */
-            case 0x016U: return 0xFF00U;                                /* POTGOR */
-            case 0x01CU: return (uint32_t)s->custom_intena;             /* INTENAR */
-            case 0x01EU: return (uint32_t)s->custom_intreq;             /* INTREQR */
-            case 0x07CU: return 0x00F8U;                                /* LISAID */
-            default: {
-                if (paddr + (uint32_t)size <= s->ram_size) {
-                    uint32_t v = 0U;
-                    for (int i = 0; i < size; i++) v = (v << 8) | s->ram[paddr + (uint32_t)i];
-                    return v;
-                }
-                return 0U;
-            }
-        }
+        return amiga_chipset_hle_custom_read(&g_chipset, off, size);
+    }
+    if (page == 0x00BFD000U) {
+        return amiga_chipset_hle_cia_read(&g_chipset, 1, off, size);
+    }
+    if (page == 0x00BFE000U) {
+        return amiga_chipset_hle_cia_read(&g_chipset, 0, off, size);
+    }
+    if (page == 0x00DC0000U) {
+        return amiga_chipset_hle_rtc_read(&g_chipset, off, size);
+    }
+    if (page == PV_CHIPSET_BASE) {
+        return amiga_chipset_hle_pv_read(&g_chipset, off);
     }
     (void)size;
 
@@ -168,7 +167,17 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
     } else if (page == PV_HID_BASE) {
         if (off == PV_HID_POLL) {
             hid_poll_drivers();
-            if (hid_pop_event(&s->last_hid) == 0) return 1U;
+            if (hid_pop_event(&s->last_hid) == 0) {
+                if (s->last_hid.type == 1U || s->last_hid.type == 2U) {
+                    uint8_t rk = (uint8_t)(s->last_hid.amiga_rawkey & 0x7FU);
+                    if (s->last_hid.type == 2U) rk |= 0x80U;
+                    amiga_chipset_hle_feed_hid_key(&g_chipset, rk, (uint16_t)s->last_hid.modifiers);
+                } else if (s->last_hid.type == 3U || s->last_hid.type == 4U) {
+                    amiga_chipset_hle_feed_hid_mouse(&g_chipset, (int32_t)s->last_hid.dx,
+                                                     (int32_t)s->last_hid.dy, (uint8_t)s->last_hid.buttons);
+                }
+                return 1U;
+            }
             return 0U;
         }
         if (off == PV_HID_TYPE)     return s->last_hid.type;
@@ -572,25 +581,23 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
     uint32_t off  = paddr & 0xFFFU;
 
     if (page == 0x00DFF000U) {
-        if (off == 0x096U) {
-            uint16_t w = (uint16_t)(val & 0xFFFFU);
-            if (w & 0x8000U) s->custom_dmacon |= (uint16_t)(w & 0x7FFFU);
-            else             s->custom_dmacon &= (uint16_t)~(w & 0x7FFFU);
-        } else if (off == 0x09AU) {
-            uint16_t w = (uint16_t)(val & 0xFFFFU);
-            if (w & 0x8000U) s->custom_intena |= (uint16_t)(w & 0x7FFFU);
-            else             s->custom_intena &= (uint16_t)~(w & 0x7FFFU);
-        } else if (off == 0x09CU) {
-            uint16_t w = (uint16_t)(val & 0xFFFFU);
-            if (w & 0x8000U) s->custom_intreq |= (uint16_t)(w & 0x7FFFU);
-            else             s->custom_intreq &= (uint16_t)~(w & 0x7FFFU);
-        }
-        if (paddr + (uint32_t)size <= s->ram_size) {
-            for (int i = size - 1; i >= 0; i--) {
-                s->ram[paddr + (uint32_t)i] = (uint8_t)(val & 0xFFU);
-                val >>= 8;
-            }
-        }
+        amiga_chipset_hle_custom_write(&g_chipset, off, size, val);
+        return;
+    }
+    if (page == 0x00BFD000U) {
+        amiga_chipset_hle_cia_write(&g_chipset, 1, off, size, val);
+        return;
+    }
+    if (page == 0x00BFE000U) {
+        amiga_chipset_hle_cia_write(&g_chipset, 0, off, size, val);
+        return;
+    }
+    if (page == 0x00DC0000U) {
+        amiga_chipset_hle_rtc_write(&g_chipset, off, size, val);
+        return;
+    }
+    if (page == PV_CHIPSET_BASE) {
+        amiga_chipset_hle_pv_write(&g_chipset, off, val);
         return;
     }
     (void)size;
@@ -762,11 +769,11 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         else if (off == PV_AUD_LEN) s->aud_len = val;
         else if (off == PV_AUD_CMD) {
             if (!a) { s->aud_status = 1; return; }
-            if (val == 1) s->aud_status = (uint32_t)a->open(s->aud_rate, (uint8_t)(s->aud_fmt >> 8), (uint8_t)s->aud_fmt);
+            if (val == 1) { s->paula_aud_open = false; s->aud_status = (uint32_t)a->open(s->aud_rate, (uint8_t)(s->aud_fmt >> 8), (uint8_t)s->aud_fmt); }
             else if (val == 2 && s->aud_buf_pa + s->aud_len <= s->ram_size)
                 s->aud_status = (uint32_t)a->write_pcm(s->ram + s->aud_buf_pa, s->aud_len);
-            else if (val == 3) { a->close(); s->aud_status = 0; }
-            else if (val == 4) { if (a->stop) a->stop(); s->aud_status = 0; }
+            else if (val == 3) { s->paula_aud_open = false; a->close(); s->aud_status = 0; }
+            else if (val == 4) { s->paula_aud_open = false; if (a->stop) a->stop(); s->aud_status = 0; }
         }
     } else if (page == PV_PRN_BASE) {
         const uk_printer_ops_t *p = uk_printer_get();
@@ -1082,6 +1089,85 @@ static void *pv_alloc_exec(void *ctx, size_t size) {
     return phys ? (void *)(uintptr_t)phys : NULL;
 }
 
+static uint32_t g_cs_row_buf[2048];
+
+static void cs_cb_rtg_present(void *ctx, const uint32_t *argb32, uint32_t w, uint32_t h) {
+    (void)ctx;
+    if (!argb32 || w == 0U || h == 0U) return;
+    uint32_t fw = fb_width();
+    uint32_t fh = fb_height();
+    if (fw == 0U || fh == 0U) return;
+    if (fw > 2048U) fw = 2048U;
+    for (uint32_t dy = 0; dy < fh; dy++) {
+        uint32_t sy = (dy * h) / fh;
+        if (sy >= h) sy = h - 1U;
+        const uint32_t *srow = argb32 + (size_t)sy * (size_t)w;
+        for (uint32_t dx = 0; dx < fw; dx++) {
+            uint32_t sx = (dx * w) / fw;
+            if (sx >= w) sx = w - 1U;
+            g_cs_row_buf[dx] = srow[sx];
+        }
+        fb_blit_rgb32(0U, dy, fw, 1U, g_cs_row_buf, fw);
+    }
+}
+
+static void cs_cb_audio_pcm(void *ctx, const int16_t *pcm, uint32_t frames, uint32_t rate) {
+    pv_state_t *s = (pv_state_t *)ctx;
+    const uk_audio_ops_t *a = uk_audio_get();
+    if (!a || !pcm || frames == 0U) return;
+    if (!s->paula_aud_open) {
+        if (a->open(rate, 2U, 16U) != 0) return;
+        s->paula_aud_open = true;
+    }
+    (void)a->write_pcm((const uint8_t *)pcm, frames * 4U);
+}
+
+static void cs_cb_serial_tx(void *ctx, uint8_t ch) {
+    (void)ctx;
+    serial_putc((char)ch);
+}
+
+static int cs_cb_serial_rx(void *ctx) {
+    (void)ctx;
+    return serial_try_getc();
+}
+
+static void cs_cb_rtc_read(void *ctx, uint16_t *year, uint8_t *month, uint8_t *day,
+                           uint8_t *hour, uint8_t *min, uint8_t *sec, uint8_t *wday) {
+    (void)ctx;
+    uk_rtc_time_t rt;
+    rtc_read_time(&rt);
+    if (year)  *year  = rt.year;
+    if (month) *month = rt.month;
+    if (day)   *day   = rt.day;
+    if (hour)  *hour  = rt.hour;
+    if (min)   *min   = rt.minute;
+    if (sec)   *sec   = rt.second;
+    if (wday)  *wday  = 0U;
+}
+
+static void cs_cb_jit_invalidate(void *ctx, uint32_t pa, uint32_t bytes) {
+    (void)ctx;
+    pv_fb_jit_invalidate(pa, bytes);
+}
+
+static void cs_cb_irq_level(void *ctx, int ipl) {
+    (void)ctx;
+    if (ipl >= 1 && ipl <= 6) m68060_set_irq(&g_cpu, (uint8_t)ipl);
+}
+
+static uint32_t cs_cb_dma_translate(void *ctx, uint32_t va) {
+    (void)ctx;
+    uint32_t pa = va;
+    uint8_t *hp = NULL;
+    bool mmio = false;
+    bool sup = (g_cpu.sr & 0x2000U) != 0U;
+    if (m68060_translate(&g_cpu, va, false, false, sup, &pa, &hp, &mmio) && !mmio) {
+        return pa;
+    }
+    return va;
+}
+
 void m68060_boot_and_run(const BootInfo *bi) {
     kmemset(&g_pv, 0, sizeof(g_pv));
     uint64_t avail = pmm_free_bytes();
@@ -1140,11 +1226,26 @@ void m68060_boot_and_run(const BootInfo *bi) {
         }
     }
 
+    {
+        uint64_t rtg_phys = pmm_alloc_pages(320); /* 640x512x4 = 1.25 MiB */
+        uint32_t *rtg_surf = rtg_phys ? (uint32_t *)(uintptr_t)rtg_phys : NULL;
+        amiga_chipset_host_ops_t cs_ops;
+        kmemset(&cs_ops, 0, sizeof(cs_ops));
+        cs_ops.on_rtg_present    = cs_cb_rtg_present;
+        cs_ops.on_audio_pcm      = cs_cb_audio_pcm;
+        cs_ops.on_serial_tx      = cs_cb_serial_tx;
+        cs_ops.on_serial_rx      = cs_cb_serial_rx;
+        cs_ops.on_rtc_read       = cs_cb_rtc_read;
+        cs_ops.on_jit_invalidate = cs_cb_jit_invalidate;
+        cs_ops.on_irq_level      = cs_cb_irq_level;
+        cs_ops.on_dma_translate  = cs_cb_dma_translate;
+        cs_ops.ctx               = &g_pv;
+        amiga_chipset_hle_init(&g_chipset, g_pv.ram, g_pv.ram_size, rtg_surf, 640U, 512U, &cs_ops);
+        kprintf("[68060-HLE] OCS/ECS/AGA Chipset + Dual CIA-8520 + Paula + Copper + Blitter -> RTG/AHI online\n");
+    }
+
     g_pv.fb_fg = 0xFFFFFFFFU;
     g_pv.fb_bg = 0xFF0055AAU;
-    g_pv.custom_dmacon = 0x0200U;
-    g_pv.custom_intena = 0x4000U;
-    g_pv.custom_intreq = 0x0000U;
 
     uk_rtc_time_t rt;
     rtc_read_time(&rt);
@@ -1206,6 +1307,7 @@ void m68060_boot_and_run(const BootInfo *bi) {
         m68060_run(&g_cpu, 25000);
         uk_audio_poll();
         uk_midi_poll();
+        amiga_chipset_hle_tick(&g_chipset, timer_ms());
         if (g_pv.tmr_period_ms > 0) {
             uint64_t now = timer_ms();
             if ((now - g_pv.tmr_last_ms) >= g_pv.tmr_period_ms) {

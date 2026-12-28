@@ -245,6 +245,7 @@ static void ahi_ensure_init(void) {
         { 0x001E0003UL, "IntelHDA:16 bit mono",          "intelhda", 16, 32, FALSE, FALSE, FALSE, TRUE  },
         { 0x001E0004UL, "IntelHDA:Fast 16 bit stereo",   "intelhda", 16, 16, TRUE,  FALSE, FALSE, TRUE  },
         { 0x001E0005UL, "IntelHDA:HiFi 32 bit stereo++", "intelhda", 32, 32, TRUE,  TRUE,  TRUE,  TRUE  },
+        { 0x00020001UL, "Paula:14 bit stereo++",         "paula",    14, 32, TRUE,  TRUE,  TRUE,  TRUE  },
         { 0x001F0001UL, "FileSave:HiFi 16 bit stereo WAV","filesave",16, 32, TRUE,  TRUE,  TRUE,  FALSE },
     };
     for (int i = 0; i < (int)(sizeof(defs) / sizeof(defs[0])); i++) {
@@ -1128,8 +1129,24 @@ LONG AHIsub_GetAttr(ULONG attr, LONG arg, LONG def, struct TagItem *tags, struct
     }
 }
 LONG AHIsub_HardwareControl(ULONG attr, LONG arg, struct AHIAudioCtrlDrv *ctrl) {
-    (void)attr; (void)arg; (void)ctrl;
-    return 0;
+    if (!ctrl) return 0;
+    ahi_ctrl_priv_t *cp = (ahi_ctrl_priv_t *)ctrl;
+    switch (attr) {
+        case AHIC_OutputVolume:
+            cp->out_vol = (Fixed)arg;
+#ifdef PFS3_FREESTANDING
+            {
+                ULONG mv = (ULONG)(((arg < 0 ? 0 : (arg > 0x10000 ? 0x10000 : arg)) * 64) >> 16);
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, mv);
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 9U);
+            }
+#endif
+            return 1;
+        case AHIC_OutputVolume_Query:  return (LONG)cp->out_vol;
+        case AHIC_MonitorVolume:       cp->mon_vol = (Fixed)arg; return 1;
+        case AHIC_MonitorVolume_Query: return (LONG)cp->mon_vol;
+        default: return 0;
+    }
 }
 
 /* ==================== Prefs Persistence & UI Helpers ==================== */

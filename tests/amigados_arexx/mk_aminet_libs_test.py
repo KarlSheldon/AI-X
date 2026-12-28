@@ -749,6 +749,159 @@ int test_main(void) {
         am_CloseLibrary(bg);
     }
 
+    {
+        /* ==== Section 18: [CHIPSET-HLE] Direct Hardware & Redirects ==== */
+        volatile UWORD *cust16 = (volatile UWORD *)0x00DFF000UL;
+        volatile UBYTE *ciaa   = (volatile UBYTE *)0x00BFE001UL;
+        volatile UBYTE *ciab   = (volatile UBYTE *)0x00BFD000UL;
+        volatile UBYTE *rtc    = (volatile UBYTE *)0x00DC0000UL;
+
+        /* 1. Custom chips: LISAID, DMACON, INTENA, INTREQ, ADKCON, VPOSR/VHPOSR */
+        if (cust16[0x07C / 2] != 0x00F8U) { fail("LISAID != 0x00F8"); return 20; }
+        cust16[0x096 / 2] = 0x81C0U; /* SET BPLEN|COPEN|BLTEN */
+        if ((cust16[0x002 / 2] & 0x01C0U) != 0x01C0U) { fail("DMACON set"); return 20; }
+        cust16[0x096 / 2] = 0x01C0U; /* CLR BPLEN|COPEN|BLTEN */
+        cust16[0x09E / 2] = 0x8100U;
+        if ((cust16[0x010 / 2] & 0x0100U) != 0x0100U) { fail("ADKCON set"); return 20; }
+        cust16[0x09E / 2] = 0x0100U;
+
+        /* 2. Direct hardware Blitter (no WaitBlit!) */
+        {
+            am_regs_t mr;
+            memset(&mr, 0, sizeof(mr)); mr.d[0] = 64U; mr.d[1] = 0x10001UL; /* MEMF_PUBLIC|MEMF_CLEAR */
+            UBYTE *bm = (UBYTE *)(uintptr_t)__amiga_lvo_call(*(struct Library **)4UL, -198 /* AllocMem */, &mr);
+            if (!bm) { fail("AllocMem blit"); return 20; }
+            bm[0] = 0xF0; bm[1] = 0xF0; /* A */
+            bm[16] = 0xAA; bm[17] = 0xAA; /* B */
+            bm[32] = 0x55; bm[33] = 0x55; /* C */
+            bm[48] = 0x00; bm[49] = 0x00; /* D */
+            cust16[0x09C / 2] = 0x0040U; /* clr BLIT req */
+            cust16[0x040 / 2] = 0x0FCAU; /* cookie-cut 0xCA */
+            cust16[0x042 / 2] = 0x0000U;
+            cust16[0x044 / 2] = 0xFFFFU;
+            cust16[0x046 / 2] = 0xFFFFU;
+            *(volatile ULONG *)(0x00DFF050UL) = (ULONG)(uintptr_t)(bm + 0);
+            *(volatile ULONG *)(0x00DFF04CUL) = (ULONG)(uintptr_t)(bm + 16);
+            *(volatile ULONG *)(0x00DFF048UL) = (ULONG)(uintptr_t)(bm + 32);
+            *(volatile ULONG *)(0x00DFF054UL) = (ULONG)(uintptr_t)(bm + 48);
+            cust16[0x060 / 2] = 0; cust16[0x062 / 2] = 0; cust16[0x064 / 2] = 0; cust16[0x066 / 2] = 0;
+            cust16[0x058 / 2] = (1U << 6) | 1U;
+            if (bm[48] != 0xA5 || bm[49] != 0xA5) { fail("HLE Blitter direct D"); return 20; }
+            if ((cust16[0x01E / 2] & 0x0040U) == 0U) { fail("HLE Blitter INTREQ BLIT"); return 20; }
+            cust16[0x09C / 2] = 0x0040U;
+            memset(&mr, 0, sizeof(mr)); mr.a[1] = (ULONG)(uintptr_t)bm; mr.d[0] = 64U;
+            (void)__amiga_lvo_call(*(struct Library **)4UL, -210 /* FreeMem */, &mr);
+        }
+
+        /* 3. Direct Copper list (COP1LC / COPJMP1) */
+        {
+            am_regs_t mr;
+            memset(&mr, 0, sizeof(mr)); mr.d[0] = 32U; mr.d[1] = 0x10001UL;
+            UWORD *cop = (UWORD *)(uintptr_t)__amiga_lvo_call(*(struct Library **)4UL, -198, &mr);
+            if (!cop) { fail("AllocMem cop"); return 20; }
+            cop[0] = 0x009CU; cop[1] = 0x8010U; /* INTREQ COPER */
+            cop[2] = 0xFFFFU; cop[3] = 0xFFFEU;
+            cust16[0x09C / 2] = 0x0010U;
+            cust16[0x096 / 2] = 0x8280U; /* DMAEN|COPEN */
+            *(volatile ULONG *)(0x00DFF080UL) = (ULONG)(uintptr_t)cop;
+            cust16[0x088 / 2] = 0U;      /* COPJMP1 */
+            if ((cust16[0x01E / 2] & 0x0010U) == 0U) { fail("HLE Copper COPER INTREQ"); return 20; }
+            cust16[0x09C / 2] = 0x0010U;
+            cust16[0x096 / 2] = 0x0080U;
+            memset(&mr, 0, sizeof(mr)); mr.a[1] = (ULONG)(uintptr_t)cop; mr.d[0] = 32U;
+            (void)__amiga_lvo_call(*(struct Library **)4UL, -210, &mr);
+        }
+
+        /* 4. CIA-A / CIA-B direct registers & BattClock RTC ($DC0000) */
+        {
+            UBYTE old_pra = ciaa[0x000];
+            ciaa[0x000] = (UBYTE)(old_pra ^ 0x02U); /* toggle LED */
+            if (((ciaa[0x000] ^ old_pra) & 0x02U) == 0U) { fail("CIA-A PRA LED"); return 20; }
+            ciaa[0x000] = old_pra;
+            ciab[0x400] = 0x34U;
+            ciab[0x500] = 0x12U;
+            if (ciab[0x400] != 0x34U || ciab[0x500] != 0x12U) { fail("CIA-B TA latch"); return 20; }
+            if (rtc[0x00] > 9U || rtc[0x04] > 5U) { fail("BattClock BCD range"); return 20; }
+        }
+
+        /* 5. graphics.library VBeamPos + UCopperListInit/CMove/CWait/FreeCopList */
+        {
+            struct Library *gfx = am_OpenLibrary("graphics.library", 39);
+            if (!gfx) { fail("open gfx s18"); return 20; }
+            am_regs_t gr; memset(&gr, 0, sizeof(gr));
+            LONG vb = (LONG)__amiga_lvo_call(gfx, -384 /* VBeamPos */, &gr);
+            if (vb < 0 || vb >= 312) { fail("VBeamPos range"); return 20; }
+            UBYTE ucop[16]; memset(ucop, 0, sizeof(ucop));
+            memset(&gr, 0, sizeof(gr)); gr.a[0] = (ULONG)(uintptr_t)ucop; gr.d[0] = 4;
+            (void)__amiga_lvo_call(gfx, -594 /* UCopperListInit */, &gr);
+            memset(&gr, 0, sizeof(gr)); gr.a[1] = (ULONG)(uintptr_t)ucop; gr.d[0] = 50; gr.d[1] = 0;
+            (void)__amiga_lvo_call(gfx, -378 /* CWait */, &gr);
+            memset(&gr, 0, sizeof(gr)); gr.a[1] = (ULONG)(uintptr_t)ucop; gr.d[0] = 0x00DFF180UL; gr.d[1] = 0x0F00;
+            (void)__amiga_lvo_call(gfx, -372 /* CMove */, &gr);
+            memset(&gr, 0, sizeof(gr)); gr.a[0] = (ULONG)(uintptr_t)ucop;
+            (void)__amiga_lvo_call(gfx, -546 /* FreeCopList */, &gr);
+            am_CloseLibrary(gfx);
+        }
+
+        /* 6. lowlevel.library, potgo.resource, ciaa.resource */
+        {
+            struct Library *ll = am_OpenLibrary("lowlevel.library", 40);
+            if (!ll) { fail("open lowlevel s18"); return 20; }
+            am_regs_t lr;
+            memset(&lr, 0, sizeof(lr)); lr.d[0] = 0;
+            ULONG jp0 = __amiga_lvo_call(ll, -30 /* ReadJoyPort */, &lr);
+            memset(&lr, 0, sizeof(lr)); lr.d[0] = 1;
+            ULONG jp1 = __amiga_lvo_call(ll, -30 /* ReadJoyPort */, &lr);
+            if ((jp0 & 0xF0000000UL) != 0x20000000UL) { fail("ReadJoyPort(0) mouse"); return 20; }
+            if ((jp1 & 0xF0000000UL) != 0x10000000UL) { fail("ReadJoyPort(1) gamectlr"); return 20; }
+            memset(&lr, 0, sizeof(lr)); lr.a[0] = 0x123456UL; lr.a[1] = 0;
+            APTR th = (APTR)(uintptr_t)__amiga_lvo_call(ll, -78 /* AddTimerInt */, &lr);
+            if (!th) { fail("AddTimerInt"); return 20; }
+            memset(&lr, 0, sizeof(lr)); lr.a[1] = (ULONG)(uintptr_t)th;
+            (void)__amiga_lvo_call(ll, -84 /* RemTimerInt */, &lr);
+            am_CloseLibrary(ll);
+
+            am_regs_t er;
+            memset(&er, 0, sizeof(er)); er.a[1] = (ULONG)(uintptr_t)"potgo.resource";
+            struct Library *pg = (struct Library *)(uintptr_t)__amiga_lvo_call(*(struct Library **)4UL, -498 /* OpenResource */, &er);
+            if (!pg) { fail("OpenResource potgo"); return 20; }
+            memset(&er, 0, sizeof(er)); er.d[0] = 0x0A00U; er.d[1] = 0x0F00U;
+            (void)__amiga_lvo_call(pg, -18 /* WritePotgo */, &er);
+            if ((cust16[0x016 / 2] & 0x0400U) != 0U) { fail("potgo->POTGOR sync"); return 20; }
+            memset(&er, 0, sizeof(er)); er.d[0] = 0xFF00U; er.d[1] = 0xFF00U;
+            (void)__amiga_lvo_call(pg, -18 /* WritePotgo */, &er);
+        }
+
+        /* 7. AHI Paula 14-bit stereo++ mode present (ahi.device via OpenDevice) */
+        {
+            UBYTE ior[96]; memset(ior, 0, sizeof(ior));
+            ior[8] = 5; /* NT_MESSAGE */
+            ior[18] = 0; ior[19] = 96; /* mn_Length = 96 */
+            am_regs_t dr; memset(&dr, 0, sizeof(dr));
+            dr.a[0] = (ULONG)(uintptr_t)"ahi.device";
+            dr.d[0] = 0;
+            dr.a[1] = (ULONG)(uintptr_t)ior;
+            dr.d[1] = 0;
+            if (__amiga_lvo_call(*(struct Library **)4UL, -444 /* OpenDevice */, &dr) != 0) {
+                fail("open ahi s18"); return 20;
+            }
+            struct Library *ahi = (struct Library *)(uintptr_t)am_rd32be(ior + 20);
+            int found_paula = 0;
+            ULONG id = 0xFFFFFFFFUL;
+            for (int k = 0; k < 16; k++) {
+                am_regs_t ar; memset(&ar, 0, sizeof(ar)); ar.d[0] = id;
+                id = __amiga_lvo_call(ahi, -102 /* AHI_NextAudioID */, &ar);
+                if (id == 0xFFFFFFFFUL) break;
+                if (id == 0x00020001UL) { found_paula = 1; break; }
+            }
+            memset(&dr, 0, sizeof(dr)); dr.a[1] = (ULONG)(uintptr_t)ior;
+            (void)__amiga_lvo_call(*(struct Library **)4UL, -450 /* CloseDevice */, &dr);
+            if (!found_paula) { fail("AHI Paula mode 0x00020001 missing"); return 20; }
+        }
+
+        puts_dos("[CHIPSET-HLE] PASS\n");
+    }
+
     puts_dos("[AMINET-LIBS] PASS\n");
     am_CloseLibrary(g_dos);
     return 0;

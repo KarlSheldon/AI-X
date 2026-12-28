@@ -405,7 +405,10 @@ BOOL AndRegionRegion(const struct Region *srcRegion, struct Region *destRegion) 
 }
 
 /* ==================== View / ViewPort / Copper / DBuf ==================== */
+#ifndef PFS3_FREESTANDING
 static ULONG g_vbeam_counter = 0;
+#endif
+void FreeCopList(APTR copList);
 
 void InitView(APTR view) {
     if (view) wb_memset(view, 0, 18);
@@ -418,29 +421,120 @@ void InitVPort(struct ViewPort *vp) {
 /* MakeVPort, MrgCop, LoadView, ScrollVPort moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 
 LONG VBeamPos(void) {
+#ifdef PFS3_FREESTANDING
+    UWORD vposr  = *(volatile UWORD *)(uintptr_t)0x00DFF004U;
+    UWORD vhposr = *(volatile UWORD *)(uintptr_t)0x00DFF006U;
+    return (LONG)(((ULONG)(vposr & 1U) << 8) | (ULONG)((vhposr >> 8) & 0xFFU));
+#else
     g_vbeam_counter = (g_vbeam_counter + 17U) % 312U;
     return (LONG)g_vbeam_counter;
+#endif
 }
+
+#define MAX_UCOP_SLOTS 8
+#define MAX_UCOP_PAIRS 256
+typedef struct ucop_rec {
+    APTR  ucop;
+    UWORD pairs[MAX_UCOP_PAIRS * 2];
+    ULONG count;
+} ucop_rec_t;
+static ucop_rec_t g_ucop_pool[MAX_UCOP_SLOTS];
+
+static ucop_rec_t *ucop_find(APTR copList, BOOL create) {
+    if (!copList) return NULL;
+    for (int i = 0; i < MAX_UCOP_SLOTS; i++) {
+        if (g_ucop_pool[i].ucop == copList) return &g_ucop_pool[i];
+    }
+    if (!create) return NULL;
+    for (int i = 0; i < MAX_UCOP_SLOTS; i++) {
+        if (!g_ucop_pool[i].ucop) {
+            g_ucop_pool[i].ucop = copList;
+            g_ucop_pool[i].count = 0U;
+            return &g_ucop_pool[i];
+        }
+    }
+    return NULL;
+}
+
+const UWORD *gfx_ucoplist_get_words(APTR ucop, ULONG *out_pairs) {
+    ucop_rec_t *r = ucop_find(ucop, FALSE);
+    if (!r || r->count == 0U) {
+        if (out_pairs) *out_pairs = 0U;
+        return NULL;
+    }
+    if (out_pairs) *out_pairs = r->count;
+    return r->pairs;
+}
+
+#ifdef PFS3_FREESTANDING
+void gfx_sync_view_to_chipset(APTR view) {
+    ULONG ctl = pv_r32(KPV_CHIPSET_BASE + KPV_CS_CTL);
+    if (!view) {
+        pv_w32(KPV_CHIPSET_BASE + KPV_CS_CTL, ctl | 1U);
+        return;
+    }
+    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CTL, ctl & ~1U);
+    struct View *vx = (struct View *)view;
+    for (struct ViewPort *vp = vx->ViewPort; vp; vp = vp->Next) {
+        ULONG np = 0U;
+        const UWORD *w = gfx_ucoplist_get_words(vp->UCopIns, &np);
+        if (w && np > 0U) {
+            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, k68_pv_buf_to_pa(w));
+            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, np);
+            pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 5U);
+            break;
+        }
+    }
+}
+#endif
 
 void FreeVPortCopLists(struct ViewPort *vp) {
     if (!vp) return;
     vp->DspIns = NULL;
     vp->SprIns = NULL;
     vp->ClrIns = NULL;
+    if (vp->UCopIns) { FreeCopList(vp->UCopIns); vp->UCopIns = NULL; }
 }
 
-void FreeCopList(APTR copList) { (void)copList; }
-void FreeCprList(APTR cprList) { (void)cprList; }
+void FreeCopList(APTR copList) {
+    ucop_rec_t *r = ucop_find(copList, FALSE);
+    if (r) { r->ucop = NULL; r->count = 0U; }
+}
+
+void FreeCprList(APTR cprList) {
+    FreeCopList(cprList);
+}
 
 APTR UCopperListInit(APTR uCopList, WORD n) {
     (void)n;
-    if (uCopList) wb_memset(uCopList, 0, 16);
+    if (uCopList) {
+        wb_memset(uCopList, 0, 16);
+        ucop_rec_t *r = ucop_find(uCopList, TRUE);
+        if (r) r->count = 0U;
+    }
     return uCopList;
 }
 
 void CBump(APTR copList) { (void)copList; }
-void CMove(APTR copList, APTR destination, LONG data) { (void)copList; (void)destination; (void)data; }
-void CWait(APTR copList, LONG v, LONG h) { (void)copList; (void)v; (void)h; }
+
+void CMove(APTR copList, APTR destination, LONG data) {
+    ucop_rec_t *r = ucop_find(copList, TRUE);
+    if (!r || r->count >= MAX_UCOP_PAIRS) return;
+    ULONG addr = (ULONG)(uintptr_t)destination;
+    UWORD reg = (UWORD)(addr & 0x01FEU);
+    r->pairs[r->count * 2U + 0U] = reg;
+    r->pairs[r->count * 2U + 1U] = (UWORD)(data & 0xFFFFU);
+    r->count++;
+}
+
+void CWait(APTR copList, LONG v, LONG h) {
+    ucop_rec_t *r = ucop_find(copList, TRUE);
+    if (!r || r->count >= MAX_UCOP_PAIRS) return;
+    UWORD ir1 = (UWORD)(((ULONG)(v & 0xFFL) << 8) | (ULONG)(h & 0xFEL) | 1U);
+    r->pairs[r->count * 2U + 0U] = ir1;
+    r->pairs[r->count * 2U + 1U] = 0xFFFEU;
+    r->count++;
+}
 
 /* VideoControl moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 

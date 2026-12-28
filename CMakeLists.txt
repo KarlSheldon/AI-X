@@ -42,6 +42,13 @@ if(BUILD_HOST_TESTS)
     endif()
     add_test(NAME mc68060_jit_equiv_and_bench COMMAND test_m68060_jit)
 
+    add_executable(test_chipset_hle
+        cpu_m68060/chipset/amiga_chipset_hle.c
+        tests/cpu_m68060/test_chipset_hle.c
+    )
+    target_include_directories(test_chipset_hle PRIVATE cpu_m68060/include)
+    add_test(NAME amiga_chipset_hle COMMAND test_chipset_hle)
+
     add_executable(run_68060_host
         cpu_m68060/core/cpu_060.c
         cpu_m68060/fpu/fpu_soft80.c
@@ -186,7 +193,7 @@ if(BUILD_HOST_TESTS)
     endif()
 
     if(MSVC)
-        foreach(_t test_m68060 test_m68060_jit run_68060_host fs_host_tool test_workbench_subsystems test_tcpip_stack elf2hunk flexcat)
+        foreach(_t test_m68060 test_m68060_jit test_chipset_hle run_68060_host fs_host_tool test_workbench_subsystems test_tcpip_stack elf2hunk flexcat)
             target_compile_definitions(${_t} PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
             target_compile_options(${_t} PRIVATE /W3 /wd4244 /wd4267)
         endforeach()
@@ -293,6 +300,7 @@ if(BUILD_UEFI_TARGET)
         cpu_m68060/jit/jit_x86_64.c
         cpu_m68060/paravirt/paravirt_bridge.c
         cpu_m68060/paravirt/pv_hmem.c
+        cpu_m68060/chipset/amiga_chipset_hle.c
     )
     file(GLOB UK_HDRS
         ${CMAKE_SOURCE_DIR}/host_ukernel/include/*.h

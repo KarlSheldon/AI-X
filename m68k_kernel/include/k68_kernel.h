@@ -40,6 +40,21 @@
 #define K_X64_CAP_IPC   (1U << 4)
 #define K_X64_CAP_ARX   (1U << 5)
 
+#define KPV_CHIPSET_BASE   0xFF00F000U
+#define KPV_CS_CMD         0x00U
+#define KPV_CS_CTL         0x04U
+#define KPV_CS_STATUS      0x08U
+#define KPV_CS_VBEAM       0x0CU
+#define KPV_CS_JOY0        0x10U
+#define KPV_CS_JOY1        0x14U
+#define KPV_CS_LASTKEY     0x18U
+#define KPV_CS_KEYMAP0     0x1CU
+#define KPV_CS_ARG0        0x2CU
+#define KPV_CS_ARG1        0x30U
+#define KPV_CS_ARG2        0x34U
+#define KPV_CS_ARG3        0x38U
+#define KPV_CS_RES         0x3CU
+
 #define KPV_CPUCTL_MAGIC     0x00U
 #define KPV_CPUCTL_PROFILE   0x04U
 #define KPV_CPUCTL_COMPAT    0x08U

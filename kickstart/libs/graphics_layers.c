@@ -2683,6 +2683,7 @@ BOOL ClearRectRegion(struct Region *region, const struct Rectangle *rect) {
 }
 
 /* ==================== OCS/ECS $00DFF000 Software Blitter Engine ==================== */
+#ifndef PFS3_FREESTANDING
 static inline uint16_t blt_r16(volatile const UBYTE *regs, uint32_t off) {
     return (uint16_t)(((uint16_t)regs[off] << 8) | (uint16_t)regs[off + 1U]);
 }
@@ -2969,6 +2970,18 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
     g_blt_zero = (all_zero != 0U) ? TRUE : FALSE;
     return 1;
 }
+#else
+BOOL gfx_hw_blt_zero_flag(void) {
+    return ((*(volatile UWORD *)(uintptr_t)0x00DFF002U) & 0x2000U) != 0U;
+}
+int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
+    (void)ptr_base;
+    if (!regs) return 0;
+    /* Host HLE Blitter executes synchronously on BLTSIZE/BLTSIZH write; sync via DMACONR read */
+    (void)*(volatile UWORD *)(uintptr_t)0x00DFF002U;
+    return 1;
+}
+#endif
 
 void gfx_flush_hw_blitter(void) {
 #ifdef PFS3_FREESTANDING

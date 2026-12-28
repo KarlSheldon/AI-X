@@ -30,9 +30,11 @@ CPU_SRCS=(
   cpu_m68060/fpu/fline_060.c
   cpu_m68060/mmu/mmu_060.c
   cpu_m68060/jit/jit_x86_64.c
+  cpu_m68060/chipset/amiga_chipset_hle.c
   host_ukernel/drivers/gpu_hw_common.c
   tests/cpu_m68060/test_m68060.c
   tests/cpu_m68060/test_m68060_jit.c
+  tests/cpu_m68060/test_chipset_hle.c
   tests/cpu_m68060/run_68060_host.c
 )
 FS_SRCS=(
@@ -252,7 +254,7 @@ for f in host_files:
             print(f"FAIL: unguarded POSIX API in {f}:{i}: {line}", file=sys.stderr)
             fail = 1
 
-# 4. Verify all 7 add_test() entries in CMakeLists.txt are outside if(UNIX)
+# 4. Verify all 8 add_test() entries in CMakeLists.txt are outside if(UNIX)
 cmake_lines = pathlib.Path("CMakeLists.txt").read_text().splitlines()
 if_stack = []
 test_count = 0
@@ -268,13 +270,13 @@ for i, line in enumerate(cmake_lines, 1):
         if any(if_stack):
             print(f"FAIL: add_test inside if(UNIX) at CMakeLists.txt:{i}: {line}", file=sys.stderr)
             fail = 1
-if test_count != 7:
-    print(f"FAIL: expected 7 add_test() entries in CMakeLists.txt, found {test_count}", file=sys.stderr)
+if test_count != 8:
+    print(f"FAIL: expected 8 add_test() entries in CMakeLists.txt, found {test_count}", file=sys.stderr)
     fail = 1
 
 if fail:
     sys.exit(1)
-print(f"[MSVC-COMPAT] Static audits PASSED (0 __attribute__, 0 unguarded POSIX APIs, {test_count}/7 add_test outside if(UNIX))")
+print(f"[MSVC-COMPAT] Static audits PASSED (0 __attribute__, 0 unguarded POSIX APIs, {test_count}/8 add_test outside if(UNIX))")
 PY
 
 if [[ "$FAIL" -ne 0 ]]; then

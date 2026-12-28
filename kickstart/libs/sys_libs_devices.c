@@ -1173,6 +1173,19 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case 9U /* GPD_READEVENT */:
                 io->io_Actual = 0;
+                if (io->io_Data && io->io_Length >= 22U) {
+                    UBYTE *ev = (UBYTE *)io->io_Data;
+                    k68_memset(ev, 0, 22U);
+                    ULONG jp = pv_r32(KPV_CHIPSET_BASE + (u == 0 ? KPV_CS_JOY0 : KPV_CS_JOY1));
+                    ev[4] = (u == 0) ? 2U : 1U; /* IECLASS_RAWMOUSE / IECLASS_RAWKEY */
+                    UWORD code = 0x00FFU; /* IECODE_NOBUTTON */
+                    if (jp & (1U << 22)) code = 0x68U; /* LBUTTON */
+                    else if (jp & (1U << 23)) code = 0x69U; /* RBUTTON */
+                    fs_wr16be(ev + 6, code);
+                    fs_wr16be(ev + 10, (UWORD)(jp & 0xFFU));
+                    fs_wr16be(ev + 12, (UWORD)((jp >> 8) & 0xFFU));
+                    io->io_Actual = 22U;
+                }
                 return 0;
             case 10U /* GPD_ASKCTYPE */:
                 if (io->io_Data && io->io_Length >= 1U) {
@@ -1685,15 +1698,22 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             }
             case 10U /* ADCMD_SETPREC */:
                 return 0;
-            case 11U /* ADCMD_FINISH */:
-                pv_w32(KPV_AUD_BASE + 0x00, 4);
+            case 11U /* ADCMD_FINISH */: {
+                UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, mask ? (ULONG)mask : 0x0FU);
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 7U);
                 return 0;
+            }
             case 12U /* ADCMD_PERVOL */:
                 if (ior->io_Message.mn_Length >= 46U) {
                     UWORD p = fs_rd16be(raw + 42);
                     UWORD v = fs_rd16be(raw + 44);
                     if (p) g_aud_per = p;
                     g_aud_vol = (v <= 64U) ? v : 64U;
+                    UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, mask ? (ULONG)mask : 0x01U);
+                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, ((ULONG)g_aud_per << 16) | (ULONG)g_aud_vol);
+                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 8U);
                 }
                 return 0;
             case 13U /* ADCMD_LOCK */:
@@ -1716,25 +1736,21 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     if (!period) period = g_aud_per;
                     if (vol > 64U) vol = g_aud_vol;
                     if (s8 && len > 0U) {
+                        UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
+                        if (mask == 0U) mask = 1U;
+                        ULONG pa = k68_pv_buf_to_pa(s8);
                         ULONG plen = (len > 65536U) ? 65536U : len;
-                        UBYTE *u8 = (UBYTE *)k68_malloc(plen);
-                        if (u8) {
-                            for (ULONG i = 0; i < plen; i++) {
-                                int smp = ((int)s8[i] * (int)vol) / 64;
-                                u8[i] = (UBYTE)(smp + 128);
+                        for (int c = 0; c < 4; c++) {
+                            if (mask & (1U << c)) {
+                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, (ULONG)c);
+                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, pa);
+                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG2, plen);
+                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG3, ((ULONG)period << 16) | (ULONG)vol);
+                                pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 6U);
                             }
-                            ULONG rate = (period >= 74U && period <= 886U) ? (3546895U / (ULONG)period) : 11025U;
-                            if (rate < 4000U) rate = 4000U;
-                            if (rate > 48000U) rate = 48000U;
-                            pv_w32(KPV_AUD_BASE + 0x04, rate);
-                            pv_w32(KPV_AUD_BASE + 0x08, (1U << 8) | 8U);
-                            pv_w32(KPV_AUD_BASE + 0x00, 1);
-                            pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(u8));
-                            pv_w32(KPV_AUD_BASE + 0x10, plen);
-                            pv_w32(KPV_AUD_BASE + 0x00, 2);
-                            pv_w32(KPV_AUD_BASE + 0x00, 3);
-                            k68_free(u8);
                         }
+                        pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, 512U);
+                        pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 4U);
                     }
                 }
                 return 0;
@@ -1742,7 +1758,11 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case CMD_FLUSH:
             case CMD_RESET:
             case CMD_START:
-                if (raw_cmd != CMD_START) pv_w32(KPV_AUD_BASE + 0x00, 4);
+                if (raw_cmd != CMD_START) {
+                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, 0x0FU);
+                    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 7U);
+                    pv_w32(KPV_AUD_BASE + 0x00, 4);
+                }
                 return 0;
             case NSCMD_DEVICEQUERY: {
                 static const UWORD cmds[] = {
@@ -1901,7 +1921,12 @@ UWORD potgo_AllocPotBits(ULONG bits) {
 void  potgo_FreePotBits(ULONG bits) {
     g_potgo_alloc &= (UWORD)~(bits & 0xFFFFU);
 }
-void  potgo_WritePotgo(ULONG word, ULONG mask) { g_potgo_bits = (g_potgo_bits & ~mask) | (word & mask); }
+void  potgo_WritePotgo(ULONG word, ULONG mask) {
+    g_potgo_bits = (g_potgo_bits & ~mask) | (word & mask);
+#ifdef PFS3_FREESTANDING
+    *(volatile UWORD *)(uintptr_t)0x00DFF034U = (UWORD)(g_potgo_bits & 0xFFFFU);
+#endif
+}
 
 static APTR  g_cia_vec[5];
 static UBYTE g_cia_mask = 0;
@@ -1911,12 +1936,18 @@ APTR  cia_AddICRVector(LONG icrBit, APTR interrupt) {
     if (g_cia_vec[icrBit]) return g_cia_vec[icrBit];
     g_cia_vec[icrBit] = interrupt;
     g_cia_mask |= (UBYTE)(1U << icrBit);
+#ifdef PFS3_FREESTANDING
+    *(volatile UBYTE *)(uintptr_t)0x00BFED01U = (UBYTE)(0x80U | (1U << icrBit));
+#endif
     return NULL;
 }
 void  cia_RemICRVector(LONG icrBit, APTR interrupt) {
     if (icrBit >= 0 && icrBit < 5 && g_cia_vec[icrBit] == interrupt) {
         g_cia_vec[icrBit] = NULL;
         g_cia_mask &= (UBYTE)~(1U << icrBit);
+#ifdef PFS3_FREESTANDING
+        *(volatile UBYTE *)(uintptr_t)0x00BFED01U = (UBYTE)(1U << icrBit);
+#endif
     }
 }
 static WORD cia_mask_op(UBYTE *reg, LONG mask) {
@@ -1925,7 +1956,12 @@ static WORD cia_mask_op(UBYTE *reg, LONG mask) {
     else if (mask)    *reg &= (UBYTE)~(mask & 0x1FL);
     return old;
 }
-WORD  cia_AbleICR(LONG mask) { return cia_mask_op(&g_cia_mask, mask); }
+WORD  cia_AbleICR(LONG mask) {
+#ifdef PFS3_FREESTANDING
+    *(volatile UBYTE *)(uintptr_t)0x00BFED01U = (UBYTE)(mask & 0x9FL);
+#endif
+    return cia_mask_op(&g_cia_mask, mask);
+}
 WORD  cia_SetICR(LONG mask)  { return cia_mask_op(&g_cia_icr, mask); }
 
 static UBYTE g_disk_alloc = 0;
@@ -2005,10 +2041,60 @@ void exp_SetCurrentBinding(APTR cb, ULONG sz) {
 
 /* ==================== lowlevel.library v40.1 ==================== */
 static ULONG g_ll_last_ms = 0;
-ULONG ll_ReadJoyPort(ULONG port) { (void)port; return 0; } /* JP_TYPE_NOTAVAIL */
+typedef struct ll_int_slot {
+    APTR  routine;
+    APTR  data;
+    ULONG interval;
+    UBYTE used;
+    UBYTE active;
+    UBYTE cont;
+    UBYTE pad;
+} ll_int_slot_t;
+static ll_int_slot_t g_ll_tmr[4], g_ll_kb[4], g_ll_vb[4];
+
+static APTR ll_alloc_slot(ll_int_slot_t *arr, APTR r, APTR d) {
+    if (!r) return NULL;
+    for (int i = 0; i < 4; i++) {
+        if (!arr[i].used) {
+            arr[i].routine = r; arr[i].data = d;
+            arr[i].interval = 0; arr[i].used = 1;
+            arr[i].active = 0; arr[i].cont = 0;
+            return &arr[i];
+        }
+    }
+    return NULL;
+}
+static void ll_free_slot(ll_int_slot_t *arr, APTR h) {
+    for (int i = 0; i < 4; i++) {
+        if (h == &arr[i]) { arr[i].used = 0; arr[i].active = 0; arr[i].routine = NULL; }
+    }
+}
+
+ULONG ll_ReadJoyPort(ULONG port) {
+    if (port == 0U) return pv_r32(KPV_CHIPSET_BASE + KPV_CS_JOY0);
+    if (port == 1U) return pv_r32(KPV_CHIPSET_BASE + KPV_CS_JOY1);
+    return 0U;
+}
 UBYTE ll_GetLanguageSelection(void) { return 1; } /* LANG_ENGLISH */
-ULONG ll_GetKey(void) { return 0xFFFFFFFFU; }
-void  ll_QueryKeys(APTR queryArr, ULONG arrSize) { if (queryArr && arrSize) k68_memset(queryArr, 0, arrSize * 4U); }
+ULONG ll_GetKey(void) {
+    return pv_r32(KPV_CHIPSET_BASE + KPV_CS_LASTKEY);
+}
+void ll_QueryKeys(APTR queryArr, ULONG arrSize) {
+    if (!queryArr || !arrSize) return;
+    ULONG kmap[4];
+    for (int i = 0; i < 4; i++) {
+        kmap[i] = pv_r32(KPV_CHIPSET_BASE + KPV_CS_KEYMAP0 + (ULONG)(i * 4));
+    }
+    UBYTE *raw = (UBYTE *)queryArr;
+    for (ULONG i = 0; i < arrSize; i++) {
+        UWORD code = fs_rd16be(raw + i * 4U);
+        UWORD pressed = 0U;
+        if (code < 128U) {
+            pressed = (kmap[code >> 5] & (1U << (code & 31U))) ? 1U : 0U;
+        }
+        fs_wr16be(raw + i * 4U + 2U, pressed);
+    }
+}
 ULONG ll_ElapsedTime(struct EClockVal *ctx) {
     ULONG now = pv_r32(KPV_RTC_BASE + 0x08);
     ULONG diff = now - g_ll_last_ms;
@@ -2017,14 +2103,26 @@ ULONG ll_ElapsedTime(struct EClockVal *ctx) {
     return (ULONG)((diff * 65536ULL) / 1000ULL);
 }
 ULONG ll_SystemControlA(const struct TagItem *tags) { (void)tags; return 0; }
-APTR  ll_AddTimerInt(APTR intRoutine, APTR intData) { (void)intRoutine; (void)intData; return NULL; }
-void  ll_RemTimerInt(APTR h) { (void)h; }
-void  ll_StartTimerInt(APTR h, ULONG timeInterval, BOOL continuous) { (void)h; (void)timeInterval; (void)continuous; }
-void  ll_StopTimerInt(APTR h) { (void)h; }
-APTR  ll_AddKBInt(APTR r, APTR d) { (void)r; (void)d; return NULL; }
-void  ll_RemKBInt(APTR h) { (void)h; }
-APTR  ll_AddVBlankInt(APTR r, APTR d) { (void)r; (void)d; return NULL; }
-void  ll_RemVBlankInt(APTR h) { (void)h; }
+APTR  ll_AddTimerInt(APTR intRoutine, APTR intData) { return ll_alloc_slot(g_ll_tmr, intRoutine, intData); }
+void  ll_RemTimerInt(APTR h) { ll_free_slot(g_ll_tmr, h); }
+void  ll_StartTimerInt(APTR h, ULONG timeInterval, BOOL continuous) {
+    for (int i = 0; i < 4; i++) {
+        if (h == &g_ll_tmr[i] && g_ll_tmr[i].used) {
+            g_ll_tmr[i].interval = timeInterval;
+            g_ll_tmr[i].cont = continuous ? 1U : 0U;
+            g_ll_tmr[i].active = 1U;
+        }
+    }
+}
+void  ll_StopTimerInt(APTR h) {
+    for (int i = 0; i < 4; i++) {
+        if (h == &g_ll_tmr[i]) g_ll_tmr[i].active = 0U;
+    }
+}
+APTR  ll_AddKBInt(APTR r, APTR d) { return ll_alloc_slot(g_ll_kb, r, d); }
+void  ll_RemKBInt(APTR h) { ll_free_slot(g_ll_kb, h); }
+APTR  ll_AddVBlankInt(APTR r, APTR d) { return ll_alloc_slot(g_ll_vb, r, d); }
+void  ll_RemVBlankInt(APTR h) { ll_free_slot(g_ll_vb, h); }
 
 /* ==================== nonvolatile.library v40.1 (backed by ENVARC:NV/) ==================== */
 static void nv_build_path(const char *app, const char *item, char *out, size_t sz) {

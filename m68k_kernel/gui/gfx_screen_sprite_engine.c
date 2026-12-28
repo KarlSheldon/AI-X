@@ -1122,6 +1122,10 @@ ULONG MrgCop(APTR view) {
 
 void LoadView(APTR view) {
     g_active_view = (struct View *)view;
+#ifdef PFS3_FREESTANDING
+    extern void gfx_sync_view_to_chipset(APTR view);
+    gfx_sync_view_to_chipset(view);
+#endif
     if (!view) return;
     struct View *v = (struct View *)view;
     struct BitMap *dst = gfx_get_screen_bm();
