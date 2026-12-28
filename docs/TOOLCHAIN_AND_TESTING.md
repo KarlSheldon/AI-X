@@ -518,4 +518,26 @@ Added three clean-room on-disk Amiga Hunk shared libraries (**0 B ROM cost**, st
 - Real Aminet **`AmigaTEd`** (`AmigaTEd48.lha`, `DeckBrowser v3.006`) → opened cleanly (`0` faults)
 - Host checks: `ninja -C build/linux-full` (`29` on-disk Aminet `.library` files staged, 0 C warnings), `ctest` (`6/6`), `./scripts/test_msvc_compat.sh` (`PASS`)
 
+### Clean-Room Aminet-Compatible Device Handlers + `fifo.library` & `filesysbox.library` (31 On-Disk Aminet Libraries)
+
+Scanned Aminet m68k handler packages (`KingCON`, `ViNCEd`, `APipe`, `AWNPipe`, `Device-Handler`, `MEM-Handler`, `ID-Handler`, `NOP-Handler`, `inet-handler`, `HTTP`/`HTTPS`/`URL`, `FTP-Handler`, `AHI-Handler`, `MIDI-Handler`, `Spool`/`Plot-Handler`, `root-handler`, `fifo.library`, `filesysbox.library`) and implemented clean-room compatible versions keeping `.extrom` within budget:
+
+- **Kernel handlers (`m68k_kernel/dos/dos_aminet_handlers.{h,c}`, linked into `.text` ROM; minimal hooks in `kickstart/libs/dos_lib.c` with 1-based `ext_id`):**
+  - Console aliases: `KCON:`, `KRAW:`, `VNC:`, `VCON:`, `VRAW:`, `NEWCON:`
+  - Bit-bucket / print aliases: `NOP:`, `SPOOL:`, `PS:`, `PDF:` (flushes real jobs to `prn_write_job`)
+  - IPC / command pipes: `APIPE:` (command stdout capture / stdin spool), `AWNPIPE:` (named bidirectional ring buffer + ARexx GUI directive `"ok\n"` ack)
+  - System / expert: `ID:` (monotonic 16-digit zero-padded ID), `MEM:` (`MEM:<LEN>[/<ADDR>]`, dec/oct/`0x`/`$`, read-only Kickstart ROM protection), `DEV:` (raw sector access via `fs_bdev_t`, write-protected `DH*`), `ROOT:` (`Lock`/`Examine`/`ExNext` virtual volume & assign directory)
+  - Network / media: `INET:` (alias for `TCP:`), `HTTPS:` / `URL:` (via `net_http_get`), `FTP:` (passive `USER`/`PASS`/`TYPE I`/`PASV`/`RETR`), `AHI:` (with short `B/`/`C/`/`F/` flags), `MIDI:` (Note On & SysEx forwarding to `midi_subsystem.c`)
+- **On-disk companion libraries (`libs/aminet/`, 0 B ROM cost → `31` staged in `SYS:Libs/`):**
+  - `fifo.library` v38.4 (`libs/aminet/fifo_lib.c`, `ndk/include_h/libraries/fifo.h`, 6 LVOs `-30..-60`)
+  - `filesysbox.library` v54.2 (`libs/aminet/filesysbox_lib.c`, `ndk/include_h/libraries/filesysbox.h`, 14 LVOs `-30..-108`)
+- **`SYS:L/` & `DOSDrivers/` staging (`image/build_wb_assets.py`):** Added `$VER:` descriptors in `SYS:L/` and DOSDrivers under `DEVS:DOSDrivers/` and `SYS:Storage/DOSDrivers/` (including templates for `DEV`, `HTTPS`, `PS`, `PDF`, `MS0`, `NTFS0`, `SMB0`, `NFS0`).
+
+**ROM Budget & Host/QEMU Verification (`0` `[68060 MMU FAULT]`):**
+- ROM budget: `.extrom` = `1,044,142 / 1,048,576 B` (`4,434 B` free), `.text` = `505,960 B`, `.data` = `3,408 B` (`14,920 B` free in `.text+.data`), `.bss` = `1,325,572 B`
+- `ninja -C build/linux-full`: **PASS** (`31` on-disk Aminet `.library` files staged, 0 C warnings)
+- `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS** (`3.08s`); `./scripts/test_msvc_compat.sh`: **PASS**
+- Live QEMU (`Version`, `htest` probe, CLI checks): **11/11 PASS** — `fifo.library 38.4`, `filesysbox.library 54.2`, `KCON:/KRAW:/VNC:`, `NOP:`, `ID:` (`0000000000000003`), `MEM:` (`002F0000 00F80040 FFFFFFFF FFFFFFFF` + ROM write-protect), `DEV:` (raw `DH0` read + write-protect), `APIPE:` (`APIPE:Version`), `AWNPIPE:`, `AHI:/MIDI:/SPOOL:` (`[PRN-KMOD] Job #1 flushed`), `ROOT:` (`Lock`/`Examine`/`ExNext`). *(Note: the shell's internal `Dir` command uses `vfs_readdir` directly rather than `dos_Lock`/`Examine`/`ExNext`, so `Dir ROOT:` falls back to `SYS:` while AmigaDOS API callers list all volumes/assigns.)*
+
+
 

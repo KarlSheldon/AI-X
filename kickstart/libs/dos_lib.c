@@ -7,6 +7,7 @@
 #include "utility/date.h"
 #include "devices/narrator_synth.h"
 #include "k68_net.h"
+#include "../../m68k_kernel/dos/dos_aminet_handlers.h"
 
 #define DOS_MAX_FHS     128
 #define DOS_MAX_LOCKS   128
@@ -96,6 +97,7 @@ typedef struct dos_fh {
     uint8_t  aud_ch;
     uint32_t aud_rate;
     int      sock_fd;
+    int      ext_id;
 } dos_fh_t;
 
 static uint32_t g_dos_rng_state = 0xA5A55A5AU;
@@ -132,6 +134,7 @@ typedef struct dos_lock {
     /* Clean-room fields after 20-byte NDK prefix */
     uint32_t     magic;
     int          in_use;
+    int          is_root;
     LONG         mode;
     char         path[192];
     fs_dirent_t *entries;
@@ -349,6 +352,7 @@ BPTR dos_Open(const char *name, LONG mode) {
     fh->mode = (int)mode;
     fh->unget_ch = -1;
     fh->owns_close = 1;
+    fh->ext_id = 0;
 
     if (k68_stricmp(name, "NIL:") == 0 || k68_stricmp(name, "NULL:") == 0) {
         fh->is_nil = 1;
@@ -419,22 +423,22 @@ BPTR dos_Open(const char *name, LONG mode) {
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
-    if (k68_strnicmp(name, "AUDIO:", 6) == 0) {
+    if (k68_strnicmp(name, "AUDIO:", 6) == 0 || k68_strnicmp(name, "AHI:", 4) == 0) {
         fh->dev_kind = 4U;
         fh->aud_rate = NARRATOR_SAMPLE_RATE;
         fh->aud_bits = 16U;
         fh->aud_ch = 1U;
-        const char *opt = name + 6;
+        const char *opt = (name[1] == 'H' || name[1] == 'h') ? (name + 4) : (name + 6);
         while (*opt) {
-            if (k68_strnicmp(opt, "FREQUENCY/", 10) == 0) {
-                opt += 10; uint32_t v = 0;
+            if (k68_strnicmp(opt, "FREQUENCY/", 10) == 0 || k68_strnicmp(opt, "F/", 2) == 0) {
+                opt += (opt[1] == '/') ? 2 : 10; uint32_t v = 0;
                 while (*opt >= '0' && *opt <= '9') v = v * 10U + (uint32_t)(*opt++ - '0');
                 if (v >= 4000U && v <= 48000U) fh->aud_rate = v;
-            } else if (k68_strnicmp(opt, "BITS/", 5) == 0) {
-                opt += 5;
+            } else if (k68_strnicmp(opt, "BITS/", 5) == 0 || k68_strnicmp(opt, "B/", 2) == 0) {
+                opt += (opt[1] == '/') ? 2 : 5;
                 fh->aud_bits = (opt[0] == '8') ? 8U : 16U;
-            } else if (k68_strnicmp(opt, "CHANNELS/", 9) == 0) {
-                opt += 9;
+            } else if (k68_strnicmp(opt, "CHANNELS/", 9) == 0 || k68_strnicmp(opt, "C/", 2) == 0) {
+                opt += (opt[1] == '/') ? 2 : 9;
                 fh->aud_ch = (opt[0] == '2') ? 2U : 1U;
             } else opt++;
         }
@@ -443,8 +447,8 @@ BPTR dos_Open(const char *name, LONG mode) {
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
-    if (k68_strnicmp(name, "TCP:", 4) == 0) {
-        const char *hp = name + 4;
+    if (k68_strnicmp(name, "TCP:", 4) == 0 || k68_strnicmp(name, "INET:", 5) == 0) {
+        const char *hp = (name[0] == 'I' || name[0] == 'i') ? (name + 5) : (name + 4);
         char host[96]; size_t hi = 0;
         while (*hp && *hp != '/' && *hp != ':' && hi + 1 < sizeof(host)) host[hi++] = *hp++;
         host[hi] = '\0';
@@ -553,6 +557,26 @@ BPTR dos_Open(const char *name, LONG mode) {
         dos_set_ioerr(0);
         return MKBADDR(fh);
     }
+    {
+        int ec = 0, er = 0, en = 0, ep = 0;
+        uint64_t esz = 0;
+        int eid = dos_ext_open(name, mode, &ec, &er, &en, &ep, &esz);
+        if (eid == -3) { fh->in_use = 0; return 0; }
+        if (eid == -2) {
+            if (en) { fh->is_nil = 1; fh->fh_Port = NULL; fh->fh_Type = NULL; }
+            else if (ec) { fh->is_console = 1; fh->is_raw = er; fh->fh_Port = (struct MsgPort *)(uintptr_t)0xFFFFFFFFUL; fh->fh_Type = (struct MsgPort *)dos_GetConsoleTask(); }
+            else if (ep) { fh->is_prt = 1; fh->fh_Port = NULL; fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask(); }
+            dos_set_ioerr(0);
+            return MKBADDR(fh);
+        }
+        if (eid >= 0) {
+            fh->ext_id = eid + 1;
+            fh->size = esz;
+            fh->fh_Port = NULL;
+            fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
+            return MKBADDR(fh);
+        }
+    }
     fh->fh_Port = NULL;
     fh->fh_Type = (struct MsgPort *)dos_GetFileSysTask();
     char px[192];
@@ -619,7 +643,10 @@ BPTR dos_Open(const char *name, LONG mode) {
 BOOL dos_Close(BPTR fh_b) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
-    if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
+    if (fh->ext_id > 0) {
+        dos_ext_close(fh->ext_id - 1);
+        fh->ext_id = 0;
+    } else if ((fh->is_pipe || fh->is_queue) && fh->pipe_id >= 0 && fh->pipe_id < DOS_MAX_PIPES) {
         dos_pipe_t *p = &g_pipes[fh->pipe_id];
         if (fh->mode == MODE_NEWFILE && p->writers > 0) p->writers--;
         else if (fh->mode == MODE_OLDFILE && p->readers > 0) p->readers--;
@@ -692,6 +719,7 @@ LONG dos_Read(BPTR fh_b, APTR buf, LONG len) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh || !buf || len < 0) { dos_set_ioerr(ERR_OBJECT_WRONG_TYPE); return -1; }
     if (len == 0) return 0;
+    if (fh->ext_id > 0) return dos_ext_read(fh->ext_id - 1, buf, len, &fh->pos, &fh->eof);
     if (fh->is_nil || fh->is_prt || fh->is_par || fh->is_speak || fh->dev_kind == 4U) { fh->eof = 1; return 0; }
     uint8_t *dst = (uint8_t *)buf;
     if (fh->dev_kind == 1U) { k68_memset(dst, 0, (size_t)len); dos_set_ioerr(0); return len; }
@@ -783,6 +811,7 @@ LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh || !buf || len < 0) { dos_set_ioerr(ERR_OBJECT_WRONG_TYPE); return -1; }
     if (len == 0) return 0;
+    if (fh->ext_id > 0) return dos_ext_write(fh->ext_id - 1, buf, len, &fh->pos);
     if (fh->is_nil || fh->dev_kind == 1U) return len;
     const uint8_t *src = (const uint8_t *)buf;
     if (fh->dev_kind == 2U) {
@@ -846,6 +875,7 @@ LONG dos_Write(BPTR fh_b, CONST_APTR buf, LONG len) {
 LONG dos_Seek(BPTR fh_b, LONG pos, LONG mode) {
     dos_fh_t *fh = fh_from_bptr(fh_b);
     if (!fh) { dos_set_ioerr(ERR_INVALID_LOCK); return -1; }
+    if (fh->ext_id > 0) return dos_ext_seek(fh->ext_id - 1, pos, mode, &fh->pos, fh->size);
     if (fh->is_console || fh->is_nil || fh->is_pipe || fh->is_queue ||
         fh->is_ser || fh->is_aux || fh->is_prt || fh->is_par || fh->is_speak ||
         (fh->dev_kind >= 1U && fh->dev_kind <= 5U)) return 0;
@@ -1026,22 +1056,31 @@ static BPTR dos_volume_bptr_for_path(const char *px);
 
 BPTR dos_Lock(const char *name, LONG mode) {
     if (!g_locks) dos_lib_init();
+    int is_root = dos_ext_is_root_path(name);
     char px[192];
-    resolve_dos_path(name, px, sizeof(px));
     fs_stat_t st;
-    if (vfs_stat(px, &st) != 0) { dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0; }
+    if (is_root) {
+        k68_strcpy(px, "ROOT:");
+        k68_memset(&st, 0, sizeof(st));
+        st.mode = FS_MODE_IFDIR | 0555U;
+        st.ino = 0x726F6F74U;
+    } else {
+        resolve_dos_path(name, px, sizeof(px));
+        if (vfs_stat(px, &st) != 0) { dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return 0; }
+    }
     for (int i = 0; i < DOS_MAX_LOCKS; i++) {
         if (!g_locks[i].in_use) {
             dos_lock_t *lk = &g_locks[i];
             k68_memset(lk, 0, sizeof(*lk));
             lk->magic = 0x444C4B31U;
             lk->in_use = 1;
+            lk->is_root = is_root;
             lk->mode = mode;
             extern APTR dos_GetFileSysTask(void);
             lk->fl_Key = (LONG)(st.ino ? st.ino : (uint32_t)(i + 1));
             lk->fl_Access = mode;
             lk->fl_Task = (struct MsgPort *)dos_GetFileSysTask();
-            lk->fl_Volume = dos_volume_bptr_for_path(px);
+            lk->fl_Volume = is_root ? 0 : dos_volume_bptr_for_path(px);
             k68_strncpy(lk->path, px, sizeof(lk->path) - 1);
             dos_set_ioerr(0);
             return MKBADDR(lk);
@@ -1124,6 +1163,22 @@ BOOL dos_Examine(BPTR lock_b, APTR fib_p) {
     dos_lock_t *lk = lock_from_bptr(lock_b);
     if (!lk || !fib_p) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
     fs_stat_t st;
+    if (lk->is_root) {
+        k68_memset(&st, 0, sizeof(st));
+        st.mode = FS_MODE_IFDIR | 0555U;
+        st.ino = 0x726F6F74U;
+        fill_fib_from_stat((uint8_t *)fib_p, "ROOT", &st, 0x726F6F74U);
+        if (lk->entries) { k68_free(lk->entries); lk->entries = NULL; }
+        lk->ent_count = 0; lk->ent_idx = 0;
+        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+        if (ents) {
+            int n = dos_ext_root_fill_entries(ents, 128);
+            if (n > 0) { lk->entries = ents; lk->ent_count = n; }
+            else k68_free(ents);
+        }
+        dos_set_ioerr(0);
+        return TRUE;
+    }
     if (vfs_stat(lk->path, &st) != 0) { dos_set_ioerr(ERR_OBJECT_NOT_FOUND); return FALSE; }
     const char *base = lk->path;
     for (const char *s = lk->path; *s; s++) if (*s == '/' && s[1]) base = s + 1;
@@ -1152,6 +1207,13 @@ BOOL dos_ExNext(BPTR lock_b, APTR fib_p) {
     fs_dirent_t *e = &lk->entries[lk->ent_idx++];
     fs_stat_t st;
     k68_memset(&st, 0, sizeof(st));
+    if (lk->is_root) {
+        st.mode = FS_MODE_IFDIR | 0555U;
+        st.ino = e->ino;
+        fill_fib_from_stat((uint8_t *)fib_p, e->name, &st, e->ino);
+        dos_set_ioerr(0);
+        return TRUE;
+    }
     char full[256];
     k68_strcpy(full, lk->path);
     size_t pl = k68_strlen(full);
@@ -2785,6 +2847,7 @@ static void dos_rebuild_doslist(void) {
             dos_dl_push(k_handlers[i].name, 0L, t, 0);
         }
     }
+    dos_ext_push_doslist(dos_dl_push, dos_dl_has_dev, con_t, fs_t);
 
     /* 3. Dynamically mounted DOSDrivers / MountList entries */
     if (g_mounted_devs) {
@@ -2871,6 +2934,7 @@ void dos_FreeDosEntry(APTR dlist) {
 
 BOOL dos_IsFileSystem(const char *name) {
     if (!name) return FALSE;
+    if (dos_ext_is_nonfs(name)) return FALSE;
     if (k68_strnicmp(name, "CON:", 4) == 0 || k68_strnicmp(name, "RAW:", 4) == 0 ||
         k68_strnicmp(name, "CONSOLE:", 8) == 0 ||
         k68_strnicmp(name, "NIL:", 4) == 0 || k68_strnicmp(name, "NULL:", 5) == 0 ||
@@ -3131,6 +3195,10 @@ APTR dos_DeviceProc(const char *name) {
         dos_set_ioerr(0);
         return NULL;
     }
+    int ext_cls = dos_ext_device_class(dev);
+    if (ext_cls == 1) { dos_set_ioerr(0); return NULL; }
+    if (ext_cls == 2) { dos_set_ioerr(0); return dos_GetConsoleTask(); }
+    if (ext_cls == 3) { dos_set_ioerr(0); return dos_GetFileSysTask(); }
     if (k68_stricmp(dev, "CON") == 0 || k68_stricmp(dev, "RAW") == 0 ||
         k68_stricmp(dev, "CONSOLE") == 0 || k68_stricmp(dev, "AUX") == 0) {
         dos_set_ioerr(0);

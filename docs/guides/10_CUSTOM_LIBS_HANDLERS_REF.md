@@ -40,7 +40,7 @@ Intuition/ReAction/MUI tags: `WFLG_WINDOWMENU`, `WA_WindowMenu`, `WA_ToolbarTop.
 
 ## 2. Clean-Room Aminet Hunk `.library` Ports (`libs/aminet/` — 0 B ROM Cost)
 
-All **25** on-disk Hunk `.library` binaries built from 23 clean-room C modules in `libs/aminet/` (22 in `SYS:Libs/` + 3 XPK compressors in `SYS:Libs/Compressors/`):
+All **31** on-disk Hunk `.library` binaries built from clean-room C modules in `libs/aminet/` (28 in `SYS:Libs/` + 3 XPK compressors in `SYS:Libs/Compressors/`):
 
 | Library | Version | Header | Purpose |
 |---|---|---|---|
@@ -65,25 +65,42 @@ All **25** on-disk Hunk `.library` binaries built from 23 clean-room C modules i
 | `wbstart.library` | `2.x` | `libraries/wbstart.h` | Launch Workbench apps with WBStartup message |
 | `mpega.library` | `2.x` | `libraries/mpega.h` | Clean-room MPEG audio stream decoding |
 | `agl.library` / `aglu.library` / `aglut.library` | `3.x` | `GL/gl.h`, `GL/glu.h`, `GL/glut.h` | Clean-room StormMesa OpenGL/GLU/GLUT subset |
+| `gtlayout.library` | `47.2` | `libraries/gtlayout.h` | GadTools layout engine (44 LVOs `-30..-282`) |
+| `inovamusic.library` | `3.1` | `libraries/inovamusic.h` | MOD/MED/OKTA/OldST/PP20 music player (24 LVOs `-30..-168`) |
+| `candogfx.library` | `1.0` | `libraries/candogfx.h` | ILBM brush/palette/wipe/text helpers (19 LVOs `-30..-138`) |
+| `cando.library` | `3.0` | `libraries/cando.h` | CanDo v3 `FORM DECK` runtime (17 LVOs `-30..-126`) |
+| `fifo.library` | `38.4` | `libraries/fifo.h` | Matt Dillon named FIFO library (6 LVOs `-30..-60`) |
+| `filesysbox.library` | `54.2` | `libraries/filesysbox.h` | FUSE-compatible filesystem layer (14 LVOs `-30..-108`) |
 
 ### Additional Clean-Room NDK Linker Archives & 3rd-Party Headers
 
 - **Archives (`NDK:Lib/`):** `libauto.a`, `libnix_amiga.a`, `libclassact.a`, `libmui.a`.
-- **Headers (`NDK:Include_H/libraries/`):** `reqtools.h`, `openurl.h`, `triton.h`, `gtlayout.h`, `classact.h`.
+- **Headers (`NDK:Include_H/libraries/`):** `reqtools.h`, `openurl.h`, `triton.h`, `gtlayout.h`, `classact.h`, `inovamusic.h`, `candogfx.h`, `cando.h`, `fifo.h`, `filesysbox.h`.
 
-## 3. All 18+ DOS Mount Handlers (`SYS:L/` & `DEVS:DOSDrivers/`)
+## 3. All 32+ DOS Mount Handlers (`SYS:L/` & `DEVS:DOSDrivers/`)
 
 | Handler | Mount Name | Standard / New | Description |
 |---|---|---|---|
 | **`GDrive-Handler`** | `GDRIVE:` (`GD0:`) | **NEW** | Google Drive virtual filesystem (`FS_TYPE_GDRIVE=17`) via `/usr/sbin/gdrived` |
 | **`HTTP-Handler`** | `HTTP:` | **NEW** | Read-only HTTP/HTTPS GET stream (64 KiB spool buffer) |
-| **`TCP-Handler`** | `TCP:` | **NEW** | Direct BSD TCP stream (`TCP:host/port`) |
-| **`AUDIO-Handler`** | `AUDIO:` | **NEW** | Direct PCM audio playback via AHI/Narrator |
+| **`HTTPS-Handler` / `URL-Handler`** | `HTTPS:` / `URL:` | **NEW** | URL-scheme HTTP/HTTPS stream reader (`URL:http://...`) |
+| **`FTP-Handler`** | `FTP:` | **NEW** | Passive FTP `RETR` stream (`FTP:[user:pass@]host[:port]/path`) |
+| **`TCP-Handler` / `INET-Handler`** | `TCP:` / `INET:` | **NEW** | Direct BSD TCP stream (`TCP:host/port`, GeekGadgets `INET:`) |
+| **`AUDIO-Handler` / `AHI-Handler`** | `AUDIO:` / `AHI:` | **NEW** | Direct PCM audio playback (`FREQUENCY/`/`F/`, `BITS/`/`B/`, `CHANNELS/`/`C/`) |
+| **`MIDI-Handler`** | `MIDI:` | **NEW** | Raw MIDI Note On & SysEx stream to `midi_subsystem.c` |
 | **`CLIP-Handler`** | `CLIP:` | **NEW** | Clipboard unit stream I/O (`CLIP:0`) |
-| **`FIFO-Handler`** | `FIFO:` | **NEW** | Named inter-process FIFO streams |
-| **`Null-Handler`** | `NULL:` | **NEW** | Bit-bucket sink/EOF stream (matches `NIL:`) |
+| **`FIFO-Handler`** | `FIFO:` | **NEW** | Named inter-process FIFO streams (paired with `fifo.library`) |
+| **`APipe-Handler`** | `APIPE:` | **NEW** | Command execution pipe (`APIPE:<cmd>` stdout capture / stdin spool) |
+| **`AWNPipe-Handler`** | `AWNPIPE:` | **NEW** | Named bidirectional pipe with ARexx GUI directive `"ok\n"` ack |
+| **`Device-Handler`** | `DEV:` | **NEW** | Raw block device/volume access (`DH*` write-protected by default) |
+| **`MEM-Handler`** | `MEM:` | **NEW** | Raw memory stream `MEM:<LEN>[/<START>]` (dec/oct/`0x`/`$`, ROM write-protected) |
+| **`ID-Handler`** | `ID:` | **NEW** | Monotonic 16-digit zero-padded unique decimal ID generator |
+| **`root-handler`** | `ROOT:` | **NEW** | Virtual directory listing all mounted volumes & assigns (`Lock`/`Examine`/`ExNext`) |
+| **`Spool-Handler`** | `SPOOL:` / `PS:` / `PDF:` | **NEW** | Direct print/PDF spooler streams via `prn_write_job` |
+| **`Null-Handler` / `NOP-Handler`** | `NULL:` / `NOP:` | **NEW** | Bit-bucket sink/EOF stream (matches `NIL:`) |
 | **`RANDOM-Handler`** | `RANDOM:` | **NEW** | PRNG byte stream |
 | **`ZERO-Handler`** | `ZERO:` | **NEW** | Infinite zero-byte stream / sink |
+| **`KingCON-handler` / `ViNCEd-Handler`** | `KCON:` / `KRAW:` / `VNC:` / `VCON:` / `VRAW:` / `NEWCON:` | **Aminet** | Cooked/raw console handler aliases |
 | **`ENV-Handler`** | `ENV:` | **Standard+** | Lazy `ENV:` -> `ENVARC:` fallback on read |
 | **`Ram-Handler`** | `RAM:` | Standard | Dynamic Exec/POSIX RAM disk |
 | **`Con-Handler`** | `CON:` / `RAW:` | Standard | Interactive/raw console |

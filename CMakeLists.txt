@@ -369,6 +369,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/amigaguide_lib.c
         kickstart/libs/workbench_lib.c
         kickstart/libs/dos_lib.c
+        m68k_kernel/dos/dos_aminet_handlers.c
         kickstart/libs/math_libs.c
         kickstart/libs/ext_compat_libs.c
         kickstart/libs/reaction_classes.c
@@ -531,6 +532,8 @@ if(BUILD_M68K_OS)
         "inovamusic.library:inovamusic_lib.c:"
         "candogfx.library:candogfx_lib.c:"
         "cando.library:cando_lib.c:"
+        "fifo.library:fifo_lib.c:"
+        "filesysbox.library:filesysbox_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
