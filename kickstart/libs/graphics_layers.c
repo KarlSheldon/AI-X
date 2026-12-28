@@ -578,6 +578,11 @@ struct BitMap *gfx_get_screen_bm(void) {
     return &g_scr_bm;
 }
 
+struct ColorMap *gfx_get_global_cm(void) {
+    if (!g_global_cm) g_global_cm = GetColorMap(256);
+    return g_global_cm;
+}
+
 const ULONG *gfx_get_screen_pixels(ULONG *out_w, ULONG *out_h) {
     if (!g_scr_bm.bm_ARGB) gfx_init_compositor();
     if (out_w) *out_w = g_scr_w;
@@ -924,6 +929,18 @@ void Draw(struct RastPort *rp, LONG x, LONG y) {
 
 void gfx_fill_rect_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG argb) {
     if (!rp || w <= 0 || h <= 0) return;
+    if (rp->BitMap && !bm_is_rtg(rp->BitMap)) {
+        LONG ox = rp->OriginX, oy = rp->OriginY;
+        ULONG pen = argb_to_pen(rp, argb);
+        LONG x0 = x + ox, y0 = y + oy;
+        LONG x1 = x0 + w, y1 = y0 + h;
+        for (LONG py = y0; py < y1; py++) {
+            for (LONG px = x0; px < x1; px++) {
+                bm_planar_write_pen(rp->BitMap, px, py, pen, rp->DrawMode);
+            }
+        }
+        return;
+    }
     LONG x0 = x + rp->OriginX, y0 = y + rp->OriginY;
     LONG x1 = x0 + w, y1 = y0 + h;
     if (!clip_rect(rp, &x0, &y0, &x1, &y1)) return;

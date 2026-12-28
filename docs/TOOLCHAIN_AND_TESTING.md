@@ -567,3 +567,17 @@ Scanned Aminet `util/libs`, `util/rexx`, `util/pack`, `util/arc`, `dev/gui`, and
 - ROM budget: `.extrom` = `1,044,158 / 1,048,576 B` (`4,418 B` free), `.text` = `506,060 B`, `.data` = `3,408 B` (`14,820 B` free in `.text+.data`), `.bss` = `1,325,572 B`
 - `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS** (`2.93s`); `./scripts/test_msvc_compat.sh`: **PASS**
 - Live QEMU (`QemuSession` + `LIBTST:ltest`): **`VER_FAILS=0` (16/16 `Version LIBS:<lib>`)**, **`AMINET_LIBS_WAVE2_PASS (16/16)`**, **`MMU_FAULTS=0`**
+
+### Enhanced Graphics Library & Syscall Support (BOBs, Sprites, Mixed-Mode Z-Order Screens)
+
+- **Modules:** `m68k_kernel/gui/gfx_screen_sprite_engine.{h,c}` (`.text`), `m68k_kernel/gui/gels_bobs_engine.c` (`.text`), `kickstart/libs/os32_gfx_ext.c` (`.extrom`), `kickstart/libs/intuition_lib.c`, `kickstart/libs/os32_intuition_ext.c`, `kickstart/libs/graphics_layers.c`, `m68k_kernel/posix/posix_loaders.c` (`SYS_AMIGA_LVO` op `40`), `ndk/libamiga/amiga_elf_bridge.c`, `ndk/include_ext/amigaos68k/amiga_lvo.h`.
+- **ROM Budget (`m68k-linux-gnu-size -A build/linux-full/kickstart31.elf`):**
+  - `.extrom` = `1,045,826 / 1,048,576 B` (`2,750 B` free)
+  - `0x40 + .text + .data` = `522,924 / 524,288 B` (`1,364 B` free)
+- **Host & Portability Tests:**
+  - `test_workbench_subsystems`: **1,045 / 1,045 checks PASSED** (added mixed-mode 3-screen RTG/HAM6/EHB Z-order + copper bars + ViewPort sprite occlusion + attached/soft/collision sprites + fast planar-to-RTG BOB + `VSF_ALPHA_BLEND` + `gels_get_last_collision_mask()` + `gfx_scene_ctl` sprite subops).
+  - `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS**; `./scripts/test_msvc_compat.sh`: **ALL CHECKS PASSED**.
+- **Live QEMU (`QemuSession` + `GFXTST:`):**
+  - `DF1:gtest` (m68k Hunk calling `intuition.library` + `graphics.library` LVOs): **`GFX_LVO_TEST_PASS`**
+  - `DF1:gscene` (POSIX ELF calling `SYS_AMIGA_LVO` op `40`): **`STACK=3 Z0=0 Z1=1 Z2=2 BCOLL=0x2 SCOLL=0xc1c0`**, **`GFX_SYSCALL_TEST_PASS`**, **`MMU_FAULTS=0`**.
+

@@ -146,6 +146,8 @@ Header: `<amigaos68k/amiga_lvo.h>` (link `-lamiga_elf`).
 | `32..36` | `amiga_audio_ctl`, `net_ctl`, `printer_ctl`, `scanner_ctl`, `usb_enum` | Audio/MIDI, Net, Print, Scan & USB APIs |
 | `37` | `amiga_wb_win_chrome` | Window-attached menus & 4-edge toolbars |
 | `38` | `amiga_gpu_ctl` | Hardware GPU info, accel fill & accel blit |
+| `39` | `amiga_mem_list_tasks/read/write` | Safe memory & task inspection |
+| `40` | `amiga_gfx_scene_ctl` (`scr_*`, `spr_*`, `bob_*`) | Mixed-mode Z-order screens (RTG/HAM6/HAM8/EHB), AGA/ViewPort sprites & alpha-blended BOBs |
 
 ## 5. Paravirtual Control Pages & Microkernel `.kmod` Drivers
 

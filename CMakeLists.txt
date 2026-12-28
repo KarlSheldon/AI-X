@@ -121,6 +121,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/narrator_synth.c
         m68k_kernel/gui/win_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
+        m68k_kernel/gui/gfx_screen_sprite_engine.c
         m68k_kernel/gui/classact_ext.c
         m68k_kernel/gui/theme_engine.c
         m68k_kernel/gui/iconset_engine.c
@@ -343,6 +344,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/intuition_lib.c
         m68k_kernel/gui/win_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
+        m68k_kernel/gui/gfx_screen_sprite_engine.c
         m68k_kernel/gui/classact_ext.c
         m68k_kernel/gui/theme_engine.c
         m68k_kernel/gui/iconset_engine.c

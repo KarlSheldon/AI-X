@@ -279,9 +279,19 @@ static void cx_ievent_injector_cb(const struct InputEvent *ie) {
     }
 }
 
+/* Mixed-mode Z-order screen compositor (m68k_kernel/gui/gfx_screen_sprite_engine.c) */
+extern void gfx_set_screen_list_head(struct Screen **head_ptr);
+extern BOOL gfx_is_multi_screen_active(struct Screen *front_screen);
+extern void gfx_screen_classify_mode(struct Screen *s, ULONG display_id, UWORD w, UWORD h, UWORD depth);
+extern struct BitMap *gfx_screen_alloc_backing(UWORD w, UWORD h, UWORD depth, ULONG mode_flags);
+extern void gfx_screen_free_backing(struct BitMap *bm);
+extern void gfx_composite_screens_zorder(struct BitMap *dst_bm, struct Screen *front_screen);
+extern struct ColorMap *gfx_get_global_cm(void);
+
 /* ==================== Init & Callbacks ==================== */
 void intuition_init(void) {
     gfx_init_compositor();
+    gfx_set_screen_list_head(&g_front_screen);
     if (!g_default_font) g_default_font = font_builtin_topaz(8);
     intuition_register_base_classes();
     cx_set_ievent_injector(cx_ievent_injector_cb);
@@ -1596,21 +1606,12 @@ void intuition_redraw_window(struct Window *win) {
     gfx_present();
 }
 
-void intuition_redraw_all(void) {
-    struct Screen *scr = active_screen();
+static void redraw_single_screen(struct Screen *scr) {
     if (!scr) return;
-    g_ptr_saved = FALSE;
-    if (g_blanked && g_blanker_cb) {
-        g_blanker_cb(scr, &scr->RastPort, TRUE);
-        gfx_present_full();
-        return;
-    }
-    /* 1. Desktop background + icons (only on Workbench screen) */
     if (scr == g_wb_screen && g_desktop_redraw_cb) {
         g_desktop_redraw_cb(scr, &scr->RastPort);
-    } else {
-        if (scr->sc_BitMapPtr &&
-            (scr->sc_BitMapPtr->bm_Width > scr->Width || scr->sc_BitMapPtr->bm_Height > scr->Height)) {
+    } else if (scr->sc_BitMapPtr && (scr->sc_BitMapPtr->Flags & BMF_RTG_ARGB32)) {
+        if (scr->sc_BitMapPtr->bm_Width > scr->Width || scr->sc_BitMapPtr->bm_Height > scr->Height) {
             scr->RastPort.HasClip = FALSE;
             scr->RastPort.Layer = NULL;
             scr->RastPort.OriginX = 0;
@@ -1622,7 +1623,6 @@ void intuition_redraw_all(void) {
         gfx_draw_pattern_rect(&scr->RastPort, 0, 0, scr->Width, scr->Height,
                               scr->WBPatternID, scr->WBPatternC0, scr->WBPatternC1);
     }
-    /* 2. Windows back-to-front: backdrop tier first, then normal windows */
     struct Window *order[64];
     int n = 0;
     for (struct Window *w = scr->FirstWindow; w && n < 64; w = w->NextWindow) order[n++] = w;
@@ -1632,10 +1632,40 @@ void intuition_redraw_all(void) {
     for (int i = n - 1; i >= 0; i--) {
         if (!order[i]->IsIconified && !(order[i]->Flags & WFLG_BACKDROP)) redraw_window_raw(order[i]);
     }
-    /* 3. Screen bar + open dropdown menus */
     draw_screen_bar(scr);
     draw_open_menus(scr);
-    /* 4. Software pointer */
+}
+
+void intuition_redraw_all(void) {
+    struct Screen *scr = active_screen();
+    if (!scr) return;
+    g_ptr_saved = FALSE;
+    if (g_blanked && g_blanker_cb) {
+        g_blanker_cb(scr, &scr->RastPort, TRUE);
+        gfx_present_full();
+        return;
+    }
+    if (gfx_is_multi_screen_active(g_front_screen)) {
+        struct Screen *stack[16];
+        int cnt = 0;
+        for (struct Screen *s = g_front_screen; s && cnt < 16; s = s->NextScreen) stack[cnt++] = s;
+        /* Redraw each screen's chrome/windows into its own backing BitMap (Workbench + custom) */
+        for (int i = cnt - 1; i >= 0; i--) {
+            if (stack[i] == g_wb_screen) redraw_single_screen(stack[i]);
+            else if (stack[i]->FirstWindow) {
+                for (struct Window *w = stack[i]->FirstWindow; w; w = w->NextWindow) {
+                    if (!w->IsIconified) redraw_window_raw(w);
+                }
+                if (stack[i]->TitleVisible) draw_screen_bar(stack[i]);
+            }
+        }
+        gfx_composite_screens_zorder(gfx_get_screen_bm(), g_front_screen);
+        intuition_draw_pointer(g_busy);
+        gfx_present_full();
+        return;
+    }
+    /* Single-screen Workbench fast path */
+    redraw_single_screen(scr);
     intuition_draw_pointer(g_busy);
     gfx_present_full();
 }
@@ -1647,37 +1677,102 @@ static IPTR sa_get_tag2(Tag internal_tag, Tag ndk_tag, IPTR def_val, const struc
     return ti ? ti->ti_Data : def_val;
 }
 
+static void apply_sa_colors(struct ColorMap *cm, const struct TagItem *tags) {
+    if (!cm || !cm->ColorTable || !tags) return;
+    const UWORD *c12 = (const UWORD *)(uintptr_t)sa_get_tag2(SA_Colors, NDK_SA_DUMMY + 0x09U, 0U, tags);
+    if (c12) {
+        for (int i = 0; i < 64 && c12[i * 4] != 0xFFFFU; i++) {
+            ULONG pen = (ULONG)c12[i * 4];
+            if (pen < cm->Count) {
+                ULONG r = (ULONG)(c12[i * 4 + 1] & 0x0FU) * 17U;
+                ULONG g = (ULONG)(c12[i * 4 + 2] & 0x0FU) * 17U;
+                ULONG b = (ULONG)(c12[i * 4 + 3] & 0x0FU) * 17U;
+                cm->ColorTable[pen] = 0xFF000000U | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+    const ULONG *c32 = (const ULONG *)(uintptr_t)sa_get_tag2(SA_Colors32, NDK_SA_DUMMY + 0x23U, 0U, tags);
+    if (c32) {
+        const ULONG *p = c32;
+        while (*p != 0U) {
+            ULONG cnt = (*p >> 16) & 0xFFFFU;
+            ULONG first = *p & 0xFFFFU;
+            p++;
+            for (ULONG i = 0; i < cnt; i++, p += 3) {
+                if (first + i < cm->Count) {
+                    ULONG r = (p[0] >> 24) & 0xFFU;
+                    ULONG g = (p[1] >> 24) & 0xFFU;
+                    ULONG b = (p[2] >> 24) & 0xFFU;
+                    cm->ColorTable[first + i] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+    }
+}
+
 /* ==================== Screen & Window Management ==================== */
 struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagItem *tags) {
     intuition_init();
     struct Screen *s = (struct Screen *)wb_zalloc(sizeof(struct Screen));
     if (!s) return NULL;
-    struct BitMap *bm = gfx_get_screen_bm();
-    WORD req_w = (WORD)sa_get_tag2(SA_Width,  NDK_SA_DUMMY + 0x03U, ns ? (IPTR)(UWORD)ns->Width  : (IPTR)bm->bm_Width,  tags);
-    WORD req_h = (WORD)sa_get_tag2(SA_Height, NDK_SA_DUMMY + 0x04U, ns ? (IPTR)(UWORD)ns->Height : (IPTR)bm->bm_Height, tags);
-    if (req_w <= 0) req_w = (WORD)bm->bm_Width;
-    if (req_h <= 0) req_h = (WORD)bm->bm_Height;
+    struct BitMap *disp_bm = gfx_get_screen_bm();
+    BOOL is_wb = (!g_wb_screen);
+    WORD req_l = (WORD)sa_get_tag2(SA_Left, NDK_SA_DUMMY + 0x01U, ns ? (IPTR)(LONG)ns->LeftEdge : 0U, tags);
+    WORD req_t = (WORD)sa_get_tag2(SA_Top,  NDK_SA_DUMMY + 0x02U, ns ? (IPTR)(LONG)ns->TopEdge  : 0U, tags);
+    WORD req_w = (WORD)sa_get_tag2(SA_Width,  NDK_SA_DUMMY + 0x03U, ns ? (IPTR)(UWORD)ns->Width  : (IPTR)disp_bm->bm_Width,  tags);
+    WORD req_h = (WORD)sa_get_tag2(SA_Height, NDK_SA_DUMMY + 0x04U, ns ? (IPTR)(UWORD)ns->Height : (IPTR)disp_bm->bm_Height, tags);
+    if (req_w <= 0) req_w = (WORD)disp_bm->bm_Width;
+    if (req_h <= 0) req_h = (WORD)disp_bm->bm_Height;
     if (req_w < 320) req_w = 320;
     if (req_h < 200) req_h = 200;
-    if (req_w > (WORD)bm->bm_Width)  req_w = (WORD)bm->bm_Width;
-    if (req_h > (WORD)bm->bm_Height) req_h = (WORD)bm->bm_Height;
-    s->Width = req_w;
-    s->Height = req_h;
+    if (req_w > (WORD)disp_bm->bm_Width)  req_w = (WORD)disp_bm->bm_Width;
+    if (req_h > (WORD)disp_bm->bm_Height) req_h = (WORD)disp_bm->bm_Height;
+    s->LeftEdge = req_l;
+    s->TopEdge  = req_t;
+    s->Width    = req_w;
+    s->Height   = req_h;
     s->BarHeight = 20;
     s->Title = (STRPTR)sa_get_tag2(SA_Title, NDK_SA_DUMMY + 0x08U,
                                    (IPTR)(uintptr_t)(ns && ns->DefaultTitle ? ns->DefaultTitle : "Ai XBench 64 v0.7"), tags);
     s->DefaultTitle = s->Title;
+    ULONG req_depth = (ULONG)sa_get_tag2(SA_Depth, NDK_SA_DUMMY + 0x05U,
+                                         ns ? (IPTR)(UBYTE)ns->Depth : (IPTR)4U, tags);
+    if (req_depth == 0U) req_depth = 4U;
+    ULONG req_disp = (ULONG)sa_get_tag2(SA_DisplayID, NDK_SA_DUMMY + 0x12U,
+                                        is_wb ? 0x50001300U : 0U, tags);
+    gfx_screen_classify_mode(s, req_disp, (UWORD)req_w, (UWORD)req_h, (UWORD)req_depth);
+
+    struct BitMap *user_bm = (struct BitMap *)(uintptr_t)sa_get_tag2(SA_BitMap, NDK_SA_DUMMY + 0x0CU, 0U, tags);
+    struct BitMap *bm = disp_bm;
+    if (!is_wb) {
+        if (user_bm) {
+            bm = user_bm;
+        } else {
+            struct BitMap *own = gfx_screen_alloc_backing((UWORD)req_w, (UWORD)req_h, (UWORD)req_depth, s->sc_ModeFlags);
+            if (own) { bm = own; s->sc_ModeFlags |= SCR_MF_OWN_BITMAP; }
+        }
+    }
     s->sc_BitMapPtr = bm;
     if (bm) wb_memcpy(s->BitMap, bm, 40);
-    ULONG req_depth = (ULONG)sa_get_tag2(SA_Depth, NDK_SA_DUMMY + 0x05U,
-                                         ns ? (IPTR)(UBYTE)ns->Depth : (IPTR)(s->BitMap[5] ? s->BitMap[5] : 4), tags);
     if (req_depth >= 1U && req_depth <= 8U) s->BitMap[5] = (UBYTE)req_depth;
     else if (s->BitMap[5] == 0 || s->BitMap[5] > 8) s->BitMap[5] = 4;
-    ULONG req_disp = (ULONG)sa_get_tag2(SA_DisplayID, NDK_SA_DUMMY + 0x12U, 0U, tags);
-    if (req_disp) s->ViewPort.Modes = (UWORD)(req_disp & 0xFFFFU);
+
     s->sc_LayerInfoPtr = NewLayerInfo();
     InitRastPort(&s->RastPort);
     s->RastPort.BitMap = bm;
+    if (!is_wb) {
+        struct ColorMap *own_cm = GetColorMap(256);
+        if (own_cm) {
+            struct ColorMap *gcm = gfx_get_global_cm();
+            if (gcm && gcm->ColorTable && own_cm->ColorTable) {
+                ULONG cp = (own_cm->Count < gcm->Count) ? own_cm->Count : gcm->Count;
+                wb_memcpy(own_cm->ColorTable, gcm->ColorTable, cp * 4U);
+            }
+            apply_sa_colors(own_cm, tags);
+            s->RastPort.ColorMap = own_cm;
+            s->sc_ModeFlags |= SCR_MF_OWN_COLORMAP;
+        }
+    }
     s->BarLayer = (struct Layer *)wb_zalloc(sizeof(struct Layer));
     if (s->BarLayer) {
         s->BarLayer->bounds.MinX = 0;
@@ -1688,7 +1783,15 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
         s->BarLayer->LayerInfo = s->sc_LayerInfoPtr;
     }
     s->ViewPort.ColorMap = s->RastPort.ColorMap;
-    s->ViewPort.DWidth = s->Width; s->ViewPort.DHeight = s->Height;
+    s->ViewPort.DWidth   = s->Width;
+    s->ViewPort.DHeight  = s->Height;
+    s->ViewPort.DxOffset = s->LeftEdge;
+    s->ViewPort.DyOffset = s->TopEdge;
+    struct RasInfo *ri = (struct RasInfo *)wb_zalloc(sizeof(struct RasInfo));
+    if (ri) {
+        ri->BitMap = bm;
+        s->ViewPort.RasInfo = ri;
+    }
     struct TextAttr *sfont = (struct TextAttr *)(uintptr_t)sa_get_tag2(SA_Font, NDK_SA_DUMMY + 0x0AU,
                                                                        (IPTR)(uintptr_t)(ns ? ns->Font : NULL), tags);
     if (sfont) s->sc_TextAttr = *sfont;
@@ -1710,16 +1813,18 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
     s->WBPatternC1 = 0xFF969696U;
     s->TitleVisible = TRUE;
     s->OpaqueDrag = TRUE;
-    s->Flags = (UWORD)sa_get_tag2(SA_Type, NDK_SA_DUMMY + 0x0DU, ns ? (IPTR)ns->Type : (!g_wb_screen ? 0x0001U : 0x000FU), tags);
+    s->Flags = (UWORD)sa_get_tag2(SA_Type, NDK_SA_DUMMY + 0x0DU, ns ? (IPTR)ns->Type : (is_wb ? 0x0001U : 0x000FU), tags);
+    BOOL open_behind = sa_get_tag2(SA_Behind, NDK_SA_DUMMY + 0x17U, 0U, tags) ? TRUE : FALSE;
     const char *pub_name = (const char *)(uintptr_t)sa_get_tag2(NDK_SA_DUMMY + 0x0FU, NDK_SA_DUMMY + 0x0FU, 0, tags);
-    if (!g_wb_screen) {
+    if (is_wb) {
         g_wb_screen = s;
         g_front_screen = s;
         s->NextScreen = NULL;
         pub_screen_register(s, (pub_name && pub_name[0]) ? pub_name : "Workbench");
     } else {
         if (pub_name && pub_name[0]) pub_screen_register(s, pub_name);
-        screen_prepend(s);
+        if (open_behind) screen_append(s);
+        else screen_prepend(s);
         intuition_redraw_all();
         gfx_present();
     }
@@ -1733,6 +1838,17 @@ BOOL CloseScreen(struct Screen *s) {
     screen_unlink(s);
     if (s == g_front_screen) g_front_screen = nxt ? nxt : g_wb_screen;
     if (s == g_wb_screen) g_wb_screen = g_front_screen;
+    if (s->ViewPort.RasInfo) { wb_free(s->ViewPort.RasInfo); s->ViewPort.RasInfo = NULL; }
+    if ((s->sc_ModeFlags & SCR_MF_OWN_COLORMAP) && s->ViewPort.ColorMap) {
+        FreeColorMap(s->ViewPort.ColorMap);
+        s->ViewPort.ColorMap = NULL;
+        s->RastPort.ColorMap = NULL;
+    }
+    if ((s->sc_ModeFlags & SCR_MF_OWN_BITMAP) && s->sc_BitMapPtr) {
+        gfx_screen_free_backing(s->sc_BitMapPtr);
+        s->sc_BitMapPtr = NULL;
+        s->RastPort.BitMap = NULL;
+    }
     if (s->BarLayer) { wb_free(s->BarLayer); s->BarLayer = NULL; }
     if (s->sc_LayerInfoPtr) DisposeLayerInfo(s->sc_LayerInfoPtr);
     wb_free(s);

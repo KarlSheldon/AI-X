@@ -56,6 +56,7 @@ WB_SRCS=(
   kickstart/libs/font_ttf_otf.c
   kickstart/libs/graphics_layers.c
   m68k_kernel/gui/gels_bobs_engine.c
+  m68k_kernel/gui/gfx_screen_sprite_engine.c
   m68k_kernel/gui/iconset_engine.c
   m68k_kernel/rtg/rtg_cgx_p96.c
   m68k_kernel/audio/ahi_device.c
@@ -202,6 +203,7 @@ host_files = [
     "kickstart/libs/ext_compat_libs.c",
     "kickstart/libs/reaction_classes.c",
     "m68k_kernel/gui/gels_bobs_engine.c",
+    "m68k_kernel/gui/gfx_screen_sprite_engine.c",
     "host_ukernel/drivers/gpu_hw_common.c",
     "workbench/prefs/wb_prefs_iff.c",
     "tests/workbench/test_workbench_subsystems.c",

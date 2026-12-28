@@ -10565,6 +10565,98 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else {
                     res = -EINVAL;
                 }
+            } else if (d1 == 40) { /* AMIGA_LVO_GFX_SCENE_CTL */
+                extern int32_t gfx_scene_ctl(int32_t subop, uint32_t a1, uint32_t a2, uint32_t a3);
+                int32_t subop = (int32_t)d2;
+                if (subop == 0) { /* SCR_OPEN */
+                    struct { int16_t l, t; uint16_t w, h, d, f; uint32_t did; char title[64]; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    rq.title[63] = '\0';
+                    res = gfx_scene_ctl(0, (uint32_t)(uintptr_t)&rq, 0, 0);
+                } else if (subop == 1 || subop == 2 || subop == 3 || subop == 11 || subop == 14 || subop == 15 || subop == 21 || subop == 24 || subop == 25) {
+                    res = gfx_scene_ctl(subop, d3, d4, d5);
+                } else if (subop == 4) { /* SCR_SET_PALETTE */
+                    struct { int32_t h; uint16_t sp, cnt; uint32_t ptr; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    if (!rq.ptr || rq.cnt == 0 || rq.cnt > 256U) { res = -EINVAL; break; }
+                    uint32_t nbytes = (uint32_t)rq.cnt * 4U;
+                    void *kp = exec_alloc_vec(nbytes, MEMF_PUBLIC);
+                    if (!kp) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, kp, rq.ptr, nbytes) != 0) { exec_free_vec(kp); res = -EFAULT; break; }
+                    rq.ptr = (uint32_t)(uintptr_t)kp;
+                    res = gfx_scene_ctl(4, (uint32_t)(uintptr_t)&rq, 0, 0);
+                    exec_free_vec(kp);
+                } else if (subop == 5) { /* SCR_BLIT_RECT */
+                    struct { int32_t h; int16_t x, y; uint16_t w, hgt, fmt, pad; uint32_t ptr; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    if (!rq.ptr || rq.w == 0 || rq.hgt == 0) { res = -EINVAL; break; }
+                    uint32_t bpp = (rq.fmt == 0U) ? 4U : 1U;
+                    uint32_t nbytes = (uint32_t)rq.w * (uint32_t)rq.hgt * bpp;
+                    if (nbytes > 4U * 1024U * 1024U) { res = -EINVAL; break; }
+                    void *kp = exec_alloc_vec(nbytes, MEMF_PUBLIC);
+                    if (!kp) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, kp, rq.ptr, nbytes) != 0) { exec_free_vec(kp); res = -EFAULT; break; }
+                    rq.ptr = (uint32_t)(uintptr_t)kp;
+                    res = gfx_scene_ctl(5, (uint32_t)(uintptr_t)&rq, 0, 0);
+                    exec_free_vec(kp);
+                } else if (subop == 6) { /* SCR_QUERY_STACK */
+                    uint32_t maxn = d4;
+                    if (!d3 || maxn == 0U) { res = 0; break; }
+                    if (maxn > 16U) maxn = 16U;
+                    uint32_t nbytes = maxn * 88U;
+                    void *kp = exec_alloc_vec(nbytes, MEMF_PUBLIC);
+                    if (!kp) { res = -ENOMEM; break; }
+                    k68_memset(kp, 0, nbytes);
+                    res = gfx_scene_ctl(6, (uint32_t)(uintptr_t)kp, maxn, 0);
+                    if (res > 0 && u_copy_to(p, d3, kp, (uint32_t)res * 88U) != 0) res = -EFAULT;
+                    exec_free_vec(kp);
+                } else if (subop == 10) { /* SPR_ALLOC */
+                    struct { int16_t rn; uint16_t w, h, d; uint32_t fl; int32_t sh; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    res = gfx_scene_ctl(10, (uint32_t)(uintptr_t)&rq, 0, 0);
+                } else if (subop == 12) { /* SPR_SET_PIXELS */
+                    extern uint32_t gfx_scene_spr_buf_bytes(int32_t slot, uint16_t fmt);
+                    struct { int32_t slot; uint16_t fmt, has_pal; uint32_t ptr, pal_ptr; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    if (!rq.ptr) { res = -EINVAL; break; }
+                    uint32_t req_bytes = gfx_scene_spr_buf_bytes(rq.slot, rq.fmt);
+                    if (req_bytes == 0U || req_bytes > 128U * 128U * 4U) { res = -EINVAL; break; }
+                    void *kp = exec_alloc_vec(req_bytes, MEMF_PUBLIC);
+                    if (!kp) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, kp, rq.ptr, req_bytes) != 0) { exec_free_vec(kp); res = -EFAULT; break; }
+                    uint32_t kpal[16];
+                    if (rq.has_pal && rq.pal_ptr) {
+                        if (u_copy_from(p, kpal, rq.pal_ptr, sizeof(kpal)) != 0) { exec_free_vec(kp); res = -EFAULT; break; }
+                        rq.pal_ptr = (uint32_t)(uintptr_t)kpal;
+                    }
+                    rq.ptr = (uint32_t)(uintptr_t)kp;
+                    res = gfx_scene_ctl(12, (uint32_t)(uintptr_t)&rq, 0, 0);
+                    exec_free_vec(kp);
+                } else if (subop == 13) { /* SPR_MOVE */
+                    struct { int32_t slot; int16_t x, y, zp; uint8_t xr, yr; int32_t sh; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    res = gfx_scene_ctl(13, (uint32_t)(uintptr_t)&rq, 0, 0);
+                } else if (subop == 20) { /* BOB_CREATE */
+                    struct { int32_t sh; uint16_t w, h, d, me, hit; int16_t zo; uint16_t pad; uint32_t fl; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    res = gfx_scene_ctl(20, (uint32_t)(uintptr_t)&rq, 0, 0);
+                } else if (subop == 22) { /* BOB_SET_PIXELS */
+                    extern uint32_t gfx_scene_bob_buf_bytes(int32_t handle);
+                    if (!d4) { res = -EINVAL; break; }
+                    uint32_t req_bytes = gfx_scene_bob_buf_bytes((int32_t)d3);
+                    if (req_bytes == 0U || req_bytes > 256U * 256U * 4U) { res = -EINVAL; break; }
+                    void *kp = exec_alloc_vec(req_bytes, MEMF_PUBLIC);
+                    if (!kp) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, kp, d4, req_bytes) != 0) { exec_free_vec(kp); res = -EFAULT; break; }
+                    res = gfx_scene_ctl(22, d3, (uint32_t)(uintptr_t)kp, 0);
+                    exec_free_vec(kp);
+                } else if (subop == 23) { /* BOB_UPDATE */
+                    struct { int32_t h; int16_t x, y, zo; uint16_t me, hit, vis; } rq;
+                    if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
+                    res = gfx_scene_ctl(23, (uint32_t)(uintptr_t)&rq, 0, 0);
+                } else {
+                    res = -EINVAL;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));
