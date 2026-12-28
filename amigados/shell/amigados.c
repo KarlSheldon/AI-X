@@ -1701,6 +1701,7 @@ extern int cmd_ifconfig(const char *);
 extern int cmd_ping(const char *);
 extern int cmd_netstat(const char *);
 extern int cmd_wget(const char *);
+extern int cmd_curl(const char *);
 extern int cmd_nslookup(const char *);
 extern int cmd_httpserve(const char *);
 extern int cmd_amigawebirc(const char *);
@@ -1773,7 +1774,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "HDPART", cmd_hdpart }, { "FORMAT", dcmd_format_wrap }, { "HDINSTALL", cmd_hdinstall },
     { "KMODCTL", cmd_kmodctl }, { "PLUGINCTL", cmd_pluginctl }, { "POSIXSH", cmd_posixsh },
     { "IFCONFIG", cmd_ifconfig }, { "PING", cmd_ping }, { "NETSTAT", cmd_netstat },
-    { "WGET", cmd_wget }, { "NSLOOKUP", cmd_nslookup }, { "HTTPSERVE", cmd_httpserve },
+    { "WGET", cmd_wget }, { "CURL", cmd_curl }, { "NSLOOKUP", cmd_nslookup }, { "HTTPSERVE", cmd_httpserve },
     { "INITPRINTER", cmd_initprinter }, { "PRINTFILES", cmd_printfiles },
     { "GRAPHICDUMP", cmd_graphicdump }, { "PRINTPREVIEW", cmd_printpreview },
     { "PRINTDIALOG", cmd_printdialog }, { "MIDICTL", cmd_midictl },
