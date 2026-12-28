@@ -40,7 +40,7 @@ Intuition/ReAction/MUI tags: `WFLG_WINDOWMENU`, `WA_WindowMenu`, `WA_ToolbarTop.
 
 ## 2. Clean-Room Aminet Hunk `.library` Ports (`libs/aminet/` — 0 B ROM Cost)
 
-All **31** on-disk Hunk `.library` binaries built from clean-room C modules in `libs/aminet/` (28 in `SYS:Libs/` + 3 XPK compressors in `SYS:Libs/Compressors/`):
+All **47** on-disk Hunk `.library` binaries built from clean-room C modules in `libs/aminet/` (44 in `SYS:Libs/` + 3 XPK compressors in `SYS:Libs/Compressors/`):
 
 | Library | Version | Header | Purpose |
 |---|---|---|---|
@@ -71,11 +71,27 @@ All **31** on-disk Hunk `.library` binaries built from clean-room C modules in `
 | `cando.library` | `3.0` | `libraries/cando.h` | CanDo v3 `FORM DECK` runtime (17 LVOs `-30..-126`) |
 | `fifo.library` | `38.4` | `libraries/fifo.h` | Matt Dillon named FIFO library (6 LVOs `-30..-60`) |
 | `filesysbox.library` | `54.2` | `libraries/filesysbox.h` | FUSE-compatible filesystem layer (14 LVOs `-30..-108`) |
+| `usergroup.library` | `4.5` | `libraries/usergroup.h` | AmiTCP POSIX uid/gid/passwd/group/crypt (39 LVOs `-30..-258`) |
+| `codesets.library` | `6.22` | `libraries/codesets.h` | UTF-8/16/32, ISO-8859-1/15, CP1252, Amiga-1251, Base64 (27 LVOs) |
+| `z.library` | `51.2` | `libraries/z.h` | Clean-room zlib 1.2.13 API (41 LVOs `-30..-270`) |
+| `zlib.library` | `3.2` | `libraries/zlib.h` | `.gz` file & memory compression (20 LVOs `-30..-144`) |
+| `xfdmaster.library` | `39.15` | `libraries/xfdmaster.h` | GZip/PP20/XPK/IMP! decrunch + Hunk check (22 LVOs) |
+| `xadmaster.library` | `13.1` | `libraries/xadmaster.h` | ZIP/TAR/GZIP/LHA unarchiving + CRC16/32 (25 LVOs) |
+| `iff.library` | `23.2` | `libraries/iff.h` | FORM reader/writer + ByteRun1 ILBM (19 LVOs `-30..-150`) |
+| `newicon.library` | `40.1` | `libraries/newicon.h` | NewDiskObject + ChunkyImage remap (9 LVOs `-30..-78`) |
+| `boards.library` | `3.1` | `libraries/boards.h` | Expansion board ID lookup & `FindConfigDev` (6 LVOs) |
+| `disassembler.library` | `40.5` | `libraries/disassembler.h` | MC680x0 disassembler + `ds_PutProc` callback (bias `-66`) |
+| `cdplayer.library` | `37.0` | `libraries/cdplayer.h` | Virtual CD-DA drive, TOC & volume (12 LVOs, `io_ptr` in `a5`) |
+| `ttengine.library` | `7.2` | `libraries/ttengine.h` | Scalable text rendering + `TT_Pixmap` (17 LVOs) |
+| `triton.library` | `6.115` | `libraries/triton.h` | Intuition-backed Triton GUI windows (35 LVOs `-30..-234`) |
+| `bgui.library` | `41.11` | `libraries/bgui.h` | BOOPSI GUI class registry & layout helpers (28 LVOs) |
+| `amigaini.library` | `6.0` | `libraries/amigaini.h` | In-memory INI `[Group]`/`Key=Value` parser/writer (30 LVOs) |
+| `jpeg.library` | `6.2` | `libraries/jpeg.h` | JFIF marker scanner + baseline DCT encode/decode (10 LVOs) |
 
 ### Additional Clean-Room NDK Linker Archives & 3rd-Party Headers
 
 - **Archives (`NDK:Lib/`):** `libauto.a`, `libnix_amiga.a`, `libclassact.a`, `libmui.a`.
-- **Headers (`NDK:Include_H/libraries/`):** `reqtools.h`, `openurl.h`, `triton.h`, `gtlayout.h`, `classact.h`, `inovamusic.h`, `candogfx.h`, `cando.h`, `fifo.h`, `filesysbox.h`.
+- **Headers (`NDK:Include_H/libraries/`):** `reqtools.h`, `openurl.h`, `triton.h`, `gtlayout.h`, `classact.h`, `inovamusic.h`, `candogfx.h`, `cando.h`, `fifo.h`, `filesysbox.h`, `usergroup.h`, `codesets.h`, `z.h`, `zlib.h`, `xfdmaster.h`, `xadmaster.h`, `iff.h`, `newicon.h`, `boards.h`, `disassembler.h`, `cdplayer.h`, `ttengine.h`, `bgui.h`, `amigaini.h`, `jpeg.h`.
 
 ## 3. All 32+ DOS Mount Handlers (`SYS:L/` & `DEVS:DOSDrivers/`)
 

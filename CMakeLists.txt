@@ -534,6 +534,22 @@ if(BUILD_M68K_OS)
         "cando.library:cando_lib.c:"
         "fifo.library:fifo_lib.c:"
         "filesysbox.library:filesysbox_lib.c:"
+        "usergroup.library:usergroup_lib.c:"
+        "codesets.library:codesets_lib.c:"
+        "z.library:z_lib.c:"
+        "zlib.library:zlib_lib.c:"
+        "xfdmaster.library:xfdmaster_lib.c:"
+        "xadmaster.library:xadmaster_lib.c:"
+        "iff.library:iff_lib.c:"
+        "newicon.library:newicon_lib.c:"
+        "boards.library:boards_lib.c:"
+        "disassembler.library:disassembler_lib.c:"
+        "cdplayer.library:cdplayer_lib.c:"
+        "ttengine.library:ttengine_lib.c:"
+        "triton.library:triton_lib.c:"
+        "bgui.library:bgui_lib.c:"
+        "amigaini.library:amigaini_lib.c:"
+        "jpeg.library:jpeg_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
@@ -554,7 +570,7 @@ if(BUILD_M68K_OS)
                         -I${CMAKE_SOURCE_DIR}/libs/aminet ${_def_flag}
                         ${CMAKE_SOURCE_DIR}/libs/aminet/${_src_name} -lgcc -o "${_elf_out}"
                 COMMAND $<TARGET_FILE:elf2hunk> "${_elf_out}" "${_lib_out}"
-                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} libs/aminet/stormmesa_internal.h ${AMINET_LIB_LD} elf2hunk
+                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} libs/aminet/zlib_core.h libs/aminet/stormmesa_internal.h ${AMINET_LIB_LD} elf2hunk
             )
         else()
             add_custom_command(
@@ -565,7 +581,7 @@ if(BUILD_M68K_OS)
                         -I${CMAKE_SOURCE_DIR}/libs/aminet
                         ${CMAKE_SOURCE_DIR}/libs/aminet/${_src_name} -lgcc -o "${_elf_out}"
                 COMMAND $<TARGET_FILE:elf2hunk> "${_elf_out}" "${_lib_out}"
-                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} libs/aminet/stormmesa_internal.h ${AMINET_LIB_LD} elf2hunk
+                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} libs/aminet/zlib_core.h libs/aminet/stormmesa_internal.h ${AMINET_LIB_LD} elf2hunk
             )
         endif()
         list(APPEND AMINET_LIB_DEPS "${_lib_out}")

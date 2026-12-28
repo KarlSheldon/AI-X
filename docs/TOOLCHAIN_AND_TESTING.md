@@ -539,5 +539,31 @@ Scanned Aminet m68k handler packages (`KingCON`, `ViNCEd`, `APipe`, `AWNPipe`, `
 - `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS** (`3.08s`); `./scripts/test_msvc_compat.sh`: **PASS**
 - Live QEMU (`Version`, `htest` probe, CLI checks): **11/11 PASS** — `fifo.library 38.4`, `filesysbox.library 54.2`, `KCON:/KRAW:/VNC:`, `NOP:`, `ID:` (`0000000000000003`), `MEM:` (`002F0000 00F80040 FFFFFFFF FFFFFFFF` + ROM write-protect), `DEV:` (raw `DH0` read + write-protect), `APIPE:` (`APIPE:Version`), `AWNPIPE:`, `AHI:/MIDI:/SPOOL:` (`[PRN-KMOD] Job #1 flushed`), `ROOT:` (`Lock`/`Examine`/`ExNext`). *(Note: the shell's internal `Dir` command uses `vfs_readdir` directly rather than `dos_Lock`/`Examine`/`ExNext`, so `Dir ROOT:` falls back to `SYS:` while AmigaDOS API callers list all volumes/assigns.)*
 
+### Clean-Room Aminet Shared Libraries Wave 2 (16 New Libraries → 47 On-Disk Aminet Libraries, 0 B ROM Cost)
 
+Scanned Aminet `util/libs`, `util/rexx`, `util/pack`, `util/arc`, `dev/gui`, and `comm/tcp` (`314` `util/libs` m68k packages indexed) and implemented **16** widely-depended clean-room m68k Hunk shared libraries in `libs/aminet/` (with shared freestanding RFC 1950/1951/1952 `libs/aminet/zlib_core.h`, `LVO_FN7`/`LVO_FN8` + `am_memmove`/`am_memcmp` in `libs/aminet/aminet_lib_common.h`, and 16 clean-room headers in `ndk/include_ext/libraries/`):
 
+| Library | Version | Source | LVOs | Highlights |
+|---|---|---|---|---|
+| `usergroup.library` | `4.5` | `libs/aminet/usergroup_lib.c` | `39` (`-30..-258`) | AmiTCP SDK 4.3 accounts (`root`/`amiga`/`nobody`), groups, `umask`, `crypt`, `utmp`/`lastlog`, `getcredentials` |
+| `codesets.library` | `6.22` | `libs/aminet/codesets_lib.c` | `27` (`-30..-186`) | UTF-8/16/32, ISO-8859-1/15, CP1252, Amiga-1251, US-ASCII, Base64 encode/decode |
+| `z.library` | `51.2` | `libs/aminet/z_lib.c` | `41` (`-30..-270`) | Clean-room zlib 1.2.13 API: `Compress`/`Uncompress`, streaming `Deflate`/`Inflate`, `Adler32`/`CRC32` + combine |
+| `zlib.library` | `3.2` | `libs/aminet/zlib_lib.c` | `20` (`-30..-144`) | `.gz` file streaming (`GZ_Open`/`Read`/`Write`/`Close`) + in-memory `GZ_CompressMem`/`GZ_DecompressMem` |
+| `xfdmaster.library` | `39.15` | `libs/aminet/xfdmaster_lib.c` | `22` (`-30..-156`) | GZip/PP20/XPK/IMP! recognition + decrunch, `xfdTestHunkStructure*`, `xfdGetErrorText` |
+| `xadmaster.library` | `13.1` | `libs/aminet/xadmaster_lib.c` | `25` (`-30..-174`) | Built-in ZIP (Store/Deflate), TAR (ustar), GZIP, LHA (`-lh0-`) clients + CRC16/CRC32 |
+| `iff.library` | `23.2` | `libs/aminet/iff_lib.c` | `19` (`-30..-150`, gap `-108/-114`) | FORM reader/writer, `BMHD`/`CMAP`/`CAMG`/`BODY`, ByteRun1 ILBM encode/decode |
+| `newicon.library` | `40.1` | `libs/aminet/newicon_lib.c` | `9` (`-30..-78`) | `NewDiskObject` I/O via `icon.library`, `ChunkyImage` ↔ planar `Image` remap |
+| `boards.library` | `3.1` | `libs/aminet/boards_lib.c` | `6` (`-30..-60`) | Expansion manufacturer/product table + `expansion.library` `FindConfigDev` walker |
+| `disassembler.library` | `40.5` | `libs/aminet/disassembler_lib.c` | bias `-66..-72` | Clean-room MC680x0 decoder + exact `ds_PutProc` callback ABI (`d0`/`a1`/`a3`/`a4`) |
+| `cdplayer.library` | `37.0` | `libs/aminet/cdplayer_lib.c` | `12` (`-30..-96`, `io_ptr` in `a5`) | Virtual CD-DA drive, TOC, volume, playback state machine |
+| `ttengine.library` | `7.2` | `libs/aminet/ttengine_lib.c` | `17` (`-30..-126`) | Scalable font API backed by `diskfont.library`/`graphics.library` + grayscale `TT_Pixmap` |
+| `triton.library` | `6.115` | `libs/aminet/triton_lib.c` | `35` (`-30..-234`) | Intuition-backed Triton projects/windows using exact `NDK_WA_DUMMY` (`TAG_USER + 99U`) tags |
+| `bgui.library` | `41.11` | `libs/aminet/bgui_lib.c` | `28` (`-30..-192`) | BOOPSI class registry (`MakeClass`/`NewObjectA`), `AllocBitMap`, pooled mem, `utility.library` pack/unpack |
+| `amigaini.library` | `6.0` | `libs/aminet/amigaini_lib.c` | `30` (`-30..-204`) | In-memory INI `[Group]`/`Key=Value` parser/writer via `dos.library` |
+| `jpeg.library` | `6.2` | `libs/aminet/jpeg_lib.c` | `10` (`-30..-84`) | JFIF marker scanner + clean-room baseline DCT encoder/decoder round-trip |
+
+**ROM Budget & Host/QEMU Verification (`0` `[68060 MMU FAULT]`):**
+- `ninja -C build/linux-full`: **PASS** (`47` on-disk Aminet `.library` files staged in `SYS:Libs/`, 0 C warnings, all 7 image formats built)
+- ROM budget: `.extrom` = `1,044,158 / 1,048,576 B` (`4,418 B` free), `.text` = `506,060 B`, `.data` = `3,408 B` (`14,820 B` free in `.text+.data`), `.bss` = `1,325,572 B`
+- `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS** (`2.93s`); `./scripts/test_msvc_compat.sh`: **PASS**
+- Live QEMU (`QemuSession` + `LIBTST:ltest`): **`VER_FAILS=0` (16/16 `Version LIBS:<lib>`)**, **`AMINET_LIBS_WAVE2_PASS (16/16)`**, **`MMU_FAULTS=0`**

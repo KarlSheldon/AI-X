@@ -26,12 +26,6 @@ static void fail(const char *msg) {
     puts_dos("\n");
 }
 
-static int am_memcmp(const void *a, const void *b, unsigned long n) {
-    const UBYTE *pa = (const UBYTE *)a, *pb = (const UBYTE *)b;
-    for (unsigned long i = 0; i < n; i++) if (pa[i] != pb[i]) return (int)pa[i] - (int)pb[i];
-    return 0;
-}
-
 static ULONG call1(APTR lib, LONG lvo, ULONG a0) {
     am_regs_t r; memset(&r, 0, sizeof(r)); r.a[0] = a0;
     return __amiga_lvo_call(lib, lvo, &r);
