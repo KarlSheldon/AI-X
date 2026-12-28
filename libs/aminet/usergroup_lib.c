@@ -303,7 +303,7 @@ struct ug_creds *c_getcredentials(APTR task) {
     return &g_creds;
 }
 
-AMINET_LIB_BASE_STUBS(ug, "ug_init")
+AMINET_LIB_BASE_STUBS(ug, ug_init)
 LVO_FN2(lvo_ug_setup,   c_ug_SetupContextTagList, "%a0", "%a1")
 LVO_FN0(lvo_ug_geterr,  c_ug_GetErr)
 LVO_FN1(lvo_ug_strerr,  c_ug_StrError, "%d1")

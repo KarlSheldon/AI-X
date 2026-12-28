@@ -72,7 +72,7 @@ static APTR bg_make_stub_class(ULONG num) {
     r.a[1] = (ULONG)(uintptr_t)super;
     r.a[2] = 0;
     r.d[0] = 16;
-    return (APTR)(uintptr_t)__amiga_lvo_call(g_int, -684 /* MakeClass */, &r);
+    return (APTR)(uintptr_t)__amiga_lvo_call(g_int, -678 /* MakeClass */, &r);
 }
 
 APTR c_BGUI_GetClassPtr(ULONG num) {
@@ -115,7 +115,7 @@ ULONG c_BGUI_DoGadgetMethodA(APTR obj, APTR win, APTR req, APTR msg) {
     r.a[1] = (ULONG)(uintptr_t)win;
     r.a[2] = (ULONG)(uintptr_t)req;
     r.a[3] = (ULONG)(uintptr_t)msg;
-    return __amiga_lvo_call(g_int, -798 /* DoGadgetMethodA */, &r);
+    return __amiga_lvo_call(g_int, -810 /* DoGadgetMethodA */, &r);
 }
 
 APTR c_BGUI_AllocPoolMem(ULONG sz) {
@@ -168,10 +168,20 @@ CONST_STRPTR c_BGUI_GetLocaleStr(APTR bl, ULONG id) {
     if (!g_loc) return "";
     am_regs_t r; memset(&r, 0, sizeof(r));
     r.a[0] = (ULONG)(uintptr_t)bl; r.d[0] = id;
-    return (CONST_STRPTR)(uintptr_t)__amiga_lvo_call(g_loc, -72 /* GetLocaleStr */, &r);
+    return (CONST_STRPTR)(uintptr_t)__amiga_lvo_call(g_loc, -78 /* GetLocaleStr */, &r);
 }
 CONST_STRPTR c_BGUI_GetCatalogStr(APTR bl, ULONG id, CONST_STRPTR def) {
-    (void)bl; (void)id; return def ? def : "";
+    if (bl) {
+        if (!g_loc) g_loc = am_OpenLibrary("locale.library", 38);
+        if (g_loc) {
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)bl;
+            r.d[0] = id;
+            r.a[1] = (ULONG)(uintptr_t)def;
+            return (CONST_STRPTR)(uintptr_t)__amiga_lvo_call(g_loc, -72 /* GetCatalogStr */, &r);
+        }
+    }
+    return def ? def : "";
 }
 void c_BGUI_FillRectPattern(APTR rp, APTR pat, LONG x1, LONG y1, LONG x2, LONG y2) {
     (void)pat;
@@ -207,7 +217,7 @@ void  c_bg_noop(void) {}
 APTR c_BGUI_AllocPoolMemDbg(ULONG sz, APTR f, ULONG l) { (void)f; (void)l; return c_BGUI_AllocPoolMem(sz); }
 void c_BGUI_FreePoolMemDbg(APTR m, APTR f, ULONG l) { (void)f; (void)l; c_BGUI_FreePoolMem(m); }
 
-AMINET_LIB_BASE_STUBS(bg, "bg_init")
+AMINET_LIB_BASE_STUBS(bg, bg_init)
 LVO_FN1(lvo_bg_gcls,   c_BGUI_GetClassPtr,         "%d0")
 LVO_FN2(lvo_bg_newobj, c_BGUI_NewObjectA,          "%d0", "%a0")
 LVO_FN3(lvo_bg_req,    c_BGUI_RequestA,            "%a0", "%a1", "%a2")

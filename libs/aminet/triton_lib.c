@@ -17,7 +17,7 @@
 #define NDK_WA_DepthGadget  (NDK_WA_DUMMY + 0x20U)
 #define NDK_WA_CloseGadget  (NDK_WA_DUMMY + 0x21U)
 #define NDK_WA_Activate     (NDK_WA_DUMMY + 0x26U)
-#define NDK_WA_SmartRefresh (NDK_WA_DUMMY + 0x28U)
+#define NDK_WA_SmartRefresh (NDK_WA_DUMMY + 0x2AU)
 
 #define TRTG_PAT         TAG_USER
 #define TRTG_OAT2        (TAG_USER + 0x80U)
@@ -277,7 +277,7 @@ ULONG c_TR_GetPen(struct TR_Project *p, ULONG ptype, ULONG pdata) { (void)p; (vo
 ULONG c_tr_zero(void) { return 0; }
 void  c_tr_noop(void) {}
 
-AMINET_LIB_BASE_STUBS(tr, "tr_init")
+AMINET_LIB_BASE_STUBS(tr, tr_init)
 LVO_FN2(lvo_tr_openp,   c_TR_OpenProject,       "%a1", "%a0")
 LVO_FN1(lvo_tr_closep,  c_TR_CloseProject,      "%a0")
 LVO_FN2(lvo_tr_first,   c_TR_FirstOccurance,    "%d0", "%a0")

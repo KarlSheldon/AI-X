@@ -118,7 +118,7 @@ BYTE c_CDInfo(struct CD_Info *cdi, APTR io) {
     return 0;
 }
 
-AMINET_LIB_BASE_STUBS(cdp, "cdp_init")
+AMINET_LIB_BASE_STUBS(cdp, cdp_init)
 LVO_FN1(lvo_cdp_eject,  c_CDEject,        "%a5")
 LVO_FN3(lvo_cdp_play,   c_CDPlay,         "%a0", "%a1", "%a5")
 LVO_FN2(lvo_cdp_resume, c_CDResume,       "%a0", "%a5")

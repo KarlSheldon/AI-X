@@ -1628,7 +1628,6 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "audio.device") == 0) {
         static UWORD g_aud_key[4];
         static UWORD g_aud_next_key = 1;
-        static BYTE  g_aud_prec[4];
         static UBYTE g_aud_locked = 0;
         static UWORD g_aud_per = 322, g_aud_vol = 64;
         /* Exact NDK 3.2R4 struct IOAudio offsets (sizeof == 68):
@@ -1667,7 +1666,6 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 for (int c = 0; c < 4; c++) {
                     if (mask & (1U << c)) {
                         g_aud_key[c] = key;
-                        g_aud_prec[c] = ior->io_Message.mn_Node.ln_Pri;
                     }
                 }
                 ior->io_Unit = (struct Unit *)(uintptr_t)mask;
@@ -1685,13 +1683,8 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 }
                 return 0;
             }
-            case 10U /* ADCMD_SETPREC */: {
-                UBYTE mask = (UBYTE)((uintptr_t)ior->io_Unit & 0x0FU);
-                for (int c = 0; c < 4; c++) {
-                    if (mask & (1U << c)) g_aud_prec[c] = ior->io_Message.mn_Node.ln_Pri;
-                }
+            case 10U /* ADCMD_SETPREC */:
                 return 0;
-            }
             case 11U /* ADCMD_FINISH */:
                 pv_w32(KPV_AUD_BASE + 0x00, 4);
                 return 0;

@@ -16,8 +16,8 @@
 #define WA_Title       (WA_Dummy + 11U)
 #define WA_IDCMP       (WA_Dummy + 7U)
 #define WA_Flags       (WA_Dummy + 8U)
-#define WA_InnerWidth  (WA_Dummy + 34U)
-#define WA_InnerHeight (WA_Dummy + 35U)
+#define WA_InnerWidth  (WA_Dummy + 0x13U)
+#define WA_InnerHeight (WA_Dummy + 0x14U)
 
 #define WFLG_SIZEGADGET   0x0001UL
 #define WFLG_DRAGBAR      0x0002UL
@@ -107,6 +107,8 @@ static ULONG exec_SetSignal(ULONG new_sig, ULONG mask) {
 struct Library *aglut_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 3;
+    lib->lib_Revision = 1;
     g_agl_base = g_aglu_base = g_int_base = g_cgx_base = g_dos_base = NULL;
     g_sm = NULL;
     g_win = NULL;

@@ -555,6 +555,8 @@ sm_ctx_t *c_agl_get_ctx(void) { return &g_ctx; }
 struct Library *agl_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 3;
+    lib->lib_Revision = 1;
     memset(&g_ctx, 0, sizeof(g_ctx));
     memset(g_lists, 0, sizeof(g_lists));
     g_ctx.magic = SM_CTX_MAGIC;

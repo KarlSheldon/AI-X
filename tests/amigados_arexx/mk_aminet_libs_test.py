@@ -331,6 +331,168 @@ int test_main(void) {
         }
     }
 
+    /* 12. gtlayout.library v47.2: WA_* tags, LAWN_ExtraWidth, Window->UserData */
+    {
+        struct Library *gtl = am_OpenLibrary("gtlayout.library", 47);
+        if (!gtl) { fail("open gtlayout"); return 20; }
+        if (gtl->lib_Version != 47 || gtl->lib_Revision != 2) { fail("gtlayout version 47.2"); return 20; }
+        struct TagItem end_t = { TAG_DONE, 0 };
+        APTR lh = (APTR)(uintptr_t)call2_a0a1(gtl, -48 /* LT_CreateHandleTagList */, 0, (ULONG)(uintptr_t)&end_t);
+        if (!lh) { fail("LT_CreateHandleTagList"); return 20; }
+        struct TagItem nt[] = {
+            { TAG_USER + 40U /* LA_Type */, 1U /* BUTTON_KIND */ },
+            { TAG_USER + 39U /* LA_ID */, 42U },
+            { TAG_USER + 37U /* LA_LabelText */, (ULONG)(uintptr_t)"OK" },
+            { TAG_DONE, 0 }
+        };
+        (void)call2_a0a1(gtl, -96 /* LT_NewA */, (ULONG)(uintptr_t)lh, (ULONG)(uintptr_t)nt);
+        struct TagItem bt[] = {
+            { TAG_USER + 92U /* LAWN_Title */, (ULONG)(uintptr_t)"GTLTestWin" },
+            { TAG_USER + 94U /* LAWN_ExtraWidth */, 40U },
+            { TAG_USER + 169U /* LAWN_UserData */, 0x12345678UL },
+            { TAG_DONE, 0 }
+        };
+        APTR win = (APTR)(uintptr_t)call2_a0a1(gtl, -204 /* LT_BuildA */, (ULONG)(uintptr_t)lh, (ULONG)(uintptr_t)bt);
+        if (!win) { fail("LT_BuildA"); return 20; }
+        ULONG wflags = am_rd32be((const UBYTE *)win + 24);
+        const char *wtitle = (const char *)(uintptr_t)am_rd32be((const UBYTE *)win + 32);
+        UWORD ww = am_rd16be((const UBYTE *)win + 8);
+        ULONG wud = call2_a0a1(gtl, -276 /* LT_GetWindowUserData */, (ULONG)(uintptr_t)win, 0);
+        (void)call1(gtl, -36 /* LT_DeleteHandle */, (ULONG)(uintptr_t)lh);
+        am_CloseLibrary(gtl);
+        if ((wflags & 0x000EU) != 0x000EU) { fail("gtlayout window flags"); return 20; }
+        if (!wtitle || am_strcmp(wtitle, "GTLTestWin") != 0) { fail("gtlayout window title"); return 20; }
+        if (ww < 360) { fail("gtlayout LAWN_ExtraWidth"); return 20; }
+        if (wud != 0x12345678UL) { fail("gtlayout Window->UserData"); return 20; }
+    }
+
+    /* 13. bgui.library v41.11: MakeClass (-678), NewObjectA, GetLocaleStr (-78) */
+    {
+        struct Library *bg = am_OpenLibrary("bgui.library", 41);
+        if (!bg) { fail("open bgui"); return 20; }
+        struct Library *intu = am_OpenLibrary("intuition.library", 36);
+        if (!intu) { fail("open intuition for bgui"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r)); r.d[0] = 13UL /* BGUI_BUTTON_GADGET */;
+        APTR cl = (APTR)(uintptr_t)__amiga_lvo_call(bg, -30 /* BGUI_GetClassPtr */, &r);
+        if (!cl) { fail("BGUI_GetClassPtr"); return 20; }
+        struct TagItem end_t = { TAG_DONE, 0 };
+        memset(&r, 0, sizeof(r)); r.d[0] = 13UL; r.a[0] = (ULONG)(uintptr_t)&end_t;
+        APTR obj = (APTR)(uintptr_t)__amiga_lvo_call(bg, -36 /* BGUI_NewObjectA */, &r);
+        if (!obj) { fail("BGUI_NewObjectA"); return 20; }
+        (void)call1(intu, -642 /* DisposeObject */, (ULONG)(uintptr_t)obj);
+        memset(&r, 0, sizeof(r)); r.a[0] = 0; r.d[0] = 1UL;
+        const char *lstr = (const char *)(uintptr_t)__amiga_lvo_call(bg, -120 /* BGUI_GetLocaleStr */, &r);
+        am_CloseLibrary(intu);
+        am_CloseLibrary(bg);
+        if (!lstr) { fail("BGUI_GetLocaleStr"); return 20; }
+    }
+
+    /* 14. render.library v40.8: ConvertChunkyA (7-arg), Chunky2BitMapA (9-arg), BitMap2ChunkyA (7-arg) */
+    {
+        struct Library *rnd2 = am_OpenLibrary("render.library", 40);
+        if (!rnd2) { fail("open render2"); return 20; }
+        if (rnd2->lib_Version != 40 || rnd2->lib_Revision != 8) { fail("render version 40.8"); return 20; }
+        APTR spal = (APTR)(uintptr_t)call1(rnd2, -84 /* CreatePaletteA */, 0);
+        APTR dpal = (APTR)(uintptr_t)call1(rnd2, -84 /* CreatePaletteA */, 0);
+        if (!spal || !dpal) { fail("render palettes"); return 20; }
+        struct TagItem end_t = { TAG_DONE, 0 };
+        UBYTE src[32], dst[32], rt[32];
+        for (int i = 0; i < 32; i++) src[i] = (UBYTE)(i & 15);
+        memset(dst, 0xAA, sizeof(dst));
+        memset(rt, 0x55, sizeof(rt));
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)src;
+        r.a[1] = (ULONG)(uintptr_t)spal;
+        r.d[0] = 8; r.d[1] = 4;
+        r.a[2] = (ULONG)(uintptr_t)dst;
+        r.a[3] = (ULONG)(uintptr_t)dpal;
+        r.a[4] = (ULONG)(uintptr_t)&end_t;
+        if ((LONG)__amiga_lvo_call(rnd2, -132 /* ConvertChunkyA */, &r) != 0 || am_memcmp(src, dst, 32) != 0) {
+            fail("ConvertChunkyA 7-arg"); return 20;
+        }
+        struct {
+            UWORD BytesPerRow, Rows;
+            UBYTE Flags, Depth;
+            UWORD pad;
+            UBYTE *Planes[8];
+        } bm;
+        UBYTE planes[4][4];
+        memset(&bm, 0, sizeof(bm));
+        memset(planes, 0, sizeof(planes));
+        bm.BytesPerRow = 1; bm.Rows = 4; bm.Depth = 4;
+        for (int p = 0; p < 4; p++) bm.Planes[p] = planes[p];
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)src;
+        r.d[0] = 0; r.d[1] = 0; r.d[2] = 8; r.d[3] = 4;
+        r.a[1] = (ULONG)(uintptr_t)&bm;
+        r.d[4] = 0; r.d[5] = 0;
+        r.a[2] = (ULONG)(uintptr_t)&end_t;
+        (void)__amiga_lvo_call(rnd2, -138 /* Chunky2BitMapA */, &r);
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)&bm;
+        r.d[0] = 0; r.d[1] = 0; r.d[2] = 8; r.d[3] = 4;
+        r.a[1] = (ULONG)(uintptr_t)rt;
+        r.a[2] = (ULONG)(uintptr_t)&end_t;
+        (void)__amiga_lvo_call(rnd2, -144 /* BitMap2ChunkyA */, &r);
+        (void)call1(rnd2, -90 /* DeletePalette */, (ULONG)(uintptr_t)spal);
+        (void)call1(rnd2, -90 /* DeletePalette */, (ULONG)(uintptr_t)dpal);
+        am_CloseLibrary(rnd2);
+        if (am_memcmp(src, rt, 32) != 0) { fail("Chunky2BitMapA/BitMap2ChunkyA round-trip"); return 20; }
+    }
+
+    /* 15. ttengine.library v7.2: TAG_IGNORE / TAG_SKIP / TAG_MORE in TT_GetAttrsA */
+    {
+        struct Library *tte = am_OpenLibrary("ttengine.library", 7);
+        if (!tte) { fail("open ttengine"); return 20; }
+        ULONG fsz = 0, fh = 0;
+        struct TagItem tail[] = {
+            { 0x6EDA0027UL /* TT_FontHeight */, (ULONG)(uintptr_t)&fh },
+            { TAG_DONE, 0 }
+        };
+        struct TagItem head[] = {
+            { TAG_IGNORE, 0 },
+            { TAG_SKIP, 1 },
+            { 0x6EDA0003UL /* skipped TT_FontSize */, (ULONG)(uintptr_t)&fsz },
+            { 0x6EDA0003UL /* TT_FontSize */, (ULONG)(uintptr_t)&fsz },
+            { TAG_MORE, (ULONG)(uintptr_t)tail }
+        };
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[1] = 0; r.a[0] = (ULONG)(uintptr_t)head;
+        ULONG got = __amiga_lvo_call(tte, -60 /* TT_GetAttrsA */, &r);
+        am_CloseLibrary(tte);
+        if (got != 2 || fsz == 0 || fh == 0) { fail("ttengine TAG_MORE/SKIP/IGNORE"); return 20; }
+    }
+
+    /* 16. aglut.library v3.1: WA_InnerWidth/Height fix (no WFLG_BACKDROP collision) */
+    {
+        struct Library *agl = am_OpenLibrary("aglut.library", 3);
+        if (!agl) { fail("open aglut"); return 20; }
+        if (agl->lib_Version != 3 || agl->lib_Revision != 1) { fail("aglut version 3.1"); return 20; }
+        struct Library *intu = am_OpenLibrary("intuition.library", 36);
+        if (!intu) { fail("open intuition for aglut"); return 20; }
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.d[0] = 200; r.d[1] = 140;
+        (void)__amiga_lvo_call(agl, -60 /* glutInitWindowSize */, &r);
+        LONG wid = (LONG)call1(agl, -72 /* glutCreateWindow */, (ULONG)(uintptr_t)"GLUTTest");
+        if (wid <= 0) { fail("glutCreateWindow"); return 20; }
+        APTR scr = (APTR)(uintptr_t)call1(intu, -510 /* LockPubScreen */, (ULONG)(uintptr_t)"Workbench");
+        APTR gw = scr ? (APTR)(uintptr_t)am_rd32be((const UBYTE *)scr + 4 /* FirstWindow */) : NULL;
+        ULONG gflags = gw ? am_rd32be((const UBYTE *)gw + 24) : 0x0100U;
+        UWORD gww = gw ? am_rd16be((const UBYTE *)gw + 8) : 0;
+        UWORD gwh = gw ? am_rd16be((const UBYTE *)gw + 10) : 0;
+        if (gw) (void)call1(intu, -72 /* CloseWindow */, (ULONG)(uintptr_t)gw);
+        if (scr) {
+            memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)"Workbench"; r.a[1] = (ULONG)(uintptr_t)scr;
+            (void)__amiga_lvo_call(intu, -516 /* UnlockPubScreen */, &r);
+        }
+        am_CloseLibrary(intu);
+        am_CloseLibrary(agl);
+        if (!gw || (gflags & 0x0100U /* WFLG_BACKDROP */) != 0 || gww < 200 || gwh < 140) {
+            fail("aglut WA_InnerWidth/Height / WFLG_BACKDROP"); return 20;
+        }
+    }
+
     puts_dos("[AMINET-LIBS] PASS\n");
     am_CloseLibrary(g_dos);
     return 0;

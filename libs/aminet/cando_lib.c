@@ -31,7 +31,7 @@ _Static_assert(sizeof(struct CanDoBase) == 46, "CanDoBase must be 46 bytes");
 #define WA_DepthGadget  (NDK_WA_DUMMY + 0x20U)
 #define WA_CloseGadget  (NDK_WA_DUMMY + 0x21U)
 #define WA_Activate     (NDK_WA_DUMMY + 0x26U)
-#define WA_SmartRefresh (NDK_WA_DUMMY + 0x28U)
+#define WA_SmartRefresh (NDK_WA_DUMMY + 0x2AU)
 
 #define IDCMP_REFRESHWINDOW 0x00000004UL
 #define IDCMP_GADGETUP      0x00000040UL

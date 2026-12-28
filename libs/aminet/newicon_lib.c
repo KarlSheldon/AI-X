@@ -184,7 +184,7 @@ struct ni_NewDiskObject *c_GetDefNewDiskObject(ULONG def_type) {
 
 ULONG c_ni_priv(APTR p) { (void)p; return 0; }
 
-AMINET_LIB_BASE_STUBS(ni, "ni_init")
+AMINET_LIB_BASE_STUBS(ni, ni_init)
 LVO_FN1(lvo_ni_get,    c_GetNewDiskObject,    "%a0")
 LVO_FN2(lvo_ni_put,    c_PutNewDiskObject,    "%a0", "%a1")
 LVO_FN1(lvo_ni_free,   c_FreeNewDiskObject,   "%a0")

@@ -34,6 +34,8 @@ static inline ULONG id_pv_r32(ULONG off) {
 struct Library *id_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 43;
+    lib->lib_Revision = 1;
     return lib;
 }
 

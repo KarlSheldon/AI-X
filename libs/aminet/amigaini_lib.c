@@ -390,7 +390,7 @@ STRPTR c_Ini_SplitItem(struct amigaini *ini, CONST_STRPTR line) {
     return ini_strip_inplace(g_split_buf);
 }
 
-AMINET_LIB_BASE_STUBS(ini, "ini_init")
+AMINET_LIB_BASE_STUBS(ini, ini_init)
 LVO_FN2(lvo_ini_init,    c_Ini_Init,          "%a0", "%d0")
 LVO_FN1(lvo_ini_read,    c_Ini_Read,          "%d0")
 LVO_FN1(lvo_ini_write,   c_Ini_Write,         "%d0")

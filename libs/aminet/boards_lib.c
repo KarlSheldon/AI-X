@@ -181,7 +181,7 @@ void c_bd_FreeBoardInfo(struct bd_BoardInfo *bi) {
 
 ULONG c_bd_private1(void) { return 0; }
 
-AMINET_LIB_BASE_STUBS(bd, "bd_init")
+AMINET_LIB_BASE_STUBS(bd, bd_init)
 LVO_FN5(lvo_bd_getname,    c_bd_GetBoardName,    "%a0", "%a1", "%a2", "%d0", "%d1")
 LVO_FN1(lvo_bd_allocinfo,  c_bd_AllocBoardInfo,  "%d0")
 LVO_FN2(lvo_bd_nextinfo,   c_bd_NextBoardInfo,   "%a0", "%a1")

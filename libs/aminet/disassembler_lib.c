@@ -201,7 +201,7 @@ APTR c_FindStartPosition(APTR startpc, ULONG minoff, ULONG maxoff) {
 
 ULONG c_dis_resv(void) { return 0; }
 
-AMINET_LIB_BASE_STUBS(dis, "dis_init")
+AMINET_LIB_BASE_STUBS(dis, dis_init)
 LVO_FN0(lvo_dis_resv,  c_dis_resv)
 LVO_FN1(lvo_dis_dis,   c_Disassemble,       "%a0")
 LVO_FN3(lvo_dis_find,  c_FindStartPosition, "%a0", "%d0", "%d1")

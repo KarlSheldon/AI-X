@@ -21,6 +21,8 @@ typedef struct {
 struct Library *w3d_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 4;
+    lib->lib_Revision = 2;
     return lib;
 }
 
@@ -69,12 +71,18 @@ void c_W3DDrawTriangle(w3d_ctx_t *c, const w3d_vtx_t *v0, const w3d_vtx_t *v1, c
     int flip = (area < 0);
     if (flip) area = -area;
     LONG minx = v0->sx, maxx = v0->sx, miny = v0->sy, maxy = v0->sy;
-    if (v1->sx < minx) minx = v1->sx; if (v1->sx > maxx) maxx = v1->sx;
-    if (v2->sx < minx) minx = v2->sx; if (v2->sx > maxx) maxx = v2->sx;
-    if (v1->sy < miny) miny = v1->sy; if (v1->sy > maxy) maxy = v1->sy;
-    if (v2->sy < miny) miny = v2->sy; if (v2->sy > maxy) maxy = v2->sy;
-    if (minx < 0) minx = 0; if (maxx >= c->w) maxx = c->w - 1;
-    if (miny < 0) miny = 0; if (maxy >= c->h) maxy = c->h - 1;
+    if (v1->sx < minx) minx = v1->sx;
+    if (v1->sx > maxx) maxx = v1->sx;
+    if (v2->sx < minx) minx = v2->sx;
+    if (v2->sx > maxx) maxx = v2->sx;
+    if (v1->sy < miny) miny = v1->sy;
+    if (v1->sy > maxy) maxy = v1->sy;
+    if (v2->sy < miny) miny = v2->sy;
+    if (v2->sy > maxy) maxy = v2->sy;
+    if (minx < 0) minx = 0;
+    if (maxx >= c->w) maxx = c->w - 1;
+    if (miny < 0) miny = 0;
+    if (maxy >= c->h) maxy = c->h - 1;
     int ztest = (c->flags & 1U) != 0;
     int zwrite = (c->flags & 2U) != 0;
     int gouraud = (c->flags & 4U) != 0;

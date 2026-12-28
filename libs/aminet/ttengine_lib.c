@@ -164,8 +164,13 @@ ULONG c_TT_SetAttrsA(APTR rp, const struct TagItem *tags) {
     tt_font_t *f = tte_get_rp_font(rp);
     if (!f || !tags) return 0;
     ULONG n = 0;
+    int guard = 0;
     const struct TagItem *t = tags;
-    while (t && t->ti_Tag != TAG_DONE && n < 64) {
+    while (t && guard++ < 256) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += (LONG)t->ti_Data + 1; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
         if (t->ti_Tag == TT_Antialias) { f->antialias = t->ti_Data; n++; }
         else if (t->ti_Tag == TT_Encoding) { f->encoding = t->ti_Data; n++; }
         else if (t->ti_Tag == TT_Foreground) { f->fg = t->ti_Data; n++; }
@@ -182,8 +187,13 @@ ULONG c_TT_GetAttrsA(APTR rp, const struct TagItem *tags) {
     ULONG asc = (sz * 3) / 4;
     ULONG desc = sz - asc;
     ULONG n = 0;
+    int guard = 0;
     const struct TagItem *t = tags;
-    while (t && t->ti_Tag != TAG_DONE && n < 64) {
+    while (t && guard++ < 256) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += (LONG)t->ti_Data + 1; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
         ULONG *out = (ULONG *)(uintptr_t)t->ti_Data;
         if (out) {
             switch (t->ti_Tag) {
@@ -299,7 +309,7 @@ void c_TT_FreeRequest(APTR req) { if (req) am_FreeMem(req, 32); }
 STRPTR *c_TT_ObtainFamilyListA(const struct TagItem *tags) { (void)tags; return g_families; }
 void c_TT_FreeFamilyList(STRPTR *list) { (void)list; }
 
-AMINET_LIB_BASE_STUBS(tte, "tte_init")
+AMINET_LIB_BASE_STUBS(tte, tte_init)
 LVO_FN1(lvo_tte_open,    c_TT_OpenFontA,        "%a0")
 LVO_FN2(lvo_tte_setfont, c_TT_SetFont,          "%a1", "%a0")
 LVO_FN1(lvo_tte_close,   c_TT_CloseFont,        "%a0")

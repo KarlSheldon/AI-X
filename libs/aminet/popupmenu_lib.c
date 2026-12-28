@@ -28,6 +28,8 @@ typedef struct pm_item {
 struct Library *pm_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 10;
+    lib->lib_Revision = 8;
     return lib;
 }
 
@@ -49,7 +51,10 @@ pm_item_t *c_PM_MakeMenuA(const struct TagItem *tags) {
     pm_item_t *head = NULL, *tail = NULL;
     const struct TagItem *t = tags;
     int guard = 0;
-    while (t && guard++ < 128 && t->ti_Tag != TAG_DONE) {
+    while (t && guard++ < 256) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += (LONG)t->ti_Data + 1; continue; }
         if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
         if (t->ti_Tag == PM_Item && t->ti_Data) {
             pm_item_t *it = (pm_item_t *)(uintptr_t)t->ti_Data;

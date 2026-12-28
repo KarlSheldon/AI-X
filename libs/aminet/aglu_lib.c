@@ -26,6 +26,8 @@ static sm_ctx_t *get_sm(void) {
 struct Library *aglu_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 3;
+    lib->lib_Revision = 1;
     g_agl_base = NULL;
     g_sm = NULL;
     return lib;

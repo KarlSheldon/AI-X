@@ -62,22 +62,25 @@
 #define GTL_POPUP_KIND       58U
 #define GTL_TAB_KIND         59U
 
-/* Intuition WA_* tags */
-#define WA_Left       (TAG_USER + 0x10001U)
-#define WA_Top        (TAG_USER + 0x10002U)
-#define WA_Width      (TAG_USER + 0x10003U)
-#define WA_Height     (TAG_USER + 0x10004U)
-#define WA_IDCMP      (TAG_USER + 0x10007U)
-#define WA_Flags      (TAG_USER + 0x10008U)
-#define WA_Gadgets    (TAG_USER + 0x10009U)
-#define WA_Title      (TAG_USER + 0x1000CU)
-#define WA_CustomScreen (TAG_USER + 0x1000DU)
-#define WA_PubScreen  (TAG_USER + 0x10018U)
-#define WA_CloseGadget (TAG_USER + 0x1001EU)
-#define WA_DragBar    (TAG_USER + 0x1001FU)
-#define WA_DepthGadget (TAG_USER + 0x10020U)
-#define WA_Activate   (TAG_USER + 0x10022U)
-#define WA_SmartRefresh (TAG_USER + 0x10027U)
+/* Intuition WA_* tags (Amiga NDK intuition/intuition.h: WA_Dummy = TAG_USER + 99) */
+#define NDK_WA_DUMMY    (TAG_USER + 99U)
+#define WA_Left         (NDK_WA_DUMMY + 0x01U)
+#define WA_Top          (NDK_WA_DUMMY + 0x02U)
+#define WA_Width        (NDK_WA_DUMMY + 0x03U)
+#define WA_Height       (NDK_WA_DUMMY + 0x04U)
+#define WA_IDCMP        (NDK_WA_DUMMY + 0x07U)
+#define WA_Flags        (NDK_WA_DUMMY + 0x08U)
+#define WA_Gadgets      (NDK_WA_DUMMY + 0x09U)
+#define WA_Title        (NDK_WA_DUMMY + 0x0BU)
+#define WA_ScreenTitle  (NDK_WA_DUMMY + 0x0CU)
+#define WA_CustomScreen (NDK_WA_DUMMY + 0x0DU)
+#define WA_PubScreen    (NDK_WA_DUMMY + 0x16U)
+#define WA_SizeGadget   (NDK_WA_DUMMY + 0x1EU)
+#define WA_DragBar      (NDK_WA_DUMMY + 0x1FU)
+#define WA_DepthGadget  (NDK_WA_DUMMY + 0x20U)
+#define WA_CloseGadget  (NDK_WA_DUMMY + 0x21U)
+#define WA_Activate     (NDK_WA_DUMMY + 0x26U)
+#define WA_SmartRefresh (NDK_WA_DUMMY + 0x2AU)
 
 #define WFLG_CLOSEGADGET 0x0008U
 #define WFLG_DRAGBAR     0x0002U
@@ -134,6 +137,8 @@ static struct Library *g_gt_base  = NULL;
 struct Library *gtl_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 47;
+    lib->lib_Revision = 2;
     g_int_base = am_OpenLibrary("intuition.library", 37);
     g_gt_base  = am_OpenLibrary("gadtools.library", 37);
     return lib;
@@ -501,6 +506,8 @@ static APTR gtl_build_window(gtl_handle_t *h, CONST_STRPTR title, LONG extraW, L
     h->Window = gtl_OpenWindowTagList(NULL, wtags);
     if (h->Window) {
         h->owns_window = 1;
+        /* Window->UserData is at offset 120 on m68k */
+        *(APTR *)((UBYTE *)h->Window + 120) = h->UserData;
         APTR menu = (APTR)(uintptr_t)am_tag_get(tags, LAWN_Menu, 0);
         if (!menu) menu = h->Menu;
         if (menu) gtl_SetMenuStrip(h->Window, menu);
@@ -515,7 +522,9 @@ APTR c_LT_LayoutA(gtl_handle_t *h, CONST_STRPTR title, APTR bounds, LONG exW, LO
 }
 
 APTR c_LT_BuildA(gtl_handle_t *h, const struct TagItem *tags) {
-    return gtl_build_window(h, NULL, 0, 0, 0, tags);
+    LONG ew = (LONG)am_tag_get(tags, LAWN_ExtraWidth, 0);
+    LONG eh = (LONG)am_tag_get(tags, LAWN_ExtraHeight, 0);
+    return gtl_build_window(h, NULL, ew, eh, 0, tags);
 }
 
 LONG c_LT_Rebuild(gtl_handle_t *h, APTR bounds, LONG exW, LONG exH, LONG clear) {
@@ -579,23 +588,17 @@ void c_LT_MenuControlTagList(APTR win, APTR menu, const struct TagItem *tags) { 
 APTR c_LT_GetMenuItem(APTR menu, ULONG id) { (void)menu; (void)id; return NULL; }
 APTR c_LT_FindMenuCommand(APTR menu, ULONG code, ULONG qual, APTR gad) { (void)menu; (void)code; (void)qual; (void)gad; return NULL; }
 void c_LT_Refresh(gtl_handle_t *h) { if (h && h->Window) gtl_GT_RefreshWindow(h->Window, NULL); }
-APTR c_LT_GetWindowUserData(APTR win, APTR defval) { (void)win; return defval; }
+APTR c_LT_GetWindowUserData(APTR win, APTR defval) {
+    if (!win) return defval;
+    APTR ud = *(APTR *)((UBYTE *)win + 120);
+    return ud ? ud : defval;
+}
 void c_LT_Redraw(gtl_handle_t *h, LONG id) { (void)id; if (h && h->Window) gtl_GT_RefreshWindow(h->Window, NULL); }
 void c_LT_Reserved(void) {}
 
-/* 8-argument LVO trampoline helper */
-#define LVO_FN8_GTL(sname, cfn, r1, r2, r3, r4, r5, r6, r7, r8) \
-    extern void sname(void); \
-    __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
-            "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
-            "move.l " r8 ",-(%sp)\nmove.l " r7 ",-(%sp)\nmove.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\n" \
-            "move.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\n" \
-            "jsr " #cfn "\nlea 32(%sp),%sp\n" \
-            "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
-
 AMINET_LIB_BASE_STUBS(gtl, gtl_init)
 
-LVO_FN8_GTL(_gtl_lvlw,      c_LT_LevelWidth,          "%a0","%a1","%a2","%d0","%d1","%a3","%a5","%d2")
+LVO_FN8(_gtl_lvlw,          c_LT_LevelWidth,          "%a0","%a1","%a2","%d0","%d1","%a3","%a5","%d2")
 LVO_FN1(_gtl_delh,          c_LT_DeleteHandle,        "%a0")
 LVO_FN2(_gtl_crh,           c_LT_CreateHandle,        "%a0","%a1")
 LVO_FN2(_gtl_crht,          c_LT_CreateHandleTagList, "%a0","%a1")
@@ -608,7 +611,7 @@ LVO_FN3(_gtl_setattrs,      c_LT_SetAttributesA,      "%a0","%d0","%a1")
 LVO_FN5(_gtl_adda,          c_LT_AddA,                "%a0","%d0","%d1","%d2","%a1")
 LVO_FN2(_gtl_newa,          c_LT_NewA,                "%a0","%a1")
 LVO_FN1(_gtl_endgrp,        c_LT_EndGroup,            "%a0")
-LVO_FN8_GTL(_gtl_layouta,   c_LT_LayoutA,             "%a0","%a1","%a2","%d0","%d1","%d2","%d3","%a3")
+LVO_FN8(_gtl_layouta,       c_LT_LayoutA,             "%a0","%a1","%a2","%d0","%d1","%d2","%d3","%a3")
 LVO_FN3(_gtl_laymenus,      c_LT_LayoutMenusA,        "%a0","%a1","%a2")
 LVO_FN0(_gtl_resv,          c_LT_Reserved)
 LVO_FN2(_gtl_lblw,          c_LT_LabelWidth,          "%a0","%a1")
@@ -631,7 +634,7 @@ LVO_FN1(_gtl_newmenutags,   c_LT_NewMenuTagList,      "%a0")
 LVO_FN3(_gtl_menuctrl,      c_LT_MenuControlTagList,  "%a0","%a1","%a2")
 LVO_FN2(_gtl_getmitem,      c_LT_GetMenuItem,         "%a0","%d0")
 LVO_FN4(_gtl_findmcmd,      c_LT_FindMenuCommand,     "%a0","%d0","%d1","%a1")
-LVO_FN8_GTL(_gtl_newlvlw,   c_LT_NewLevelWidth,       "%a0","%a1","%a2","%d0","%d1","%a3","%d3","%d2")
+LVO_FN8(_gtl_newlvlw,       c_LT_NewLevelWidth,       "%a0","%a1","%a2","%d0","%d1","%a3","%d3","%d2")
 LVO_FN1(_gtl_refresh,       c_LT_Refresh,             "%a0")
 LVO_FN1(_gtl_catchup,       c_LT_Refresh,             "%a0")
 LVO_FN2(_gtl_getwud,        c_LT_GetWindowUserData,   "%a0","%a1")

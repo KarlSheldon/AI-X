@@ -555,7 +555,7 @@ ULONG c_GetJPEGMarkerA(jpg_handle_t *h, const struct TagItem *tags) {
     (void)h; (void)tags; return JPERR_NONE;
 }
 
-AMINET_LIB_BASE_STUBS(jpg, "jpg_init")
+AMINET_LIB_BASE_STUBS(jpg, jpg_init)
 LVO_FN2(lvo_jpg_adec, c_AllocJPEGDecompressA, "%a0", "%a1")
 LVO_FN1(lvo_jpg_fdec, c_FreeJPEGDecompress,   "%a0")
 LVO_FN2(lvo_jpg_dec,  c_DecompressJPEGA,      "%a0", "%a1")

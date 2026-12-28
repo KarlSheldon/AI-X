@@ -373,7 +373,7 @@ LONG c_xadGetFilenameA(ULONG bsz, STRPTR buf, CONST_STRPTR path, CONST_STRPTR na
 LONG c_xad_notsup(void) { return XADERR_NOTSUPPORTED; }
 LONG c_xad_ok(void) { return XADERR_OK; }
 
-AMINET_LIB_BASE_STUBS(xad, "xad_init")
+AMINET_LIB_BASE_STUBS(xad, xad_init)
 LVO_FN2(lvo_xad_aobj,   c_xadAllocObjectA, "%d0", "%a0")
 LVO_FN2(lvo_xad_fobj,   c_xadFreeObjectA,  "%a0", "%a1")
 LVO_FN3(lvo_xad_recog,  c_xadRecogFileA,   "%d0", "%a0", "%a1")

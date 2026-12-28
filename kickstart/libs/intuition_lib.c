@@ -1949,6 +1949,7 @@ struct Window *OpenWindowTagList(const struct NewWindow *nw, const struct TagIte
     if (wa_get_tag2(WA_Backdrop, NDK_WA_DUMMY + 0x22U, 0, tags))      w->Flags |= WFLG_BACKDROP;
     if (wa_get_tag2(WA_GimmeZeroZero, NDK_WA_DUMMY + 0x2EU, 0, tags)) w->Flags |= WFLG_GIMMEZEROZERO;
     if (wa_get_tag2(WA_SimpleRefresh, NDK_WA_DUMMY + 0x29U, 0, tags)) w->Flags |= WFLG_SIMPLE_REFRESH;
+    if (wa_get_tag2(0, NDK_WA_DUMMY + 0x2AU, 0, tags))                w->Flags &= ~WFLG_SIMPLE_REFRESH; /* WA_SmartRefresh */
     struct TagItem *act_ti = wa_find_tag2(WA_Activate, NDK_WA_DUMMY + 0x26U, tags);
     if (act_ti) {
         if (act_ti->ti_Data) w->Flags |= WFLG_ACTIVATE;

@@ -359,7 +359,7 @@ LONG c_IFFL_IFFError(void) { return g_iff_err; }
 BOOL c_IFFL_ModifyFrame(APTR mod, struct iff_BitMap *bm) { (void)mod; (void)bm; return FALSE; }
 ULONG c_iffl_resv(void) { return 0; }
 
-AMINET_LIB_BASE_STUBS(iffl, "iffl_init")
+AMINET_LIB_BASE_STUBS(iffl, iffl_init)
 LVO_FN1(lvo_iff_oldopen,  c_IFFL_OldOpenIFF,      "%a0")
 LVO_FN1(lvo_iff_close,    c_IFFL_CloseIFF,        "%a1")
 LVO_FN2(lvo_iff_find,     c_IFFL_FindChunk,       "%a1", "%d0")

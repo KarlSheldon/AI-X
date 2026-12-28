@@ -533,7 +533,7 @@ ULONG c_cs_list_add(struct cs_list *l, const struct TagItem *tags) {
 }
 ULONG c_cs_list_remove(const struct TagItem *tags) { (void)tags; return TRUE; }
 
-AMINET_LIB_BASE_STUBS(cs, "cs_init")
+AMINET_LIB_BASE_STUBS(cs, cs_init)
 LVO_FN0(lvo_cs_priv1,    c_cs_private1)
 LVO_FN5(lvo_cs_u32_u16,  c_cs_utf32_to_utf16, "%a0", "%a1", "%a2", "%a3", "%d0")
 LVO_FN5(lvo_cs_u16_u32,  c_cs_utf16_to_utf32, "%a0", "%a1", "%a2", "%a3", "%d0")

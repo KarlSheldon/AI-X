@@ -485,6 +485,12 @@ static const struct Resident g_##prefix##_romtag __attribute__((used, section(".
             "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
             "move.l " r8 ",-(%sp)\nmove.l " r7 ",-(%sp)\nmove.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\nmove.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\njsr " #cfn "\nlea 32(%sp),%sp\n" \
             "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
+#define LVO_FN9(sname, cfn, r1, r2, r3, r4, r5, r6, r7, r8, r9) \
+    extern void sname(void); \
+    __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
+            "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
+            "move.l " r9 ",-(%sp)\nmove.l " r8 ",-(%sp)\nmove.l " r7 ",-(%sp)\nmove.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\nmove.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\njsr " #cfn "\nlea 36(%sp),%sp\n" \
+            "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
 #define LVO_FN0(sname, cfn) \
     extern void sname(void); \
     __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \

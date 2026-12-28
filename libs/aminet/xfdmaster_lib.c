@@ -287,7 +287,7 @@ APTR c_xfdInitScanHook(APTR entry, APTR data) {
     return sh;
 }
 
-AMINET_LIB_BASE_STUBS(xfd, "xfd_init")
+AMINET_LIB_BASE_STUBS(xfd, xfd_init)
 LVO_FN0(lvo_xfd_abi,   c_xfdAllocBufferInfo)
 LVO_FN1(lvo_xfd_fbi,   c_xfdFreeBufferInfo, "%a1")
 LVO_FN0(lvo_xfd_asi,   c_xfdAllocSegmentInfo)

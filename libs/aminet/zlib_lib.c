@@ -205,7 +205,7 @@ ULONG c_GZ_FileLength(APTR handle) {
 
 LONG c_zlb_stub(void) { return 0; }
 
-AMINET_LIB_BASE_STUBS(zlb, "zlb_init")
+AMINET_LIB_BASE_STUBS(zlb, zlb_init)
 LVO_FN4(lvo_zlb_open,   c_GZ_Open,          "%a0", "%d0", "%d1", "%d2")
 LVO_FN4(lvo_zlb_openfh, c_GZ_OpenFromFH,    "%a0", "%d0", "%d1", "%d2")
 LVO_FN1(lvo_zlb_close,  c_GZ_Close,         "%a0")

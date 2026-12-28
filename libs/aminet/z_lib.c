@@ -294,7 +294,7 @@ CONST_STRPTR c_ZError(LONG err) {
 
 LONG c_zl_ok(void) { return Z_OK; }
 
-AMINET_LIB_BASE_STUBS(zl, "zl_init")
+AMINET_LIB_BASE_STUBS(zl, zl_init)
 LVO_FN0(lvo_zl_ver,      c_ZlibVersion)
 LVO_FN2(lvo_zl_definit,  c_DeflateInit,     "%a0", "%d0")
 LVO_FN2(lvo_zl_def,      c_Deflate,         "%a0", "%d0")
