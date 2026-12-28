@@ -52,6 +52,7 @@ typedef struct {
     uint32_t midi_arg0, midi_buf_pa, midi_len, midi_res;
     uint32_t scan_arg0, scan_buf_pa, scan_len, scan_res;
     uint32_t x64_arg0, x64_arg1, x64_buf_pa, x64_len, x64_res;
+    uint32_t usbser_unit, usbser_baud, usbser_line, usbser_buf_pa, usbser_len, usbser_arg0, usbser_res;
 
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
@@ -291,6 +292,24 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_CPUCTL_CYCLES_HI: return (uint32_t)(g_cpu.cycles >> 32);
             case PV_CPUCTL_INSNS_LO:  return (uint32_t)(g_cpu.insns & 0xFFFFFFFFULL);
             case PV_CPUCTL_INSNS_HI:  return (uint32_t)(g_cpu.insns >> 32);
+            default: return 0U;
+        }
+    } else if (page == PV_USBSER_BASE) {
+        const uk_usb_serial_ops_t *us = uk_usb_serial_get();
+        uint32_t u = s->usbser_unit & 3U;
+        switch (off) {
+            case PV_USBSER_MAGIC:    return PV_USBSER_MAGIC_VAL;
+            case PV_USBSER_STATUS:   return (us && us->get_status) ? (uint32_t)us->get_status(u) : 0U;
+            case PV_USBSER_BAUD:     return s->usbser_baud;
+            case PV_USBSER_LINE:     return s->usbser_line;
+            case PV_USBSER_BUF_PA:   return s->usbser_buf_pa;
+            case PV_USBSER_LEN:      return s->usbser_len;
+            case PV_USBSER_ARG0:     return s->usbser_arg0;
+            case PV_USBSER_RES:      return s->usbser_res;
+            case PV_USBSER_TX_CNT:   return (us && us->tx_count) ? us->tx_count(u) : 0U;
+            case PV_USBSER_RX_CNT:   return (us && us->rx_count) ? us->rx_count(u) : 0U;
+            case PV_USBSER_RX_AVAIL: return (us && us->rx_avail) ? us->rx_avail(u) : 0U;
+            case PV_USBSER_UNIT:     return u;
             default: return 0U;
         }
     }
@@ -777,6 +796,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
         }
     } else if (page == PV_PRN_BASE) {
         const uk_printer_ops_t *p = uk_printer_get();
+        static uint8_t s_prn_dma[4096];
         if (off == PV_PRN_DATA && p) {
             uint8_t b = (uint8_t)(val & 0xFF);
             p->write_bytes(&b, 1);
@@ -786,37 +806,76 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             s->prn_len = val;
         } else if (off == PV_PRN_CMD) {
             if (!p) { s->prn_res = 1; return; }
+            bool sup = (g_cpu.sr & 0x2000U) != 0U;
             if (val == 1) {
-                if (s->prn_len > 65536U || (uint64_t)s->prn_buf_pa + s->prn_len > s->ram_size) {
-                    s->prn_res = 2;
-                } else {
-                    int rc = p->write_bytes(s->ram + s->prn_buf_pa, s->prn_len);
-                    s->prn_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                uint32_t rem = (s->prn_len > 65536U) ? 65536U : s->prn_len;
+                uint32_t va = s->prn_buf_pa;
+                uint32_t done = 0U;
+                int ok = 1;
+                while (done < rem) {
+                    uint32_t ch = rem - done;
+                    if (ch > sizeof(s_prn_dma)) ch = sizeof(s_prn_dma);
+                    uint32_t copied = 0U;
+                    while (copied < ch) {
+                        uint32_t pgoff = (va + copied) & 0xFFFU;
+                        uint32_t seg = ch - copied;
+                        if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                        uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                        if (m68060_translate(&g_cpu, va + copied, false, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                            kmemcpy(s_prn_dma + copied, hp, seg);
+                        } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                            kmemcpy(s_prn_dma + copied, s->ram + va + copied, seg);
+                        } else {
+                            ok = 0; break;
+                        }
+                        copied += seg;
+                    }
+                    if (!ok) break;
+                    int rc = p->write_bytes(s_prn_dma, ch);
+                    if (rc < 0) { ok = 0; break; }
+                    done += ch;
+                    va += ch;
                 }
+                s->prn_res = ok ? done : 0xFFFFFFFFU;
             } else if (val == 2) {
                 s->prn_res = (uint32_t)(p->reset ? p->reset() : 0);
             } else if (val == 3) {
                 s->prn_res = (uint32_t)(p->flush_job ? p->flush_job() : 0);
-            } else if (val == 4) {
-                uint32_t maxb = (s->prn_len > 512U) ? 512U : s->prn_len;
-                if (maxb == 0 || (uint64_t)s->prn_buf_pa + maxb > s->ram_size) {
-                    s->prn_res = 0;
-                } else if (p->get_device_info) {
-                    char *dst = (char *)(s->ram + s->prn_buf_pa);
-                    int rc = p->get_device_info(dst, maxb);
-                    s->prn_res = (rc > 0) ? (uint32_t)rc : 0U;
+            } else if (val == 4 || val == 5) {
+                uint32_t lim = (val == 4) ? 512U : 4096U;
+                uint32_t maxb = (s->prn_len > lim) ? lim : s->prn_len;
+                int rc = 0;
+                if (maxb == 0U) { s->prn_res = 0U; }
+                else if (val == 4) {
+                    rc = p->get_device_info ? p->get_device_info((char *)s_prn_dma, maxb) : 0;
                 } else {
-                    s->prn_res = 0;
+                    rc = p->read_bytes ? p->read_bytes(s_prn_dma, maxb) : 0;
                 }
-            } else if (val == 5) {
-                uint32_t maxb = (s->prn_len > 4096U) ? 4096U : s->prn_len;
-                if (maxb == 0 || (uint64_t)s->prn_buf_pa + maxb > s->ram_size) {
-                    s->prn_res = 0;
-                } else if (p->read_bytes) {
-                    int rc = p->read_bytes(s->ram + s->prn_buf_pa, maxb);
-                    s->prn_res = (rc >= 0) ? (uint32_t)rc : 0xFFFFFFFFU;
+                if (rc > 0) {
+                    uint32_t va = s->prn_buf_pa;
+                    uint32_t to_copy = ((uint32_t)rc > maxb) ? maxb : (uint32_t)rc;
+                    uint32_t copied = 0U;
+                    int ok = 1;
+                    while (copied < to_copy) {
+                        uint32_t pgoff = (va + copied) & 0xFFFU;
+                        uint32_t seg = to_copy - copied;
+                        if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                        uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                        if (m68060_translate(&g_cpu, va + copied, true, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                            kmemcpy(hp, s_prn_dma + copied, seg);
+                            if (g_cpu.jit && m68060_jit_page_has_code(&g_cpu, pa & ~0xFFFU)) {
+                                m68060_jit_on_write(&g_cpu, pa & ~0xFFFU, 4096U);
+                            }
+                        } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                            kmemcpy(s->ram + va + copied, s_prn_dma + copied, seg);
+                        } else {
+                            ok = 0; break;
+                        }
+                        copied += seg;
+                    }
+                    s->prn_res = ok ? to_copy : 0U;
                 } else {
-                    s->prn_res = 0;
+                    s->prn_res = (rc == 0) ? 0U : 0xFFFFFFFFU;
                 }
             } else {
                 s->prn_res = 1;
@@ -1049,6 +1108,103 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 break;
             default: break;
         }
+    } else if (page == PV_USBSER_BASE) {
+        const uk_usb_serial_ops_t *us = uk_usb_serial_get();
+        static uint8_t s_us_dma[4096];
+        switch (off) {
+            case PV_USBSER_UNIT:   s->usbser_unit = val & 3U; break;
+            case PV_USBSER_BAUD:   s->usbser_baud = val; break;
+            case PV_USBSER_LINE:   s->usbser_line = val; break;
+            case PV_USBSER_BUF_PA: s->usbser_buf_pa = val; break;
+            case PV_USBSER_LEN:    s->usbser_len = val; break;
+            case PV_USBSER_ARG0:   s->usbser_arg0 = val; break;
+            case PV_USBSER_CMD: {
+                if (!us) { s->usbser_res = 0xFFFFFFFFU; break; }
+                uint32_t u = s->usbser_unit & 3U;
+                uint32_t len = (s->usbser_len > 16384U) ? 16384U : s->usbser_len;
+                bool sup = (g_cpu.sr & 0x2000U) != 0U;
+                if (val == 1U) { /* WRITE_BUF */
+                    uint32_t va = s->usbser_buf_pa, done = 0U;
+                    int ok = 1;
+                    while (done < len) {
+                        uint32_t ch = len - done;
+                        if (ch > sizeof(s_us_dma)) ch = sizeof(s_us_dma);
+                        uint32_t copied = 0U;
+                        while (copied < ch) {
+                            uint32_t pgoff = (va + copied) & 0xFFFU;
+                            uint32_t seg = ch - copied;
+                            if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                            uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                            if (m68060_translate(&g_cpu, va + copied, false, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                                kmemcpy(s_us_dma + copied, hp, seg);
+                            } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                                kmemcpy(s_us_dma + copied, s->ram + va + copied, seg);
+                            } else { ok = 0; break; }
+                            copied += seg;
+                        }
+                        if (!ok) break;
+                        int rc = us->write_bytes ? us->write_bytes(u, s_us_dma, ch) : -1;
+                        if (rc < 0) { ok = 0; break; }
+                        done += ch; va += ch;
+                    }
+                    s->usbser_res = ok ? done : 0xFFFFFFFFU;
+                } else if (val == 2U || val == 7U || val == 9U) { /* READ_BUF / GET_INFO / READ_TX_CAP */
+                    uint32_t maxb = (val == 7U && len > 256U) ? 256U : (len > sizeof(s_us_dma) ? (uint32_t)sizeof(s_us_dma) : len);
+                    int rc = 0;
+                    if (maxb > 0U) {
+                        if (val == 2U) rc = us->read_bytes ? us->read_bytes(u, s_us_dma, maxb) : 0;
+                        else if (val == 7U) rc = us->get_device_info ? us->get_device_info(u, (char *)s_us_dma, maxb) : 0;
+                        else rc = us->read_tx_capture ? (int)us->read_tx_capture(u, s_us_dma, maxb) : 0;
+                    }
+                    if (rc > 0) {
+                        uint32_t va = s->usbser_buf_pa;
+                        uint32_t to_copy = ((uint32_t)rc > maxb) ? maxb : (uint32_t)rc;
+                        uint32_t copied = 0U; int ok = 1;
+                        while (copied < to_copy) {
+                            uint32_t pgoff = (va + copied) & 0xFFFU;
+                            uint32_t seg = to_copy - copied;
+                            if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                            uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                            if (m68060_translate(&g_cpu, va + copied, true, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                                kmemcpy(hp, s_us_dma + copied, seg);
+                                if (g_cpu.jit && m68060_jit_page_has_code(&g_cpu, pa & ~0xFFFU)) {
+                                    m68060_jit_on_write(&g_cpu, pa & ~0xFFFU, 4096U);
+                                }
+                            } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                                kmemcpy(s->ram + va + copied, s_us_dma + copied, seg);
+                            } else { ok = 0; break; }
+                            copied += seg;
+                        }
+                        s->usbser_res = ok ? to_copy : 0U;
+                    } else {
+                        s->usbser_res = (rc == 0) ? 0U : 0xFFFFFFFFU;
+                    }
+                } else if (val == 3U) { /* SET_LINE */
+                    uint8_t bits  = (uint8_t)(s->usbser_line & 0xFFU);
+                    uint8_t par   = (uint8_t)((s->usbser_line >> 8) & 0xFFU);
+                    uint8_t stop  = (uint8_t)((s->usbser_line >> 16) & 0xFFU);
+                    uint8_t modem = (uint8_t)((s->usbser_line >> 24) & 0xFFU);
+                    int rc = us->set_line_coding ? us->set_line_coding(u, s->usbser_baud, bits, par, stop, modem) : -1;
+                    s->usbser_res = (rc == 0) ? 0U : 0xFFFFFFFFU;
+                } else if (val == 4U) { /* RESET */
+                    s->usbser_res = (us->reset && us->reset(u) == 0) ? 0U : 0xFFFFFFFFU;
+                } else if (val == 5U) { /* FLUSH */
+                    s->usbser_res = (us->flush && us->flush(u) == 0) ? 0U : 0xFFFFFFFFU;
+                } else if (val == 6U) { /* BREAK */
+                    s->usbser_res = (us->send_break && us->send_break(u, s->usbser_arg0 ? s->usbser_arg0 : 250U) == 0) ? 0U : 0xFFFFFFFFU;
+                } else if (val == 8U) { /* SET_LOOPBACK */
+                    if (us->set_loopback) us->set_loopback(u, (s->usbser_arg0 & 1U) != 0U);
+                    s->usbser_res = 0U;
+                } else if (val == 10U) { /* POLL */
+                    if (us->poll) us->poll();
+                    s->usbser_res = 0U;
+                } else {
+                    s->usbser_res = 0xFFFFFFFFU;
+                }
+                break;
+            }
+            default: break;
+        }
     }
 }
 
@@ -1246,6 +1402,8 @@ void m68060_boot_and_run(const BootInfo *bi) {
 
     g_pv.fb_fg = 0xFFFFFFFFU;
     g_pv.fb_bg = 0xFF0055AAU;
+    g_pv.usbser_baud = 115200U;
+    g_pv.usbser_line = 0x03010008U; /* DTR|RTS, 1 stop, no parity, 8 bits */
 
     uk_rtc_time_t rt;
     rtc_read_time(&rt);

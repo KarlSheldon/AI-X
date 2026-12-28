@@ -377,6 +377,29 @@ typedef struct uk_scanner_ops {
 void uk_scanner_register(const uk_scanner_ops_t *ops);
 const uk_scanner_ops_t *uk_scanner_get(void);
 
+/* USB Serial (CDC-ACM 0x02/0x0A, FTDI, CP210x, CH340/CH341, PL2303 + Virtual Fallback) */
+typedef struct uk_usb_serial_ops {
+    const char *name;
+    int      (*write_bytes)(uint32_t unit, const void *data, uint32_t len);
+    int      (*read_bytes)(uint32_t unit, void *buf, uint32_t max_len);
+    int      (*set_line_coding)(uint32_t unit, uint32_t baud, uint8_t data_bits,
+                                uint8_t parity, uint8_t stop_bits, uint8_t modem_ctl);
+    int      (*send_break)(uint32_t unit, uint32_t duration_ms);
+    int      (*reset)(uint32_t unit);
+    int      (*flush)(uint32_t unit);
+    int      (*get_status)(uint32_t unit);
+    int      (*get_device_info)(uint32_t unit, char *out_buf, uint32_t max_len);
+    void     (*set_loopback)(uint32_t unit, bool on);
+    uint32_t (*read_tx_capture)(uint32_t unit, void *out_buf, uint32_t max_len);
+    void     (*poll)(void);
+    uint32_t (*tx_count)(uint32_t unit);
+    uint32_t (*rx_count)(uint32_t unit);
+    uint32_t (*rx_avail)(uint32_t unit);
+} uk_usb_serial_ops_t;
+void uk_usb_serial_register(const uk_usb_serial_ops_t *ops);
+const uk_usb_serial_ops_t *uk_usb_serial_get(void);
+void uk_usb_serial_poll(void);
+
 uint8_t  uk_inb(uint16_t port);
 void     uk_outb(uint16_t port, uint8_t val);
 uint16_t uk_inw(uint16_t port);
@@ -459,6 +482,7 @@ int hda_driver_init(void);
 int printer_driver_init(void);
 int midi_driver_init(void);
 int scanner_driver_init(void);
+int usb_serial_driver_init(void);
 int net_driver_init(void);
 
 /* USB class registration inside xHCI */
@@ -491,6 +515,7 @@ void usb_msc_bind(uk_usb_iface_t *u);
 void usb_printer_bind(uk_usb_iface_t *u);
 void usb_midi_bind(uk_usb_iface_t *u);
 void usb_scanner_bind(uk_usb_iface_t *u);
+void usb_serial_bind(uk_usb_iface_t *u);
 
 /* Launch MC68060 Emulator & Unified Kernel */
 void m68060_boot_and_run(const BootInfo *bi);

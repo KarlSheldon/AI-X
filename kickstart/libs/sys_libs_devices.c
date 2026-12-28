@@ -151,41 +151,33 @@ extern ULONG card_CardChangeCount(void);
 extern int hmem_rad_unit0_rw(bool is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
 extern uint64_t hmem_rad_unit0_size(void);
 
-typedef struct ser_unit_params {
-    ULONG ctlchar;
-    ULONG rbuflen;
-    ULONG extflags;
-    ULONG baud;
-    ULONG brktime;
-    UBYTE termarray[8];
-    UBYTE readlen;
-    UBYTE writelen;
-    UBYTE stopbits;
-    UBYTE serflags;
-    int   inited;
-} ser_unit_params_t;
-
-typedef struct par_unit_params {
-    ULONG pextflags;
-    UBYTE parflags;
-    UBYTE ptermarray[8];
-    int   inited;
-} par_unit_params_t;
-
-static ser_unit_params_t g_ser_params[4];
-static par_unit_params_t g_par_params[2];
-
-static void ser_ensure_unit(int u) {
-    if (g_ser_params[u].inited) return;
-    g_ser_params[u].ctlchar  = 0x11130000U;
-    g_ser_params[u].rbuflen  = 512U;
-    g_ser_params[u].baud     = 9600U;
-    g_ser_params[u].brktime  = 250000U;
-    g_ser_params[u].readlen  = 8U;
-    g_ser_params[u].writelen = 8U;
-    g_ser_params[u].stopbits = 1U;
-    g_ser_params[u].serflags = 0U;
-    g_ser_params[u].inited   = 1;
+static uint8_t g_port_bounce[256];
+static ULONG pv_port_xfer(uint32_t base, uint8_t is_prn, int is_rd, void *buf, ULONG len) {
+    if (!buf || !len) return 0;
+    uint8_t *p = (uint8_t *)buf;
+    uint32_t off = is_prn ? 0x08U : KPV_USBSER_BUF_PA;
+    if (is_rd) {
+        ULONG want = (len > 256U) ? 256U : len;
+        pv_w32(base + off, (uint32_t)(uintptr_t)g_port_bounce);
+        pv_w32(base + off + 4U, want);
+        pv_w32(base + (is_prn ? 0x10U : KPV_USBSER_CMD), is_prn ? 5U : 2U);
+        ULONG got = pv_r32(base + (is_prn ? 0x1CU : KPV_USBSER_RES));
+        if ((LONG)got <= 0) return 0;
+        if (got > want) got = want;
+        k68_memcpy(p, g_port_bounce, got);
+        return got;
+    }
+    ULONG done = 0;
+    while (done < len) {
+        ULONG ch = len - done;
+        if (ch > 256U) ch = 256U;
+        k68_memcpy(g_port_bounce, p + done, ch);
+        pv_w32(base + off, (uint32_t)(uintptr_t)g_port_bounce);
+        pv_w32(base + off + 4U, ch);
+        pv_w32(base + (is_prn ? 0x10U : KPV_USBSER_CMD), 1U);
+        done += ch;
+    }
+    return len;
 }
 
 static void write_geometry(uint8_t *g, uint32_t sec_sz, uint32_t tot_sec,
@@ -1224,124 +1216,85 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         }
     }
 
-    if (k68_stricmp(devName, "serial.device") == 0) {
-        int u = (int)(uintptr_t)ior->io_Unit;
-        if (u < 0 || u >= 4) u = 0;
-        ser_ensure_unit(u);
-        switch (raw_cmd) {
-            case CMD_WRITE:
-                if (io->io_Data) {
-                    const char *s = (const char *)io->io_Data;
-                    for (ULONG i = 0; i < io->io_Length; i++) kcon_serial_putc_raw(s[i]);
-                    io->io_Actual = io->io_Length;
-                }
-                return 0;
-            case CMD_READ:
-                if (io->io_Data) {
-                    char *d = (char *)io->io_Data;
-                    ULONG n = 0;
-                    while (n < io->io_Length) {
-                        int c = kcon_serial_try_getc();
-                        if (c < 0) break;
-                        d[n++] = (char)c;
+    {
+        int is_ser = (k68_stricmp(devName, "serial.device") == 0);
+        if (is_ser || k68_stricmp(devName, "parallel.device") == 0) {
+            int u = (int)(uintptr_t)ior->io_Unit;
+            if (u < 0 || u >= 4) u = 0;
+            int use_prn = (!is_ser) || (u == 1);
+            uint32_t base = use_prn ? KPV_PRN_BASE : KPV_USBSER_BASE;
+            if (!use_prn) pv_w32(KPV_USBSER_BASE + KPV_USBSER_UNIT, (uint32_t)u);
+            switch (raw_cmd) {
+                case CMD_WRITE:
+                    io->io_Actual = pv_port_xfer(base, (uint8_t)use_prn, 0, io->io_Data, io->io_Length);
+                    if (!is_ser) pv_w32(KPV_PRN_BASE + 0x10U, 3U);
+                    return 0;
+                case CMD_READ:
+                    io->io_Actual = (is_ser && u == 1) ? 0
+                        : pv_port_xfer(base, (uint8_t)use_prn, 1, io->io_Data, io->io_Length);
+                    return 0;
+                case CMD_RESET:
+                case CMD_FLUSH:
+                    pv_w32(base + (use_prn ? 0x10U : KPV_USBSER_CMD),
+                           use_prn ? ((raw_cmd == CMD_RESET) ? 2U : 3U)
+                                   : ((raw_cmd == CMD_RESET) ? 4U : 5U));
+                    io->io_Actual = 0;
+                    return 0;
+                case CMD_CLEAR:
+                case CMD_STOP:
+                case CMD_START:
+                    io->io_Actual = 0;
+                    return 0;
+                case 9U /* SDCMD_QUERY / PDCMD_QUERY */:
+                    if (is_ser) {
+                        if (ior->io_Message.mn_Length >= 82U) { ((uint8_t *)ior)[80] = 0; ((uint8_t *)ior)[81] = 0; }
+                        io->io_Actual = use_prn ? 0 : pv_r32(KPV_USBSER_BASE + KPV_USBSER_RX_AVAIL);
+                    } else {
+                        if (ior->io_Message.mn_Length >= 53U) {
+                            ((uint8_t *)ior)[52] = (pv_r32(KPV_PRN_BASE + 0x04U) == 0U) ? 0U : 3U;
+                        }
+                        io->io_Actual = 0;
                     }
-                    io->io_Actual = n;
-                }
-                return 0;
-            case CMD_RESET:
-            case CMD_CLEAR:
-            case CMD_FLUSH:
-            case CMD_STOP:
-            case CMD_START:
-            case 10U /* SDCMD_BREAK */:
-                return 0;
-            case 9U /* SDCMD_QUERY */:
-                /* Exact NDK 3.2R4 IOExtSer.io_Status offset = 80 (UWORD), sizeof == 82 */
-                if (ior->io_Message.mn_Length >= 82U) {
-                    uint8_t *raw = (uint8_t *)ior;
-                    raw[80] = 0; raw[81] = 0;
-                }
-                io->io_Actual = 0;
-                return 0;
-            case 11U /* SDCMD_SETPARAMS */:
-                if (ior->io_Message.mn_Length >= 80U) {
-                    const uint8_t *raw = (const uint8_t *)ior;
-                    ULONG baud = fs_rd32be(raw + 60);
-                    if (baud == 0U) {
-                        ior->io_Error = 1; /* SerErr_BaudMismatch */
-                        return 1;
+                    return 0;
+                case 10U /* SDCMD_BREAK / PDCMD_SETPARAMS */:
+                    if (is_ser && !use_prn) {
+                        pv_w32(KPV_USBSER_BASE + KPV_USBSER_ARG0, 250U);
+                        pv_w32(KPV_USBSER_BASE + KPV_USBSER_CMD, 6U);
                     }
-                    g_ser_params[u].ctlchar  = fs_rd32be(raw + 48);
-                    g_ser_params[u].rbuflen  = fs_rd32be(raw + 52);
-                    g_ser_params[u].extflags = fs_rd32be(raw + 56);
-                    g_ser_params[u].baud     = baud;
-                    g_ser_params[u].brktime  = fs_rd32be(raw + 64);
-                    k68_memcpy(g_ser_params[u].termarray, raw + 68, 8);
-                    g_ser_params[u].readlen  = raw[76];
-                    g_ser_params[u].writelen = raw[77];
-                    g_ser_params[u].stopbits = raw[78];
-                    g_ser_params[u].serflags = raw[79];
+                    io->io_Actual = 0;
+                    return 0;
+                case 11U /* SDCMD_SETPARAMS */:
+                    if (!is_ser) { ior->io_Error = (BYTE)IOERR_NOCMD; return IOERR_NOCMD; }
+                    if (ior->io_Message.mn_Length >= 80U) {
+                        const uint8_t *raw = (const uint8_t *)ior;
+                        ULONG baud = fs_rd32be(raw + 60);
+                        if (baud == 0U) { ior->io_Error = 1; return 1; }
+                        if (!use_prn) {
+                            uint8_t par = (raw[79] & 2U) ? ((raw[79] & 1U) ? 1U : 2U) : 0U;
+                            pv_w32(KPV_USBSER_BASE + KPV_USBSER_BAUD, baud);
+                            pv_w32(KPV_USBSER_BASE + KPV_USBSER_LINE,
+                                   (uint32_t)(raw[77] ? raw[77] : 8U) | ((uint32_t)par << 8) |
+                                   ((uint32_t)(raw[78] ? raw[78] : 1U) << 16) | 0x03000000U);
+                            pv_w32(KPV_USBSER_BASE + KPV_USBSER_CMD, 3U);
+                        }
+                    }
+                    return 0;
+                case NSCMD_DEVICEQUERY: {
+                    static const UWORD ser_cmds[] = {
+                        CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                        9U, 10U, 11U, NSCMD_DEVICEQUERY, 0
+                    };
+                    static const UWORD par_cmds[] = {
+                        CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                        9U, 10U, NSCMD_DEVICEQUERY, 0
+                    };
+                    return fill_nsd_query(io, (UWORD)(is_ser ? NSDEVTYPE_SERIAL : NSDEVTYPE_PARALLEL),
+                                          0, is_ser ? ser_cmds : par_cmds);
                 }
-                return 0;
-            case NSCMD_DEVICEQUERY: {
-                static const UWORD cmds[] = {
-                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
-                    9U, 10U, 11U, NSCMD_DEVICEQUERY, 0
-                };
-                return fill_nsd_query(io, (UWORD)NSDEVTYPE_SERIAL, 0, cmds);
+                default:
+                    ior->io_Error = (BYTE)IOERR_NOCMD;
+                    return IOERR_NOCMD;
             }
-            default:
-                ior->io_Error = (BYTE)IOERR_NOCMD;
-                return IOERR_NOCMD;
-        }
-    }
-
-    if (k68_stricmp(devName, "parallel.device") == 0) {
-        int u = (int)(uintptr_t)ior->io_Unit;
-        if (u < 0 || u >= 2) u = 0;
-        switch (raw_cmd) {
-            case CMD_WRITE:
-                if (io->io_Data) {
-                    char msg[160];
-                    int rc = prn_write_job(NULL, (const uint8_t *)io->io_Data, io->io_Length, msg, sizeof(msg));
-                    io->io_Actual = (rc == 0) ? io->io_Length : 0;
-                    return rc;
-                }
-                return 0;
-            case CMD_READ:
-            case CMD_RESET:
-            case CMD_CLEAR:
-            case CMD_FLUSH:
-            case CMD_STOP:
-            case CMD_START:
-                io->io_Actual = 0;
-                return 0;
-            case 9U /* PDCMD_QUERY */:
-                /* Exact NDK 3.2R4 IOExtPar.io_Status offset = 52 (UBYTE), sizeof == 62 */
-                if (ior->io_Message.mn_Length >= 53U) {
-                    ((uint8_t *)ior)[52] = 0;
-                }
-                io->io_Actual = 0;
-                return 0;
-            case 10U /* PDCMD_SETPARAMS */:
-                if (ior->io_Message.mn_Length >= 62U) {
-                    const uint8_t *raw = (const uint8_t *)ior;
-                    g_par_params[u].pextflags = fs_rd32be(raw + 48);
-                    g_par_params[u].parflags  = raw[53];
-                    k68_memcpy(g_par_params[u].ptermarray, raw + 54, 8);
-                    g_par_params[u].inited = 1;
-                }
-                return 0;
-            case NSCMD_DEVICEQUERY: {
-                static const UWORD cmds[] = {
-                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
-                    9U, 10U, NSCMD_DEVICEQUERY, 0
-                };
-                return fill_nsd_query(io, (UWORD)NSDEVTYPE_PARALLEL, 0, cmds);
-            }
-            default:
-                ior->io_Error = (BYTE)IOERR_NOCMD;
-                return IOERR_NOCMD;
         }
     }
 

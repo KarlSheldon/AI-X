@@ -356,7 +356,7 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test", "port_redir_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
@@ -377,6 +377,20 @@ def main():
                     os.chmod(dp, 0o644)
                     copied_al += 1
             print(f"[mkusbimg] Staged {copied_al} on-disk Aminet Hunk .library files in SYS:Libs/")
+        # Stage custom 68k Hunk redirection .device drivers (0 B ROM cost)
+        rd_dir = os.path.join(build_dir, "redir_devs")
+        if os.path.isdir(rd_dir):
+            os.makedirs(os.path.join(sys_dir, "Devs"), exist_ok=True)
+            copied_rd = 0
+            for fn in sorted(os.listdir(rd_dir)):
+                if not fn.endswith(".device"):
+                    continue
+                sp = os.path.join(rd_dir, fn)
+                dp = os.path.join(sys_dir, "Devs", fn)
+                shutil.copy2(sp, dp)
+                os.chmod(dp, 0o644)
+                copied_rd += 1
+            print(f"[mkusbimg] Staged {copied_rd} on-disk 68k Hunk .device driver(s) in SYS:Devs/")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so"]:
             gp = os.path.join(build_dir, gt)

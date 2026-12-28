@@ -839,6 +839,12 @@ static void usb_bind_iface(uk_usb_iface_t *cur) {
     else if (cur->iface_class == 0x08 && cur->iface_proto == 0x50) usb_msc_bind(cur);
     else if (cur->iface_class == 0x07) usb_printer_bind(cur);
     else if (cur->iface_class == 0x01 && cur->iface_subclass == 0x03) usb_midi_bind(cur);
+    else if (cur->iface_class == 0x02 || cur->iface_class == 0x0A ||
+             (cur->iface_class == 0xFF &&
+              (cur->vendor_id == 0x0403U || cur->vendor_id == 0x10C4U ||
+               cur->vendor_id == 0x1A86U || cur->vendor_id == 0x067BU))) {
+        usb_serial_bind(cur);
+    }
     else if (cur->iface_class == 0xE0 && cur->iface_subclass == 0x01 && cur->iface_proto == 0x01) {
         bluetooth_notify_usb_hci(cur->vendor_id, cur->product_id);
     }

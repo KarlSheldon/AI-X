@@ -57,6 +57,7 @@ void ukernel_main(BootInfo *bi) {
     printer_driver_init();
     midi_driver_init();
     scanner_driver_init();
+    usb_serial_driver_init();
     net_driver_init();
     wpa2_driver_init();
     wifi_driver_init();

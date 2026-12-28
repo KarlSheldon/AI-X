@@ -287,6 +287,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/hda_printer.c
         host_ukernel/drivers/usb_midi.c
         host_ukernel/drivers/usb_scanner.c
+        host_ukernel/drivers/usb_serial.c
         host_ukernel/drivers/net_e1000_virtio.c
         host_ukernel/drivers/bluetooth.c
         host_ukernel/drivers/wpa2.c
@@ -620,7 +621,42 @@ if(BUILD_M68K_OS)
                 ${WAVE3_DEV_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
         DEPENDS tests/amigados_arexx/mk_wave3_dev_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
     )
-    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${AMINET_LIB_DEPS} ${POSIX_ELF})
+    # On-disk clean-room 68k Hunk redirection .device drivers (0 B ROM cost)
+    set(REDIR_DEVS_DIR ${CMAKE_BINARY_DIR}/redir_devs)
+    set(REDIR_DEV_COMMON ${CMAKE_SOURCE_DIR}/devs/amiga_dev_common.h)
+    set(REDIR_DEV_SPECS
+        "usbparallel.device:usbparallel_dev.c"
+        "usbserial.device:usbserial_dev.c"
+        "netserial.device:netserial_dev.c"
+    )
+    set(REDIR_DEV_DEPS "")
+    foreach(_rspec ${REDIR_DEV_SPECS})
+        string(REPLACE ":" ";" _rparts "${_rspec}")
+        list(GET _rparts 0 _drel)
+        list(GET _rparts 1 _dsrc)
+        get_filename_component(_dbase "${_drel}" NAME_WE)
+        set(_delf "${REDIR_DEVS_DIR}/${_dbase}.elf")
+        set(_dout "${REDIR_DEVS_DIR}/${_drel}")
+        add_custom_command(
+            OUTPUT "${_dout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    ${CMAKE_SOURCE_DIR}/devs/${_dsrc} -lgcc -o "${_delf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_delf}" "${_dout}"
+            DEPENDS devs/${_dsrc} ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_dout}")
+    endforeach()
+    set(PORT_REDIR_TEST ${CMAKE_BINARY_DIR}/port_redir_test)
+    add_custom_command(
+        OUTPUT ${PORT_REDIR_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_port_redir_test.py
+                ${PORT_REDIR_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
+        DEPENDS tests/amigados_arexx/mk_port_redir_test.py ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+    )
+    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF})
     set(GLIBC_TEST_DEPS "")
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
         set(GLT_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glibc_compliance_test.c)
@@ -1312,7 +1348,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${AMINET_LIB_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

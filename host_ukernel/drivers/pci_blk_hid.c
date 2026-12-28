@@ -228,6 +228,12 @@ void uk_midi_poll(void) {
 static const uk_scanner_ops_t *g_scanner_ops = NULL;
 void uk_scanner_register(const uk_scanner_ops_t *ops) { g_scanner_ops = ops; }
 const uk_scanner_ops_t *uk_scanner_get(void) { return g_scanner_ops; }
+static const uk_usb_serial_ops_t *g_usb_serial_ops = NULL;
+void uk_usb_serial_register(const uk_usb_serial_ops_t *ops) { g_usb_serial_ops = ops; }
+const uk_usb_serial_ops_t *uk_usb_serial_get(void) { return g_usb_serial_ops; }
+void uk_usb_serial_poll(void) {
+    if (g_usb_serial_ops && g_usb_serial_ops->poll) g_usb_serial_ops->poll();
+}
 static const uk_x64_ops_t *g_x64_ops = NULL;
 void uk_x64_register(const uk_x64_ops_t *ops) { g_x64_ops = ops; }
 const uk_x64_ops_t *uk_x64_get(void) { return g_x64_ops; }

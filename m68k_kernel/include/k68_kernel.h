@@ -55,6 +55,22 @@
 #define KPV_CS_ARG3        0x38U
 #define KPV_CS_RES         0x3CU
 
+#define KPV_USBSER_BASE      0xFF010000U
+#define KPV_USBSER_MAGIC     0x00U
+#define KPV_USBSER_STATUS    0x04U
+#define KPV_USBSER_BAUD      0x08U
+#define KPV_USBSER_LINE      0x0CU
+#define KPV_USBSER_BUF_PA    0x10U
+#define KPV_USBSER_LEN       0x14U
+#define KPV_USBSER_ARG0      0x18U
+#define KPV_USBSER_CMD       0x1CU
+#define KPV_USBSER_RES       0x20U
+#define KPV_USBSER_TX_CNT    0x24U
+#define KPV_USBSER_RX_CNT    0x28U
+#define KPV_USBSER_RX_AVAIL  0x2CU
+#define KPV_USBSER_UNIT      0x30U
+#define KPV_USBSER_MAGIC_VAL 0x55534552U
+
 #define KPV_CPUCTL_MAGIC     0x00U
 #define KPV_CPUCTL_PROFILE   0x04U
 #define KPV_CPUCTL_COMPAT    0x08U
