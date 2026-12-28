@@ -26,6 +26,49 @@ static inline struct Screen *active_screen(void) {
     return g_front_screen ? g_front_screen : g_wb_screen;
 }
 
+#define MAX_PUB_SCREENS 16
+static struct {
+    struct Screen *scr;
+    char name[64];
+} g_pub_screens[MAX_PUB_SCREENS];
+
+static BOOL pub_str_eq(const char *a, const char *b) {
+    if (!a || !b) return FALSE;
+    while (*a && *b) {
+        if (*a != *b) return FALSE;
+        a++; b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+static void pub_screen_register(struct Screen *s, const char *name) {
+    if (!s || !name || !name[0]) return;
+    int free_slot = -1;
+    for (int i = 0; i < MAX_PUB_SCREENS; i++) {
+        if (g_pub_screens[i].scr == s) {
+            wb_strncpy(g_pub_screens[i].name, name, sizeof(g_pub_screens[i].name) - 1);
+            g_pub_screens[i].name[sizeof(g_pub_screens[i].name) - 1] = '\0';
+            return;
+        }
+        if (!g_pub_screens[i].scr && free_slot < 0) free_slot = i;
+    }
+    if (free_slot >= 0) {
+        g_pub_screens[free_slot].scr = s;
+        wb_strncpy(g_pub_screens[free_slot].name, name, sizeof(g_pub_screens[free_slot].name) - 1);
+        g_pub_screens[free_slot].name[sizeof(g_pub_screens[free_slot].name) - 1] = '\0';
+    }
+}
+
+static void pub_screen_unregister(struct Screen *s) {
+    if (!s) return;
+    for (int i = 0; i < MAX_PUB_SCREENS; i++) {
+        if (g_pub_screens[i].scr == s) {
+            g_pub_screens[i].scr = NULL;
+            g_pub_screens[i].name[0] = '\0';
+        }
+    }
+}
+
 static void screen_unlink(struct Screen *s) {
     if (!s) return;
     if (g_front_screen == s) {
@@ -1635,6 +1678,15 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
     s->sc_LayerInfoPtr = NewLayerInfo();
     InitRastPort(&s->RastPort);
     s->RastPort.BitMap = bm;
+    s->BarLayer = (struct Layer *)wb_zalloc(sizeof(struct Layer));
+    if (s->BarLayer) {
+        s->BarLayer->bounds.MinX = 0;
+        s->BarLayer->bounds.MinY = 0;
+        s->BarLayer->bounds.MaxX = (WORD)((s->Width > 0) ? (s->Width - 1) : 0);
+        s->BarLayer->bounds.MaxY = (WORD)((s->BarHeight > 0) ? (s->BarHeight - 1) : 11);
+        s->BarLayer->rp = &s->RastPort;
+        s->BarLayer->LayerInfo = s->sc_LayerInfoPtr;
+    }
     s->ViewPort.ColorMap = s->RastPort.ColorMap;
     s->ViewPort.DWidth = s->Width; s->ViewPort.DHeight = s->Height;
     struct TextAttr *sfont = (struct TextAttr *)(uintptr_t)sa_get_tag2(SA_Font, NDK_SA_DUMMY + 0x0AU,
@@ -1659,11 +1711,14 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
     s->TitleVisible = TRUE;
     s->OpaqueDrag = TRUE;
     s->Flags = (UWORD)sa_get_tag2(SA_Type, NDK_SA_DUMMY + 0x0DU, ns ? (IPTR)ns->Type : (!g_wb_screen ? 0x0001U : 0x000FU), tags);
+    const char *pub_name = (const char *)(uintptr_t)sa_get_tag2(NDK_SA_DUMMY + 0x0FU, NDK_SA_DUMMY + 0x0FU, 0, tags);
     if (!g_wb_screen) {
         g_wb_screen = s;
         g_front_screen = s;
         s->NextScreen = NULL;
+        pub_screen_register(s, (pub_name && pub_name[0]) ? pub_name : "Workbench");
     } else {
+        if (pub_name && pub_name[0]) pub_screen_register(s, pub_name);
         screen_prepend(s);
         intuition_redraw_all();
         gfx_present();
@@ -1673,10 +1728,12 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
 }
 BOOL CloseScreen(struct Screen *s) {
     if (!s) return FALSE;
+    pub_screen_unregister(s);
     struct Screen *nxt = s->NextScreen;
     screen_unlink(s);
     if (s == g_front_screen) g_front_screen = nxt ? nxt : g_wb_screen;
     if (s == g_wb_screen) g_wb_screen = g_front_screen;
+    if (s->BarLayer) { wb_free(s->BarLayer); s->BarLayer = NULL; }
     if (s->sc_LayerInfoPtr) DisposeLayerInfo(s->sc_LayerInfoPtr);
     wb_free(s);
     sync_bases_now();
@@ -3811,8 +3868,14 @@ void intuition_process_tick(void) {
 }
 
 struct Screen *LockPubScreen(const char *name) {
-    (void)name;
-    return g_wb_screen;
+    if (!name || !name[0]) return g_wb_screen;
+    for (int i = 0; i < MAX_PUB_SCREENS; i++) {
+        if (g_pub_screens[i].scr && pub_str_eq(g_pub_screens[i].name, name)) {
+            return g_pub_screens[i].scr;
+        }
+    }
+    if (g_wb_screen && pub_str_eq(name, "Workbench")) return g_wb_screen;
+    return NULL;
 }
 
 void UnlockPubScreen(const char *name, struct Screen *scr) {

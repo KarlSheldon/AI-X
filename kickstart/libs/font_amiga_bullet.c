@@ -1643,23 +1643,24 @@ static void join_path(char *out, size_t cap, const char *dir, const char *name) 
 static int diskfont_get_search_dirs(char dirs[4][192]) {
     int n = 0;
 #ifdef PFS3_FREESTANDING
-    k68_assign_t asg[32];
-    int ac = vfs_assign_list(asg, 32);
+    int ac = vfs_assign_count();
     for (int i = 0; i < ac; i++) {
-        if (wb_stricmp(asg[i].name, "FONTS") == 0) {
-            if (asg[i].target[0] && n < 4) {
-                wb_strncpy(dirs[n], asg[i].target, 191);
+        k68_assign_t one;
+        if (vfs_assign_get(i, &one) != 0) continue;
+        if (wb_stricmp(one.name, "FONTS") == 0) {
+            if (one.target[0] && n < 4) {
+                wb_strncpy(dirs[n], one.target, 191);
                 dirs[n][191] = 0;
                 n++;
             }
-            for (int e = 0; e < asg[i].extra_cnt && n < 4; e++) {
-                if (!asg[i].extra[e][0]) continue;
+            for (int e = 0; e < one.extra_cnt && n < 4; e++) {
+                if (!one.extra[e][0]) continue;
                 BOOL dup = FALSE;
                 for (int k = 0; k < n; k++) {
-                    if (wb_stricmp(dirs[k], asg[i].extra[e]) == 0) { dup = TRUE; break; }
+                    if (wb_stricmp(dirs[k], one.extra[e]) == 0) { dup = TRUE; break; }
                 }
                 if (!dup) {
-                    wb_strncpy(dirs[n], asg[i].extra[e], 191);
+                    wb_strncpy(dirs[n], one.extra[e], 191);
                     dirs[n][191] = 0;
                     n++;
                 }

@@ -255,7 +255,7 @@ All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe
 | CLI | `Conman.lha` | PASS | 0 | `conhandler.library` + `ConHandler` staged; `History` reports `"Missing or invalid console handler"` (standard `CON:` active), `SetCMan` exits `0` |
 | CLI | `AmberRAM.lha` | PASS | 0 | Fixed `Mount FROM` for single-device DOSDrivers: `Mount AMBRAM: FROM DF1:Fixtures/AMBRAM` now prints `Mounted AMBRAM: (L:amber-ram-handler pri=5 stack=4096)` / `1 DOSDriver(s)`. `Info AMBRAM:` still reports device not found because `Info` lists mounted VFS volumes rather than unstarted handler processes |
 | CLI | `Blitter.lha` | TIMEOUT | 0 | Launches (`BLITTER-MFM-CODER 1.0 by CRUNCHER/ACUME`, `Free Memory(KB) : 8007`) and waits interactively at `Workspace(KB)   : ` |
-| CLI | `VersCheck.lha` | CRASH | 1 | Prints `err: OpenCatalog` then faults at `pc=0xffffffb2` (`a6=0`, LVO `-78` on NULL `gateway.library` base) even after renaming `gateway.library.060` → `gateway.library` |
+| CLI | `VersCheck.lha` | PASS | 0 | Fixed `hunk_load_resident()` + `exec_init_struct()`: loads `gateway.library`, prints full `VersCheck 2.19.179-68000+N/A` version banner (`?` waits interactively; `-n -v` reports `Error: unknown argument(s)`) |
 | CLI / WB | `FreeWheel.lha` | RUN / TIMEOUT | 0 | `complist` times out without output; `FreeWheel_020` (with `.info` staged) reports `"Error: Can't create WheelMouse Context"` |
 | Non-68k | `Colors-CLI-command.lha` | N/A | — | Contains an **AmigaOS 4.1 PowerPC ELF** binary (`e_machine=20`); cannot run natively on 68k |
 | GUI / CLI | `VersCheckGUI.lha` | PASS | 0 | Renders clean `"VersCheck GUI"` window with full category listview |
@@ -263,7 +263,7 @@ All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe
 | GUI / Dir | `G3Files-1.0.2.lha` | PASS | 0 | Full crisp custom-screen two-panel file manager (`df1:G3Files` & `/:sys`, F1–F10 bar) |
 | GUI / Dir | `MCAmigaXPE.lha` | PASS | 0 | With `HIGHMEM FAST 64`, renders crisp `"MyCommander Amiga X-Phile Edition 1.1"` two-panel clone (`sys:` & `ram:`) |
 | GUI / Dir | `Ordering_v1.18.lha` (`OrderingPrefs`) | PASS | 0 | Fixed NDK `struct Locale` crash (`fa=0x69736800`, `"ish\0"`); now opens full custom-screen `"Ordering Preferences Editor v. 1.18"` |
-| GUI / Dir | `Ordering_v1.18.lha` (`Ordering`) | RUN | 0 | Opens `"Ordering request"` requester (`"Ordering is already running ! Do you want to run it again ?"`) on fresh boot |
+| GUI / Dir | `Ordering_v1.18.lha` (`Ordering`) | PASS | 0 | Fixed `LockPubScreen()` returning Workbench for unknown names; now opens full custom dual-pane `"Ordering v. 1.18"` file manager screen with no false already-running requester |
 | GUI / Dir | `DiskMaster.lha` | RUN | 0 | Exits cleanly with `RC=1` in default Shell setup (see Wave 4 for earlier custom-screen run) |
 | GUI / Bench | `AmigaMARK-amigaos3.lha` | PASS | 0 | With `HIGHMEM FAST 64`, shows `"AmigaMARK · Status"` (`Checking Libraries...`), then MUI requester `"You don't have installed 'mpega.library'."` (`Resume`/`Quit`) |
 | GUI / DT | `2b_mv_os2.lha` | PASS | 0 | Fixed `ObtainDataTypeA_NDK` `DTST_FILE` `BPTR` lock crash (`pc=0x00f80e96`); resolves `DF1:Fixtures/sample.txt` cleanly with `MMU=0` and invokes `C:More` (`Unknown command C:More`) |
@@ -272,12 +272,12 @@ All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe
 | GUI / ARexx | `ArexxSuper.lha` (`v1.10`) | PASS | 0 | Fixed same `struct ReqToolsBase` crash (`pc=0xffffffe2`); renders full GUI |
 | GUI / Time | `AgClock13.lha` | RUN | 0 | Opens compact clock bar at top-left of Workbench screen (`MMU=0`) |
 | GUI / Time | `4D-Clock.lha` | RUN | 0 | Cleanly exits `RC=0`: `"Failed to open 'agl.library'"` (3rd-party GL library not bundled) |
-| GUI / WB | `2b_Spiral.lha` | CRASH | 1 | With config copied to `ENV:`, faults at `pc=0xd080c6bc`, `fa=0x0260010c` (reads `Screen->BarLayer` offset `0x14E` from NULL/vector base) |
+| GUI / WB | `2b_Spiral.lha` | PASS | 0 | Fixed `dos_ReadItem()` (`-810`) + unsigned `CS_Length` check + `Screen->BarLayer`; parses `ENV:Spiral.config`, locks `Workbench`, and runs cleanly in the background (`MMU=0`) |
 | GUI / WB | `AMFv07.lha` | RUN | 0 | Exits `RC=20`: `"failed to init classes."` (requires MUI `Listtree.mcc`, per `AMFv07.readme`) |
 | GUI / WB | `AmiLogo.lha` | RUN | 0 | With `AmiLogo.info` staged, runs and exits cleanly (`RC=0`, `MMU=0`) |
 | GUI / WB | `AmiMemos0.80.lha` | RUN | 0 | Prints `"Run this program from Workbench!"` (`RC=0`; WB-only launch) |
 | GUI / DTP | `AmiBookReader.lha` (9.3 MB) | PASS | 0 | Fixed `HUNK_MAX_BYTES` (`8 MiB` → `32 MiB`); with `HIGHMEM FAST 128`, loads and opens `"AmiBookReader"` window (`F:127/144M`, prints `"Warning: no free signal - starting with default stack."`) |
-| GUI / DTP | `AW2.20-Demo.lha` | RUN | 0 | With `HIGHMEM FAST 64` + `LIBS:` assigned, prints `Cannot open "wizard.library", version 42.` (`RC=900`; investigation open) |
+| GUI / DTP | `AW2.20-Demo.lha` | RUN | 0 | Fixed `hunk_load_resident()` + `K68_ASSIGN_MAX_EXTRA=12`: all 3 bundled libs load (`wizard.library 42.100`, `ewplugin.library 2.101`, `awapp.library 2.102`). Exits cleanly with no error when libs are pre-loaded via `Version` before `HIGHMEM FAST 64`, though no GUI window opens yet; without pre-load after `HIGHMEM FAST 64`, prints `Cannot open "wizard.library", version 42.` |
 | GUI / DTP | `mungis.lzh` (`Mungis` & `Mungis_font`) | PASS | 0 | Both open crisp full custom screens (`Demo Mungis 1.0 beta`, `mungis font 1.0` with full drawing palette; `"Unable to read default-..."` requester) |
 | GUI / DTP | `pgs22demo.lha` (`PageStream 2.22 Demo`) | RUN | 0 | With `HIGHMEM FAST 64`, opens full custom `"PageStreamDemo v2.22"` screen (`MMU=0`) |
 
@@ -289,12 +289,22 @@ All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe
 4. **`Mount FROM <single-device-DOSDriver>`** (`amigados/shell/amigados.c`) — auto-opens a mount block using the `Mount` device argument (or file stem) when key/value pairs appear without a `DEVNAME:` header line (fixes `Mount AMBRAM: FROM DF1:Fixtures/AMBRAM`).
 5. **`ObtainDataTypeA_NDK()` `DTST_FILE` `BPTR` lock resolution** (`kickstart/libs/datatypes_lib.c`) — resolves `DTST_FILE` (`type == 2`) `BPTR` `FileLock` handles via `dos_NameFromLock()` and rejects non-string `DTST_*` source types instead of calling `ext_is()` on the `BPTR` (eliminated `MultiView_OS2`'s `pc=0x00f80e96` crash).
 
+#### Library & NDK ABI Audit Fixes
+
+An automated audit verified all 43 `exec_core.c` LVO dispatch tables (zero overflows, zero duplicates, zero non-multiple-of-6 offsets), cross-checked `docs/API_REFERENCE.md` (61 documented libraries vs 50 built-in + 20 on-disk Aminet libraries + `exec.library`), and verified core NDK struct offsets (`Node`, `Library`, `ExecBase`, `Task`, `Screen`, `Window`, `Process`, `MsgPort`, `Message`, `TextFont`, `Locale`) with `m68k-linux-gnu-gcc` `_Static_assert`. That audit and follow-up Wave 6 debugging fixed 7 additional real OS bugs:
+
+1. **`hunk_load_resident()` header overwrite** (`m68k_kernel/posix/posix_loaders.c`) — runs `exec_init_struct(..., 0)` *before* setting `ln_Type`, `lib_Flags`, `lib_NegSize`, `lib_PosSize`, and falls back `ln_Name`/`lib_Version`/`lib_IdString` from `Resident` if `st_init` left them zero. Unlocked `gateway.library.060` (`VersCheck`), `wizard.library` (`42.100`), `ewplugin.library` (`2.101`), and `awapp.library` (`2.102`).
+2. **`exec_init_struct()` `dest_mode` decoding** (`m68k_kernel/sched/exec_core.c`) — aligned `dest_mode` `0/1/2/3` with NDK `exec/initializers.h` (`0`=sequential, `1`=repeat, `2`=1-byte offset, `3`=24-bit offset).
+3. **`GfxBase` AGA & `DosLibrary` base fields** (`m68k_kernel/sched/exec_core.c`) — populated `GfxBase->ChipRevBits0` (`+236=0x0F`), `ChipRevBits` (`+237=0x0F`), `MemType` (`+238=0x03`), `DosLibrary->dl_UtilityBase` (`+0x3E`), and `dl_IntuitionBase` (`+0x42`).
+4. **`Screen->BarLayer` initialization** (`kickstart/libs/intuition_lib.c`) — allocates and initializes a valid `struct Layer` for `s->BarLayer` in `OpenScreenTagList()` and frees it in `CloseScreen()`.
+5. **`LockPubScreen()` public screen registry** (`kickstart/libs/intuition_lib.c`) — tracks `SA_PubName` and `"Workbench"` (unregistered on `CloseScreen()`) and returns `NULL` for unknown screen names per NDK 3.1/3.2 (eliminated `Ordering`'s false `"Ordering is already running !"` requester).
+6. **`dos_ReadItem()` (`dos.library` LVO `-810`)** (`kickstart/libs/dos_lib.c`) — replaced stub with full NDK `ReadItem()` parser (`ITEM_EQUAL`, `ITEM_ERROR`, `ITEM_NOTHING`, `ITEM_UNQUOTED`, `ITEM_QUOTED`, escapes, comments, `CSource`/`Input()`), using unsigned `(ULONG)cur >= (ULONG)len` bounds so Amiga E apps passing `FGets()`'s `0xD0xxxxxx` pointer as `CS_Length` work cleanly (fixed `2b_Spiral`).
+7. **Multi-assign `LIBS:` expansion & stack safety** (`m68k_kernel/include/k68_kernel.h`, `m68k_kernel/vfs/console_blk_vfs.c`, `amigados/shell/amigados_cmds.c`, `kickstart/libs/dos_lib.c`, `kickstart/libs/font_amiga_bullet.c`, `m68k_kernel/posix/posix_loaders.c`) — raised `K68_ASSIGN_MAX_EXTRA` from `3` → `12` (so multiple user `Assign LIBS: <dir> ADD` entries coexist alongside `/sys/Classes` and `/sys/MUI/Libs`), bumped `MatchFirst` `dirs[]` to `13`, reported errors when `ASSIGN ADD` fails, and added `vfs_assign_count()`/`vfs_assign_get()` so callers iterate without putting large `k68_assign_t` arrays on the m68k stack.
+
 #### Known Gaps (Wave 6)
 
-- **`VersCheck`:** Still faults at `pc=0xffffffb2` (`a6=0`, LVO `-78` on NULL `gateway.library`) even when `gateway.library.060` is staged as `LIBS:gateway.library`.
-- **`2b_Spiral`:** Faults at `pc=0xd080c6bc` (`fa=0x0260010c`, reading `Screen->BarLayer` offset `0x14E` from a NULL pointer).
-- **`AW2.20-Demo` (`AmigaWriter 2.20`):** Reports `Cannot open "wizard.library", version 42.` despite `wizard.library` 42.100 being staged in `LIBS:`.
-- **`Ordering`:** Reports `"Ordering is already running !"` on fresh boot.
+- **`AW2.20-Demo` (`AmigaWriter 2.20`):** All three bundled libraries load cleanly (`wizard.library 42.100`, `ewplugin.library 2.101`, `awapp.library 2.102`), but without pre-loading via `Version` before `HIGHMEM FAST 64` it still prints `Cannot open "wizard.library", version 42.`; with pre-load it exits quietly with no GUI window opened yet.
+- **`2b_mv_os2` (`MultiView_OS2`):** Resolves `sample.txt` cleanly (`MMU=0`) and invokes `C:More`, which is not yet installed.
 - **`4D-Clock`, `AmigaMARK`, `AMFv07`:** Require external third-party libraries (`agl.library`, `mpega.library`, MUI `Listtree.mcc`).
 - **`Colors-CLI-command.lha`:** AmigaOS 4.1 PowerPC ELF only (`e_machine=20`).
 

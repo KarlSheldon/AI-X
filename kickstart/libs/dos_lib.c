@@ -1918,11 +1918,88 @@ APTR dos_ReadArgs_lvo(const char *tmpl, LONG *array, APTR custom_rdargs) {
     return dos_read_args(tmpl, array, line);
 }
 
+static LONG ri_getc(APTR csrc, BPTR fh_in) {
+    if (csrc) {
+        UBYTE *cs = (UBYTE *)csrc;
+        const UBYTE *buf = (const UBYTE *)(uintptr_t)fs_rd32be(cs + 0);
+        LONG len = (LONG)fs_rd32be(cs + 4);
+        LONG cur = (LONG)fs_rd32be(cs + 8);
+        if (!buf || cur < 0 || (ULONG)cur >= (ULONG)len) return -1;
+        UBYTE ch = buf[cur];
+        if (ch == '\0') return -1;
+        fs_wr32be(cs + 8, (uint32_t)(cur + 1));
+        return (LONG)ch;
+    }
+    return fh_in ? dos_FGetC(fh_in) : -1;
+}
+
+static void ri_ungetc(APTR csrc, BPTR fh_in, LONG ch) {
+    if (ch < 0) return;
+    if (csrc) {
+        UBYTE *cs = (UBYTE *)csrc;
+        LONG cur = (LONG)fs_rd32be(cs + 8);
+        if (cur > 0) fs_wr32be(cs + 8, (uint32_t)(cur - 1));
+    } else if (fh_in) {
+        (void)dos_UnGetC(fh_in, ch);
+    }
+}
+
 LONG dos_ReadItem(STRPTR buf, LONG maxchars, APTR csrc) {
-    (void)csrc;
-    if (!buf || maxchars <= 0) return -1;
+    /* NDK 3.1/3.2 dos/rdargs.h return values */
+    enum { ITEM_EQUAL = -2, ITEM_ERROR = -1, ITEM_NOTHING = 0, ITEM_UNQUOTED = 1, ITEM_QUOTED = 2 };
+    if (!buf || maxchars <= 0) return ITEM_ERROR;
     buf[0] = '\0';
-    return 0;
+    BPTR fh_in = csrc ? 0 : dos_Input();
+    LONG ch;
+    do {
+        ch = ri_getc(csrc, fh_in);
+    } while (ch == ' ' || ch == '\t');
+    if (ch < 0 || ch == '\n' || ch == '\r' || ch == ';') {
+        if (ch == '\n' || ch == '\r' || ch == ';') ri_ungetc(csrc, fh_in, ch);
+        return ITEM_NOTHING;
+    }
+    if (ch == '=') return ITEM_EQUAL;
+    LONG pos = 0;
+    if (ch == '"') {
+        while (1) {
+            ch = ri_getc(csrc, fh_in);
+            if (ch < 0 || ch == '\n' || ch == '\r') {
+                buf[pos] = '\0';
+                return ITEM_ERROR;
+            }
+            if (ch == '"') {
+                buf[pos] = '\0';
+                return ITEM_QUOTED;
+            }
+            if (ch == '*') {
+                LONG esc = ri_getc(csrc, fh_in);
+                if (esc < 0) { buf[pos] = '\0'; return ITEM_ERROR; }
+                if (esc == 'n' || esc == 'N') ch = '\n';
+                else if (esc == 'e' || esc == 'E') ch = '\x1b';
+                else if (esc == 't' || esc == 'T') ch = '\t';
+                else ch = esc;
+            }
+            if (pos + 1 >= maxchars) {
+                buf[pos] = '\0';
+                return ITEM_ERROR;
+            }
+            buf[pos++] = (char)ch;
+        }
+    }
+    /* Unquoted item */
+    while (ch >= 0 && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '=' && ch != ';') {
+        if (pos + 1 >= maxchars) {
+            buf[pos] = '\0';
+            return ITEM_ERROR;
+        }
+        buf[pos++] = (char)ch;
+        ch = ri_getc(csrc, fh_in);
+    }
+    if (ch == '=' || ch == ';' || ch == '\n' || ch == '\r') {
+        ri_ungetc(csrc, fh_in, ch);
+    }
+    buf[pos] = '\0';
+    return ITEM_UNQUOTED;
 }
 
 /* ==================== Variables, Assigns, LoadSeg, Execute ==================== */
@@ -2699,11 +2776,12 @@ static void dos_rebuild_doslist(void) {
     }
 
     /* 4. Assigns (DLT_DIRECTORY) */
-    k68_assign_t asg[32];
-    int ac = vfs_assign_list(asg, 32);
+    int ac = vfs_assign_count();
     for (int i = 0; i < ac && g_dl_cnt < DOS_MAX_DL_ENTRIES; i++) {
+        k68_assign_t one;
+        if (vfs_assign_get(i, &one) != 0) continue;
         char clean[24];
-        dos_strip_colon(asg[i].name, clean, sizeof(clean));
+        dos_strip_colon(one.name, clean, sizeof(clean));
         dos_dl_push(clean, 1L, fs_t, 0);
     }
 }
@@ -2845,7 +2923,7 @@ typedef struct dos_anchor_state {
     BPTR         dir_lock;
     int          dir_cnt;
     int          dir_idx;
-    char         dirs[4][192];
+    char         dirs[13][192];
     char         orig_prefix[128];
     char         pat[128];
 } dos_anchor_state_t;
@@ -2895,16 +2973,17 @@ LONG dos_MatchFirst(const char *pat, APTR anchor_p) {
     if (dl > 0 && dpart[dl - 1] == ':') {
         char clean[24];
         dos_strip_colon(dpart, clean, sizeof(clean));
-        k68_assign_t asg[32];
-        int ac = vfs_assign_list(asg, 32);
+        int ac = vfs_assign_count();
         for (int i = 0; i < ac; i++) {
-            if (k68_stricmp(asg[i].name, clean) == 0 && asg[i].extra_cnt > 0) {
-                if (asg[i].target[0] && st->dir_cnt < 4) {
-                    k68_strncpy(st->dirs[st->dir_cnt++], asg[i].target, sizeof(st->dirs[0]) - 1);
+            k68_assign_t one;
+            if (vfs_assign_get(i, &one) != 0) continue;
+            if (k68_stricmp(one.name, clean) == 0 && one.extra_cnt > 0) {
+                if (one.target[0] && st->dir_cnt < 13) {
+                    k68_strncpy(st->dirs[st->dir_cnt++], one.target, sizeof(st->dirs[0]) - 1);
                 }
-                for (int e = 0; e < asg[i].extra_cnt && st->dir_cnt < 4; e++) {
-                    if (asg[i].extra[e][0]) {
-                        k68_strncpy(st->dirs[st->dir_cnt++], asg[i].extra[e], sizeof(st->dirs[0]) - 1);
+                for (int e = 0; e < one.extra_cnt && st->dir_cnt < 13; e++) {
+                    if (one.extra[e][0]) {
+                        k68_strncpy(st->dirs[st->dir_cnt++], one.extra[e], sizeof(st->dirs[0]) - 1);
                     }
                 }
                 break;
@@ -3052,12 +3131,13 @@ APTR dos_DeviceProc(const char *name) {
             dos_set_ioerr(0); return dos_GetFileSysTask();
         }
     }
-    k68_assign_t asg[32];
-    int ac = vfs_assign_list(asg, 32);
+    int ac = vfs_assign_count();
     for (int i = 0; i < ac; i++) {
-        size_t al = k68_strlen(asg[i].name);
-        if (al > 0 && asg[i].name[al - 1] == ':') al--;
-        if (al == dl && k68_strnicmp(asg[i].name, dev, dl) == 0) {
+        k68_assign_t one;
+        if (vfs_assign_get(i, &one) != 0) continue;
+        size_t al = k68_strlen(one.name);
+        if (al > 0 && one.name[al - 1] == ':') al--;
+        if (al == dl && k68_strnicmp(one.name, dev, dl) == 0) {
             dos_set_ioerr(0); return dos_GetFileSysTask();
         }
     }

@@ -1071,40 +1071,34 @@ void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size) {
     if (!initTable || !memory) return;
     if (size) k68_memset(memory, 0, size);
     const uint8_t *p = initTable;
+    ULONG off = 0;
     while (*p != 0x00U) {
         uint8_t cmd = *p++;
         uint8_t dest_mode = (cmd >> 6) & 3U;
         uint8_t type = (cmd >> 4) & 3U;
         ULONG count = (cmd & 0x0FU) + 1U;
         ULONG unit = (type == 0) ? 4U : ((type == 1) ? 2U : 1U);
-        ULONG off = 0;
-        if (dest_mode == 2U || dest_mode == 3U) {
+        if (dest_mode == 2U) {
             off = *p++;
-            if (dest_mode == 3U) {
-                off = (off << 16) | ((ULONG)p[0] << 8) | (ULONG)p[1];
-                p += 2;
-            }
             if ((uintptr_t)p & 1U) p++;
-        } else if (dest_mode == 1U) {
-            if ((uintptr_t)p & 1U) p++;
-            off = ((ULONG)p[0] << 8) | (ULONG)p[1];
-            p += 2;
-        } else {
-            off = *p++;
+        } else if (dest_mode == 3U) {
+            off = ((ULONG)p[0] << 16) | ((ULONG)p[1] << 8) | (ULONG)p[2];
+            p += 3;
             if ((uintptr_t)p & 1U) p++;
         }
-        if (dest_mode == 0U || dest_mode == 2U) {
-            for (ULONG i = 0; i < count; i++) {
-                k68_memcpy(memory + off, p, unit);
-                off += unit;
-                p += unit;
-            }
-        } else {
+        /* dest_mode 0: sequential from running off; dest_mode 1: repeat 1 value from running off */
+        if (dest_mode == 1U) {
             for (ULONG i = 0; i < count; i++) {
                 k68_memcpy(memory + off, p, unit);
                 off += unit;
             }
             p += unit;
+        } else {
+            for (ULONG i = 0; i < count; i++) {
+                k68_memcpy(memory + off, p, unit);
+                off += unit;
+                p += unit;
+            }
         }
         if ((uintptr_t)p & 1U) p++;
     }
@@ -1946,6 +1940,9 @@ void exec_sync_lib_bases(struct Window *act_win, struct Screen *act_scr,
         fs_wr16be(g_gfx_base_ptr + 218, gw);      /* NormalDisplayColumns */
         fs_wr16be(g_gfx_base_ptr + 220, 1142U);   /* NormalDPMX (dots/meter, standard PAL) */
         fs_wr16be(g_gfx_base_ptr + 222, 1200U);   /* NormalDPMY (dots/meter, standard PAL) */
+        g_gfx_base_ptr[236] = 0x0FU;              /* ChipRevBits0: BIG_BLITS|HR_AGNUS|HR_DENISE|AA_ALICE (AGA) */
+        g_gfx_base_ptr[237] = 0x0FU;              /* ChipRevBits */
+        g_gfx_base_ptr[238] = 0x03U;              /* MemType: BANDWIDTH_4X */
     }
 }
 
@@ -3299,6 +3296,13 @@ void kickstart_register_all_modules(void) {
     exec_register_library("graphics.library",          47, 7,  "graphics 47.7 (OS3.2 RTG32)", NULL, 1140);
     exec_register_library("layers.library",            47, 2,  "layers 47.2 (OS3.2)",    NULL, 240);
     exec_register_library("intuition.library",         47, 20, "intuition 47.20 (OS3.2)",NULL, 1236);
+    {
+        uint8_t *dosb = (uint8_t *)exec_find_name(&g_sysbase->LibList, "dos.library");
+        if (dosb) {
+            fs_wr32be(dosb + 0x3E, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "utility.library"));
+            fs_wr32be(dosb + 0x42, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "intuition.library"));
+        }
+    }
     exec_register_library("workbench.library",         47, 10, "workbench 47.10 (OS3.2)",NULL, 240);
     exec_register_library("gadtools.library",          47, 2,  "gadtools 47.2 (OS3.2)",  NULL, 240);
     exec_register_library("asl.library",               47, 2,  "asl 47.2 (OS3.2)",       NULL, 120);

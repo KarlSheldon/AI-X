@@ -1867,10 +1867,10 @@ static bool has_amiga_volume_prefix(const char *in) {
         char dev[24], mnt[48]; const char *fn = NULL;
         if (vfs_get_mount_info(i, dev, mnt, &fn) == 0 && k68_stricmp(pfx, dev) == 0) return true;
     }
-    k68_assign_t asg[32];
-    int ac = vfs_assign_list(asg, 32);
+    int ac = vfs_assign_count();
     for (int i = 0; i < ac; i++) {
-        if (k68_stricmp(pfx, asg[i].name) == 0) return true;
+        k68_assign_t one;
+        if (vfs_assign_get(i, &one) == 0 && k68_stricmp(pfx, one.name) == 0) return true;
     }
     return false;
 }
@@ -10840,17 +10840,17 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
             slot[0] = 0x4E; slot[1] = 0xF9; /* JMP abs.l */
             fs_wr32be(slot + 2, (uint32_t)(uintptr_t)fns[k]);
         }
-        lib->lib_Node.ln_Type = expected_type;
-        lib->lib_Node.ln_Name = rt->rt_Name;
-        lib->lib_Flags = LIBF_DISK_HUNK;
-        lib->lib_NegSize = (UWORD)neg_sz;
-        lib->lib_PosSize = (UWORD)pos_sz;
-        lib->lib_Version = rt->rt_Version;
-        lib->lib_IdString = rt->rt_IdString;
         if (st_init) {
             extern void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size);
-            exec_init_struct((const uint8_t *)(uintptr_t)st_init, (uint8_t *)lib, pos_sz);
+            exec_init_struct((const uint8_t *)(uintptr_t)st_init, (uint8_t *)lib, 0);
         }
+        lib->lib_Node.ln_Type = expected_type;
+        if (!lib->lib_Node.ln_Name) lib->lib_Node.ln_Name = rt->rt_Name;
+        lib->lib_Flags |= LIBF_DISK_HUNK;
+        lib->lib_NegSize = (UWORD)neg_sz;
+        lib->lib_PosSize = (UWORD)pos_sz;
+        if (!lib->lib_Version) lib->lib_Version = rt->rt_Version;
+        if (!lib->lib_IdString) lib->lib_IdString = rt->rt_IdString;
         if (init_fn) {
             lib = (struct Library *)k68_call_lib_init((void *)(uintptr_t)init_fn,
                                                       (uint32_t)(uintptr_t)lib,

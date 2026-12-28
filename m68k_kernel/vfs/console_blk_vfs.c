@@ -598,7 +598,7 @@ int vfs_assign_add(const char *name, const char *target, const char *cwd) {
             for (int e = 0; e < g_assigns[i].extra_cnt; e++) {
                 if (k68_stricmp(g_assigns[i].extra[e], resolved) == 0) return 0;
             }
-            if (g_assigns[i].extra_cnt >= 3) return -1;
+            if (g_assigns[i].extra_cnt >= K68_ASSIGN_MAX_EXTRA) return -1;
             k68_strncpy(g_assigns[i].extra[g_assigns[i].extra_cnt], resolved, sizeof(g_assigns[i].extra[0]));
             g_assigns[i].extra_cnt++;
             return 0;
@@ -618,6 +618,14 @@ int vfs_assign_remove(const char *name) {
         }
     }
     return -1;
+}
+
+int vfs_assign_count(void) { return g_assign_count; }
+
+int vfs_assign_get(int idx, k68_assign_t *out) {
+    if (!out || idx < 0 || idx >= g_assign_count) return -1;
+    *out = g_assigns[idx];
+    return 0;
 }
 
 int vfs_assign_list(k68_assign_t *out, int max) {
