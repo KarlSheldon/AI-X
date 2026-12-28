@@ -406,3 +406,32 @@ Replaced the Q14 signed-shift parallel bandpass synthesizer (which exhibited `-9
 | `kickstart31.elf` budgets | PASS | `.extrom` `1,039,238 / 1,048,576` B (`9,338` B free), `.text+.data` LMA `500,406 / 524,288` B, `KRAM` `1,321,500 / 2,097,152` B |
 | `./scripts/test_audio_qemu.sh` | PASS | One-shot HDA playback, close-stops-sound, replay, and WAV checks (`54s`) |
 | Live QEMU `Say` + `SPEAK:` HDA WAV capture | PASS (`MMU_FAULTS=0`) | `3/3` DMA playback+completion (`7.345 s`, `dc=-0.53`, `clips=0`, exact 1:6 linear QEMU `hda-duplex` match to host RMS/peak across all 3 phrases) |
+
+### AmigaWeb 2.0, Web DataTypes & Support Software Overhaul
+
+Major upgrade to the browser engine, web DataTypes, and supporting network/document tools for layout fidelity, compatibility, and speed on MC68060:
+
+1. **AmigaWeb 2.0 (`browser/amigaweb/`):**
+   - **CSS2.1/3 engine (`aw_dom_css.c`, `aw_common.h`):** `@media` evaluation (`prefers-color-scheme: light` / `min-width` / `max-width` / `print`), `@supports`/`@layer` blocks, CSS custom properties (`var(--name, fallback)`) with exact standalone `:root`/`html`/`body` selector matching (preventing theme-variant selectors like `html.skin-theme-clientpref-night` from poisoning global variables), hash-bucketed specificity cascade, and strict rejection of simple selectors with `>2` classes or `>1` `[attr]` constraint (preventing `.cdx-button--action-destructive` over-matching on Wikipedia).
+   - **Layout engine (`aw_dom_css.c`):** True inline formatting context (IFC) with `mar_left`/`mar_right` spacing, Flexbox (`flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `flex-grow`, `gap`), CSS Grid (`repeat()` + equal tracks), float/clear, `margin: auto` centering, 2-pass `<table>` layout (sampling up to 24 rows with padding slack), fast integer `aw_estimate_pref_width()` (depth cap 4, type-aware `<input>` sizing), truncated UTF-8 bullet fix (`"\xE2\x80\xA2 "`), O(1) `last_child` Lexbor DOM walk, single-pass `lxb_dom_element_first_attribute()`, smart whitespace collapsing, and `aw_dom_get_text()` root-node traversal so calling it directly on `<script>`/`<style>` reads child text while still skipping nested code elements.
+   - **Rendering & decoding (`aw_render.c`):** Lazy on-demand 8-face FreeType loading (`AW_FACE_SANS_REG` at startup → `init_ms` ~`690–1080 ms`) + 256 KiB glyph cache, in-memory GIF/BMP/ICO/`data:image/` decoders (including inline `data:image/svg+xml`), and `AmigaWeb 2.0` branding across UI, menus, downloads bar, About modal, ARexx, and User-Agent.
+   - **Networking (`aw_net.c`, `aw_main.c`):** Default HTTP/1.1 keep-alive (`--http2` opt-in, `--http1` override), DNS-only `g_aw_share` detached from `g_aw_curl`, `aw_net_fetch_sub()` reusing warm TLS sockets for stylesheets/images/scripts (5s connect / 10s total / 6s low-speed), cross-origin-only `CURLM` prefetch (max 2 per host, 4 total, 7s deadline), 14s image deadline capped at 16 images, and `--perf-stats` phase logs (`[AMIGAWEB-PHASE]`, `[AMIGAWEB-PARSE]`, `[AMIGAWEB-LAYOUT]`).
+   - **Zero-syscall ASCII helpers (`aw_fast_ascii.h`):** Inline ASCII `isspace`/`isdigit`/`isalpha`/`isalnum`/`tolower`/`toupper`/`strcasecmp`/`strncasecmp`/`strcasestr` avoiding m68k glibc `TRAP #0` (`__ctype_b_loc` → `__m68k_read_tp`) in hot DOM/CSS loops (**22.4× faster** `walk_ms` on Aminet 8,192 nodes).
+   - **Scripting (`aw_script.c`):** Non-JS `<script type="...">` MIME allowlist (skipping `application/ld+json`, etc.), public remote script skipping (external + inline) for fast real-world page loads while keeping full QuickJS/fetch/Wasm3/WebSocket/Lua 5.4 execution on local files and `10.0.2.2`/`127.0.0.1`/`localhost`, and removed redundant per-script `JS_RunGC(rt)`.
+2. **Web DataTypes (`kickstart/libs/datatypes_web.c`):**
+   - Upgraded HTML decoding (entities, `<table>` cell/row boundary handling, lists, `<hr>`, `<noscript>` suppression), CSS (`@media`/`var`), strict JSON (rejects trailing commas), XML/RSS (`<![CDATA[...]]>` + `<link>`), SVG (alpha, style, `<g>` translate, rounded `<rect rx>`, safe 32-bit fixed-point Bezier curves), and MHTML Quoted-Printable decoding.
+3. **Web Support Software:**
+   - Updated `apps/amigawork/amiruntime/{ami_http.h,http_parse.c,http.c}`, `apps/amigawork/amigamarkdown/amigamarkdown.c`, `apps/amigawork/amigajson/amigajson.c`, and `host_ukernel/x64_app_host.c` (`webhelper.x64`), plus expanded `tests/workbench/test_workbench_subsystems.c` (`22m-ext`).
+
+#### Verified Results
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `ninja -C build/linux-full` | PASS (0 warnings) | All disk images rebuilt; `amigaweb` = `4572 KiB`; `.extrom` = `1,042,798 / 1,048,576` B (`5,778` B free), `.text+.data` = `500,406 / 524,288` B, `.bss` = `1,318,092` B |
+| `ctest --test-dir build/linux-full` | PASS (6/6) | Includes all `22m-ext` Web DataTypes tests (`2.58s`) |
+| `./scripts/test_amigawork_host.sh` | PASS | `sizeof(aw_app_t)=65304 B`, `sizeof(aw_tab_t)=2880 B`, `aw_url`, `http_parse`, `telnet`, `github`, `aw_doc_formats` |
+| `./scripts/test_msvc_compat.sh` | PASS | Strict C11 + `-fms-compatibility -Werror=vla` across all 6 host targets |
+| `python3 scripts/test_web_browser_qemu.sh` | PASS (`MMU=0`) | TLS 1.3, Brotli, `qjs`, `wasm3`, `lua`, `10_wb_surface_demo`, 13/13 Web DataTypes, MultiView SVG, `DownloadsPrefs`, live HTTPS/DevTools (`JS-OK 6x7=42`, `FETCH 1337`, `Wasm3 42`, `WS=ECHO:hello-68060`, `Lua 5.4`) |
+| Live QEMU Layout Showcase (`amigaweb_v2_layout_showcase.png`) | PASS (`MMU=0`) | `@media` light mode, CSS `var()` + fallback, Flexbox navbar, centered `680px` card, inline SVG data URI, 3-col Grid, float/clear, `<hr>`, 2-pass table (`init_ms=740`, `net_ms=4890`, `parse_ms=3430`, `layout_ms=6000`) |
+| Popular Sites QEMU Matrix | **7/7 OK (`MMU=0`)** | `google_default` (`56.8s`), `example` (`35.8s`), `hackernews` (`53.3s`), `aminet` (`66.3s`), `cnn_lite` (`47.6s`), `duckduckgo_html` (`41.9s`), `wikipedia_amiga` (`132.8s`, `js_ms=350`, `rules=707`, light mode, non-red buttons) |
+

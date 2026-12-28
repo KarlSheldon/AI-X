@@ -2663,6 +2663,55 @@ int main(int argc, char **argv) {
               strstr(dmh->meta_title, "Snap") != NULL, "Web DT: MHTML");
         if (dmh) DisposeDTObject(dmh);
 
+        /* 22m-ext. Upgraded Web DataTypes assertions */
+        {
+            static const char h2[] = "<html><body><h1>T &mdash; X</h1><noscript>HIDDEN</noscript>"
+                                     "<table><tr><td>A</td><td>B</td></tr></table><hr><ul><li>One</li></ul></body></html>";
+            dt_object_t *dh2 = dt_open_memory("ext.html", (const UBYTE *)h2, (ULONG)(sizeof(h2) - 1));
+            CHECK(dh2 && dh2->text_buf && strstr(dh2->text_buf, "T - X") != NULL &&
+                  strstr(dh2->text_buf, "HIDDEN") == NULL && strstr(dh2->text_buf, "A | B") != NULL &&
+                  strstr(dh2->text_buf, "* One") != NULL, "Web DT: HTML ext entities/table/list/noscript");
+            if (dh2) DisposeDTObject(dh2);
+
+            static const char c2[] = ":root { --accent: #38bdf8; }\n@media (min-width: 600px) { body { color: var(--accent); } }\n";
+            dt_object_t *dc2 = dt_open_memory("ext.css", (const UBYTE *)c2, (ULONG)(sizeof(c2) - 1));
+            CHECK(dc2 && dc2->text_buf && strstr(dc2->text_buf, "1 @media") != NULL &&
+                  strstr(dc2->text_buf, "1 var(s)") != NULL, "Web DT: CSS @media & var count");
+            if (dc2) DisposeDTObject(dc2);
+
+            static const char jbad[] = "{\"a\":1,}";
+            dt_object_t *djb = dt_open_memory("bad.json", (const UBYTE *)jbad, (ULONG)(sizeof(jbad) - 1));
+            CHECK(djb && djb->text_buf && strstr(djb->text_buf, "JSON INVALID") != NULL,
+                  "Web DT: JSON trailing-comma rejected");
+            if (djb) DisposeDTObject(djb);
+
+            static const char x2[] = "<rss><channel><item><title><![CDATA[Hello RSS]]></title>"
+                                     "<link>https://example.com/1</link></item></channel></rss>";
+            dt_object_t *dx2 = dt_open_memory("ext.xml", (const UBYTE *)x2, (ULONG)(sizeof(x2) - 1));
+            CHECK(dx2 && dx2->text_buf && strstr(dx2->text_buf, "Hello RSS") != NULL &&
+                  strstr(dx2->text_buf, "https://example.com/1") != NULL, "Web DT: XML CDATA + link");
+            if (dx2) DisposeDTObject(dx2);
+
+            static const char sv2[] = "<svg width=\"80\" height=\"60\" viewBox=\"0 0 80 60\">"
+                                      "<g transform=\"translate(10,10)\" style=\"fill:#00ff00;stroke:#ff0000;stroke-width:2\">"
+                                      "<rect x=\"0\" y=\"0\" width=\"30\" height=\"20\" rx=\"4\"/>"
+                                      "<path d=\"M0 40 C 15 10, 45 10, 60 40\" fill=\"none\" stroke=\"#0000ff\" stroke-width=\"2\"/></g></svg>";
+            dt_object_t *ds2 = dt_open_memory("ext.svg", (const UBYTE *)sv2, (ULONG)(sizeof(sv2) - 1));
+            CHECK(ds2 && ds2->dt_GroupID == GID_PICTURE && ds2->pic_argb &&
+                  (ds2->pic_argb[20U * 80U + 25U] & 0x00FFFFFFU) == 0x0000FF00U &&
+                  (ds2->pic_argb[10U * 80U + 10U] & 0x00FFFFFFU) != 0x0000FF00U,
+                  "Web DT: SVG <g> translate + style + rounded rect + cubic Bezier");
+            if (ds2) DisposeDTObject(ds2);
+
+            static const char mh2[] = "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"Q1\"\r\n\r\n"
+                                      "--Q1\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+                                      "<html><body><p class=3D\"x\">Hel=\r\nlo QP=21</p></body></html>\r\n--Q1--\r\n";
+            dt_object_t *dm2 = dt_open_memory("qp.mht", (const UBYTE *)mh2, (ULONG)(sizeof(mh2) - 1));
+            CHECK(dm2 && dm2->text_buf && strstr(dm2->text_buf, "Hello QP!") != NULL,
+                  "Web DT: MHTML Quoted-Printable");
+            if (dm2) DisposeDTObject(dm2);
+        }
+
         /* 22m2. DataTypes v47.3: count >= 58, ObtainDataTypeA 40..57, MD/RTF/DOCX/SQLite/CSV/YAML & JSON validator */
         CHECK(datatypes_count() >= 58, "DataTypes v47.3 count >= 58");
         static const struct { const char *fn; const char *base; } k_obt[] = {
