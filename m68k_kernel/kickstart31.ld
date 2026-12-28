@@ -21,6 +21,7 @@ SECTIONS
         *ks_workbench_*(EXCLUDE_FILE(*ks_workbench_prefs_wb_prefs_devices.c.o) .text* .rodata*)
         *ks_amigados_*(.text* .rodata*)
         *ks_arexx_*(.text* .rodata*)
+        *ks_m68k_kernel_posix_*(.text* .rodata*)
     } > EXT_ROM
 
     .text 0x00F80040 : {

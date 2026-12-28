@@ -51,6 +51,13 @@
 #include <termios.h>
 #include <ifaddrs.h>
 #include <sys/syscall.h>
+#include <sys/inotify.h>
+#include <mqueue.h>
+#include <sys/xattr.h>
+#include <sys/prctl.h>
+#include <sys/personality.h>
+#include <linux/futex.h>
+#include <linux/capability.h>
 #include <stddef.h>
 #include <grp.h>
 
@@ -2054,6 +2061,320 @@ int main(int argc, char **argv) {
             close(pf[0]); close(pf[1]);
         }
         CHECK(ok_ofd && psz > 0, "fcntl(F_OFD_SETLK/GETLK) + F_GETPIPE_SZ");
+    }
+
+    /* ==================== POSIX Audit Regression Suite ==================== */
+    {
+        /* 19. Real inotify events + poll + FIONREAD + rm_watch IN_IGNORED */
+        int ok_in = 0;
+        int infd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (infd >= 0) {
+            errno = 0;
+            int badw = inotify_add_watch(infd, "/tmp/no_such_dir_glt_999", IN_CREATE);
+            int bad_e = errno;
+            int wd = inotify_add_watch(infd, "/tmp",
+                IN_CREATE | IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE);
+            if (badw == -1 && bad_e == ENOENT && wd >= 1) {
+                const char *p1 = "/tmp/glt_inotify_a";
+                const char *p2 = "/tmp/glt_inotify_b";
+                unlink(p1); unlink(p2);
+                int f = open(p1, O_CREAT | O_RDWR | O_TRUNC, 0644);
+                if (f >= 0) {
+                    write(f, "hi", 2);
+                    close(f);
+                }
+                rename(p1, p2);
+                unlink(p2);
+                int avail = 0;
+                ioctl(infd, FIONREAD, &avail);
+                struct pollfd pfd = { .fd = infd, .events = POLLIN, .revents = 0 };
+                int pr = poll(&pfd, 1, 0);
+                uint32_t seen = 0, mv_from_ck = 0, mv_to_ck = 0;
+                unsigned char evbuf[2048];
+                ssize_t nr = read(infd, evbuf, sizeof(evbuf));
+                if (nr > 0) {
+                    ssize_t off = 0;
+                    while (off + (ssize_t)sizeof(struct inotify_event) <= nr) {
+                        const struct inotify_event *ev = (const struct inotify_event *)(evbuf + off);
+                        seen |= ev->mask;
+                        if (ev->mask & IN_MOVED_FROM) mv_from_ck = ev->cookie;
+                        if (ev->mask & IN_MOVED_TO)   mv_to_ck   = ev->cookie;
+                        off += (ssize_t)sizeof(struct inotify_event) + (ssize_t)ev->len;
+                    }
+                }
+                int rmrc = inotify_rm_watch(infd, wd);
+                uint32_t seen_ign = 0;
+                nr = read(infd, evbuf, sizeof(evbuf));
+                if (nr > 0) {
+                    const struct inotify_event *ev = (const struct inotify_event *)evbuf;
+                    seen_ign = ev->mask;
+                }
+                uint32_t need = IN_CREATE | IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE;
+                ok_in = (avail > 0 && pr == 1 && (pfd.revents & POLLIN) &&
+                         (seen & need) == need &&
+                         mv_from_ck != 0 && mv_from_ck == mv_to_ck &&
+                         rmrc == 0 && (seen_ign & IN_IGNORED));
+            }
+            close(infd);
+        }
+        CHECK(ok_in, "inotify real events + poll + FIONREAD + IN_IGNORED");
+
+        /* 20. POSIX Message Queues (priority ordering, timedreceive ETIMEDOUT, unlink) */
+        int ok_mq = 0;
+        const char *mqname = "/glt_audit_mq";
+        mq_unlink(mqname);
+        struct mq_attr attr;
+        memset(&attr, 0, sizeof(attr));
+        attr.mq_maxmsg = 4;
+        attr.mq_msgsize = 64;
+        mqd_t mq = mq_open(mqname, O_CREAT | O_EXCL | O_RDWR, 0644, &attr);
+        if (mq != (mqd_t)-1) {
+            int s1 = mq_send(mq, "low", 4, 1);
+            int s2 = mq_send(mq, "high", 5, 10);
+            int s3 = mq_send(mq, "mid", 4, 5);
+            struct mq_attr ga;
+            memset(&ga, 0, sizeof(ga));
+            int gr = mq_getattr(mq, &ga);
+            struct pollfd mpfd = { .fd = (int)mq, .events = POLLIN, .revents = 0 };
+            int mpr = poll(&mpfd, 1, 0);
+            char b1[64] = {0}, b2[64] = {0}, b3[64] = {0};
+            unsigned int pr1 = 0, pr2 = 0, pr3 = 0;
+            ssize_t r1 = mq_receive(mq, b1, sizeof(b1), &pr1);
+            ssize_t r2 = mq_receive(mq, b2, sizeof(b2), &pr2);
+            ssize_t r3 = mq_receive(mq, b3, sizeof(b3), &pr3);
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 50000000L;
+            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            errno = 0;
+            ssize_t rt = mq_timedreceive(mq, b1, sizeof(b1), &pr1, &ts);
+            int te = errno;
+            ok_mq = (s1 == 0 && s2 == 0 && s3 == 0 && gr == 0 && ga.mq_curmsgs == 3 &&
+                     mpr == 1 && (mpfd.revents & POLLIN) &&
+                     r1 == 5 && pr1 == 10 && strcmp(b1, "high") == 0 &&
+                     r2 == 4 && pr2 == 5  && strcmp(b2, "mid") == 0 &&
+                     r3 == 4 && pr3 == 1  && strcmp(b3, "low") == 0 &&
+                     rt == -1 && te == ETIMEDOUT);
+            mq_close(mq);
+            mq_unlink(mqname);
+        }
+        CHECK(ok_mq, "POSIX mqueue priority + poll + timedreceive ETIMEDOUT");
+
+        /* 21. Extended Attributes (set/get/list/fset/fget/remove + XATTR_CREATE/REPLACE) */
+        int ok_xa = 0;
+        const char *xp = "/tmp/glt_xattr_test";
+        int xfd = open(xp, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        if (xfd >= 0) {
+            int r_c1 = setxattr(xp, "user.alpha", "v1", 2, XATTR_CREATE);
+            errno = 0;
+            int r_c2 = setxattr(xp, "user.alpha", "v2", 2, XATTR_CREATE);
+            int e_c2 = errno;
+            int r_rp = setxattr(xp, "user.alpha", "val2", 4, XATTR_REPLACE);
+            int r_fs = fsetxattr(xfd, "user.beta", "b9", 2, 0);
+            char gv[32] = {0};
+            ssize_t gl0 = getxattr(xp, "user.alpha", NULL, 0);
+            ssize_t gl1 = getxattr(xp, "user.alpha", gv, sizeof(gv));
+            char fv[32] = {0};
+            ssize_t fl1 = fgetxattr(xfd, "user.beta", fv, sizeof(fv));
+            char lb[128] = {0};
+            ssize_t ll = listxattr(xp, lb, sizeof(lb));
+            int rm1 = removexattr(xp, "user.alpha");
+            errno = 0;
+            ssize_t gl2 = getxattr(xp, "user.alpha", gv, sizeof(gv));
+            int e_rm = errno;
+            ok_xa = (r_c1 == 0 && r_c2 == -1 && e_c2 == EEXIST &&
+                     r_rp == 0 && r_fs == 0 && gl0 == 4 && gl1 == 4 &&
+                     memcmp(gv, "val2", 4) == 0 && fl1 == 2 && memcmp(fv, "b9", 2) == 0 &&
+                     ll >= 20 && rm1 == 0 && gl2 == -1 && e_rm == ENODATA);
+            close(xfd);
+            unlink(xp);
+        }
+        CHECK(ok_xa, "xattr set/get/list/fset/fget/remove + CREATE/REPLACE");
+
+        /* 22. flock(2) OFD semantics + fcntl(F_SETOWN/F_GETOWN) + memfd seals */
+        int ok_fls = 0;
+        const char *fp = "/tmp/glt_flock_ofd";
+        int f1 = open(fp, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        int f2 = open(fp, O_RDWR);
+        if (f1 >= 0 && f2 >= 0) {
+            int l1 = flock(f1, LOCK_EX | LOCK_NB);
+            errno = 0;
+            int l2 = flock(f2, LOCK_EX | LOCK_NB);
+            int le = errno;
+            int u1 = flock(f1, LOCK_UN);
+            int l3 = flock(f2, LOCK_EX | LOCK_NB);
+            int stw = fcntl(f1, F_SETOWN, getpid());
+            int gtw = fcntl(f1, F_GETOWN);
+            ok_fls = (l1 == 0 && l2 == -1 && (le == EWOULDBLOCK || le == EAGAIN) &&
+                      u1 == 0 && l3 == 0 && stw == 0 && gtw == getpid());
+        }
+        if (f1 >= 0) close(f1);
+        if (f2 >= 0) close(f2);
+        unlink(fp);
+
+        int ok_seal = 0;
+        int mfd = (int)syscall(SYS_memfd_create, "glt_seal", 2U /* MFD_ALLOW_SEALING */);
+        if (mfd >= 0) {
+            ssize_t w1 = write(mfd, "abcd", 4);
+            int s_add = fcntl(mfd, 1033 /* F_ADD_SEALS */, 0x000CU /* GROW | WRITE */);
+            int s_get = fcntl(mfd, 1034 /* F_GET_SEALS */);
+            errno = 0;
+            ssize_t w2 = write(mfd, "efgh", 4);
+            int we = errno;
+            errno = 0;
+            int tr = ftruncate(mfd, 64);
+            int te = errno;
+            ok_seal = (w1 == 4 && s_add == 0 && (s_get & 0x000C) == 0x000C &&
+                       w2 == -1 && we == EPERM && tr == -1 && te == EPERM);
+            close(mfd);
+        }
+        CHECK(ok_fls && ok_seal, "flock OFD + F_SETOWN/GETOWN + memfd seals");
+
+        /* 23. prctl state + PR_SET_PDEATHSIG + sched/priority/domainname/clock/rusage/chroot */
+        int ok_pr = 0;
+        int pd = 0, sr = 0;
+        if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 && prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 0 &&
+            prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) == 0 &&
+            prctl(PR_SET_TIMERSLACK, 12345UL, 0, 0, 0) == 0 &&
+            prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0) == 12345 &&
+            prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0 &&
+            prctl(PR_GET_CHILD_SUBREAPER, &sr, 0, 0, 0) == 0 && sr == 1 &&
+            prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) == 0 &&
+            prctl(PR_SET_PDEATHSIG, SIGUSR1, 0, 0, 0) == 0 &&
+            prctl(PR_GET_PDEATHSIG, &pd, 0, 0, 0) == 0 && pd == SIGUSR1 &&
+            prctl(PR_SET_PDEATHSIG, 0, 0, 0, 0) == 0 &&
+            prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+            prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1) {
+            ok_pr = 1;
+        }
+        CHECK(ok_pr, "prctl dumpable/timerslack/subreaper/pdeathsig/no_new_privs");
+
+        int ok_sc = 0;
+        struct sched_param sp = { .sched_priority = 12 }, gsp = { .sched_priority = 0 };
+        cpu_set_t cs;
+        CPU_ZERO(&cs); CPU_SET(0, &cs);
+        if (sched_setscheduler(0, SCHED_FIFO, &sp) == 0 &&
+            sched_getscheduler(0) == SCHED_FIFO &&
+            sched_getparam(0, &gsp) == 0 && gsp.sched_priority == 12) {
+            sp.sched_priority = 0;
+            sched_setscheduler(0, SCHED_OTHER, &sp);
+            if (sched_setaffinity(0, sizeof(cs), &cs) == 0 &&
+                sched_getaffinity(0, sizeof(cs), &cs) == 0 && CPU_ISSET(0, &cs)) {
+                errno = 0;
+                int sp_ok = (setpriority(PRIO_PROCESS, 0, 5) == 0 && getpriority(PRIO_PROCESS, 0) == 5);
+                setpriority(PRIO_PROCESS, 0, 0);
+                ok_sc = sp_ok;
+            }
+        }
+        struct utsname un;
+        int ok_dn = 0;
+        if (setdomainname("aix.local", 9) == 0 && uname(&un) == 0 && strcmp(un.domainname, "aix.local") == 0) {
+            setdomainname("(none)", 6);
+            ok_dn = 1;
+        }
+        struct timespec rt0, rt1, rt2;
+        int ok_clk = 0;
+        if (clock_gettime(CLOCK_REALTIME, &rt0) == 0) {
+            rt1 = rt0; rt1.tv_sec += 100;
+            if (clock_settime(CLOCK_REALTIME, &rt1) == 0 &&
+                clock_gettime(CLOCK_REALTIME, &rt2) == 0 &&
+                rt2.tv_sec >= rt0.tv_sec + 99) {
+                clock_settime(CLOCK_REALTIME, &rt0);
+                ok_clk = 1;
+            }
+        }
+        errno = 0;
+        int ch_bad = chroot("/tmp/no_such_chroot_glt_999");
+        int ch_e = errno;
+        struct rusage ruc;
+        int rurc = getrusage(RUSAGE_CHILDREN, &ruc);
+        CHECK(ok_sc && ok_dn && ok_clk && ch_bad == -1 && ch_e == ENOENT && rurc == 0,
+              "sched/priority/domainname/clock_settime/chroot/getrusage");
+
+        /* 24. Futex PI (LOCK_PI / EDEADLK / UNLOCK_PI) */
+        uint32_t pi_word = 0;
+        long p1 = syscall(SYS_futex, &pi_word, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, 0);
+        errno = 0;
+        long p2 = syscall(SYS_futex, &pi_word, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, 0);
+        int pe = errno;
+        long p3 = syscall(SYS_futex, &pi_word, FUTEX_UNLOCK_PI | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, 0);
+        CHECK(p1 == 0 && p2 == -1 && pe == EDEADLK && p3 == 0 && pi_word == 0,
+              "futex PI (LOCK_PI / EDEADLK / UNLOCK_PI)");
+
+        /* 25. openat2(RESOLVE_BENEATH) */
+        struct { uint64_t flags, mode, resolve; } how = { O_RDONLY, 0, 0x08ULL /* RESOLVE_BENEATH */ };
+        int dfd = open("/tmp", O_RDONLY | O_DIRECTORY);
+        int ok_oa2 = 0;
+        if (dfd >= 0) {
+            errno = 0;
+            int esc = (int)syscall(437 /* SYS_openat2 */, dfd, "../etc/hostname", &how, sizeof(how));
+            int ee = errno;
+            const char *leaf = "/tmp/glt_oa2_ok";
+            int cf = open(leaf, O_CREAT | O_RDWR | O_TRUNC, 0644);
+            if (cf >= 0) close(cf);
+            int sub = (int)syscall(437 /* SYS_openat2 */, dfd, "glt_oa2_ok", &how, sizeof(how));
+            ok_oa2 = (esc == -1 && ee == EXDEV && sub >= 0);
+            if (sub >= 0) close(sub);
+            unlink(leaf);
+            close(dfd);
+        }
+        CHECK(ok_oa2, "openat2(RESOLVE_BENEATH)");
+
+        /* 26. pidfd_open + pidfd_send_signal + poll + waitid(P_PIDFD) + pidfd_getfd */
+        int ok_pidfd = 0;
+        int self_pfd = (int)syscall(434 /* SYS_pidfd_open */, getpid(), 0);
+        int dup_stdout = (self_pfd >= 0) ? (int)syscall(438 /* SYS_pidfd_getfd */, self_pfd, 1, 0) : -1;
+        if (self_pfd >= 0) close(self_pfd);
+        pid_t cp = fork();
+        if (cp == 0) { sleep(10); _exit(0); }
+        if (cp > 0) {
+            int pfd = (int)syscall(434 /* SYS_pidfd_open */, cp, 0);
+            int ss = (pfd >= 0) ? (int)syscall(424 /* SYS_pidfd_send_signal */, pfd, SIGTERM, NULL, 0) : -1;
+            struct pollfd pp = { .fd = pfd, .events = POLLIN, .revents = 0 };
+            int pr = (pfd >= 0) ? poll(&pp, 1, 2000) : -1;
+            siginfo_t si;
+            memset(&si, 0, sizeof(si));
+            int wi = (pfd >= 0) ? waitid((idtype_t)3 /* P_PIDFD */, (id_t)pfd, &si, WEXITED) : -1;
+            if (pfd >= 0) close(pfd);
+            ok_pidfd = (dup_stdout >= 0 && pfd >= 0 && ss == 0 && pr == 1 && (pp.revents & POLLIN) && wi == 0 && si.si_pid == cp);
+        }
+        if (dup_stdout >= 0) close(dup_stdout);
+        CHECK(ok_pidfd, "pidfd_open + send_signal + poll + waitid(P_PIDFD) + getfd");
+
+        /* 27. process_vm_readv/writev + vmsplice + clone3 + personality + capget */
+        char src_b[16] = "HelloVM12345678", dst_b[16] = {0}, wr_b[16] = "PATCHED!";
+        struct iovec lv = { dst_b, 15 }, rv = { src_b, 15 };
+        ssize_t pvr = syscall(345 /* SYS_process_vm_readv */, getpid(), &lv, 1, &rv, 1, 0);
+        struct iovec lv2 = { wr_b, 8 }, rv2 = { dst_b, 8 };
+        ssize_t pvw = syscall(346 /* SYS_process_vm_writev */, getpid(), &lv2, 1, &rv2, 1, 0);
+        int vpf[2] = { -1, -1 };
+        ssize_t vsz = -1, vrd = -1;
+        char vbuf[16] = {0};
+        if (pipe(vpf) == 0) {
+            struct iovec vi = { "VMSPLICE!", 9 };
+            vsz = syscall(309 /* SYS_vmsplice */, vpf[1], &vi, 1, 0);
+            vrd = read(vpf[0], vbuf, sizeof(vbuf));
+            close(vpf[0]); close(vpf[1]);
+        }
+        struct { uint64_t flags, pidfd, child_tid, parent_tid, exit_signal, stack, stack_size, tls, set_tid, set_tid_size, cgroup; } c3a;
+        memset(&c3a, 0, sizeof(c3a));
+        c3a.exit_signal = SIGCHLD;
+        long c3pid = syscall(435 /* SYS_clone3 */, &c3a, sizeof(c3a));
+        int ok_c3 = 0;
+        if (c3pid == 0) { _exit(77); }
+        else if (c3pid > 0) {
+            int cst = 0;
+            if (waitpid((pid_t)c3pid, &cst, 0) == (pid_t)c3pid && WIFEXITED(cst) && WEXITSTATUS(cst) == 77) ok_c3 = 1;
+        }
+        int pers_old = personality(0xFFFFFFFFUL);
+        struct __user_cap_header_struct chdr = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        struct __user_cap_data_struct cdat[2];
+        memset(cdat, 0, sizeof(cdat));
+        int cap_rc = (int)syscall(SYS_capget, &chdr, cdat);
+        CHECK(pvr == 15 && pvw == 8 && memcmp(dst_b, "PATCHED!", 8) == 0 &&
+              vsz == 9 && vrd == 9 && memcmp(vbuf, "VMSPLICE!", 9) == 0 &&
+              ok_c3 && pers_old >= 0 && cap_rc == 0 && cdat[0].effective != 0,
+              "process_vm_readv/writev + vmsplice + clone3 + personality + capget");
     }
 
     printf("[GLIBC-TEST] SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
