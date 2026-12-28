@@ -395,11 +395,11 @@ extern void _##prefix##_close_entry(void); \
 extern void _##prefix##_expunge_entry(void); \
 extern void _##prefix##_extfunc_entry(void);
 
-#define AMINET_LIB_ROMTAG(prefix, lib_name, lib_id, lib_ver) \
+#define AMINET_LIB_ROMTAG_EX(prefix, lib_name, lib_id, lib_ver, base_sz) \
 static const char g_##prefix##_name[] __attribute__((section(".rodata"))) = lib_name; \
 static const char g_##prefix##_id[]   __attribute__((section(".rodata"))) = lib_id; \
 static const ULONG g_##prefix##_autoinit[4] __attribute__((used, section(".text.romtag"))) = { \
-    sizeof(struct Library), \
+    (ULONG)(base_sz), \
     (ULONG)g_##prefix##_functable, \
     0UL, \
     (ULONG)_##prefix##_init_entry \
@@ -416,6 +416,9 @@ static const struct Resident g_##prefix##_romtag __attribute__((used, section(".
     (STRPTR)g_##prefix##_id, \
     (APTR)g_##prefix##_autoinit \
 };
+
+#define AMINET_LIB_ROMTAG(prefix, lib_name, lib_id, lib_ver) \
+    AMINET_LIB_ROMTAG_EX(prefix, lib_name, lib_id, lib_ver, sizeof(struct Library))
 
 /* Helpers for defining Amiga register-ABI LVO wrappers cleanly */
 #define LVO_FN1(sname, cfn, r1) \

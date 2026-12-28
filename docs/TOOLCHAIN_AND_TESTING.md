@@ -498,3 +498,24 @@ Live QEMU test harness: `scripts/test_aminet_wave7_qemu.sh` (temporary 256 MiB F
 | `./scripts/test_msvc_compat.sh` | PASS | Strict C11 + `-fms-compatibility -Werror=vla` across all 6 host targets |
 | Wave 7 QEMU (5 sequential groups) | **PASS (`MMU=0`)** | `drivers` (`7/7`), `cdity_boot` (`12/12`), `biz` (`5/5`), `text` (`5/5`), `gfx` (`5/5`) — `0` `[68060 MMU FAULT]` |
 
+### Clean-Room `inovamusic.library`, `candogfx.library`, and `cando.library` (29 On-Disk Aminet Libraries)
+
+Added three clean-room on-disk Amiga Hunk shared libraries (**0 B ROM cost**, staged into `SYS:Libs/` via `AMINET_LIB_SPECS` in `CMakeLists.txt` + `image/mkusbimg.py`), along with `AMINET_LIB_ROMTAG_EX` in `libs/aminet/aminet_lib_common.h` (for exact ABI-compatible custom library base sizes) and clean-room public headers under `ndk/include_h/libraries/`:
+
+| Library | Source | Version | Base Size | LVOs | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `inovamusic.library` | `libs/aminet/inovamusic_lib.c` | `3.1` | `74 B` (`struct MusicBase`) | `24` (`-30..-168`) | ProTracker/NoiseTracker (`M.K.`/`M!K!`/`FLT4`/`4CHN`/`6CHN`/`8CHN`/`FLT8`), MED (`MMD0..3`), Oktalyzer (`OKTASONG`), OldST 15-inst, PowerPacker `PP20` decrunch via `powerpacker.library`, optional `ptreplay.library` playback; dual-ABI safe `IsModule` and `SetVolume` (`a0` / `d0`). |
+| `candogfx.library` | `libs/aminet/candogfx_lib.c` | `1.0` | `500 B` (`struct CanDoGfxBase`) | `19` (`-30..-138`) | IFF `ILBM` ByteRun1 brush loader, BitMap alloc/free/scale, RGB4 palette load/fade/cycle, wipe effects, styled text, bevel/rounded boxes, pixel/remap helpers backed by `graphics.library` & `dos.library`. |
+| `cando.library` | `libs/aminet/cando_lib.c` | `3.0` | `46 B` (`struct CanDoBase`) | `17` (`-30..-126`) | LVO `-30` `CanDoRunDeck` locates embedded `FORM....DECK` (plus `8SVX`/`ILBM`) hunks in caller's `cli->cli_Module` / `pr->pr_SegList` (checking `pr_CLI` before `d3` because CanDo v3 CLI stubs do not clear `d3`), parses `NAME`/`ANNO`/`RESO` metadata, and opens an interactive Intuition/GadTools deck window using exact `NDK_WA_DUMMY` (`TAG_USER + 99U`) tags. |
+
+**Live QEMU Verification (`0` `[68060 MMU FAULT]`, `SYS:Libs/` only — no third-party `.library` files):**
+- `Version LIBS:inovamusic.library` → `inovamusic.library 3.1`
+- `Version LIBS:candogfx.library` → `candogfx.library 1.0`
+- `Version LIBS:cando.library` → `cando.library 3.0`
+- Compiled m68k Hunk LVO probe (`test_cando_libs`) → `CANDO_LIBS_TEST_PASS` (including dual-ABI `IsModule(a0)`/`IsModule(d0)` and `SetVolume(a0)`/`SetVolume(d0)`, `PlayModule`, tempo controls, `StopModule`/`ContModule`/`FlushModule`, `candogfx` bitmap/scale/palette/caps, `cando` version/vars/open helpers)
+- Real Aminet **`MEMAlert`** (`MEMAlert2.lha`, thin CanDo v3 executable) → opened `"MEM Alert v0.91 UNREG"` (`Deck: MEMalertTEST`, `Card: Card_1`, `1 card, 1 8SVX, 0 ILBM`, live `Chip: 8031 KB  Fast: 8031 KB`, `"Quit."` button), exited cleanly on Ctrl-C (`0` faults)
+- Real Aminet **`FontExplorer`** (`FontExplorer.lha`, thin CanDo v3 C-version) → opened `"Font Explorer"` (`Deck: FontViewer1.1b`, `Card: Font`, `Change Folder` / `About` / `Quit & Flush` / `Close` buttons), exited cleanly on Ctrl-C (`0` faults)
+- Real Aminet **`AmigaTEd`** (`AmigaTEd48.lha`, `DeckBrowser v3.006`) → opened cleanly (`0` faults)
+- Host checks: `ninja -C build/linux-full` (`29` on-disk Aminet `.library` files staged, 0 C warnings), `ctest` (`6/6`), `./scripts/test_msvc_compat.sh` (`PASS`)
+
+

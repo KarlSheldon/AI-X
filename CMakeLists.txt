@@ -528,6 +528,9 @@ if(BUILD_M68K_OS)
         "aglu.library:aglu_lib.c:"
         "aglut.library:aglut_lib.c:"
         "gtlayout.library:gtlayout_lib.c:"
+        "inovamusic.library:inovamusic_lib.c:"
+        "candogfx.library:candogfx_lib.c:"
+        "cando.library:cando_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
