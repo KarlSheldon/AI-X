@@ -5142,6 +5142,19 @@ static int32_t do_read_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t 
         return (int32_t)done;
     }
     if (of->kind == OF_TTY) {
+        if (kcon_input_active()) {
+            uint32_t take = len < 4096U ? len : 4096U;
+            uint8_t *tmp = (uint8_t *)k68_malloc(take);
+            if (!tmp) return -ENOMEM;
+            size_t got = 0;
+            (void)kcon_input_read_all((char *)tmp, take, &got);
+            if (got > 0 && u_copy_to(p, buf_uva, tmp, (uint32_t)got) != 0) {
+                k68_free(tmp);
+                return -EFAULT;
+            }
+            k68_free(tmp);
+            return (int32_t)got;
+        }
         if (!(g_tty_lflag & L_ICANON)) {
             uint32_t done = 0;
             while (done < len) {

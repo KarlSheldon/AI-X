@@ -3323,17 +3323,35 @@ int dcmd_which(const char *args) {
         for (int i = 0; i < g_dos_res_cnt; i++) {
             if (k68_stricmp(g_dos_residents[i], nm) == 0) { kcon_printf("RES %s\n", g_dos_residents[i]); found = 1; }
         }
+        for (int i = 0; i < g_dos_alias_cnt; i++) {
+            if (k68_stricmp(g_dos_aliases[i].name, nm) == 0) {
+                kcon_printf("ALIAS %s -> %s\n", g_dos_aliases[i].name, g_dos_aliases[i].val);
+                found = 1;
+                if (!arr[3]) { dos_free_args(ra); return 0; }
+            }
+        }
     }
     /* Search disk paths (CWD, Path, C:, S:, /usr/bin, /bin) FIRST before (internal) fallback! */
     if ((!found || arr[3]) && !arr[2]) {
         char cands[24][160], seen[16][160]; int nc = 0, ns = 0;
+        char nm_lc[64];
+        size_t li = 0;
+        for (; nm[li] && li + 1 < sizeof(nm_lc); li++) {
+            char c = nm[li];
+            nm_lc[li] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+        }
+        nm_lc[li] = '\0';
         char rel[160]; dos_resolve_rel(nm, rel, sizeof(rel));
         k68_strncpy(cands[nc++], rel, 159);
         for (int i = 0; i < g_dos_path_cnt && nc < 24; i++) dos_join_amiga(g_dos_paths[i], nm, cands[nc++], 159);
         if (nc < 24) k68_snprintf(cands[nc++], 159, "C:%s", nm);
         if (nc < 24) k68_snprintf(cands[nc++], 159, "S:%s", nm);
-        if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", nm);
-        if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", nm);
+        if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", nm_lc);
+        if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", nm_lc);
+        if (k68_strcmp(nm_lc, nm) != 0) {
+            if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", nm);
+            if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", nm);
+        }
         for (int i = 0; i < nc; i++) {
             fs_stat_t st;
             if (vfs_stat(cands[i], &st) == 0 && (st.mode & FS_MODE_IFREG)) {

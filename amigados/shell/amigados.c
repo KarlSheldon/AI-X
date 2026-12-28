@@ -33,7 +33,7 @@ static int g_quit_shell = 0;
 
 dos_kv_t g_dos_local_vars[DOS_MAX_VARS];
 int      g_dos_lvar_cnt = 0;
-dos_kv_t g_dos_aliases[DOS_MAX_VARS];
+dos_kv_t g_dos_aliases[DOS_MAX_ALIASES];
 int      g_dos_alias_cnt = 0;
 char     g_dos_residents[DOS_MAX_RESIDENTS][32];
 BPTR     g_dos_res_segs[DOS_MAX_RESIDENTS];
@@ -367,6 +367,53 @@ int dos_unset_var(const char *name, int global) {
     return -1;
 }
 
+static void dos_add_default_alias(const char *name, const char *val) {
+    if (!name || !val || g_dos_alias_cnt >= DOS_MAX_ALIASES) return;
+    k68_strncpy(g_dos_aliases[g_dos_alias_cnt].name, name, 31);
+    g_dos_aliases[g_dos_alias_cnt].name[31] = '\0';
+    k68_strncpy(g_dos_aliases[g_dos_alias_cnt].val, val, sizeof(g_dos_aliases[0].val) - 1);
+    g_dos_aliases[g_dos_alias_cnt].val[sizeof(g_dos_aliases[0].val) - 1] = '\0';
+    g_dos_alias_cnt++;
+}
+
+static void dos_init_gnu_aliases(void) {
+    static const struct { const char *gnu; const char *dos; } k_map[] = {
+        { "ls",       "Dir" },
+        { "ll",       "List ALL" },
+        { "vdir",     "List" },
+        { "cp",       "Copy" },
+        { "mv",       "Rename" },
+        { "rm",       "Delete" },
+        { "rmdir",    "Delete" },
+        { "unlink",   "Delete" },
+        { "mkdir",    "MakeDir" },
+        { "cat",      "Type" },
+        { "ln",       "MakeLink" },
+        { "link",     "MakeLink" },
+        { "chmod",    "Protect" },
+        { "chown",    "Owner" },
+        { "chgrp",    "Group" },
+        { "pwd",      "CD" },
+        { "clear",    "CLS" },
+        { "df",       "Info" },
+        { "free",     "Avail" },
+        { "ps",       "Status" },
+        { "kill",     "Break" },
+        { "sleep",    "Wait" },
+        { "grep",     "Search" },
+        { "diff",     "Compare" },
+        { "cmp",      "Compare" },
+        { "expr",     "Eval" },
+        { "printenv", "GetEnv" },
+        { "renice",   "ChangeTaskPri" },
+        { "umount",   "Unmount" },
+        { "man",      "Help" },
+    };
+    for (size_t i = 0; i < sizeof(k_map) / sizeof(k_map[0]); i++) {
+        dos_add_default_alias(k_map[i].gnu, k_map[i].dos);
+    }
+}
+
 void dos_init(void) {
     k68_strcpy(g_cwd, "SYS:");
     k68_strcpy(g_prompt, "%N.%S> ");
@@ -384,6 +431,7 @@ void dos_init(void) {
     k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:REXX");
     k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:Tests");
     k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:S");
+    dos_init_gnu_aliases();
     dos_set_var("Workbench", "40.42", 1);
     dos_set_var("Kickstart", "40.68", 1);
     dos_set_var("Language", "english", 1);
@@ -1224,7 +1272,7 @@ static int c_alias(const char *args) {
             return 0;
         }
     }
-    if (g_dos_alias_cnt < DOS_MAX_VARS) {
+    if (g_dos_alias_cnt < DOS_MAX_ALIASES) {
         k68_strncpy(g_dos_aliases[g_dos_alias_cnt].name, n, 31);
         g_dos_aliases[g_dos_alias_cnt].name[31] = '\0';
         k68_strncpy(g_dos_aliases[g_dos_alias_cnt].val, val, sizeof(g_dos_aliases[0].val) - 1);
@@ -1725,12 +1773,12 @@ extern int cmd_wbmenuprefs(const char *);
 extern int wb_prefs_cli(const char *, const char *);
 
 static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] = {
-    { "DIR", dcmd_dir }, { "LS", dcmd_dir }, { "LIST", dcmd_list }, { "CD", dcmd_cd },
-    { "ASSIGN", dcmd_assign }, { "MAKEDIR", dcmd_makedir }, { "MKDIR", dcmd_makedir },
-    { "MAKEPATH", dcmd_makepath }, { "DELETE", dcmd_delete }, { "RM", dcmd_delete },
+    { "DIR", dcmd_dir }, { "LIST", dcmd_list }, { "CD", dcmd_cd },
+    { "ASSIGN", dcmd_assign }, { "MAKEDIR", dcmd_makedir },
+    { "MAKEPATH", dcmd_makepath }, { "DELETE", dcmd_delete },
     { "COPY", dcmd_copy }, { "RENAME", dcmd_rename }, { "MAKELINK", dcmd_makelink },
     { "PROTECT", dcmd_protect }, { "FILENOTE", dcmd_filenote }, { "SETDATE", dcmd_setdate },
-    { "TOUCH", dcmd_touch }, { "COMPARE", dcmd_compare }, { "DIFF", dcmd_compare },
+    { "TOUCH", dcmd_touch }, { "COMPARE", dcmd_compare },
     { "MD5SUM", dcmd_md5sum }, { "CRC32", dcmd_crc32 }, { "CLS", dcmd_cls },
     { "SETECHO", dcmd_setecho }, { "HISTORY", dcmd_history }, { "SHELL", dcmd_newcli },
     { "CLI", dcmd_newcli }, { "TYPE", dcmd_type }, { "SEARCH", dcmd_search },
@@ -1916,6 +1964,134 @@ static int run_disk_cmd(const char *path, const char *cmd, const char *args, int
     return (erc != -1) ? erc : -999;
 }
 
+static void dos_str_lower(const char *src, char *dst, size_t cap) {
+    size_t i = 0;
+    for (; src && src[i] && i + 1 < cap; i++) {
+        char c = src[i];
+        dst[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    dst[i] = '\0';
+}
+
+static int dos_find_gnu_bin(const char *cmd, char *out_path, size_t cap) {
+    if (!cmd || !cmd[0]) return 0;
+    char lc[64];
+    dos_str_lower(cmd, lc, sizeof(lc));
+    if (!lc[0]) return 0;
+    static const char *const k_dirs[2] = { "/usr/bin/", "/bin/" };
+    for (int d = 0; d < 2; d++) {
+        char p[160];
+        k68_snprintf(p, sizeof(p), "%s%s", k_dirs[d], lc);
+        fs_stat_t st;
+        if (vfs_stat(p, &st) == 0 && (st.mode & FS_MODE_IFREG)) {
+            if (out_path && cap > 0) k68_strncpy(out_path, p, cap - 1), out_path[cap - 1] = '\0';
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int dos_is_gnu_name(const char *cmd) {
+    static const char k_gnu_cmds[] =
+        "ls ll vdir cp mv rm rmdir unlink mkdir cat ln link chmod chown chgrp "
+        "pwd clear df free ps kill sleep grep diff cmp expr printenv renice umount "
+        "dir sort join echo date touch md5sum find tar gzip gunzip bzip2 bunzip2 "
+        "xz unxz ed more which time";
+    return in_word_list(k_gnu_cmds, cmd);
+}
+
+static int dos_has_dash_flag(const char *args, int ignore_neg_nums) {
+    if (!args) return 0;
+    const char *p = args;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        if (*p == '"' || *p == '\'') {
+            char q = *p++;
+            while (*p && *p != q) { if (*p == '*' && q == '"' && p[1]) p += 2; else p++; }
+            if (*p == q) p++;
+            continue;
+        }
+        if (*p == '-') {
+            if (ignore_neg_nums) {
+                if (p[1] == '-' && p[2] != '\0' && p[2] != ' ') return 1;
+            } else {
+                return 1;
+            }
+        }
+        while (*p && *p != ' ' && *p != '\t') p++;
+    }
+    return 0;
+}
+
+static int dos_wants_gnu_binary(const char *cmd, const char *args) {
+    if (!cmd || !cmd[0]) return 0;
+    if (!dos_is_gnu_name(cmd)) return 0;
+    const char *ap = args ? args : "";
+    while (*ap == ' ' || *ap == '\t') ap++;
+    /* Preserve AmigaDOS <Cmd> ? ReadArgs template help */
+    if (ap[0] == '?') {
+        const char *ar = ap + 1;
+        while (*ar == ' ' || *ar == '\t') ar++;
+        if (*ar == '\0') return 0;
+    }
+    int is_expr = (k68_stricmp(cmd, "expr") == 0);
+    if (dos_has_dash_flag(ap, is_expr)) return 1;
+
+    if (is_expr) {
+        const char *s = ap;
+        while (*s) {
+            char tok[32];
+            dos_tok(&s, tok, sizeof(tok));
+            if (!tok[0]) break;
+            if (k68_strcmp(tok, "match") == 0 || k68_strcmp(tok, "substr") == 0 ||
+                k68_strcmp(tok, "index") == 0 || k68_strcmp(tok, "length") == 0 ||
+                k68_strcmp(tok, ":") == 0) return 1;
+        }
+        return 0;
+    }
+    if (k68_stricmp(cmd, "date") == 0) {
+        return (ap[0] == '+' || ap[0] == '-');
+    }
+    if (k68_stricmp(cmd, "chmod") == 0) {
+        if (ap[0] == '-' || ap[0] == '+' || ap[0] == '=') return 1;
+        if (ap[0] >= '0' && ap[0] <= '7') return 1;
+        if (ap[0] == 'u' || ap[0] == 'g' || ap[0] == 'o' || ap[0] == 'a') {
+            const char *q = ap;
+            while (*q == 'u' || *q == 'g' || *q == 'o' || *q == 'a') q++;
+            if (*q == '+' || *q == '-' || *q == '=') return 1;
+        }
+        return 0;
+    }
+    if (k68_stricmp(cmd, "sleep") == 0) {
+        for (const char *q = ap; *q; q++) {
+            if (*q == '.' || *q == '-' || *q == 's' || *q == 'm' || *q == 'h' || *q == 'd') return 1;
+        }
+        return 0;
+    }
+    if (k68_stricmp(cmd, "printenv") == 0) {
+        return (ap[0] == '\0');
+    }
+    if (k68_stricmp(cmd, "time") == 0) {
+        return (ap[0] != '\0');
+    }
+    if (k68_stricmp(cmd, "grep") == 0) {
+        if (kcon_input_active()) return 1;
+        char t1[160]; const char *s = ap;
+        dos_tok(&s, t1, sizeof(t1));
+        if (!t1[0]) return 1;
+        char r1[160]; dos_resolve_rel(t1, r1, sizeof(r1));
+        fs_stat_t st;
+        if (vfs_stat(r1, &st) != 0) return 1;
+        return 0;
+    }
+    if (kcon_input_active()) {
+        static const char k_filters[] = "cat grep sort join md5sum diff cmp ed more";
+        if (in_word_list(k_filters, cmd)) return 1;
+    }
+    return 0;
+}
+
 static int run_single_stage(const char *raw_stage) {
     char line[512];
     k68_strncpy(line, raw_stage, sizeof(line));
@@ -2027,8 +2203,20 @@ static int run_single_stage(const char *raw_stage) {
     while (*p == ' ' || *p == '\t') p++;
     const char *args = p;
 
+    int has_path_prefix = (k68_strchr(cmd, ':') != NULL || k68_strchr(cmd, '/') != NULL);
+    char gnu_path[160];
+    gnu_path[0] = '\0';
+    int bypass_gnu = 0;
+    if (g_alias_depth == 0 && !has_path_prefix) {
+        if ((dos_wants_gnu_binary(cmd, args) ||
+             (has_in && in_word_list("cat grep sort join md5sum diff cmp ed more", cmd))) &&
+            dos_find_gnu_bin(cmd, gnu_path, sizeof(gnu_path))) {
+            bypass_gnu = 1;
+        }
+    }
+
     /* Check aliases (supports [] placeholder substitution!) */
-    if (g_alias_depth < 8) {
+    if (!bypass_gnu && g_alias_depth < 8) {
         for (int i = 0; i < g_dos_alias_cnt; i++) {
             if (k68_stricmp(g_dos_aliases[i].name, cmd) == 0) {
                 char ax[512];
@@ -2092,10 +2280,17 @@ static int run_single_stage(const char *raw_stage) {
     }
 
     int rc = -999;
-    int has_path_prefix = (k68_strchr(cmd, ':') != NULL || k68_strchr(cmd, '/') != NULL);
 
-    /* 0. If path-prefixed (e.g. C:Dir, SYS:C/Copy, REXXC:RX), resolve disk file FIRST */
-    if (has_path_prefix) {
+    /* 0a. Smart GNU binary delegation (flags, POSIX mode/date/sleep, pipelines) */
+    if (bypass_gnu && gnu_path[0]) {
+        rc = run_disk_cmd(gnu_path, cmd, args, 0);
+        if (rc == -999) {
+            kcon_printf("Unknown command %s\n", cmd);
+            g_ioerr = 205;
+            rc = 20;
+        }
+    /* 0b. If path-prefixed (e.g. C:Dir, SYS:C/Copy, REXXC:RX), resolve disk file FIRST */
+    } else if (has_path_prefix) {
         char rp[256]; dos_resolve_rel(cmd, rp, sizeof(rp));
         rc = run_disk_cmd(rp, cmd, args, 1);
         if (rc == -999) {
@@ -2130,9 +2325,11 @@ static int run_single_stage(const char *raw_stage) {
             if (prc != -999) {
                 rc = prc;
             } else {
-                /* 3. Search CWD, Path entries, /usr/bin, /bin, S:, C: for descriptor, Hunk/ELF OR +s script! */
+                /* 3. Search CWD, Path entries, /usr/bin (lowercase first!), /bin, S:, C: */
                 char cands[24][160];
+                char cmd_lc[64];
                 int nc = 0;
+                dos_str_lower(cmd, cmd_lc, sizeof(cmd_lc));
                 char rel[160]; dos_resolve_rel(cmd, rel, sizeof(rel));
                 k68_strncpy(cands[nc++], rel, 159);
                 if (k68_stricmp(rel, cmd) != 0 && nc < 24) k68_strncpy(cands[nc++], cmd, 159);
@@ -2140,8 +2337,12 @@ static int run_single_stage(const char *raw_stage) {
                     dos_join_amiga(g_dos_paths[i], cmd, cands[nc++], 159);
                 }
                 if (nc < 24) k68_snprintf(cands[nc++], 159, "S:%s", cmd);
-                if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", cmd);
-                if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", cmd);
+                if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", cmd_lc);
+                if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", cmd_lc);
+                if (k68_strcmp(cmd_lc, cmd) != 0) {
+                    if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", cmd);
+                    if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", cmd);
+                }
 
                 for (int i = 0; i < nc; i++) {
                     int drc = run_disk_cmd(cands[i], cmd, args, 0);
