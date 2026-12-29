@@ -394,7 +394,7 @@ def main():
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so",
                    "test_libstdcxx", "test_libcxx", "test_compression",
-                   "test_openssl", "test_libressl", "test_gnutls", "test_libxml2"]:
+                   "test_openssl", "test_libressl", "test_gnutls", "test_libxml2", "test_ncurses"]:
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
@@ -408,7 +408,8 @@ def main():
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
-                       "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit"):
+                       "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
+                       "amigithub"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -444,6 +445,20 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("wbmenuedit", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "amigithub")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("GitHub", "AiXGitHub", "AmiGitHub", "ghgui"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("amigithub", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
+            c_dir = os.path.join(sys_dir, "C")
+            os.makedirs(c_dir, exist_ok=True)
+            git_c = os.path.join(c_dir, "git")
+            if os.path.lexists(git_c):
+                os.unlink(git_c)
+            os.symlink("/usr/bin/git", git_c)
         # Stage 68060 assembly system includes (.i) and example sources
         _repo_root_asm = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         asm_inc_src = os.path.join(_repo_root_asm, "ndk", "include_asm")

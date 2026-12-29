@@ -1770,6 +1770,7 @@ extern int cmd_mui(const char *);
 extern int cmd_psi(const char *);
 extern int cmd_memprefs(const char *);
 extern int cmd_wbmenuprefs(const char *);
+extern int cmd_github(const char *);
 extern int wb_prefs_cli(const char *, const char *);
 
 static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] = {
@@ -1854,6 +1855,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "HI", c_rx_hi }, { "TCO", c_rx_tco }, { "TCC", c_rx_tcc },
     { "WAITFORPORT", rx_cli_waitforport },
     { "WBMENUPREFS", cmd_wbmenuprefs }, { "MENUEDITOR", cmd_wbmenuprefs }, { "WBMENUEDIT", cmd_wbmenuprefs },
+    { "GITHUB", cmd_github }, { "AIXGITHUB", cmd_github }, { "AMIGITHUB", cmd_github },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }
 };

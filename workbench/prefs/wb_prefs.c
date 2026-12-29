@@ -4630,6 +4630,7 @@ void wb_app_bobsdemo(const char *arg)      { wb_launch_aw_app("/usr/bin/bobsdemo
 void wb_app_pascalsprites(const char *arg) { wb_launch_aw_app("/usr/bin/pascalsprites", arg); }
 void wb_app_memacs(const char *arg)        { wb_launch_aw_app("/usr/bin/memacs", arg); }
 void wb_app_wbmenuprefs(const char *arg)   { wb_launch_aw_app("/usr/bin/wbmenuedit", arg); }
+void wb_app_github(const char *arg)        { wb_launch_aw_app("/usr/bin/amigithub", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4650,6 +4651,7 @@ int cmd_bobsdemo(const char *args)      { return exec_any_binary("/usr/bin/bobsd
 int cmd_pascalsprites(const char *args) { return exec_any_binary("/usr/bin/pascalsprites", (args && args[0]) ? args : ""); }
 int cmd_memacs(const char *args)        { return exec_any_binary("/usr/bin/memacs", (args && args[0]) ? args : ""); }
 int cmd_wbmenuprefs(const char *args)   { return exec_any_binary("/usr/bin/wbmenuedit", (args && args[0]) ? args : ""); }
+int cmd_github(const char *args)        { return exec_any_binary("/usr/bin/amigithub", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4670,6 +4672,7 @@ void wb_app_bobsdemo(const char *arg)      { (void)arg; }
 void wb_app_pascalsprites(const char *arg) { (void)arg; }
 void wb_app_memacs(const char *arg)        { (void)arg; }
 void wb_app_wbmenuprefs(const char *arg)   { (void)arg; }
+void wb_app_github(const char *arg)        { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */

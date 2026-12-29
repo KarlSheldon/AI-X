@@ -772,9 +772,19 @@ if(BUILD_M68K_OS)
                     ${SL_XML_SRC} -lxml2 -lz -llzma -lm -lpthread -o ${SL_XML2}
             DEPENDS ${SL_XML_SRC}
         )
+        set(SL_NCURSES_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_ncurses.c)
+        set(SL_NCURSES ${CMAKE_BINARY_DIR}/test_ncurses)
+        add_custom_command(
+            OUTPUT ${SL_NCURSES}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    ${SL_NCURSES_SRC}
+                    -lpanelw -lmenuw -lformw -lncursesw -lpthread
+                    -o ${SL_NCURSES}
+            DEPENDS ${SL_NCURSES_SRC}
+        )
         list(APPEND GUEST_TEST_DEPS
             ${SL_LIBSTDCXX} ${SL_LIBCXX} ${SL_COMP}
-            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2})
+            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES})
     endif()
     add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
 
@@ -1452,7 +1462,29 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(wbmenuedit_m68k ALL DEPENDS ${WBMENUEDIT_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN})
+        set(AMIGITHUB_BIN ${CMAKE_BINARY_DIR}/amigithub)
+        add_custom_command(
+            OUTPUT ${AMIGITHUB_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/github
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/github/gh_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/github/gh_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -Wl,--start-group -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${AMIGITHUB_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGITHUB_BIN} ${AMIGITHUB_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGITHUB_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/github/gh.h
+                    ${CMAKE_SOURCE_DIR}/apps/github/gh_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/github/gh_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigithub_m68k ALL DEPENDS ${AMIGITHUB_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")
