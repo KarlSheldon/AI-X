@@ -101,6 +101,8 @@ void wb_app_prefs_shares(void);
 void wb_app_prefs_devicesetup(void);
 void wb_app_prefs_x86apps(void);
 void wb_app_prefs_mesa3d(void);
+void wb_app_prefs_x11wayland(void);
+void wb_app_prefs_internet(void);
 void wb_app_mesa3ddemo(const char *arg);
 void wb_app_taskmanager(void);
 void wb_app_prefs_palette(void);

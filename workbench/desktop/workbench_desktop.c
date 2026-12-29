@@ -1417,7 +1417,9 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Shares") == 0 || wb_stricmp(base, "SharePrefs") == 0 || wb_stricmp(base, "NetAnnounce") == 0) { wb_app_prefs_shares(); return; }
     if (wb_stricmp(base, "DeviceSetup") == 0 || wb_stricmp(base, "SetupDevices") == 0) { wb_app_prefs_devicesetup(); return; }
     if (wb_stricmp(base, "x86Apps") == 0 || wb_stricmp(base, "x64Apps") == 0) { wb_app_prefs_x86apps(); return; }
-    if (wb_stricmp(base, "Mesa3D") == 0 || wb_stricmp(base, "Mesa") == 0 || wb_stricmp(base, "Warp3D") == 0 || wb_stricmp(base, "Vulkan") == 0) { wb_app_prefs_mesa3d(); return; }
+    if (wb_stricmp(base, "Mesa3D") == 0 || wb_stricmp(base, "Mesa") == 0 || wb_stricmp(base, "Warp3D") == 0 || wb_stricmp(base, "Vulkan") == 0 ||
+        wb_stricmp(base, "X11Wayland") == 0 || wb_stricmp(base, "DisplayGfx") == 0 || wb_stricmp(base, "X11") == 0 || wb_stricmp(base, "Wayland") == 0) { wb_app_prefs_mesa3d(); return; }
+    if (wb_stricmp(base, "Internet") == 0 || wb_stricmp(base, "InternetPrefs") == 0 || wb_stricmp(base, "Browser") == 0) { wb_app_prefs_internet(); return; }
     if (wb_stricmp(base, "Mesa3DDemo") == 0) { wb_app_mesa3ddemo(NULL); return; }
     if (wb_stricmp(base, "KModCtl") == 0) { wb_app_kmodctl(); return; }
     if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
@@ -2175,7 +2177,10 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "Bluetooth Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_bluetooth");
     wbm_add_ent(0, "Joypad Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_joypad");
     wbm_add_ent(0, "x86Apps Control...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_x86apps");
-    wbm_add_ent(0, "Mesa3D / Warp3D Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_mesa3d");
+    wbm_add_ent(0, "Internet & AmigaWeb Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_internet");
+    wbm_add_ent(0, "X11 / Wayland / Mesa3D Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_mesa3d");
+    wbm_add_ent(0, "X11 Display Server (XaiX)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "xaix_start");
+    wbm_add_ent(0, "Wayland Compositor (aixwayland)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixwayland_start");
     wbm_add_ent(0, "Mesa3D / Vulkan Demo...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "mesa3ddemo");
     wbm_add_ent(0, "AiXAsm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
 
@@ -2921,7 +2926,10 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
     if (wb_strcmp(t, "prefs_bluetooth") == 0) { wb_app_prefs_bluetooth(); return; }
     if (wb_strcmp(t, "prefs_joypad") == 0) { wb_app_prefs_joypad(); return; }
     if (wb_strcmp(t, "prefs_x86apps") == 0) { wb_app_prefs_x86apps(); return; }
+    if (wb_strcmp(t, "prefs_internet") == 0) { wb_app_prefs_internet(); return; }
     if (wb_strcmp(t, "prefs_mesa3d") == 0) { wb_app_prefs_mesa3d(); return; }
+    if (wb_strcmp(t, "xaix_start") == 0) { (void)posix_spawn_async("/usr/bin/XaiX", ""); return; }
+    if (wb_strcmp(t, "aixwayland_start") == 0) { (void)posix_spawn_async("/usr/bin/aixwayland", ""); return; }
     if (wb_strcmp(t, "mesa3ddemo") == 0) { wb_app_mesa3ddemo(NULL); return; }
     if (wb_strcmp(t, "aixasm") == 0) { wb_app_aixasm(NULL); return; }
     if (wb_strcmp(t, "amigaweb") == 0) { wb_app_amigaweb(NULL); return; }

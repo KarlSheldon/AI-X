@@ -260,6 +260,47 @@ static bool aw_ext_is(const char *url, const char *ext) {
     return ul >= el && strcasecmp(url + ul - el, ext) == 0;
 }
 
+/* Cooperative multitasking pump called during curl transfers and layout/image loading.
+ * Keeps the mouse pointer, close gadget, Esc-to-stop, and other Workbench apps responsive. */
+int aw_ui_pump_load(aw_app_t *app, int pct, unsigned long dl_now,
+                    unsigned long dl_total, const char *stage) {
+    if (!app) return 0;
+    if (stage && stage[0]) snprintf(app->load_stage, sizeof(app->load_stage), "%s", stage);
+    if (pct >= 0) app->load_pct = (pct > 100) ? 100 : pct;
+    if (dl_now > 0 || dl_total > 0) {
+        app->load_dl_now = dl_now;
+        app->load_dl_total = dl_total;
+    }
+    app->load_phase++;
+
+    /* Pump pending Intuition events non-reentrantly */
+    if (app->wb_win >= 0) {
+        amiga_wb_event_t ev;
+        for (int i = 0; i < 8; i++) {
+            if (amiga_wb_win_poll_event(app->wb_win, &ev, 0) <= 0) break;
+            if (ev.type == AMIGA_WB_EV_CLOSE) {
+                app->running = false;
+                app->load_cancel = true;
+            } else if (ev.type == AMIGA_WB_EV_KEY && ev.code == 27) {
+                app->load_cancel = true;
+            }
+        }
+    }
+
+    /* Throttled status/progress bar repaint (~110ms) */
+    uint32_t now = g_monotonic_ms();
+    if (app->fb && app->wb_win >= 0 && app->load_active &&
+        (now - app->load_last_paint_ms) >= 110U) {
+        app->load_last_paint_ms = now;
+        aw_render_status_bar(app, app->last_render_ms);
+        amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
+    }
+
+    /* Cooperatively yield CPU so Workbench pointer and background apps run smoothly */
+    usleep(0);
+    return app->load_cancel ? 1 : 0;
+}
+
 static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool push_hist,
                           const char *method, const char *post_body, size_t post_len) {
     if (!tab || !url || !url[0]) return -1;
@@ -356,6 +397,20 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
         url = api_url;
     }
 
+    app->load_active = true;
+    app->load_cancel = false;
+    app->load_pct = 0;
+    app->load_dl_now = 0;
+    app->load_dl_total = 0;
+    app->load_last_paint_ms = 0;
+    snprintf(app->load_stage, sizeof(app->load_stage), "Connecting");
+    if (!tab->url[0]) snprintf(tab->url, sizeof(tab->url), "%s", url);
+    if (app->fb && app->wb_win >= 0) {
+        aw_render_frame(app);
+        amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
+        app->load_last_paint_ms = g_monotonic_ms();
+    }
+
     uint32_t t_p0 = g_monotonic_ms();
     aw_net_resp_t resp;
     int rc = aw_net_fetch(app, url, is_post ? "POST" : "GET", post_body, post_len, &resp);
@@ -367,6 +422,9 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
     }
     tab->last_status = resp.status;
     if (rc != 0 || !resp.body || (strcasestr(url, "aminet.com") != NULL && resp.status == 403)) {
+        app->load_active = false;
+        app->load_pct = 0;
+        app->load_cancel = false;
         fprintf(stderr, "[AMIGAWEB-ERR] fetch '%s' failed: status=%ld err='%s'\n",
                 url, resp.status, resp.err);
         fflush(stderr);
@@ -533,7 +591,10 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
     app->find_box_idx = -1;
     tab->scroll_y = 0;
     uint32_t t_lo0 = g_monotonic_ms();
+    aw_ui_pump_load(app, 70, 0, 0, "Layout");
+    app->load_in_layout = true;
     aw_layout_tab(app, tab, app->win_w);
+    app->load_in_layout = false;
     uint32_t t_lo1 = g_monotonic_ms();
     if (app->perf_stats) {
         fprintf(stderr, "[AMIGAWEB-PHASE] layout_ms=%u boxes=%d\n",
@@ -547,6 +608,9 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
         snprintf(wt, sizeof(wt), "AmigaWeb - %.140s", tab->title[0] ? tab->title : tab->url);
         amiga_wb_win_set_title(app->wb_win, wt);
     }
+    app->load_active = false;
+    app->load_pct = 100;
+    app->load_cancel = false;
     app->dirty = true;
     return 0;
 }
@@ -705,22 +769,53 @@ static int aw_search_engine_from_name(const char *name) {
     return -1;
 }
 
+#define AW_INTERNET_INI "/sys/Prefs/Env-Archive/Sys/internet.ini"
+
+const char *aw_ua_profile_name(int ua_profile) {
+    switch (ua_profile) {
+        case 1: return "Chrome";
+        case 2: return "Firefox";
+        case 3: return "Edge";
+        default: return "AmigaWeb";
+    }
+}
+
+static int aw_ua_profile_from_name(const char *name) {
+    if (!name || !name[0]) return -1;
+    if (strcasecmp(name, "chrome") == 0 || strcmp(name, "1") == 0) return 1;
+    if (strcasecmp(name, "firefox") == 0 || strcmp(name, "2") == 0) return 2;
+    if (strcasecmp(name, "edge") == 0 || strcmp(name, "3") == 0) return 3;
+    if (strcasecmp(name, "amigaweb") == 0 || strcasecmp(name, "native") == 0 || strcmp(name, "0") == 0) return 0;
+    return -1;
+}
+
+const char *aw_user_agent_str(const aw_app_t *app) {
+    int p = app ? app->ua_profile : 0;
+    switch (p) {
+        case 1: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        case 2: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
+        case 3: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+        default: return "AmigaWeb/2.1 (Ai XBench 64 v0.7; MC68060)";
+    }
+}
+
 static void aw_prefs_save(const aw_app_t *app) {
     if (!app) return;
     aw_mkdir_p(AW_PREFS_DIR);
     FILE *fp = fopen(AW_PREFS_FILE, "wb");
-    if (!fp) return;
-    fprintf(fp, "SEARCH_ENGINE=%s\nZOOM=%d\n",
-            aw_search_engine_name(app->search_engine),
-            app->zoom_pct ? app->zoom_pct : 100);
-    fclose(fp);
+    if (fp) {
+        fprintf(fp, "SEARCH_ENGINE=%s\nZOOM=%d\nUSER_AGENT=%s\n",
+                aw_search_engine_name(app->search_engine),
+                app->zoom_pct ? app->zoom_pct : 100,
+                aw_ua_profile_name(app->ua_profile));
+        fclose(fp);
+    }
 }
 
-static void aw_prefs_load(aw_app_t *app) {
-    if (!app) return;
-    FILE *fp = fopen(AW_PREFS_FILE, "rb");
+static void aw_prefs_parse_file(aw_app_t *app, const char *path) {
+    FILE *fp = fopen(path, "rb");
     if (!fp) return;
-    char line[160];
+    char line[320];
     while (fgets(line, sizeof(line), fp)) {
         size_t l = strlen(line);
         while (l > 0 && (line[l - 1] == '\r' || line[l - 1] == '\n' || line[l - 1] == ' ')) line[--l] = 0;
@@ -730,9 +825,47 @@ static void aw_prefs_load(aw_app_t *app) {
         } else if (strncasecmp(line, "ZOOM=", 5) == 0) {
             int z = atoi(line + 5);
             if (z >= 80 && z <= 150) app->zoom_pct = z;
+        } else if (strncasecmp(line, "USER_AGENT=", 11) == 0 || strncasecmp(line, "UA=", 3) == 0) {
+            const char *v = (line[2] == '=') ? (line + 3) : (line + 11);
+            int up = aw_ua_profile_from_name(v);
+            if (up >= 0) app->ua_profile = up;
+        } else if (strncasecmp(line, "HOME_URL=", 9) == 0 && line[9]) {
+            snprintf(app->home_url, sizeof(app->home_url), "%s", line + 9);
+        } else if (strncasecmp(line, "HTTP2=", 6) == 0) {
+            app->use_http2 = (atoi(line + 6) != 0);
+        } else if (strncasecmp(line, "FULL_CA=", 8) == 0) {
+            app->use_full_ca = (atoi(line + 8) != 0);
+        } else if (strncasecmp(line, "INSECURE_TLS=", 13) == 0) {
+            app->insecure_tls = (atoi(line + 13) != 0);
+        } else if (strncasecmp(line, "NO_CACHE=", 9) == 0) {
+            app->no_cache = (atoi(line + 9) != 0);
+        } else if (strncasecmp(line, "LOW_MEM=", 8) == 0) {
+            if (atoi(line + 8) != 0) aw_apply_mem_profile(app, true, false);
+        } else if (strncasecmp(line, "JS_ENGINE=", 10) == 0) {
+            if (strcasecmp(line + 10, "mujs") == 0 || strcmp(line + 10, "1") == 0) app->js_engine = AW_JS_ENGINE_MUJS;
+            else if (strcasecmp(line + 10, "off") == 0 || strcmp(line + 10, "2") == 0) app->js_engine = AW_JS_ENGINE_OFF;
+            else app->js_engine = AW_JS_ENGINE_QJS;
+        } else if (strncasecmp(line, "PROXY=", 6) == 0) {
+            snprintf(app->net_proxy, sizeof(app->net_proxy), "%s", line + 6);
+        } else if (strncasecmp(line, "DNS=", 4) == 0) {
+            snprintf(app->net_dns, sizeof(app->net_dns), "%s", line + 4);
+        } else if (strncasecmp(line, "CONNECT_TIMEOUT=", 16) == 0) {
+            int t = atoi(line + 16);
+            if (t >= 2 && t <= 60) app->net_connect_timeout = t;
+        } else if (strncasecmp(line, "TIMEOUT=", 8) == 0) {
+            int t = atoi(line + 8);
+            if (t >= 5 && t <= 120) app->net_xfer_timeout = t;
         }
     }
     fclose(fp);
+}
+
+static void aw_prefs_load(aw_app_t *app) {
+    if (!app) return;
+    if (app->net_connect_timeout <= 0) app->net_connect_timeout = 15;
+    if (app->net_xfer_timeout <= 0) app->net_xfer_timeout = 45;
+    aw_prefs_parse_file(app, AW_PREFS_FILE);
+    aw_prefs_parse_file(app, AW_INTERNET_INI);
 }
 
 static bool aw_is_search_input(const char *s, int default_eng, int *out_eng, const char **out_query) {
@@ -1933,6 +2066,10 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--open-devtools") == 0) app->show_devtools = true;
         else if (strcmp(argv[i], "--devtools-network") == 0) { app->show_devtools = true; app->devtools_tab = 1; }
         else if (strcmp(argv[i], "--devtools-memory") == 0) { app->show_devtools = true; app->devtools_tab = 2; }
+        else if (strcmp(argv[i], "--ua") == 0 && i + 1 < argc) {
+            int up = aw_ua_profile_from_name(argv[++i]);
+            if (up >= 0) app->ua_profile = up;
+        }
         else if (strcmp(argv[i], "--dump-dom") == 0) dump_dom = true;
         else if (strcmp(argv[i], "--ready-marker") == 0 && i + 1 < argc)
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
@@ -1946,10 +2083,17 @@ int main(int argc, char **argv) {
         else if (argv[i][0] != '-') url = argv[i];
     }
 
+    int cli_ua_override = app->ua_profile;
+    bool had_cli_ua = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--ua") == 0 && i + 1 < argc) had_cli_ua = true;
+    }
     aw_net_init();
     aw_refresh_downloads_dir(app);
     aw_prefs_load(app);
+    if (had_cli_ua) app->ua_profile = cli_ua_override;
     if (cli_search_eng >= 0) app->search_engine = cli_search_eng;
+    if (strcmp(url, AW_HOME_URL) == 0 && app->home_url[0]) url = app->home_url;
     aw_favourites_load(app);
 
     if (dl_url) {

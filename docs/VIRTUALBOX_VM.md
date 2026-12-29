@@ -54,4 +54,9 @@ If the VM window opens and closes immediately, or shows a black screen:
 2. **Graphics controller:** Try switching **Settings → Display → Graphics Controller** from `VMSVGA` to `VBoxVGA` (or `VBoxSVGA`) with `64 MB` VRAM and **3D Acceleration** disabled.
 3. **Windows 11 Hyper-V / Memory Integrity (NEM):** If VirtualBox shows the green turtle icon in the status bar, Windows Hyper-V/Core Isolation is active and running VirtualBox through the slower NEM fallback. Keep **Nested Paging** enabled, or test with `1` vCPU.
 4. **Audio backend:** If host audio initialization crashes VirtualBoxVM, temporarily uncheck **Settings → Audio → Enable Audio** to isolate the issue.
+5. **VDI UUID mismatch after updating:** If VirtualBox reports `UUID {...} of the medium ... does not match the value {...} stored in the media registry (VirtualBox.xml)`, remove the old VM (**Remove → Keep files** or **File → Tools → Virtual Media Manager → Remove**, keeping the file on disk) and then re-add `AmigaOS68k-Workbench32.vbox`, or run:
+   ```bat
+   "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" closemedium disk "<path-to>\AmigaOS68k-Workbench32.vdi"
+   ```
+   (Add `VBoxManage` to your path or use the full path above; do not delete the `.vdi` file.)
 

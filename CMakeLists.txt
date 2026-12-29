@@ -411,6 +411,7 @@ if(BUILD_M68K_OS)
         workbench/prefs/wb_prefs.c
         workbench/prefs/wb_prefs_devices.c
         workbench/prefs/wb_prefs_mesa.c
+        workbench/prefs/wb_prefs_internet.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
@@ -794,9 +795,23 @@ if(BUILD_M68K_OS)
                     -o ${SL_MESA3D}
             DEPENDS ${SL_MESA3D_SRC}
         )
+        set(SL_X11WL_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_x11_wayland.c)
+        set(SL_X11WL ${CMAKE_BINARY_DIR}/test_x11_wayland)
+        add_custom_command(
+            OUTPUT ${SL_X11WL}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    -D__AMIGAOS68K_POSIX__
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    -I${CMAKE_SOURCE_DIR}/posix_gnu/mesa3d/include
+                    -I${CMAKE_SOURCE_DIR}/posix_gnu/x11_wayland/include
+                    ${SL_X11WL_SRC}
+                    -lXext -lXrandr -lXrender -lX11 -lwayland-egl -lwayland-client -lwayland-server -lGL -lEGL -lvulkan -laix_disp_out -lm
+                    -o ${SL_X11WL}
+            DEPENDS ${SL_X11WL_SRC}
+        )
         list(APPEND GUEST_TEST_DEPS
             ${SL_LIBSTDCXX} ${SL_LIBCXX} ${SL_COMP}
-            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES} ${SL_MESA3D})
+            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES} ${SL_MESA3D} ${SL_X11WL})
     endif()
     add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
 

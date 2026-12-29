@@ -395,10 +395,12 @@ def main():
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so",
                    "test_libstdcxx", "test_libcxx", "test_compression",
                    "test_openssl", "test_libressl", "test_gnutls", "test_libxml2", "test_ncurses",
-                   "test_mesa3d"]:
+                   "test_mesa3d", "test_x11_wayland"]:
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
+        os.makedirs(os.path.join(sys_dir, "tmp", ".X11-unix"), exist_ok=True)
+        os.chmod(os.path.join(sys_dir, "tmp", ".X11-unix"), 0o777)
         aw_bin = os.path.join(build_dir, "amigaweb")
         if os.path.isfile(aw_bin):
             aw_dst = os.path.join(sys_dir, "usr", "bin", "amigaweb")

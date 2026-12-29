@@ -1347,6 +1347,105 @@ static void aw_draw_shadow(uint32_t *fb, int W, int H, int x, int y, int w, int 
     aw_fill_rect(fb, W, H, x + w, y + 4, 4, h, 0xFF0A0E14U);
 }
 
+void aw_render_status_bar(aw_app_t *app, uint32_t render_ms) {
+    if (!app || !app->fb) return;
+    int W = app->win_w, H = app->win_h;
+    uint32_t *fb = app->fb;
+    int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
+    int vy1 = H - AW_STATUS_H - sh_h;
+    if (vy1 < 0) vy1 = 0;
+    int sty = vy1;
+    aw_tab_t *tab = &app->tabs[app->active_tab];
+
+    aw_fill_rect(fb, W, H, 0, sty, W, AW_STATUS_H, 0xFF161C28U);
+    aw_fill_rect(fb, W, H, 0, sty, W, 1, 0xFF2D3748U);
+
+    if (app->load_active) {
+        int bar_w = (W >= 720) ? 180 : 120;
+        int bar_h = 12;
+        int bar_x = W - 210 - bar_w;
+        if (bar_x < 180) bar_x = 180;
+        int bar_y = sty + (AW_STATUS_H - bar_h) / 2;
+
+        /* Left status message (clipped before progress bar) */
+        const char *lmsg = app->load_stage[0] ? app->load_stage : "Loading...";
+        char lbuf[160];
+        if (tab->url[0]) {
+            snprintf(lbuf, sizeof(lbuf), "%s: %s", lmsg, tab->url);
+            lmsg = lbuf;
+        }
+        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, 0xFF38BDF8U, false,
+                     bar_x - 18, sty, sty + AW_STATUS_H);
+
+        /* Progress bar track + border */
+        aw_fill_rect(fb, W, H, bar_x, bar_y, bar_w, bar_h, 0xFF0F172AU);
+        aw_draw_rrect(fb, W, H, bar_x, bar_y, bar_w, bar_h, 0xFF334155U);
+
+        int inner_w = bar_w - 2;
+        int inner_h = bar_h - 2;
+        if (app->load_pct > 0) {
+            int p = app->load_pct > 100 ? 100 : app->load_pct;
+            int fw = (inner_w * p) / 100;
+            if (fw < 6) fw = 6;
+            if (fw > inner_w) fw = inner_w;
+            aw_fill_rect(fb, W, H, bar_x + 1, bar_y + 1, fw, inner_h, 0xFF0284C7U);
+            aw_fill_rect(fb, W, H, bar_x + 1, bar_y + 1, fw, 3, 0xFF38BDF8U);
+        } else {
+            /* Smooth indeterminate sliding pill while DNS/TLS connects */
+            int seg_w = inner_w / 3;
+            int travel = inner_w - seg_w;
+            if (travel < 1) travel = 1;
+            int pos = (int)((app->load_phase * 12U) % (uint32_t)(travel * 2));
+            if (pos > travel) pos = travel * 2 - pos;
+            aw_fill_rect(fb, W, H, bar_x + 1 + pos, bar_y + 1, seg_w, inner_h, 0xFF0EA5E9U);
+            aw_fill_rect(fb, W, H, bar_x + 1 + pos, bar_y + 1, seg_w, 3, 0xFF7DD3FCU);
+        }
+
+        /* Right percentage / bytes telemetry */
+        char rmsg[112];
+        if (app->load_dl_total > 0) {
+            snprintf(rmsg, sizeof(rmsg), "%d%%  %lu/%lu KB  (Esc=Stop)",
+                     app->load_pct > 0 ? app->load_pct : 0,
+                     app->load_dl_now / 1024UL,
+                     app->load_dl_total / 1024UL);
+        } else if (app->load_dl_now > 0) {
+            snprintf(rmsg, sizeof(rmsg), "%d%%  %lu KB  (Esc=Stop)",
+                     app->load_pct > 0 ? app->load_pct : 0,
+                     app->load_dl_now / 1024UL);
+        } else {
+            snprintf(rmsg, sizeof(rmsg), "%d%%  Connecting... (Esc=Stop)",
+                     app->load_pct > 0 ? app->load_pct : 0);
+        }
+        aw_draw_text(fb, W, H, bar_x + bar_w + 10, sty + 15, rmsg, 10, 0xFFCBD5E1U,
+                     true, W - (bar_x + bar_w + 16), sty, sty + AW_STATUS_H);
+        return;
+    }
+
+    bool show_toast = (app->toast_msg[0] && aw_ren_now_ms() < app->toast_until_ms);
+    char hbuf[200];
+    const char *lmsg;
+    uint32_t lcol;
+    if (show_toast) {
+        lmsg = app->toast_msg;
+        lcol = 0xFF4ADE80U;
+    } else if (app->hover_url[0]) {
+        snprintf(hbuf, sizeof(hbuf), "-> %s", app->hover_url);
+        lmsg = hbuf;
+        lcol = 0xFF38BDF8U;
+    } else {
+        lmsg = tab->url[0] ? tab->url : "Ready";
+        lcol = 0xFF94A3B8U;
+    }
+    aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, lcol, false, W - 332, sty, sty + AW_STATUS_H);
+    char rmsg[144];
+    snprintf(rmsg, sizeof(rmsg), "Zoom: %d%% | %s | %s | %ums",
+             app->zoom_pct ? app->zoom_pct : 100,
+             aw_search_engine_name(app->search_engine),
+             app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
+             (unsigned)render_ms);
+    aw_draw_text(fb, W, H, W - 314, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 306, sty, sty + AW_STATUS_H);
+}
+
 void aw_render_frame(aw_app_t *app) {
     if (!app || !app->fb) return;
     uint32_t t_r0 = aw_ren_now_ms();
@@ -1623,36 +1722,9 @@ void aw_render_frame(aw_app_t *app) {
         }
     }
 
-    /* 3b. Bottom Status Bar (toast | hover URL | current URL + perf) */
+    /* 3b. Bottom Status Bar (toast | hover URL | progress bar | current URL + perf) */
     uint32_t render_ms = aw_ren_now_ms() - t_r0;
-    {
-        int sty = vy1;
-        aw_fill_rect(fb, W, H, 0, sty, W, AW_STATUS_H, 0xFF161C28U);
-        aw_fill_rect(fb, W, H, 0, sty, W, 1, 0xFF2D3748U);
-        bool show_toast = (app->toast_msg[0] && aw_ren_now_ms() < app->toast_until_ms);
-        char hbuf[200];
-        const char *lmsg;
-        uint32_t lcol;
-        if (show_toast) {
-            lmsg = app->toast_msg;
-            lcol = 0xFF4ADE80U;
-        } else if (app->hover_url[0]) {
-            snprintf(hbuf, sizeof(hbuf), "-> %s", app->hover_url);
-            lmsg = hbuf;
-            lcol = 0xFF38BDF8U;
-        } else {
-            lmsg = tab->url[0] ? tab->url : "Ready";
-            lcol = 0xFF94A3B8U;
-        }
-        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, lcol, false, W - 332, sty, sty + AW_STATUS_H);
-        char rmsg[144];
-        snprintf(rmsg, sizeof(rmsg), "Zoom: %d%% | %s | %s | %ums",
-                 app->zoom_pct ? app->zoom_pct : 100,
-                 aw_search_engine_name(app->search_engine),
-                 app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
-                 (unsigned)render_ms);
-        aw_draw_text(fb, W, H, W - 314, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 306, sty, sty + AW_STATUS_H);
-    }
+    aw_render_status_bar(app, render_ms);
 
     /* 4. Downloads Shelf */
     if (sh_h > 0) {

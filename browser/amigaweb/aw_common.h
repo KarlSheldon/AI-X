@@ -598,6 +598,26 @@ typedef struct aw_app {
     char ready_marker[96];
     int  hold_ms;
 
+    /* Live async-feel loading progress & cooperative multitasking state */
+    bool     load_active;
+    bool     load_in_layout;
+    bool     load_cancel;
+    int      load_pct;
+    uint32_t load_phase;
+    uint32_t load_last_paint_ms;
+    unsigned long load_dl_now;
+    unsigned long load_dl_total;
+    char     load_stage[64];
+    char     pending_url[AW_MAX_URL];
+
+    /* Internet Prefs & User-Agent spoofing (ENVARC:Sys/internet.ini) */
+    int      ua_profile;          /* 0=AmigaWeb, 1=Chrome, 2=Firefox, 3=Edge */
+    int      net_connect_timeout; /* seconds (default 15) */
+    int      net_xfer_timeout;    /* seconds (default 45) */
+    char     net_proxy[160];
+    char     net_dns[64];
+    char     home_url[AW_MAX_URL];
+
     aw_console_entry_t  console[AW_MAX_CONSOLE];
     int                 console_count;
     aw_netlog_entry_t   netlog[AW_MAX_NETLOG];
@@ -633,6 +653,11 @@ void        aw_find_update(aw_app_t *app, bool jump_first);
 void        aw_find_step(aw_app_t *app, int delta);
 int         aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_bytes);
 int         aw_print_current_page(aw_app_t *app);
+int         aw_ui_pump_load(aw_app_t *app, int pct, unsigned long dl_now,
+                            unsigned long dl_total, const char *stage);
+void        aw_render_status_bar(aw_app_t *app, uint32_t render_ms);
+const char *aw_user_agent_str(const aw_app_t *app);
+const char *aw_ua_profile_name(int ua_profile);
 
 /* Network & Bounded HTTP Cache (aw_net.c) */
 int  aw_net_init(void);

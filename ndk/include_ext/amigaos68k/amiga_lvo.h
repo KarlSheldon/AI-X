@@ -93,6 +93,10 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 #define AMIGA_WB_WIN_BORDERLESS 0x0001UL
 #define AMIGA_WB_WIN_POS        0x0002UL
 #define AMIGA_WB_WIN_MENU       0x0004UL
+#define AMIGA_WB_WIN_FIXED      0x0008UL
+#define AMIGA_WB_WIN_SCALED     0x0010UL
+#define AMIGA_WB_WIN_RAW_RMB    0x0020UL
+#define AMIGA_LVO_WB_WIN_RESIZE 43
 
 typedef struct amiga_cpu_info {
     uint32_t profile;
@@ -111,6 +115,7 @@ int   amiga_wb_win_open_at(const char *title, long x, long y, unsigned long w, u
 int   amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsigned long h);
 int   amiga_wb_win_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
 int   amiga_wb_win_set_title(int handle, const char *title);
+int   amiga_wb_win_set_size(int handle, unsigned long w, unsigned long h);
 int   amiga_wb_win_close(int handle);
 int   amiga_wb_win_chrome(int handle, int subop, void *arg1, unsigned long arg2);
 int   amiga_wb_open_file(const char *path);
@@ -211,6 +216,8 @@ int   amiga_mem_write(long pid, unsigned long addr, const void *src, unsigned lo
 #define AMIGA_GFX_SCR_SET_PALETTE   4
 #define AMIGA_GFX_SCR_BLIT_RECT     5
 #define AMIGA_GFX_SCR_QUERY_STACK   6
+#define AMIGA_GFX_SCR_POLL_EVENT    7
+#define AMIGA_GFX_SCR_IS_FRONT      8
 
 #define AMIGA_GFX_SPR_ALLOC         10
 #define AMIGA_GFX_SPR_FREE          11
@@ -318,6 +325,8 @@ int   amiga_gfx_scr_move(int handle, int x, int y, unsigned long spos_flags);
 int   amiga_gfx_scr_set_palette(int handle, unsigned long start_pen, unsigned long count, const uint32_t *argb);
 int   amiga_gfx_scr_blit(int handle, int x, int y, unsigned long w, unsigned long h, int fmt, const void *src);
 int   amiga_gfx_scr_query_stack(amiga_gfx_scr_info_t *out, unsigned long max_screens);
+int   amiga_gfx_scr_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
+int   amiga_gfx_scr_is_front(int handle);
 int   amiga_gfx_spr_alloc(const amiga_gfx_spr_alloc_t *req);
 int   amiga_gfx_spr_free(int slot);
 int   amiga_gfx_spr_set_pixels(int slot, int fmt, const void *src, const uint32_t *pal16);
@@ -390,6 +399,9 @@ static inline int amiga_mesa_submit(const amiga_mesa_req_t *req) {
 }
 static inline int amiga_mesa_set_auth(int auth, unsigned int caps) {
     return __amiga_mesa_trap(3, auth ? 1 : 0, (int)caps);
+}
+static inline int amiga_x11wl_set_auth(int auth, unsigned int caps) {
+    return __amiga_mesa_trap(4, auth ? 1 : 0, (int)caps);
 }
 
 #ifdef __cplusplus

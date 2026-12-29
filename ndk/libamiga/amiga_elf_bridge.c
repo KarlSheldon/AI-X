@@ -85,6 +85,10 @@ int amiga_wb_win_set_title(int handle, const char *title) {
     return (int)amiga_sys5(10, (long)handle, (long)(uintptr_t)title, 0, 0);
 }
 
+int amiga_wb_win_set_size(int handle, unsigned long w, unsigned long h) {
+    return (int)amiga_sys5(AMIGA_LVO_WB_WIN_RESIZE, (long)handle, (long)w, (long)h, 0);
+}
+
 int amiga_wb_win_close(int handle) {
     return (int)amiga_sys5(11, (long)handle, 0, 0, 0);
 }
@@ -253,6 +257,14 @@ int amiga_gfx_scr_blit(int handle, int x, int y, unsigned long w, unsigned long 
 
 int amiga_gfx_scr_query_stack(amiga_gfx_scr_info_t *out, unsigned long max_screens) {
     return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_QUERY_STACK, (unsigned long)(uintptr_t)out, max_screens, 0);
+}
+
+int amiga_gfx_scr_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_POLL_EVENT, (unsigned long)(uintptr_t)out_ev, (unsigned long)handle, wait_ms);
+}
+
+int amiga_gfx_scr_is_front(int handle) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_IS_FRONT, (unsigned long)handle, 0, 0);
 }
 
 int amiga_gfx_spr_alloc(const amiga_gfx_spr_alloc_t *req) {

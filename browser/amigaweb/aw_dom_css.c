@@ -620,7 +620,10 @@ static void aw_css_expand_vars(const aw_tab_t *tab, const char *in, char *out, s
 /* ==================== CSS Declaration Parser ==================== */
 static void aw_parse_border_shorthand(const char *val, aw_css_style_t *st, int side_mask, int vw, int vh) {
     /* side_mask: bit0=T, bit1=R, bit2=B, bit3=L */
-    if (strcasecmp(val, "none") == 0 || strcmp(val, "0") == 0) {
+    if (strcasecmp(val, "none") == 0 || strcasecmp(val, "hidden") == 0 ||
+        strcmp(val, "0") == 0 || strcasecmp(val, "0px") == 0 ||
+        strcasecmp(val, "0pt") == 0 || strcasecmp(val, "0em") == 0 ||
+        strcasecmp(val, "0rem") == 0) {
         if (side_mask & 1) { st->border_top = 0; st->set_mask |= AW_CSS_SET_BORDER_T; }
         if (side_mask & 2) { st->border_right = 0; st->set_mask |= AW_CSS_SET_BORDER_R; }
         if (side_mask & 4) { st->border_bottom = 0; st->set_mask |= AW_CSS_SET_BORDER_B; }
@@ -2280,7 +2283,7 @@ static void aw_compute_style(aw_tab_t *tab, int node_idx, int vw, aw_css_style_t
     else if (strcasecmp(tag, "u") == 0) { out->font_flags |= AW_FONT_UNDERLINE; }
     else if (strcasecmp(tag, "s") == 0 || strcasecmp(tag, "del") == 0 || strcasecmp(tag, "strike") == 0) { out->font_flags |= AW_FONT_STRIKE; }
     else if (strcasecmp(tag, "small") == 0 || strcasecmp(tag, "sub") == 0 || strcasecmp(tag, "sup") == 0) { out->font_px = 12; }
-    else if (strcasecmp(tag, "center") == 0) { out->align = 1; }
+    else if (strcasecmp(tag, "center") == 0) { out->align = 1; out->set_mask |= AW_CSS_SET_ALIGN; }
     else if (strcasecmp(tag, "a") == 0 && n->href) { out->fg = tab->page_link; out->set_mask |= AW_CSS_SET_FG; out->font_flags |= AW_FONT_UNDERLINE; }
 
     /* 2. Hash-bucketed rule lookup */
@@ -2430,8 +2433,12 @@ static int aw_measure_str_safe(const char *s, size_t len, int px, uint16_t ff) {
 /* ==================== Inline Formatting Context (IFC) ==================== */
 #define AW_MAX_LINE_ITEMS 128
 
+static void aw_shift_boxes(aw_tab_t *tab, int from_bi, int to_bi, int dx, int dy);
+
 typedef struct aw_inline_item {
     int32_t  box_idx;
+    int32_t  child_bi0;
+    int32_t  child_bi1;
     int32_t  w, h;
 } aw_inline_item_t;
 
@@ -2492,12 +2499,18 @@ static void aw_inline_flush(aw_layout_ctx_t *lc) {
     int lh = lc->line_h > 0 ? lc->line_h : (lc->font_px + 6);
     for (int i = 0; i < lc->line_cnt; i++) {
         int bi = lc->line_items[i].box_idx;
-        if (bi < 0 || bi >= lc->tab->box_count) continue;
-        aw_layout_box_t *b = &lc->tab->boxes[bi];
-        b->x += dx;
-        /* Vertical baseline/middle alignment within line */
-        int dy = (lh - b->h) / 2;
-        if (dy > 0) b->y += dy;
+        int dy = (lh - lc->line_items[i].h) / 2;
+        if (dy < 0) dy = 0;
+        if (bi >= 0 && bi < lc->tab->box_count) {
+            aw_layout_box_t *b = &lc->tab->boxes[bi];
+            b->x += dx;
+            b->y += dy;
+        }
+        int c0 = lc->line_items[i].child_bi0;
+        int c1 = lc->line_items[i].child_bi1;
+        if (c1 > c0) {
+            aw_shift_boxes(lc->tab, c0, c1, dx, dy);
+        }
     }
     lc->cur_y += lh;
     if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
@@ -2523,6 +2536,8 @@ static void aw_inline_add_box(aw_layout_ctx_t *lc, int bi, int w, int h) {
     b->h = h;
     if (lc->line_cnt < AW_MAX_LINE_ITEMS) {
         lc->line_items[lc->line_cnt].box_idx = bi;
+        lc->line_items[lc->line_cnt].child_bi0 = 0;
+        lc->line_items[lc->line_cnt].child_bi1 = 0;
         lc->line_items[lc->line_cnt].w = w;
         lc->line_items[lc->line_cnt].h = h;
         lc->line_cnt++;
@@ -2776,12 +2791,18 @@ static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw
         aw_layout_box_t *b = aw_push_box(lc->app, lc->tab, lc->line_x, lc->cur_y, bw, bh, node_idx);
         if (b) {
             int bi = lc->tab->box_count - 1;
-            b->flags |= AW_BOX_IS_BUTTON | AW_BOX_HAS_BG | AW_BOX_HAS_BORDER | AW_BOX_CENTER | AW_BOX_NO_UNDERLINE;
+            uint64_t bmask = AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
+            bool css_no_border = ((st->set_mask & bmask) != 0) &&
+                                 !(st->border_top || st->border_right || st->border_bottom || st->border_left);
+            b->flags |= AW_BOX_IS_BUTTON | AW_BOX_HAS_BG | AW_BOX_CENTER | AW_BOX_NO_UNDERLINE;
             b->img_idx = (int16_t)fi;
             b->bg = (st->set_mask & AW_CSS_SET_BG) ? st->bg : 0xFFF1F5F9U;
             b->fg = (st->set_mask & AW_CSS_SET_FG) ? st->fg : 0xFF1E293BU;
-            b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFFCBD5E1U;
-            b->border_w = b->border_top = b->border_right = b->border_bottom = b->border_left = 1;
+            if (!css_no_border) {
+                b->flags |= AW_BOX_HAS_BORDER;
+                b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFFCBD5E1U;
+                b->border_w = b->border_top = b->border_right = b->border_bottom = b->border_left = 1;
+            }
             b->border_radius = st->border_radius ? st->border_radius : 4;
             b->font_size = (uint8_t)px;
             b->text = aw_arena_strdup(&lc->tab->layout_arena, label);
@@ -2798,12 +2819,18 @@ static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw
         aw_layout_box_t *b = aw_push_box(lc->app, lc->tab, lc->line_x, lc->cur_y, iw, ih, node_idx);
         if (b) {
             int bi = lc->tab->box_count - 1;
-            b->flags |= AW_BOX_IS_INPUT | AW_BOX_HAS_BG | AW_BOX_HAS_BORDER;
+            uint64_t bmask = AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
+            bool css_no_border = ((st->set_mask & bmask) != 0) &&
+                                 !(st->border_top || st->border_right || st->border_bottom || st->border_left);
+            b->flags |= AW_BOX_IS_INPUT | AW_BOX_HAS_BG;
             b->img_idx = (int16_t)fi;
             b->bg = (st->set_mask & AW_CSS_SET_BG) ? st->bg : 0xFFFFFFFFU;
             b->fg = (st->set_mask & AW_CSS_SET_FG) ? st->fg : 0xFF0F172AU;
-            b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFF94A3B8U;
-            b->border_w = b->border_top = b->border_right = b->border_bottom = b->border_left = 1;
+            if (!css_no_border) {
+                b->flags |= AW_BOX_HAS_BORDER;
+                b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFF94A3B8U;
+                b->border_w = b->border_top = b->border_right = b->border_bottom = b->border_left = 1;
+            }
             b->border_radius = st->border_radius ? st->border_radius : 4;
             b->font_size = (uint8_t)px;
             b->text = aw_arena_strdup(&lc->tab->layout_arena, label);
@@ -3089,6 +3116,14 @@ static void aw_layout_table(aw_layout_ctx_t *lc, int node_idx, int depth) {
             int span = cn->colspan > 1 ? cn->colspan : 1;
             if (span == 1) {
                 int pw = aw_estimate_pref_width(tab, c, lc->zoom, table_w, 0) + 12;
+                if (cn->comp.set_mask & AW_CSS_SET_WIDTH) {
+                    if (cn->comp.width_pct > 0) {
+                        int pct_w = (table_w * cn->comp.width_pct) / 100;
+                        if (pct_w > pw) pw = pct_w;
+                    } else if (cn->comp.width_px > 0 && cn->comp.width_px > pw) {
+                        pw = cn->comp.width_px;
+                    }
+                }
                 if (pw > col_pref[col]) col_pref[col] = pw;
             }
             col += span;
@@ -3121,6 +3156,7 @@ static void aw_layout_table(aw_layout_ctx_t *lc, int node_idx, int depth) {
     /* Pass 2: recursively lay out every cell with full block+inline engine */
     for (int r = 0; r < rcnt; r++) {
         aw_dom_node_t *rn = &tab->nodes[rows[r]];
+        uint8_t row_align = (rn->comp.set_mask & AW_CSS_SET_ALIGN) ? rn->comp.align : lc->align;
         int row_y0 = lc->cur_y;
         int row_h = 0;
         int col = 0;
@@ -3167,7 +3203,7 @@ static void aw_layout_table(aw_layout_ctx_t *lc, int node_idx, int depth) {
             sub.fg = (cn->comp.set_mask & AW_CSS_SET_FG) ? cn->comp.fg : lc->fg;
             sub.font_px = cn->comp.font_px ? cn->comp.font_px : lc->font_px;
             sub.font_flags = (uint16_t)(lc->font_flags | cn->comp.font_flags);
-            sub.align = (cn->comp.set_mask & AW_CSS_SET_ALIGN) ? cn->comp.align : 0;
+            sub.align = (cn->comp.set_mask & AW_CSS_SET_ALIGN) ? cn->comp.align : row_align;
             for (int ch = cn->first_child; ch >= 0; ch = tab->nodes[ch].next_sibling) {
                 aw_layout_node(&sub, ch, depth + 1);
             }
@@ -3309,6 +3345,8 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
         if (ih > lc->line_h) lc->line_h = ih;
         if (lc->line_cnt < AW_MAX_LINE_ITEMS) {
             lc->line_items[lc->line_cnt].box_idx = bg_bi;
+            lc->line_items[lc->line_cnt].child_bi0 = bi0;
+            lc->line_items[lc->line_cnt].child_bi1 = bi1;
             lc->line_items[lc->line_cnt].w = iw;
             lc->line_items[lc->line_cnt].h = ih;
             lc->line_cnt++;

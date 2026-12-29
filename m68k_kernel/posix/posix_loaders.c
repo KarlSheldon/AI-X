@@ -680,7 +680,7 @@ extern int      k68_exec_hunk_entry_ex(void *entry, const char *arg_ptr, uint32_
 #define MAX_SYSV_MSG    16
 #define SYSV_MSG_MAX    32U
 #define PIPE_BUF_SZ  32768U
-#define USOCK_RX_CAP 16384U
+#define USOCK_RX_CAP 65536U
 
 #define PROC_FREE       0
 #define PROC_RUNNABLE   1
@@ -923,6 +923,8 @@ typedef struct {
     char    *vdata;         /* /proc virtual file, OF_MEMFD, netlink reply, or detached OF_FILE */
     uint32_t vlen;
     uint32_t vcap;
+    uint32_t *shm_frames;   /* zero-copy physical frames for OF_MEMFD MAP_SHARED */
+    uint32_t shm_npages;
 } ofile_t;
 
 /* Compact 16-byte VMA entry (allocated dynamically per process so KRAM BSS stays small) */
@@ -1878,16 +1880,20 @@ static void usock_close(int uid) {
 
 static int usock_find_by_addr(const char *addr, uint8_t len) {
     if (!addr || len == 0) return -1;
+    int non_listen_match = -1;
     for (int i = 0; i < MAX_UNIX_SOCKS; i++) {
         if (g_unix_socks[i].used && g_unix_socks[i].path_len == len) {
             bool eq = true;
             for (uint8_t k = 0; k < len; k++) {
                 if (g_unix_socks[i].path[k] != addr[k]) { eq = false; break; }
             }
-            if (eq) return i;
+            if (eq) {
+                if (g_unix_socks[i].listening) return i;
+                if (non_listen_match < 0) non_listen_match = i;
+            }
         }
     }
-    return -1;
+    return non_listen_match;
 }
 
 static uint8_t usock_parse_sa(const uint8_t *sa, uint32_t al, char out[108]) {
@@ -2273,6 +2279,14 @@ static void ofile_put(int idx) {
             if (pp->buf) k68_free(pp->buf);
             k68_memset(pp, 0, sizeof(*pp));
         }
+    }
+    if (of->shm_frames) {
+        for (uint32_t i = 0; i < of->shm_npages; i++) {
+            if (of->shm_frames[i]) mmu68_free_frame(of->shm_frames[i]);
+        }
+        k68_free(of->shm_frames);
+        of->shm_frames = NULL;
+        of->shm_npages = 0;
     }
     if (of->vdata) k68_free(of->vdata);
     k68_memset(of, 0, sizeof(*of));
@@ -4674,8 +4688,56 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
     }
 
     bool eager = !prot_none && ((!is_anon) || is_shared || (plen <= 1024U * 1024U));
+    bool mapped_memfd_shm = false;
+    if (!is_anon && is_shared && fd >= 0 && !prot_none) {
+        ofile_t *of = proc_get_of(p, fd);
+        if (of && of->kind == OF_MEMFD) {
+            uint64_t end_off = (uint64_t)off + (uint64_t)plen;
+            if (end_off > 8U * 1024U * 1024U) return -ENOMEM;
+            uint32_t need_pages = (uint32_t)((end_off + PAGE_SZ - 1U) / PAGE_SZ);
+            if (need_pages == 0) need_pages = 1;
+            if (need_pages > of->shm_npages) {
+                uint32_t *nf = (uint32_t *)k68_zalloc(need_pages * sizeof(uint32_t));
+                if (!nf) return -ENOMEM;
+                for (uint32_t i = 0; i < of->shm_npages; i++) nf[i] = of->shm_frames[i];
+                uint32_t old_np = of->shm_npages;
+                for (uint32_t i = old_np; i < need_pages; i++) {
+                    uint32_t pa = mmu68_alloc_frame();
+                    if (!pa) {
+                        for (uint32_t j = old_np; j < i; j++) mmu68_free_frame(nf[j]);
+                        k68_free(nf);
+                        return -ENOMEM;
+                    }
+                    if (of->vdata && (i * PAGE_SZ) < of->vlen) {
+                        uint32_t avail = of->vlen - (i * PAGE_SZ);
+                        if (avail > PAGE_SZ) avail = PAGE_SZ;
+                        k68_memcpy(k68_phys_to_kva(pa), of->vdata + (i * PAGE_SZ), avail);
+                    }
+                    nf[i] = pa;
+                }
+                if (of->shm_frames) k68_free(of->shm_frames);
+                of->shm_frames = nf;
+                of->shm_npages = need_pages;
+            }
+            uint32_t start_pg = (uint32_t)(off / PAGE_SZ);
+            uint32_t np = plen / PAGE_SZ;
+            for (uint32_t i = 0; i < np; i++) {
+                uint32_t pa = of->shm_frames[start_pg + i];
+                mmu68_ref_frame(pa);
+                if (mmu68_map_user_page_shared(p->urp, base + i * PAGE_SZ, pa, writable) != 0) {
+                    mmu68_free_frame(pa);
+                    for (uint32_t j = 0; j < i; j++) {
+                        mmu68_unmap_user_page(p->urp, base + j * PAGE_SZ);
+                    }
+                    return -ENOMEM;
+                }
+            }
+            mapped_memfd_shm = true;
+            eager = false;
+        }
+    }
     if (eager) {
-        if (is_shared && plen > 4U * 1024U * 1024U) return -ENOMEM;
+        if (is_shared && plen > 8U * 1024U * 1024U) return -ENOMEM;
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
             uint32_t pa = mmu68_alloc_frame();
             if (!pa) return -ENOMEM;
@@ -4684,7 +4746,7 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
         }
     }
 
-    if (!is_anon && fd >= 0 && !prot_none) {
+    if (!mapped_memfd_shm && !is_anon && fd >= 0 && !prot_none) {
         ofile_t *of = proc_get_of(p, fd);
         if (of->kind == OF_FILE && !of->detached) {
             uint8_t *io = (uint8_t *)k68_malloc(32768);
@@ -4698,6 +4760,20 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
                 done += rd;
             }
             k68_free(io);
+        } else if (of->kind == OF_MEMFD && of->shm_frames && off < of->vlen) {
+            uint32_t cp = of->vlen - (uint32_t)off;
+            if (cp > len) cp = len;
+            uint32_t done = 0;
+            while (done < cp) {
+                uint32_t pos = (uint32_t)off + done;
+                uint32_t pg = pos / PAGE_SZ;
+                uint32_t po = pos % PAGE_SZ;
+                if (pg >= of->shm_npages) break;
+                uint32_t ch = PAGE_SZ - po;
+                if (ch > cp - done) ch = cp - done;
+                copy_to_user(p->urp, base + done, (const char *)k68_phys_to_kva(of->shm_frames[pg]) + po, ch);
+                done += ch;
+            }
         } else if ((of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) && of->vdata && off < of->vlen) {
             uint32_t cp = of->vlen - (uint32_t)off;
             if (cp > len) cp = len;
@@ -4705,7 +4781,7 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
         }
     }
 
-    if (eager && !writable) {
+    if ((eager || mapped_memfd_shm) && !writable) {
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
             mmu68_protect_user_page_prot(p->urp, va, readable, false);
         }
@@ -6738,6 +6814,7 @@ typedef struct ext_wb_ev {
 
 typedef struct wb_ext_win {
     bool              used;
+    bool              scaled;
     uint32_t          owner_pid;
     struct Window    *win;
     ULONG            *buf;
@@ -6778,7 +6855,37 @@ static void ext_win_push_ev(wb_ext_win_t *ew, const ext_wb_ev_t *ev) {
 static void ext_win_on_redraw(struct Window *w, struct RastPort *rp) {
     wb_ext_win_t *ew = w ? (wb_ext_win_t *)w->UserData : NULL;
     if (!ew || !ew->used || !ew->buf || !ew->w || !ew->h) return;
-    gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+    LONG cw = (LONG)w->Width - (LONG)w->BorderLeft - (LONG)w->BorderRight;
+    LONG ch = (LONG)w->Height - (LONG)w->BorderTop - (LONG)w->BorderBottom;
+    if (cw <= 0 || ch <= 0) return;
+    if (!ew->scaled || (cw == (LONG)ew->w && ch == (LONG)ew->h)) {
+        gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+        return;
+    }
+    if (cw > 1280) cw = 1280;
+    ULONG *row_buf = (ULONG *)k68_malloc((size_t)cw * 4U);
+    if (!row_buf) {
+        gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+        return;
+    }
+    uint32_t sx_step = (uint32_t)(((uint32_t)ew->w << 16) / (uint32_t)cw);
+    uint32_t sy_step = (uint32_t)(((uint32_t)ew->h << 16) / (uint32_t)ch);
+    uint32_t sy_fp = 0;
+    for (LONG dy = 0; dy < ch; dy++) {
+        uint32_t sy = sy_fp >> 16;
+        if (sy >= ew->h) sy = ew->h - 1U;
+        const ULONG *src_row = ew->buf + sy * ew->w;
+        uint32_t sx_fp = 0;
+        for (LONG dx = 0; dx < cw; dx++) {
+            uint32_t sx = sx_fp >> 16;
+            if (sx >= ew->w) sx = ew->w - 1U;
+            row_buf[dx] = src_row[sx];
+            sx_fp += sx_step;
+        }
+        gfx_blit_argb_opaque(rp, 0, dy, cw, 1, row_buf, cw);
+        sy_fp += sy_step;
+    }
+    k68_free(row_buf);
 }
 
 static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {
@@ -6792,6 +6899,14 @@ static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {
     ev.qual = (uint32_t)m->Qualifier;
     ev.w = (uint32_t)(w->Width > (w->BorderLeft + w->BorderRight) ? (w->Width - w->BorderLeft - w->BorderRight) : 0);
     ev.h = (uint32_t)(w->Height > (w->BorderTop + w->BorderBottom) ? (w->Height - w->BorderTop - w->BorderBottom) : 0);
+    if (ew->scaled && ev.w > 0 && ev.h > 0 && ew->w > 0 && ew->h > 0) {
+        if (ev.x < 0) ev.x = 0;
+        if (ev.y < 0) ev.y = 0;
+        ev.x = (ev.x * (int32_t)ew->w) / (int32_t)ev.w;
+        ev.y = (ev.y * (int32_t)ew->h) / (int32_t)ev.h;
+        if (ev.x >= (int32_t)ew->w) ev.x = (int32_t)ew->w - 1;
+        if (ev.y >= (int32_t)ew->h) ev.y = (int32_t)ew->h - 1;
+    }
     if (m->Class == IDCMP_CLOSEWINDOW) {
         ev.type = EXT_EV_CLOSE;
     } else if (m->Class == IDCMP_MOUSEBUTTONS) {
@@ -11105,6 +11220,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ULONG req_h = d3 & 0xFFFFU;
                 int borderless = (d4 & 1U) != 0;
                 int has_pos    = (d4 & 2U) != 0;
+                int fixed_sz   = (d4 & 0x0008U) != 0;
+                int scaled_sz  = (d4 & 0x0010U) != 0;
+                int raw_rmb    = (d4 & 0x0020U) != 0;
                 if (borderless) {
                     if (req_w < 64U) req_w = 64U;
                     if (req_h < 32U) req_h = 32U;
@@ -11134,6 +11252,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 wb_ext_win_t *ew = &g_ext_wins[slot];
                 k68_memset(ew, 0, sizeof(*ew));
                 ew->used = true;
+                ew->scaled = (scaled_sz != 0);
                 ew->owner_pid = p->tgid;
                 ew->w = req_w;
                 ew->h = req_h;
@@ -11141,16 +11260,20 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ew->buf = (ULONG *)exec_alloc_vec(ew->buf_cap, MEMF_PUBLIC);
                 if (!ew->buf) { ew->buf_cap = 0; ew->used = false; res = -ENOMEM; break; }
                 k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
+                ULONG bw_pad = borderless ? 0U : (fixed_sz ? 8U : 22U);
+                ULONG bh_pad = borderless ? 0U : (fixed_sz ? 24U : 36U);
+                ULONG wflags = borderless
+                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
+                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_ACTIVATE | (fixed_sz ? 0U : WFLG_SIZEGADGET));
+                if (raw_rmb) wflags |= WFLG_RMBTRAP;
                 struct TagItem wt[9];
                 int wti = 0;
                 wt[wti].ti_Tag = WA_Left;   wt[wti].ti_Data = wx; wti++;
                 wt[wti].ti_Tag = WA_Top;    wt[wti].ti_Data = wy; wti++;
-                wt[wti].ti_Tag = WA_Width;  wt[wti].ti_Data = borderless ? req_w : (req_w + 22U); wti++;
-                wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = borderless ? req_h : (req_h + 36U); wti++;
+                wt[wti].ti_Tag = WA_Width;  wt[wti].ti_Data = req_w + bw_pad; wti++;
+                wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = req_h + bh_pad; wti++;
                 wt[wti].ti_Tag = WA_Title;  wt[wti].ti_Data = (ULONG)(uintptr_t)title; wti++;
-                wt[wti].ti_Tag = WA_Flags;  wt[wti].ti_Data = borderless
-                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
-                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE); wti++;
+                wt[wti].ti_Tag = WA_Flags;  wt[wti].ti_Data = wflags; wti++;
                 wt[wti].ti_Tag = WA_IDCMP;  wt[wti].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE | IDCMP_MENUPICK | IDCMP_GADGETUP; wti++;
                 if (d4 & 4U) { wt[wti].ti_Tag = WA_WindowMenu; wt[wti].ti_Data = 1; wti++; }
                 wt[wti].ti_Tag = TAG_DONE;  wt[wti].ti_Data = 0;
@@ -12099,6 +12222,39 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = gfx_scene_ctl(6, (uint32_t)(uintptr_t)kp, maxn, 0);
                     if (res > 0 && u_copy_to(p, d3, kp, (uint32_t)res * 88U) != 0) res = -EFAULT;
                     exec_free_vec(kp);
+                } else if (subop == 7) { /* AMIGA_GFX_SCR_POLL_EVENT: d3=out_ev*, d4=handle, d5=wait_ms */
+                    static int g_in_scr_pump = 0;
+                    if (!d3) { res = -EINVAL; break; }
+                    ext_wb_ev_t ev;
+                    k68_memset(&ev, 0, sizeof(ev));
+                    uint64_t t0 = k68_now_ms();
+                    int rc = 0;
+                    do {
+                        if (!g_in_scr_pump) {
+                            extern void wb_desktop_tick_bar(void);
+                            g_in_scr_pump = 1;
+                            intuition_poll_input();
+                            wb_desktop_tick_bar();
+                            intuition_process_tick();
+                            net_poll();
+                            g_in_scr_pump = 0;
+                        }
+                        rc = gfx_scene_ctl(7, (uint32_t)(uintptr_t)&ev, d4, 0);
+                        if (rc != 0) break;
+                        int other = pick_runnable_other(ci);
+                        if (other >= 0) {
+                            p->tf.d[0] = 0;
+                            switch_to_proc(other);
+                            return deliver_pending_signals(other);
+                        }
+                    } while (d5 > 0 && (k68_now_ms() - t0) < (uint64_t)d5);
+                    if (rc > 0) {
+                        res = (u_copy_to(p, d3, &ev, sizeof(ev)) == 0) ? 1 : -EFAULT;
+                    } else {
+                        res = rc;
+                    }
+                } else if (subop == 8) { /* AMIGA_GFX_SCR_IS_FRONT: d3=handle */
+                    res = gfx_scene_ctl(8, d3, 0, 0);
                 } else if (subop == 10) { /* SPR_ALLOC */
                     struct { int16_t rn; uint16_t w, h, d; uint32_t fl; int32_t sh; } rq;
                     if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
@@ -12168,7 +12324,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = (int32_t)*(volatile uint32_t *)(MBASE + off);
                 } else if (subop == 1) {
                     uint32_t off = (uint32_t)d3 & 0xFCU;
-                    if (off == 0x14U || off == 0x18U || off == 0x1CU ||
+                    if (off == 0x14U || off == 0x18U || off == 0x1CU || off == 0x78U ||
                         (off >= 0x28U && off <= 0x4CU) || off == 0x20U) {
                         *(volatile uint32_t *)(MBASE + off) = (uint32_t)d4;
                         res = (off == 0x20U) ? (int32_t)*(volatile uint32_t *)(MBASE + 0x24U) : 0;
@@ -12203,6 +12359,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                         } else if (cmd == 7U) { /* PRESENT_FB */
                             uint32_t st = req[8] ? req[8] : req[4];
                             buf_sz = st * req[5] * 4U; buf_wr = 0;
+                        } else if (cmd == 12U) { /* MESA_CMD_X11WL_BLIT */
+                            uint32_t dw = (req[4] >> 16) & 0xFFFFU, dh = req[4] & 0xFFFFU;
+                            uint32_t sw = (req[5] >> 16) & 0xFFFFU, sh = req[5] & 0xFFFFU;
+                            buf_sz = dw * dh * 4U; buf_wr = 1;
+                            if (!(req[9] & 8U)) { pkt_sz = sw * sh * 4U; pkt_wr = 0; }
                         }
                         #define MESA_ENSURE(uva, sz, wr) do { \
                             if ((uva) && (sz)) { \
@@ -12238,12 +12399,13 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                             res = (int32_t)*(volatile uint32_t *)(MBASE + 0x24U);
                         }
                     }
-                } else if (subop == 3) { /* authorize/revoke mesa3d.x64 (idx=4) */
-                    *(volatile uint32_t *)(XBASE + 0x0CU) = 4U;
+                } else if (subop == 3 || subop == 4) { /* authorize/revoke mesa3d.x64 (4) or x11wayland.x64 (5) */
+                    uint32_t app_idx = (subop == 3) ? 4U : 5U;
+                    *(volatile uint32_t *)(XBASE + 0x0CU) = app_idx;
                     *(volatile uint32_t *)(XBASE + 0x10U) = d3 ? 1U : 0U;
                     *(volatile uint32_t *)(XBASE + 0x08U) = 2U; /* AUTH */
                     if (d3 && d4) {
-                        *(volatile uint32_t *)(XBASE + 0x0CU) = 4U;
+                        *(volatile uint32_t *)(XBASE + 0x0CU) = app_idx;
                         *(volatile uint32_t *)(XBASE + 0x10U) = (uint32_t)d4;
                         *(volatile uint32_t *)(XBASE + 0x08U) = 3U; /* CAPS */
                     }
@@ -12251,6 +12413,23 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else {
                     res = -EINVAL;
                 }
+            } else if (d1 == 43) { /* AMIGA_LVO_WB_WIN_RESIZE: d2=handle, d3=inner_w, d4=inner_h */
+                int slot = (int)d2;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used || !g_ext_wins[slot].win) { res = -EBADF; break; }
+                wb_ext_win_t *ew = &g_ext_wins[slot];
+                if (ew->owner_pid != p->tgid) { res = -EPERM; break; }
+                ULONG nw = d3, nh = d4;
+                if (nw < 64U) nw = 64U;
+                if (nh < 32U) nh = 32U;
+                if (nw > 1002U) nw = 1002U;
+                if (nh > 712U) nh = 712U;
+                struct Window *w = ew->win;
+                LONG ow = (LONG)nw + (LONG)w->BorderLeft + (LONG)w->BorderRight;
+                LONG oh = (LONG)nh + (LONG)w->BorderTop + (LONG)w->BorderBottom;
+                ChangeWindowBox(w, w->LeftEdge, w->TopEdge, ow, oh);
+                intuition_redraw_all();
+                gfx_present();
+                res = 0;
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));
