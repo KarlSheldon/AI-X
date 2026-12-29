@@ -4654,6 +4654,18 @@ int cmd_memacs(const char *args)        { return exec_any_binary("/usr/bin/memac
 int cmd_wbmenuprefs(const char *args)   { return exec_any_binary("/usr/bin/wbmenuedit", (args && args[0]) ? args : ""); }
 int cmd_github(const char *args)        { return exec_any_binary("/usr/bin/amigithub", (args && args[0]) ? args : ""); }
 int cmd_mesa3ddemo(const char *args)    { return exec_any_binary("/usr/bin/mesa3ddemo", (args && args[0]) ? args : ""); }
+int cmd_aixpacker(const char *args)     { return exec_any_binary("/usr/bin/AiXPacker", (args && args[0]) ? args : ""); }
+int cmd_lha_cli(const char *args)       { return exec_any_binary("/usr/bin/lha", (args && args[0]) ? args : ""); }
+int cmd_lhz_cli(const char *args)       { return exec_any_binary("/usr/bin/lhz", (args && args[0]) ? args : ""); }
+int cmd_lzh_cli(const char *args)       { return exec_any_binary("/usr/bin/lzh", (args && args[0]) ? args : ""); }
+int cmd_zip_cli(const char *args)       { return exec_any_binary("/usr/bin/zip", (args && args[0]) ? args : ""); }
+int cmd_unzip_cli(const char *args)     { return exec_any_binary("/usr/bin/unzip", (args && args[0]) ? args : ""); }
+int cmd_7zip_cli(const char *args)      { return exec_any_binary("/usr/bin/7zip", (args && args[0]) ? args : ""); }
+int cmd_rar_cli(const char *args)       { return exec_any_binary("/usr/bin/rar", (args && args[0]) ? args : ""); }
+int cmd_unrar_cli(const char *args)     { return exec_any_binary("/usr/bin/unrar", (args && args[0]) ? args : ""); }
+int cmd_dms_cli(const char *args)       { return exec_any_binary("/usr/bin/dms", (args && args[0]) ? args : ""); }
+int cmd_powerpacker_cli(const char *args) { return exec_any_binary("/usr/bin/powerpacker", (args && args[0]) ? args : ""); }
+int cmd_xpk_cli(const char *args)       { return exec_any_binary("/usr/bin/xpk", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }

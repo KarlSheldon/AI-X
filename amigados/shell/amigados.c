@@ -1772,6 +1772,18 @@ extern int cmd_memprefs(const char *);
 extern int cmd_wbmenuprefs(const char *);
 extern int cmd_github(const char *);
 extern int cmd_mesa3ddemo(const char *);
+extern int cmd_aixpacker(const char *);
+extern int cmd_lha_cli(const char *);
+extern int cmd_lhz_cli(const char *);
+extern int cmd_lzh_cli(const char *);
+extern int cmd_zip_cli(const char *);
+extern int cmd_unzip_cli(const char *);
+extern int cmd_7zip_cli(const char *);
+extern int cmd_rar_cli(const char *);
+extern int cmd_unrar_cli(const char *);
+extern int cmd_dms_cli(const char *);
+extern int cmd_powerpacker_cli(const char *);
+extern int cmd_xpk_cli(const char *);
 extern int wb_prefs_cli(const char *, const char *);
 
 static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] = {
@@ -1815,9 +1827,14 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "DACONTROL", dcmd_dacontrol }, { "FIND", dcmd_find }, { "HELP", dcmd_help },
     { "DISKCOPY", dcmd_diskcopy }, { "NOFASTMEM", dcmd_nofastmem },
     { "FASTMEMFIRST", dcmd_fastmemfirst }, { "DISKDOCTOR", dcmd_diskdoctor },
-    { "REXXMAST", dcmd_rexxmast }, { "UNZIP", dcmd_unzip }, { "ZIP", dcmd_zip },
-    { "7Z", dcmd_7z }, { "UN7Z", dcmd_7z }, { "LHA", dcmd_lha }, { "RAR", dcmd_rar },
-    { "UNRAR", dcmd_unrar }, { "GZIP", dcmd_gzip }, { "GUNZIP", dcmd_gunzip },
+    { "REXXMAST", dcmd_rexxmast },
+    { "AIXPACKER", cmd_aixpacker }, { "UNZIP", cmd_unzip_cli }, { "ZIP", cmd_zip_cli },
+    { "7ZIP", cmd_7zip_cli }, { "7Z", cmd_7zip_cli }, { "UN7Z", cmd_7zip_cli },
+    { "LHA", cmd_lha_cli }, { "LHZ", cmd_lhz_cli }, { "LZH", cmd_lzh_cli },
+    { "RAR", cmd_rar_cli }, { "UNRAR", cmd_unrar_cli },
+    { "DMS", cmd_dms_cli }, { "POWERPACKER", cmd_powerpacker_cli },
+    { "PP", cmd_powerpacker_cli }, { "PP20", cmd_powerpacker_cli }, { "XPK", cmd_xpk_cli },
+    { "GZIP", dcmd_gzip }, { "GUNZIP", dcmd_gunzip },
     { "BZIP2", dcmd_bzip2 }, { "BUNZIP2", dcmd_bunzip2 }, { "XZ", dcmd_xz },
     { "UNXZ", dcmd_unxz }, { "TAR", dcmd_tar }, { "MOUNTIMAGE", dcmd_mountimage },
     { "UNMOUNT", dcmd_unmount }, { "DISMOUNT", dcmd_unmount }, { "DTINFO", dcmd_dtinfo },

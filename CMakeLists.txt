@@ -1526,7 +1526,26 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(mesa3ddemo_m68k ALL DEPENDS ${MESA3DDEMO_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN})
+        set(AIXPACKER_BIN ${CMAKE_BINARY_DIR}/aixpacker)
+        add_custom_command(
+            OUTPUT ${AIXPACKER_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aixpacker
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aixpacker_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_std.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_lha_rar.c
+                    -lz -lbz2 -llzma -lzstd -lm
+                    -o ${AIXPACKER_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIXPACKER_BIN} ${AIXPACKER_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIXPACKER_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixpacker/aixpacker.h
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aixpacker_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_std.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_lha_rar.c
+        )
+        add_custom_target(aixpacker_m68k ALL DEPENDS ${AIXPACKER_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN} ${AIXPACKER_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

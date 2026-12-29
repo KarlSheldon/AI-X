@@ -412,7 +412,7 @@ def main():
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
-                       "amigithub", "mesa3ddemo"):
+                       "amigithub", "mesa3ddemo", "aixpacker"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -462,6 +462,15 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("mesa3ddemo", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "aixpacker")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("AiXPacker", "lha", "lhz", "lzh", "zip", "unzip",
+                           "7zip", "7z", "rar", "unrar", "dms", "powerpacker",
+                           "pp", "pp20", "xpk"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("aixpacker", sp)
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
             c_dir = os.path.join(sys_dir, "C")
             os.makedirs(c_dir, exist_ok=True)
