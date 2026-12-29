@@ -1604,6 +1604,7 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "MEmacs") == 0 || wb_stricmp(app_name, "MicroEmacs") == 0 || wb_stricmp(app_name, "Emacs") == 0) { wb_app_memacs(arg); return; }
     if (wb_stricmp(app_name, "WBMenuPrefs") == 0 || wb_stricmp(app_name, "MenuEditor") == 0 || wb_stricmp(app_name, "WBMenuEdit") == 0) { wb_app_wbmenuprefs(arg); return; }
     if (wb_stricmp(app_name, "GitHub") == 0 || wb_stricmp(app_name, "AiXGitHub") == 0 || wb_stricmp(app_name, "AmiGitHub") == 0) { wb_app_github(arg); return; }
+    if (wb_stricmp(app_name, "AiXOpus") == 0 || wb_stricmp(app_name, "DOpus") == 0 || wb_stricmp(app_name, "Opus") == 0 || wb_stricmp(app_name, "FileManager") == 0) { wb_app_aixopus(arg); return; }
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }

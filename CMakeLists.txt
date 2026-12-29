@@ -1545,7 +1545,27 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(aixpacker_m68k ALL DEPENDS ${AIXPACKER_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN} ${AIXPACKER_BIN})
+        set(AIXOPUS_BIN ${CMAKE_BINARY_DIR}/aixopus)
+        add_custom_command(
+            OUTPUT ${AIXOPUS_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aixopus
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${AIXOPUS_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIXOPUS_BIN} ${AIXOPUS_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIXOPUS_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixopus/opus.h
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aixopus_m68k ALL DEPENDS ${AIXOPUS_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN} ${AIXPACKER_BIN} ${AIXOPUS_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

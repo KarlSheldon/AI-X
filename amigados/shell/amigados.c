@@ -1772,6 +1772,7 @@ extern int cmd_memprefs(const char *);
 extern int cmd_wbmenuprefs(const char *);
 extern int cmd_github(const char *);
 extern int cmd_mesa3ddemo(const char *);
+extern int cmd_aixopus(const char *);
 extern int cmd_aixpacker(const char *);
 extern int cmd_lha_cli(const char *);
 extern int cmd_lhz_cli(const char *);
@@ -1874,6 +1875,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "WAITFORPORT", rx_cli_waitforport },
     { "WBMENUPREFS", cmd_wbmenuprefs }, { "MENUEDITOR", cmd_wbmenuprefs }, { "WBMENUEDIT", cmd_wbmenuprefs },
     { "GITHUB", cmd_github }, { "AIXGITHUB", cmd_github }, { "AMIGITHUB", cmd_github },
+    { "AIXOPUS", cmd_aixopus }, { "DOPUS", cmd_aixopus }, { "OPUS", cmd_aixopus }, { "FILEMANAGER", cmd_aixopus },
     { "MESA3DDEMO", cmd_mesa3ddemo }, { "GLDEMO", cmd_mesa3ddemo },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }

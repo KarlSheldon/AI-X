@@ -161,6 +161,7 @@ void wb_app_pascalsprites(const char *arg);
 void wb_app_memacs(const char *arg);
 void wb_app_wbmenuprefs(const char *arg);
 void wb_app_github(const char *arg);
+void wb_app_aixopus(const char *arg);
 
 /* Dynamic Workbench Menu Engine (ENV:Sys/wbmenus.cfg & ENVARC:Sys/wbmenus.cfg) */
 int  wb_desktop_reload_menus(void);
