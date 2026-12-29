@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "aw_common.h"
+#include "aw_media.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -145,6 +146,7 @@ void aw_tab_clear_doc(aw_tab_t *tab) {
     free(tab->forms);
     tab->forms = NULL;
     tab->form_count = 0;
+    aw_tab_clear_media(tab);
     tab->focused_field = -1;
     aw_arena_free(&tab->doc_arena);
     tab->content_h = 0;
@@ -2402,6 +2404,12 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
                     case 6:
                         if (strncasecmp(ns, "height", 6) == 0) dn->height_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "action", 6) == 0) dn->action_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "poster", 6) == 0) dn->value_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "srcset", 6) == 0 && !dn->src) {
+                            size_t ul = 0;
+                            while (ul < vl && vs[ul] != ' ' && vs[ul] != ',') ul++;
+                            if (ul > 0) dn->src = aw_arena_strdup_n(&tab->doc_arena, vs, ul);
+                        }
                         else if (is_form && strncasecmp(ns, "method", 6) == 0) { meth_ptr = vs; meth_len = vl; }
                         break;
                     case 7:
@@ -3580,15 +3588,147 @@ static int aw_load_node_image(aw_layout_ctx_t *lc, const aw_dom_node_t *dn, int 
     if (lc->img_deadline_ms && (int32_t)(lc->img_deadline_ms - aw_parse_now_ms()) <= 0) return -1;
     lc->img_fetched++;
     aw_net_resp_t ir;
+    uint32_t ti0 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
     if (aw_net_fetch_sub(lc->app, full, &ir) == 0 && ir.body && ir.body_len > 0) {
+        uint32_t ti1 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
+        /* Try multi-frame animated GIF87a/89a or animated WebP first */
+        if (ir.body_len >= 14 && (memcmp(ir.body, "GIF87a", 6) == 0 || memcmp(ir.body, "GIF89a", 6) == 0)) {
+            aw_anim_frame_t *frames = NULL; int fc = 0, fw = 0, fh = 0;
+            if (aw_dec_gif_anim(ir.body, ir.body_len, &frames, &fc, &fw, &fh) == 0 && frames && fc > 0) {
+                ci = aw_img_cache_put_anim(lc->app, full, frames, fc, fw, fh);
+                if (ci >= 0) { *out_w = lc->app->img_cache[ci].w; *out_h = lc->app->img_cache[ci].h; }
+                if (lc->app->perf_stats) { fprintf(stderr, "[AW-IMG] %s net=%ums dec=%ums fc=%d\n", full, (unsigned)(ti1-ti0), (unsigned)(aw_parse_now_ms()-ti1), fc); fflush(stderr); }
+                aw_net_resp_free(&ir);
+                return ci;
+            }
+        }
+        if (ir.body_len >= 20 && memcmp(ir.body, "RIFF", 4) == 0 && memcmp(ir.body + 8, "WEBP", 4) == 0) {
+            aw_anim_frame_t *frames = NULL; int fc = 0, fw = 0, fh = 0;
+            if (aw_dec_webp_anim(ir.body, ir.body_len, &frames, &fc, &fw, &fh) == 0 && frames && fc > 1) {
+                ci = aw_img_cache_put_anim(lc->app, full, frames, fc, fw, fh);
+                if (ci >= 0) { *out_w = lc->app->img_cache[ci].w; *out_h = lc->app->img_cache[ci].h; }
+                if (lc->app->perf_stats) { fprintf(stderr, "[AW-IMG] %s net=%ums dec=%ums fc=%d\n", full, (unsigned)(ti1-ti0), (unsigned)(aw_parse_now_ms()-ti1), fc); fflush(stderr); }
+                aw_net_resp_free(&ir);
+                return ci;
+            }
+        }
         uint32_t *argb = NULL; int iw = 0, ih = 0;
         if (aw_decode_image_bytes(ir.body, ir.body_len, full, &argb, &iw, &ih) == 0 && argb) {
             ci = aw_img_cache_put(lc->app, full, argb, iw, ih);
             if (ci >= 0) { *out_w = lc->app->img_cache[ci].w; *out_h = lc->app->img_cache[ci].h; }
         }
+        if (lc->app->perf_stats) { fprintf(stderr, "[AW-IMG] %s net=%ums dec=%ums ci=%d (%dx%d)\n", full, (unsigned)(ti1-ti0), (unsigned)(aw_parse_now_ms()-ti1), ci, *out_w, *out_h); fflush(stderr); }
     }
     aw_net_resp_free(&ir);
     return ci;
+}
+
+static void aw_layout_media(aw_layout_ctx_t *lc, int node_idx, const aw_css_style_t *st, uint8_t kind) {
+    aw_tab_t *tab = lc->tab;
+    aw_dom_node_t *dn = &tab->nodes[node_idx];
+    if (tab->media_count >= AW_MAX_MEDIA) return;
+
+    /* Resolve src attribute OR best child <source src="..." type="..."> */
+    const char *raw_src = (dn->src && dn->src[0]) ? dn->src : NULL;
+    if (!raw_src) {
+        const char *fallback_src = NULL;
+        for (int c = dn->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            aw_dom_node_t *cn = &tab->nodes[c];
+            if (!cn->is_text && cn->tag && strcasecmp(cn->tag, "source") == 0 && cn->src && cn->src[0]) {
+                if (!fallback_src) fallback_src = cn->src;
+                const char *tp = cn->script_type ? cn->script_type : "";
+                if (kind == AW_MEDIA_VIDEO &&
+                    (strcasestr(tp, "mp4") || strcasestr(tp, "webm") ||
+                     strcasestr(cn->src, ".mp4") || strcasestr(cn->src, ".webm"))) {
+                    raw_src = cn->src; break;
+                }
+                if (kind == AW_MEDIA_AUDIO &&
+                    (strcasestr(tp, "mpeg") || strcasestr(tp, "mp3") || strcasestr(tp, "flac") ||
+                     strcasestr(tp, "ogg") || strcasestr(tp, "wav") ||
+                     strcasestr(cn->src, ".mp3") || strcasestr(cn->src, ".flac") ||
+                     strcasestr(cn->src, ".ogg") || strcasestr(cn->src, ".wav"))) {
+                    raw_src = cn->src; break;
+                }
+            }
+        }
+        if (!raw_src) raw_src = fallback_src;
+    }
+
+    int mi = tab->media_count++;
+    aw_media_slot_t *ms = &tab->media[mi];
+    memset(ms, 0, sizeof(*ms));
+    ms->used = true;
+    ms->kind = kind;
+    ms->poster_idx = -1;
+    ms->loop = true;
+    if (raw_src && raw_src[0]) {
+        aw_resolve_url(tab->url, raw_src, ms->src, sizeof(ms->src));
+    }
+    if (dn->value_attr && dn->value_attr[0]) {
+        char pfull[AW_MAX_URL];
+        aw_resolve_url(tab->url, dn->value_attr, pfull, sizeof(pfull));
+        int pi = aw_img_cache_get(lc->app, pfull);
+        if (pi < 0 && lc->img_fetched < lc->max_imgs) {
+            lc->img_fetched++;
+            aw_net_resp_t pr;
+            if (aw_net_fetch_sub(lc->app, pfull, &pr) == 0 && pr.body && pr.body_len > 0) {
+                uint32_t *pargb = NULL; int pw = 0, ph = 0;
+                if (aw_decode_image_bytes(pr.body, pr.body_len, pfull, &pargb, &pw, &ph) == 0 && pargb) {
+                    pi = aw_img_cache_put(lc->app, pfull, pargb, pw, ph);
+                }
+            }
+            aw_net_resp_free(&pr);
+        }
+        ms->poster_idx = pi;
+    }
+    if (ms->src[0]) {
+        aw_net_resp_t mr;
+        uint32_t tm0 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
+        if (aw_net_fetch_sub(lc->app, ms->src, &mr) == 0 && mr.body && mr.body_len > 0) {
+            uint32_t tm1 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
+            int mrc = aw_media_load_bytes(ms->src, mr.body, mr.body_len, ms);
+            if (lc->app->perf_stats) {
+                fprintf(stderr, "[AW-MEDIA] %s net=%ums dec=%ums rc=%d dt=%s vc=%s ac=%s %dx%d fc=%d pcm=%lu\n",
+                        ms->src, (unsigned)(tm1-tm0), (unsigned)(aw_parse_now_ms()-tm1), mrc,
+                        ms->dt_name, ms->vcodec, ms->acodec, ms->orig_w, ms->orig_h, ms->frame_count, (unsigned long)ms->pcm16_frames);
+                fflush(stderr);
+            }
+        }
+        aw_net_resp_free(&mr);
+    }
+    if (ms->duration_ms == 0) ms->duration_ms = 1000U;
+    if (!ms->dt_name[0] && ms->src[0]) {
+        const char *dot = strrchr(ms->src, '.');
+        if (dot) snprintf(ms->dt_name, sizeof(ms->dt_name), "%s", dot + 1);
+    }
+
+    aw_inline_flush(lc);
+    int avail = aw_eff_right(lc) - aw_eff_left(lc);
+    int bw = (kind == AW_MEDIA_VIDEO) ? 320 : 340;
+    if (dn->width_attr && atoi(dn->width_attr) > 0) bw = atoi(dn->width_attr);
+    if (st->width_px > 0) bw = st->width_px;
+    if (bw > avail) bw = avail;
+    if (bw < 180) bw = avail < 180 ? avail : 180;
+    int bh = (kind == AW_MEDIA_VIDEO) ? 210 : 76;
+    if (kind == AW_MEDIA_VIDEO && ms->orig_w > 0 && ms->orig_h > 0 && !(st->height_px > 0)) {
+        bh = (bw * ms->orig_h) / ms->orig_w + 28;
+        if (bh < 120) bh = 120;
+        if (bh > 320) bh = 320;
+    }
+    if (dn->height_attr && atoi(dn->height_attr) > 0) bh = atoi(dn->height_attr);
+    if (st->height_px > 0) bh = st->height_px;
+    if (st->mar_top > 0) lc->cur_y += st->mar_top;
+    int bx = aw_eff_left(lc);
+    if (lc->align == 1 && bw < avail) bx += (avail - bw) / 2;
+    aw_layout_box_t *b = aw_push_box(lc->app, tab, bx, lc->cur_y, bw, bh, node_idx);
+    if (b) {
+        b->flags |= AW_BOX_IS_MEDIA;
+        b->img_idx = (int16_t)mi;
+        b->clip_x0 = lc->clip_x0; b->clip_y0 = lc->clip_y0;
+        b->clip_x1 = lc->clip_x1; b->clip_y1 = lc->clip_y1;
+    }
+    lc->cur_y += bh + (st->mar_bottom > 0 ? st->mar_bottom : 6);
+    if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
 }
 
 static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw_css_style_t *st) {
@@ -4283,6 +4423,41 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
         if (!(st->font_flags & AW_FONT_NO_UNDERLINE)) lc->font_flags |= AW_FONT_UNDERLINE;
     }
 
+    /* HTML5 <video>, <audio>, and <picture> elements */
+    if (strcasecmp(tag, "video") == 0) {
+        aw_layout_media(lc, node_idx, st, AW_MEDIA_VIDEO);
+        goto restore;
+    }
+    if (strcasecmp(tag, "audio") == 0) {
+        aw_layout_media(lc, node_idx, st, AW_MEDIA_AUDIO);
+        goto restore;
+    }
+    if (strcasecmp(tag, "picture") == 0) {
+        const char *best_src = NULL;
+        int img_child = -1;
+        for (int c = dn->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            aw_dom_node_t *cn = &tab->nodes[c];
+            if (cn->is_text || !cn->tag) continue;
+            if (strcasecmp(cn->tag, "source") == 0 && cn->src && cn->src[0]) {
+                const char *tp = cn->script_type ? cn->script_type : "";
+                if (!best_src || strcasestr(tp, "webp") || strcasestr(tp, "svg") ||
+                    strcasestr(tp, "png") || strcasestr(tp, "gif")) {
+                    best_src = cn->src;
+                }
+            } else if (strcasecmp(cn->tag, "img") == 0) {
+                img_child = c;
+            }
+        }
+        if (img_child >= 0) {
+            const char *saved = tab->nodes[img_child].src;
+            if (best_src) tab->nodes[img_child].src = best_src;
+            aw_layout_node(lc, img_child, depth + 1);
+            tab->nodes[img_child].src = saved;
+        }
+        goto restore;
+    }
+    if (strcasecmp(tag, "source") == 0) goto restore;
+
     /* Inline replaced elements / form controls */
     if (strcasecmp(tag, "img") == 0 || strcasecmp(tag, "svg") == 0 ||
         strcasecmp(tag, "input") == 0 || strcasecmp(tag, "button") == 0 ||
@@ -4618,12 +4793,17 @@ static void aw_collect_image_urls(aw_tab_t *tab, int node_idx, const char **urls
     const aw_dom_node_t *n = &tab->nodes[node_idx];
     if (n->is_text) return;
     if (n->comp.display == AW_DISP_NONE || (n->tag && aw_is_skip_tag(n->tag))) return;
-    if (n->tag && strcasecmp(n->tag, "img") == 0 && !aw_is_spacer_img(n) &&
-        strncasecmp(n->src, "data:", 5) != 0) {
-        char full[AW_MAX_URL];
-        aw_resolve_url(tab->url, n->src, full, sizeof(full));
-        if (strncasecmp(full, "http://", 7) == 0 || strncasecmp(full, "https://", 8) == 0) {
-            urls[(*cnt)++] = aw_arena_strdup(&tab->layout_arena, full);
+    if (n->tag && n->src && n->src[0] && strncasecmp(n->src, "data:", 5) != 0) {
+        bool want = false;
+        if (strcasecmp(n->tag, "img") == 0 && !aw_is_spacer_img(n)) want = true;
+        else if (strcasecmp(n->tag, "source") == 0 || strcasecmp(n->tag, "video") == 0 ||
+                 strcasecmp(n->tag, "audio") == 0) want = true;
+        if (want) {
+            char full[AW_MAX_URL];
+            aw_resolve_url(tab->url, n->src, full, sizeof(full));
+            if (strncasecmp(full, "http://", 7) == 0 || strncasecmp(full, "https://", 8) == 0) {
+                urls[(*cnt)++] = aw_arena_strdup(&tab->layout_arena, full);
+            }
         }
     }
     for (int c = n->first_child; c >= 0 && *cnt < max_cnt; c = tab->nodes[c].next_sibling) {
@@ -4647,7 +4827,7 @@ void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w) {
     if (body < 0) body = 0;
     uint32_t t1 = aw_parse_now_ms();
 
-    /* Prefetch visible cross-origin HTTP(S) page images (capped at 16) */
+    /* Prefetch visible HTTP(S) page images & media (capped at 16) */
     int max_imgs = (app && app->max_page_imgs > 0) ? app->max_page_imgs : 16;
     if (max_imgs > 16) max_imgs = 16;
     if (app && max_imgs > 0) {
@@ -4670,7 +4850,11 @@ void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w) {
     lc.cur_y = 8;
     lc.max_y = 8;
     lc.max_imgs = max_imgs;
-    lc.img_deadline_ms = t2 + 14000U;
+    bool is_local_page = (tab->url[0] && (strncasecmp(tab->url, "file://", 7) == 0 ||
+                          strstr(tab->url, "://10.0.2.2") != NULL ||
+                          strstr(tab->url, "://127.0.0.1") != NULL ||
+                          strstr(tab->url, "://localhost") != NULL));
+    lc.img_deadline_ms = t2 + (is_local_page ? 120000U : 14000U);
     lc.fg = tab->page_fg;
     lc.font_px = 14;
     aw_layout_node(&lc, body, 0);

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "aw_common.h"
+#include "aw_media.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -204,7 +205,14 @@ static void aw_img_free_slot(aw_app_t *app, int i) {
             app->img_cache_bytes -= app->img_cache[i].bytes;
         else
             app->img_cache_bytes = 0;
-        free(app->img_cache[i].argb);
+        if (app->img_cache[i].anim_frames && app->img_cache[i].anim_count > 0) {
+            for (int f = 0; f < app->img_cache[i].anim_count; f++) {
+                free(app->img_cache[i].anim_frames[f].argb);
+            }
+            free(app->img_cache[i].anim_frames);
+        } else {
+            free(app->img_cache[i].argb);
+        }
         app->img_cache[i].argb = NULL;
     }
     free(app->img_cache[i].key);
@@ -214,6 +222,10 @@ static void aw_img_free_slot(aw_app_t *app, int i) {
     app->img_cache[i].bytes = 0;
     app->img_cache[i].last_tick = 0;
     app->img_cache[i].opaque = false;
+    app->img_cache[i].anim_count = 0;
+    app->img_cache[i].anim_cur = 0;
+    app->img_cache[i].anim_next_ms = 0;
+    app->img_cache[i].anim_frames = NULL;
 }
 
 void aw_img_cache_clear(aw_app_t *app) {
@@ -224,6 +236,85 @@ void aw_img_cache_clear(aw_app_t *app) {
         }
     }
     app->img_cache_bytes = 0;
+}
+
+int aw_img_cache_put_anim(aw_app_t *app, const char *key, aw_anim_frame_t *frames,
+                          int count, int w, int h) {
+    if (!app || !key || !frames || count <= 0 || w <= 0 || h <= 0) {
+        if (frames) {
+            for (int i = 0; i < count; i++) free(frames[i].argb);
+            free(frames);
+        }
+        return -1;
+    }
+    if (count == 1) {
+        uint32_t *single = frames[0].argb;
+        int fw = frames[0].w ? (int)frames[0].w : w;
+        int fh = frames[0].h ? (int)frames[0].h : h;
+        free(frames);
+        return aw_img_cache_put(app, key, single, fw, fh);
+    }
+    size_t total_bytes = 0;
+    for (int i = 0; i < count; i++) {
+        total_bytes += (size_t)frames[i].w * (size_t)frames[i].h * 4U;
+    }
+    size_t budget = app->img_cache_budget ? app->img_cache_budget : AW_IMG_CACHE_DEF;
+    if (total_bytes > budget) {
+        uint32_t *single = frames[0].argb;
+        int fw = frames[0].w ? (int)frames[0].w : w;
+        int fh = frames[0].h ? (int)frames[0].h : h;
+        for (int i = 1; i < count; i++) free(frames[i].argb);
+        free(frames);
+        return aw_img_cache_put(app, key, single, fw, fh);
+    }
+    while (app->img_cache_bytes + total_bytes > budget) {
+        int victim = -1;
+        uint32_t oldest = UINT32_MAX;
+        for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].argb && app->img_cache[i].last_tick < oldest) {
+                oldest = app->img_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        if (victim < 0) break;
+        aw_img_free_slot(app, victim);
+        app->img_cache_evictions++;
+    }
+    int slot = -1;
+    for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+        if (!app->img_cache[i].argb) { slot = i; break; }
+    }
+    if (slot < 0) {
+        int victim = 0;
+        uint32_t oldest = app->img_cache[0].last_tick;
+        for (int i = 1; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].last_tick < oldest) {
+                oldest = app->img_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        aw_img_free_slot(app, victim);
+        app->img_cache_evictions++;
+        slot = victim;
+    }
+    app->img_cache[slot].key = strdup(key);
+    if (!app->img_cache[slot].key) {
+        for (int i = 0; i < count; i++) free(frames[i].argb);
+        free(frames);
+        return -1;
+    }
+    app->img_cache[slot].argb = frames[0].argb;
+    app->img_cache[slot].w = (int)frames[0].w;
+    app->img_cache[slot].h = (int)frames[0].h;
+    app->img_cache[slot].bytes = total_bytes;
+    app->img_cache[slot].last_tick = ++app->img_cache_tick;
+    app->img_cache[slot].opaque = false;
+    app->img_cache[slot].anim_count = count;
+    app->img_cache[slot].anim_cur = 0;
+    app->img_cache[slot].anim_next_ms = aw_ren_now_ms() + (uint32_t)(frames[0].delay_ms ? frames[0].delay_ms : 100);
+    app->img_cache[slot].anim_frames = frames;
+    app->img_cache_bytes += total_bytes;
+    return slot;
 }
 
 int aw_img_cache_get(aw_app_t *app, const char *key) {
@@ -892,19 +983,6 @@ static int aw_dec_jpeg(const uint8_t *d, size_t len, uint32_t **out, int *ow, in
     return 0;
 }
 
-static int aw_dec_webp(const uint8_t *d, size_t len, uint32_t **out, int *ow, int *oh) {
-    int w = 0, h = 0;
-    if (!WebPGetInfo(d, len, &w, &h) || w <= 0 || h <= 0 || w > 4096 || h > 4096) return -1;
-    size_t sz = (size_t)w * (size_t)h * 4U;
-    uint8_t *buf = (uint8_t *)malloc(sz);
-    if (!buf) return -1;
-    if (!WebPDecodeRGBAInto(d, len, buf, sz, w * 4)) { free(buf); return -1; }
-    aw_swizzle_rgba_to_argb_inplace(buf, (size_t)w * (size_t)h);
-    uint32_t *argb = (uint32_t *)buf;
-    aw_downscale_argb_inplace(&argb, &w, &h, AW_IMG_MAX_W, AW_IMG_MAX_H);
-    *out = argb; *ow = w; *oh = h;
-    return 0;
-}
 
 int aw_decode_svg_bytes(const char *svg_text, uint32_t **out_argb, int *out_w, int *out_h) {
     if (!svg_text) return -1;
@@ -1215,24 +1293,37 @@ int aw_decode_data_uri_image(aw_app_t *app, const char *uri, int *out_w, int *ou
 
 int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
                           uint32_t **out_argb, int *out_w, int *out_h) {
-    (void)hint;
     if (!data || len < 8) return -1;
+    /* Auto-gunzip SVGZ (or any gzipped SVG) before checking headers */
+    if (len >= 18 && data[0] == 0x1FU && data[1] == 0x8BU) {
+        uint8_t *raw = NULL; size_t rlen = 0;
+        if (aw_gunzip_bytes(data, len, &raw, &rlen) == 0 && raw) {
+            int rc = -1;
+            if (aw_buf_contains_svg(raw, rlen)) {
+                rc = aw_decode_svg_bytes((const char *)raw, out_argb, out_w, out_h);
+            } else {
+                rc = aw_decode_image_bytes(raw, rlen, hint, out_argb, out_w, out_h);
+            }
+            free(raw);
+            if (rc == 0) return 0;
+        }
+    }
     if (memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0) return aw_dec_png(data, len, out_argb, out_w, out_h);
     if (data[0] == 0xFF && data[1] == 0xD8) return aw_dec_jpeg(data, len, out_argb, out_w, out_h);
     if (len >= 12 && memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WEBP", 4) == 0)
-        return aw_dec_webp(data, len, out_argb, out_w, out_h);
+        return aw_dec_webp_fast(data, len, out_argb, out_w, out_h);
     if (memcmp(data, "GIF87a", 6) == 0 || memcmp(data, "GIF89a", 6) == 0)
         return aw_dec_gif(data, len, out_argb, out_w, out_h);
     if (data[0] == 'B' && data[1] == 'M')
         return aw_dec_bmp(data, len, out_argb, out_w, out_h);
-    /* ICO container with embedded PNG or DIB */
+    /* TIFF (little-endian II* or big-endian MM*) */
+    if ((data[0] == 'I' && data[1] == 'I' && data[2] == 0x2A && data[3] == 0x00) ||
+        (data[0] == 'M' && data[1] == 'M' && data[2] == 0x00 && data[3] == 0x2A)) {
+        if (aw_dec_tiff(data, len, out_argb, out_w, out_h) == 0) return 0;
+    }
+    /* ICO container with embedded PNG or BMP/DIB + AND mask */
     if (len >= 22 && data[0] == 0 && data[1] == 0 && data[2] == 1 && data[3] == 0) {
-        uint32_t ioff = (uint32_t)data[18] | ((uint32_t)data[19] << 8) | ((uint32_t)data[20] << 16) | ((uint32_t)data[21] << 24);
-        uint32_t isz  = (uint32_t)data[14] | ((uint32_t)data[15] << 8) | ((uint32_t)data[16] << 16) | ((uint32_t)data[17] << 24);
-        if (ioff < len && isz >= 8 && ioff + isz <= len) {
-            if (memcmp(data + ioff, "\x89PNG\r\n\x1a\n", 8) == 0)
-                return aw_dec_png(data + ioff, isz, out_argb, out_w, out_h);
-        }
+        if (aw_dec_ico(data, len, out_argb, out_w, out_h) == 0) return 0;
     }
     if (aw_buf_contains_svg(data, len)) {
         char *tmp = (char *)malloc(len + 1U);
@@ -1243,7 +1334,8 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
         free(tmp);
         return rc;
     }
-    return -1;
+    /* Fallback: delegate to Kickstart datatypes.library v47.4 (ILBM, QOI, TGA, PNM, PCX, PICT, ICNS, KOALA, XPM, etc.) */
+    return aw_dt_decode_picture_mem(hint, data, len, out_argb, out_w, out_h);
 }
 
 int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
@@ -1258,7 +1350,7 @@ int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
             if (i1 > tab->box_count) i1 = tab->box_count;
             for (int i = i1 - 1; i >= i0; i--) {
                 aw_layout_box_t *b = &tab->boxes[i];
-                if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
+                if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK | AW_BOX_IS_MEDIA)) &&
                     vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
                     return i;
                 }
@@ -1268,7 +1360,7 @@ int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
     }
     for (int i = tab->box_count - 1; i >= 0; i--) {
         aw_layout_box_t *b = &tab->boxes[i];
-        if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
+        if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK | AW_BOX_IS_MEDIA)) &&
             vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
             return i;
         }
@@ -1976,6 +2068,115 @@ void aw_render_frame(aw_app_t *app) {
                 }
                 aw_draw_text_ex(fb, W, H, lx, by, lbl, fs, b->fg, b->font_flags,
                                 b->w - 6, cx0, cy0, cx1, cy1, b->letter_spacing);
+            } else if ((b->flags & AW_BOX_IS_MEDIA) && b->img_idx >= 0 && b->img_idx < tab->media_count) {
+                aw_media_slot_t *ms = &tab->media[b->img_idx];
+                int bx = b->x, bw = b->w, bh = b->h;
+                int ctrl_h = 28;
+                aw_fill_rrect_rad(fb, W, H, bx, dy, bw, bh, 8, 0xFF0F172AU, cx0, cy0, cx1, cy1);
+                aw_draw_rrect_rad(fb, W, H, bx, dy, bw, bh, 8, 1, 0xFF334155U, AW_BSTYLE_SOLID, cx0, cy0, cx1, cy1);
+                if (ms->kind == AW_MEDIA_VIDEO) {
+                    int vh = bh - ctrl_h;
+                    if (vh < 24) vh = 24;
+                    if (ms->frames && ms->frame_count > 0 && ms->frame_cur >= 0 && ms->frame_cur < ms->frame_count &&
+                        ms->frames[ms->frame_cur].argb) {
+                        aw_anim_frame_t *fr = &ms->frames[ms->frame_cur];
+                        aw_blit_img_scaled_clip(fb, W, H, bx + 2, dy + 2, bw - 4, vh - 2,
+                                                fr->argb, (int)fr->w, (int)fr->h, true,
+                                                cx0, cy0, cx1, cy1);
+                    } else if (ms->poster_idx >= 0 && ms->poster_idx < AW_IMG_CACHE_SLOTS && app->img_cache[ms->poster_idx].argb) {
+                        aw_img_entry_t *pm = &app->img_cache[ms->poster_idx];
+                        aw_blit_img_scaled_clip(fb, W, H, bx + 2, dy + 2, bw - 4, vh - 2,
+                                                pm->argb, pm->w, pm->h, pm->opaque,
+                                                cx0, cy0, cx1, cy1);
+                    } else {
+                        char vinfo[96];
+                        snprintf(vinfo, sizeof(vinfo), "%s  %dx%d",
+                                 ms->vcodec[0] ? ms->vcodec : "Video", ms->orig_w, ms->orig_h);
+                        aw_draw_text_ex(fb, W, H, bx + 16, dy + vh / 2 + 4, vinfo, 13, 0xFF94A3B8U,
+                                        AW_FONT_BOLD, bw - 32, cx0, cy0, cx1, cy1, 0);
+                    }
+                    /* Codec pill badge top-right */
+                    char cbadge[48];
+                    snprintf(cbadge, sizeof(cbadge), "%s/%s",
+                             ms->vcodec[0] ? ms->vcodec : "VID", ms->dt_name[0] ? ms->dt_name : "media");
+                    int cbw = aw_measure_text(cbadge, strlen(cbadge), 9, AW_FONT_BOLD) + 12;
+                    if (cbw < bw - 16) {
+                        aw_fill_rrect_rad(fb, W, H, bx + bw - cbw - 6, dy + 6, cbw, 16, 8, 0xCC0284C7U, cx0, cy0, cx1, cy1);
+                        aw_draw_text_ex(fb, W, H, bx + bw - cbw, dy + 17, cbadge, 9, 0xFFFFFFFFU,
+                                        AW_FONT_BOLD, cbw - 6, cx0, cy0, cx1, cy1, 0);
+                    }
+                } else {
+                    /* Audio player top metadata + waveform bar */
+                    char atitle[140];
+                    if (ms->title[0] && ms->artist[0])
+                        snprintf(atitle, sizeof(atitle), "%s - %s", ms->artist, ms->title);
+                    else if (ms->title[0])
+                        snprintf(atitle, sizeof(atitle), "%s", ms->title);
+                    else {
+                        const char *sl = strrchr(ms->src, '/');
+                        snprintf(atitle, sizeof(atitle), "%s", sl ? sl + 1 : (ms->src[0] ? ms->src : "Audio"));
+                    }
+                    aw_draw_text_ex(fb, W, H, bx + 12, dy + 18, atitle, 11, 0xFFE2E8F0U,
+                                    AW_FONT_BOLD, bw - 120, cx0, cy0, cx1, cy1, 0);
+                    char cbadge[48];
+                    snprintf(cbadge, sizeof(cbadge), "%s %luHz",
+                             ms->acodec[0] ? ms->acodec : (ms->dt_name[0] ? ms->dt_name : "AUD"),
+                             (unsigned long)(ms->pcm_rate ? ms->pcm_rate : 0));
+                    int cbw = aw_measure_text(cbadge, strlen(cbadge), 9, AW_FONT_BOLD) + 10;
+                    aw_fill_rrect_rad(fb, W, H, bx + bw - cbw - 8, dy + 6, cbw, 15, 7, 0xFF1E3A5FU, cx0, cy0, cx1, cy1);
+                    aw_draw_text_ex(fb, W, H, bx + bw - cbw - 3, dy + 16, cbadge, 9, 0xFF7DD3FCU,
+                                    AW_FONT_BOLD, cbw - 4, cx0, cy0, cx1, cy1, 0);
+                    /* Compact PCM waveform preview */
+                    int wy = dy + 24, wh = bh - ctrl_h - 26;
+                    if (wh >= 8) {
+                        int nbars = (bw - 24) / 4;
+                        if (nbars > 64) nbars = 64;
+                        if (nbars < 8) nbars = 8;
+                        for (int bi = 0; bi < nbars; bi++) {
+                            int amp = 2 + ((bi * 7 + (ms->playing ? (int)(ms->pos_ms / 80U) : 0)) % (wh > 4 ? wh - 3 : 2));
+                            if (ms->pcm16 && ms->pcm16_frames > 0) {
+                                uint32_t idx = (uint32_t)(((uint64_t)bi * ms->pcm16_frames) / (uint32_t)nbars) * (uint32_t)(ms->pcm_ch ? ms->pcm_ch : 1);
+                                int s = (int)ms->pcm16[idx];
+                                if (s < 0) s = -s;
+                                amp = 2 + (s * (wh - 2)) / 32768;
+                                if (amp > wh) amp = wh;
+                            }
+                            uint32_t bcol = (ms->duration_ms > 0 && (uint32_t)(bi * 100 / nbars) <= (uint32_t)((uint64_t)ms->pos_ms * 100ULL / ms->duration_ms))
+                                            ? 0xFF38BDF8U : 0xFF334155U;
+                            aw_fill_rect_clip(fb, W, H, bx + 12 + bi * 4, wy + wh - amp, 2, amp, bcol, cx0, cy0, cx1, cy1);
+                        }
+                    }
+                }
+                /* Bottom transport control bar */
+                int cby = dy + bh - ctrl_h;
+                aw_fill_rect_clip(fb, W, H, bx + 1, cby, bw - 2, ctrl_h - 1, 0xFF1E293BU, cx0, cy0, cx1, cy1);
+                aw_fill_rect_clip(fb, W, H, bx + 1, cby, bw - 2, 1, 0xFF334155U, cx0, cy0, cx1, cy1);
+                /* Play/Pause button */
+                aw_fill_rrect_rad(fb, W, H, bx + 6, cby + 4, 26, 20, 5, ms->playing ? 0xFF0284C7U : 0xFF2563EBU, cx0, cy0, cx1, cy1);
+                aw_draw_text_ex(fb, W, H, bx + (ms->playing ? 12 : 15), cby + 18,
+                                ms->playing ? "||" : ">", 11, 0xFFFFFFFFU, AW_FONT_BOLD, 20, cx0, cy0, cx1, cy1, 0);
+                /* Seek track */
+                int sx0 = bx + 40, sw_bar = bw - 148;
+                if (sw_bar < 32) sw_bar = 32;
+                int sy_bar = cby + 11;
+                aw_fill_rrect_rad(fb, W, H, sx0, sy_bar, sw_bar, 6, 3, 0xFF0F172AU, cx0, cy0, cx1, cy1);
+                int prog_w = (ms->duration_ms > 0)
+                             ? (int)(((uint64_t)ms->pos_ms * (uint64_t)sw_bar) / ms->duration_ms) : 0;
+                if (prog_w > sw_bar) prog_w = sw_bar;
+                if (prog_w > 0) aw_fill_rrect_rad(fb, W, H, sx0, sy_bar, prog_w, 6, 3, 0xFF38BDF8U, cx0, cy0, cx1, cy1);
+                /* Time readout */
+                char tstr[32];
+                uint32_t ps = ms->pos_ms / 1000U;
+                uint32_t ds = ms->duration_ms ? ((ms->duration_ms + 500U) / 1000U) : 0U;
+                if (ms->duration_ms > 0 && ds == 0U) ds = 1U;
+                snprintf(tstr, sizeof(tstr), "%u:%02u/%u:%02u", ps / 60U, ps % 60U, ds / 60U, ds % 60U);
+                aw_draw_text_ex(fb, W, H, sx0 + sw_bar + 8, cby + 17, tstr, 9, 0xFFCBD5E1U,
+                                AW_FONT_MONO, 64, cx0, cy0, cx1, cy1, 0);
+                /* Mute button */
+                aw_fill_rrect_rad(fb, W, H, bx + bw - 34, cby + 4, 28, 20, 5,
+                                  ms->muted ? 0xFF991B1BU : 0xFF334155U, cx0, cy0, cx1, cy1);
+                aw_draw_text_ex(fb, W, H, bx + bw - 30, cby + 17,
+                                ms->muted ? "OFF" : "SND", 9, 0xFFFFFFFFU, AW_FONT_BOLD, 24, cx0, cy0, cx1, cy1, 0);
             } else if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
                 aw_img_entry_t *im = &app->img_cache[b->img_idx];
                 if (im->argb) {

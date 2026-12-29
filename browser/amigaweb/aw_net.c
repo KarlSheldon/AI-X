@@ -372,7 +372,14 @@ static void aw_http_cache_store(aw_app_t *app, const char *url, const aw_net_res
 
 void aw_map_local_path(const char *url, char *out, size_t cap) {
     const char *p = url;
-    if (strncasecmp(p, "file://", 7) == 0) p += 7;
+    if (strncasecmp(p, "file://", 7) == 0) {
+        p += 7;
+        if (p[0] == '/' && (strncasecmp(p + 1, "SYS:", 4) == 0 ||
+            strncasecmp(p + 1, "RAM:", 4) == 0 || strncasecmp(p + 1, "RAD", 3) == 0 ||
+            strncasecmp(p + 1, "DH0:", 4) == 0 || strncasecmp(p + 1, "GDRIVE:", 7) == 0)) {
+            p++;
+        }
+    }
     if (strncasecmp(p, "gdrive://", 9) == 0) {
         snprintf(out, cap, "/mnt/gdrive%s%s", (p[9] && p[9] != '/') ? "/" : "", p + 9);
     } else if (strncasecmp(p, "GDRIVE:", 7) == 0) {
@@ -530,9 +537,13 @@ static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_sub ? (ct < 5L ? ct : 5L) : ct);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, is_sub ? 5L : 15L);
-    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, aw_curl_xfer_cb);
-    curl_easy_setopt(c, CURLOPT_XFERINFODATA, app);
+    if (is_sub) {
+        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);
+    } else {
+        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, aw_curl_xfer_cb);
+        curl_easy_setopt(c, CURLOPT_XFERINFODATA, app);
+    }
     curl_easy_setopt(c, CURLOPT_USERAGENT, aw_user_agent_str(app));
     if (app && app->net_proxy[0]) {
         curl_easy_setopt(c, CURLOPT_PROXY, app->net_proxy);
@@ -543,8 +554,10 @@ static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
         curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
     } else {
         curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
-        curl_easy_setopt(c, CURLOPT_COOKIEFILE, "/tmp/amigaweb_cookies.txt");
-        curl_easy_setopt(c, CURLOPT_COOKIEJAR, "/tmp/amigaweb_cookies.txt");
+        if (!is_sub) {
+            curl_easy_setopt(c, CURLOPT_COOKIEFILE, "/tmp/amigaweb_cookies.txt");
+            curl_easy_setopt(c, CURLOPT_COOKIEJAR, "/tmp/amigaweb_cookies.txt");
+        }
         curl_easy_setopt(c, CURLOPT_HTTP_VERSION,
                          (app && app->use_http2) ? CURL_HTTP_VERSION_2TLS : CURL_HTTP_VERSION_1_1);
     }
@@ -723,8 +736,8 @@ void aw_net_prefetch_batch(aw_app_t *app, const char **urls, int count) {
         const char *u = urls[i];
         if (!u || !u[0]) continue;
         if (strncasecmp(u, "http://", 7) != 0 && strncasecmp(u, "https://", 8) != 0) continue;
-        /* Keep same-origin subresources on g_aw_curl's warm keep-alive TLS socket! */
-        if (page_url[0] && aw_same_origin(u, page_url)) continue;
+        /* Keep same-origin HTTPS subresources on g_aw_curl's warm keep-alive TLS socket! */
+        if (page_url[0] && strncasecmp(u, "https://", 8) == 0 && aw_same_origin(u, page_url)) continue;
         if (aw_http_cache_has(app, u)) continue;
         bool dup = false;
         for (int j = 0; j < todo_cnt; j++) {
@@ -740,7 +753,10 @@ void aw_net_prefetch_batch(aw_app_t *app, const char **urls, int count) {
     memset(slots, 0, sizeof(slots));
     size_t max_item = app->http_item_cap ? app->http_item_cap : AW_HTTP_CACHE_ITEM_DEF;
     const char *ca = aw_select_ca_bundle(app);
-    uint32_t deadline = aw_now_ms() + 7000U;
+    bool is_local = (page_url[0] && (strstr(page_url, "://10.0.2.2") != NULL ||
+                     strstr(page_url, "://127.0.0.1") != NULL ||
+                     strstr(page_url, "://localhost") != NULL));
+    uint32_t deadline = aw_now_ms() + (is_local ? 45000U : 7000U);
     int next_idx = 0;
     int in_flight = 0;
 

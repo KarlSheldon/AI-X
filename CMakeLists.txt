@@ -950,13 +950,13 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
                     -lbrotlidec -lbrotlicommon
                     -llexbor_static -lqjs -lm3 -llua
-                    -lfreetype -lpng16 -ljpeg -lwebpdecoder -lz -lGLESv2
+                    -lfreetype -lpng16 -ljpeg -lwebpdemux -lwebpdecoder -lz -lGLESv2
                     -Wl,--end-group
                     -lm -lpthread -latomic -ldl
                     -o ${AMIGAWEB_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAWEB_BIN} ${AMIGAWEB_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAWEB_BIN}.unstripped
-            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_url.h ${NDK_LIBAMIGA_ELF}
+            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_url.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_media.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amigaweb_m68k ALL DEPENDS ${AMIGAWEB_BIN})
 

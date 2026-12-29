@@ -3045,7 +3045,20 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
 }
 
 dt_object_t *NewDTObjectA(const char *name, const struct TagItem *attrs) {
-    (void)attrs;
+    ULONG src_type = DTST_FILE;
+    const UBYTE *mem_ptr = NULL;
+    ULONG mem_len = 0;
+    if (attrs) {
+        struct TagItem *p = (struct TagItem *)attrs, *ti;
+        while ((ti = NextTagItem(&p)) != NULL) {
+            if (ti->ti_Tag == DTA_SourceType) src_type = (ULONG)ti->ti_Data;
+            else if (ti->ti_Tag == DTA_MemoryPtr) mem_ptr = (const UBYTE *)(uintptr_t)ti->ti_Data;
+            else if (ti->ti_Tag == DTA_MemoryLen) mem_len = (ULONG)ti->ti_Data;
+        }
+    }
+    if (src_type == DTST_MEMORY && mem_ptr && mem_len > 0) {
+        return dt_open_memory(name ? name : "memory.dat", mem_ptr, mem_len);
+    }
     if (!name) return NULL;
     UBYTE *buf = NULL; ULONG len = 0;
     if (wb_file_read_all(name, &buf, &len) != 0) return NULL;
@@ -3099,16 +3112,27 @@ ULONG GetDTAttrsA(dt_object_t *o, struct TagItem *attrs) {
     struct TagItem *p = attrs, *ti;
     while ((ti = NextTagItem(&p)) != NULL) {
         if (ti->ti_Tag == DTA_GroupID && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->dt_GroupID; n++; }
+        else if (ti->ti_Tag == PDTA_ARGB32 && ti->ti_Data) { *(ULONG **)(uintptr_t)ti->ti_Data = o->pic_argb; n++; }
+        else if (ti->ti_Tag == PDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pic_w; n++; }
+        else if (ti->ti_Tag == PDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pic_h; n++; }
         else if (ti->ti_Tag == TDTA_Buffer && ti->ti_Data) { *(char **)(uintptr_t)ti->ti_Data = o->text_buf; n++; }
         else if (ti->ti_Tag == TDTA_BufferLen && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->text_len; n++; }
         else if (ti->ti_Tag == SDTA_Sample && ti->ti_Data) { *(UBYTE **)(uintptr_t)ti->ti_Data = o->pcm_samples; n++; }
         else if (ti->ti_Tag == SDTA_SampleLength && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm_len; n++; }
         else if (ti->ti_Tag == SDTA_SamplesPerSec && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm_rate; n++; }
+        else if (ti->ti_Tag == SDTA_PCM16 && ti->ti_Data) { *(int16_t **)(uintptr_t)ti->ti_Data = o->pcm16; n++; }
+        else if (ti->ti_Tag == SDTA_PCM16Frames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm16_frames; n++; }
+        else if (ti->ti_Tag == SDTA_PCM16Channels && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->pcm16_ch; n++; }
         else if (ti->ti_Tag == ADTA_Frames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->anim_count; n++; }
         else if (ti->ti_Tag == ADTA_FramesPerSecond && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == ADTA_FrameArray && ti->ti_Data) { *(dt_frame_t **)(uintptr_t)ti->ti_Data = o->anim_frames; n++; }
         else if (ti->ti_Tag == MDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_w ? o->orig_w : o->pic_w; n++; }
         else if (ti->ti_Tag == MDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_h ? o->orig_h : o->pic_h; n++; }
         else if (ti->ti_Tag == MDTA_FPS && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == MDTA_VideoFrames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->anim_count; n++; }
+        else if (ti->ti_Tag == MDTA_DurationMs && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->duration_ms; n++; }
+        else if (ti->ti_Tag == MDTA_VideoCodec && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->video_codec; n++; }
+        else if (ti->ti_Tag == MDTA_AudioCodec && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->audio_codec; n++; }
         else if (ti->ti_Tag == MDTA_MidiFormat && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_format; n++; }
         else if (ti->ti_Tag == MDTA_MidiTracks && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_tracks; n++; }
         else if (ti->ti_Tag == MDTA_MidiBPM && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_bpm; n++; }

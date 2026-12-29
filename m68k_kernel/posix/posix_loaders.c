@@ -12430,6 +12430,110 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 intuition_redraw_all();
                 gfx_present();
                 res = 0;
+            } else if (d1 == 50) { /* AMIGA_LVO_DT_DECODE_MEM: d2 = amiga_dt_mem_req_t* */
+                if (!d2) { res = -EINVAL; break; }
+                struct {
+                    char     hint[64];
+                    uint32_t in_ptr, in_len, out_group;
+                    char     out_base[24], out_vcodec[24], out_acodec[24];
+                    char     out_title[64], out_artist[64];
+                    uint32_t out_w, out_h, out_orig_w, out_orig_h;
+                    uint32_t out_fps, out_duration_ms, out_frames;
+                    uint32_t out_pcm_rate, out_pcm_ch, out_pcm16_frames;
+                    uint32_t pix_buf, pix_cap, max_frames;
+                    uint32_t pcm_buf, pcm_cap;
+                    uint32_t out_frames_copied, out_pcm_bytes_copied;
+                } req;
+                if (u_copy_from(p, &req, d2, sizeof(req)) != 0) { res = -EFAULT; break; }
+                req.hint[sizeof(req.hint) - 1] = '\0';
+                if (!req.in_ptr || req.in_len == 0 || req.in_len > 4U * 1024U * 1024U) {
+                    res = -EINVAL; break;
+                }
+                UBYTE *kbuf = (UBYTE *)k68_malloc((size_t)req.in_len);
+                if (!kbuf) { res = -ENOMEM; break; }
+                if (u_copy_from(p, kbuf, req.in_ptr, (size_t)req.in_len) != 0) {
+                    k68_free(kbuf); res = -EFAULT; break;
+                }
+                dt_object_t *dto = dt_open_memory(req.hint[0] ? req.hint : "media.bin", kbuf, req.in_len);
+                k68_free(kbuf);
+                if (!dto) { res = -ENOENT; break; }
+                req.out_group = dto->dt_GroupID;
+                k68_strncpy(req.out_base, dto->dt_Type.dtn_Header.dth_BaseName, sizeof(req.out_base) - 1);
+                k68_strncpy(req.out_vcodec, dto->video_codec, sizeof(req.out_vcodec) - 1);
+                k68_strncpy(req.out_acodec, dto->audio_codec, sizeof(req.out_acodec) - 1);
+                k68_strncpy(req.out_title, dto->meta_title, sizeof(req.out_title) - 1);
+                k68_strncpy(req.out_artist, dto->meta_artist, sizeof(req.out_artist) - 1);
+                req.out_w = dto->pic_w;
+                req.out_h = dto->pic_h;
+                req.out_orig_w = dto->orig_w ? dto->orig_w : dto->pic_w;
+                req.out_orig_h = dto->orig_h ? dto->orig_h : dto->pic_h;
+                req.out_fps = dto->anim_fps;
+                req.out_duration_ms = dto->duration_ms;
+                req.out_frames = (uint32_t)(dto->anim_count > 0 ? dto->anim_count : 0);
+                req.out_pcm_rate = dto->pcm_rate;
+                req.out_pcm_ch = (uint32_t)(dto->pcm16_ch ? dto->pcm16_ch : (dto->pcm_ch ? dto->pcm_ch : 1U));
+                req.out_pcm16_frames = dto->pcm16_frames;
+                req.out_frames_copied = 0;
+                req.out_pcm_bytes_copied = 0;
+                int rrc = 0;
+                if (req.pix_buf && req.pix_cap >= 4U) {
+                    if (dto->anim_count > 0 && req.max_frames > 0) {
+                        uint32_t dst_off = 0;
+                        int maxf = dto->anim_count < (int)req.max_frames ? dto->anim_count : (int)req.max_frames;
+                        req.out_w = dto->anim_frames[0].w;
+                        req.out_h = dto->anim_frames[0].h;
+                        for (int fi = 0; fi < maxf; fi++) {
+                            if (!dto->anim_frames[fi].argb) break;
+                            ULONG fbytes = dto->anim_frames[fi].w * dto->anim_frames[fi].h * 4U;
+                            if (fbytes == 0 || dst_off + fbytes > req.pix_cap) break;
+                            if (u_copy_to(p, req.pix_buf + dst_off, dto->anim_frames[fi].argb, (size_t)fbytes) != 0) {
+                                rrc = -EFAULT; break;
+                            }
+                            dst_off += fbytes;
+                            req.out_frames_copied++;
+                        }
+                    } else if (dto->pic_argb && dto->pic_w && dto->pic_h) {
+                        ULONG pbytes = dto->pic_w * dto->pic_h * 4U;
+                        if (pbytes <= req.pix_cap) {
+                            if (u_copy_to(p, req.pix_buf, dto->pic_argb, (size_t)pbytes) == 0) {
+                                req.out_frames_copied = 1;
+                            } else rrc = -EFAULT;
+                        }
+                    }
+                }
+                if (rrc == 0 && req.pcm_buf && req.pcm_cap >= 2U && dto->pcm16 && dto->pcm16_frames > 0) {
+                    ULONG ch = (dto->pcm16_ch == 2) ? 2U : 1U;
+                    ULONG pbytes = dto->pcm16_frames * ch * 2U;
+                    if (pbytes > req.pcm_cap) pbytes = req.pcm_cap & ~(ch * 2U - 1U);
+                    if (pbytes > 0) {
+                        if (u_copy_to(p, req.pcm_buf, dto->pcm16, (size_t)pbytes) == 0) {
+                            req.out_pcm_bytes_copied = pbytes;
+                        } else rrc = -EFAULT;
+                    }
+                }
+                DisposeDTObject(dto);
+                if (u_copy_to(p, d2, &req, sizeof(req)) != 0) rrc = -EFAULT;
+                res = rrc;
+            } else if (d1 == 51) { /* AMIGA_LVO_AUD_PLAY: d2=pcm16_be_uva, d3=bytes, d4=rate, d5=ch */
+                if (!d2 || d3 == 0 || d3 > 1024U * 1024U) { res = -EINVAL; break; }
+                UBYTE *abuf = (UBYTE *)k68_malloc((size_t)d3);
+                if (!abuf) { res = -ENOMEM; break; }
+                if (u_copy_from(p, abuf, d2, (size_t)d3) != 0) { k68_free(abuf); res = -EFAULT; break; }
+                ULONG ch = (d5 == 2U) ? 2U : 1U;
+                ULONG rate = (d4 >= 8000U && d4 <= 96000U) ? d4 : 22050U;
+                dt_object_t aud_tmp;
+                k68_memset(&aud_tmp, 0, sizeof(aud_tmp));
+                aud_tmp.pcm16 = (int16_t *)abuf;
+                aud_tmp.pcm16_ch = (UBYTE)ch;
+                aud_tmp.pcm16_frames = d3 / (ch * 2U);
+                aud_tmp.pcm_rate = rate;
+                aud_tmp.pcm_bits = 16U;
+                dt_play_sound(&aud_tmp);
+                k68_free(abuf);
+                res = 0;
+            } else if (d1 == 52) { /* AMIGA_LVO_AUD_STOP */
+                dt_stop_sound();
+                res = 0;
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

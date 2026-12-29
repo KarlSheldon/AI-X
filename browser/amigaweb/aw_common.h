@@ -512,14 +512,59 @@ typedef struct aw_form_field {
 #define AW_BOX_NO_UNDERLINE (1U << 13)
 #define AW_BOX_HR           (1U << 14)
 #define AW_BOX_HAS_GRADIENT (1U << 15)
+#define AW_BOX_IS_MEDIA     (1U << 16)
+
+#define AW_MAX_ANIM_FRAMES  24
+#define AW_MAX_MEDIA         8
+
+#define AW_MEDIA_AUDIO       1
+#define AW_MEDIA_VIDEO       2
+
+typedef struct aw_anim_frame {
+    uint32_t *argb;
+    uint16_t  delay_ms;
+    uint16_t  w, h;
+} aw_anim_frame_t;
+
+typedef struct aw_media_slot {
+    bool      used;
+    uint8_t   kind;       /* AW_MEDIA_AUDIO or AW_MEDIA_VIDEO */
+    bool      playing;
+    bool      muted;
+    bool      autoplay;
+    bool      loop;
+    char      src[AW_MAX_URL];
+    char      title[96];
+    char      artist[64];
+    char      vcodec[24];
+    char      acodec[24];
+    char      dt_name[24];
+    int       orig_w, orig_h;
+    int       fps;
+    uint32_t  duration_ms;
+    uint32_t  pos_ms;
+    uint32_t  last_tick_ms;
+    /* Decoded video frames (ARGB32) */
+    int              frame_count;
+    int              frame_cur;
+    aw_anim_frame_t *frames;
+    /* Decoded 16-bit signed interleaved PCM */
+    int16_t  *pcm16;
+    uint32_t  pcm16_frames;
+    uint32_t  pcm_rate;
+    uint8_t   pcm_ch;
+    /* Cached poster image index in img_cache (-1 if none) */
+    int       poster_idx;
+} aw_media_slot_t;
 
 typedef struct aw_layout_box {
     int32_t  x, y, w, h;
     int32_t  clip_x0, clip_y0, clip_x1, clip_y1; /* active when clip_y1 > clip_y0 */
     int16_t  node_idx;
-    int16_t  img_idx; /* index into app->img_cache[] OR form field idx */
-    uint16_t flags;
+    int16_t  img_idx; /* index into app->img_cache[] OR form field idx OR tab->media[] */
+    uint32_t flags;
     uint16_t font_flags;
+    uint16_t flags_pad;
     uint8_t  border_w;
     uint8_t  border_top, border_right, border_bottom, border_left;
     uint8_t  border_radius;
@@ -542,14 +587,18 @@ typedef struct aw_layout_box {
     const char *href; /* layout_arena, nullable */
 } aw_layout_box_t;
 
-/* Shared LRU image cache entry on aw_app_t */
+/* Shared LRU image cache entry on aw_app_t (supports animated GIF/WebP frames) */
 typedef struct aw_img_entry {
-    char     *key;
-    uint32_t *argb;
-    int       w, h;
-    size_t    bytes;
-    uint32_t  last_tick;
-    bool      opaque;
+    char            *key;
+    uint32_t        *argb;
+    int              w, h;
+    size_t           bytes;
+    uint32_t         last_tick;
+    bool             opaque;
+    int              anim_count;
+    int              anim_cur;
+    uint32_t         anim_next_ms;
+    aw_anim_frame_t *anim_frames;
 } aw_img_entry_t;
 
 /* Shared bounded LRU HTTP response cache entry on aw_app_t */
@@ -589,6 +638,8 @@ typedef struct aw_tab {
     int      focused_field;
     int      form_count;
     aw_form_field_t *forms;
+    int              media_count;
+    aw_media_slot_t  media[AW_MAX_MEDIA];
 
     aw_arena_t doc_arena;
     aw_arena_t layout_arena;

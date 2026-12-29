@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "aw_common.h"
+#include "aw_media.h"
 #include "aw_url.h"
 
 #include <ctype.h>
@@ -287,10 +288,10 @@ int aw_ui_pump_load(aw_app_t *app, int pct, unsigned long dl_now,
         }
     }
 
-    /* Throttled status/progress bar repaint (~110ms) */
+    /* Throttled status/progress bar repaint (~450ms) to avoid full-frame blit overhead during transfers */
     uint32_t now = g_monotonic_ms();
     if (app->fb && app->wb_win >= 0 && app->load_active &&
-        (now - app->load_last_paint_ms) >= 110U) {
+        (now - app->load_last_paint_ms) >= 450U) {
         app->load_last_paint_ms = now;
         aw_render_status_bar(app, app->last_render_ms);
         amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
@@ -506,7 +507,30 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
         if (!is_local) remove(lp);
         if (html) { aw_dom_parse_html(app, tab, html, strlen(html)); free(html); }
         else { aw_dom_parse_html_cs(app, tab, (const char *)resp.body, resp.body_len, resp.content_type); }
-    } else if (strstr(resp.content_type, "svg")) {
+    } else if (strncasecmp(resp.content_type, "video/", 6) == 0 ||
+               strcasestr(tab->url, ".mp4") || strcasestr(tab->url, ".webm") ||
+               strcasestr(tab->url, ".avi") || strcasestr(tab->url, ".mpg")) {
+        char wrap[1024];
+        snprintf(wrap, sizeof(wrap),
+                 "<html><head><title>Video Player</title></head>"
+                 "<body style='background:#0f172a;color:#e2e8f0;padding:16px;font-family:sans-serif'>"
+                 "<h3 style='margin:0 0 10px 0'>Video Player</h3>"
+                 "<video controls width='480' src=\"%.500s\"></video></body></html>",
+                 tab->url);
+        aw_dom_parse_html(app, tab, wrap, strlen(wrap));
+    } else if (strncasecmp(resp.content_type, "audio/", 6) == 0 ||
+               strcasestr(tab->url, ".mp3") || strcasestr(tab->url, ".flac") ||
+               strcasestr(tab->url, ".ogg") || strcasestr(tab->url, ".wav") ||
+               strcasestr(tab->url, ".8svx")) {
+        char wrap[1024];
+        snprintf(wrap, sizeof(wrap),
+                 "<html><head><title>Audio Player</title></head>"
+                 "<body style='background:#0f172a;color:#e2e8f0;padding:16px;font-family:sans-serif'>"
+                 "<h3 style='margin:0 0 10px 0'>Audio Player</h3>"
+                 "<audio controls src=\"%.500s\"></audio></body></html>",
+                 tab->url);
+        aw_dom_parse_html(app, tab, wrap, strlen(wrap));
+    } else if (strstr(resp.content_type, "svg") && !(resp.body_len >= 2 && resp.body[0] == 0x1FU && resp.body[1] == 0x8BU)) {
         size_t wcap = resp.body_len + 256U;
         char *wrap = (char *)malloc(wcap);
         if (wrap) {
@@ -515,7 +539,10 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
             aw_dom_parse_html(app, tab, wrap, strlen(wrap));
             free(wrap);
         }
-    } else if (strncasecmp(resp.content_type, "image/", 6) == 0) {
+    } else if (strncasecmp(resp.content_type, "image/", 6) == 0 ||
+               strcasestr(tab->url, ".svgz") || strcasestr(tab->url, ".tif") ||
+               strcasestr(tab->url, ".tiff") || strcasestr(tab->url, ".ico") ||
+               strcasestr(tab->url, ".webp") || strcasestr(tab->url, ".gif")) {
         char wrap[1024];
         snprintf(wrap, sizeof(wrap),
                  "<html><head><title>Image Viewer</title></head><body><img src=\"%.500s\"></body></html>",
@@ -1925,6 +1952,50 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
             aw_submit_form(app, tab, b->img_idx);
             aw_sync_toolbar_state(app);
             return;
+        } else if ((b->flags & AW_BOX_IS_MEDIA) && b->img_idx >= 0 && b->img_idx < tab->media_count) {
+            app->url_focused = false;
+            aw_media_slot_t *ms = &tab->media[b->img_idx];
+            int lx = x - b->x;
+            int ly = (y - vy0) + tab->scroll_y - b->y;
+            int sw_bar = b->w - 148;
+            if (sw_bar < 32) sw_bar = 32;
+            if (ly >= b->h - 28) {
+                if (lx >= b->w - 38) {
+                    ms->muted = !ms->muted;
+                    if (ms->muted) aw_media_stop_audio();
+                    else if (ms->playing && ms->pcm16) aw_media_play_pcm_async(ms);
+                } else if (lx >= 40 && lx < 40 + sw_bar && ms->duration_ms > 0) {
+                    uint32_t np = (uint32_t)(((uint64_t)(lx - 40) * (uint64_t)ms->duration_ms) / (uint64_t)sw_bar);
+                    if (np > ms->duration_ms) np = ms->duration_ms;
+                    ms->pos_ms = np;
+                    ms->last_tick_ms = g_monotonic_ms();
+                    if (ms->frame_count > 1 && ms->frames) {
+                        int nf = (int)(((uint64_t)ms->pos_ms * (uint64_t)ms->frame_count) / ms->duration_ms);
+                        if (nf >= ms->frame_count) nf = ms->frame_count - 1;
+                        ms->frame_cur = nf;
+                    }
+                } else if (lx >= 0 && lx < 38) {
+                    ms->playing = !ms->playing;
+                    ms->last_tick_ms = g_monotonic_ms();
+                    if (ms->playing && ms->pcm16 && !ms->muted) {
+                        if (ms->duration_ms > 0 && ms->pos_ms >= ms->duration_ms) ms->pos_ms = 0;
+                        aw_media_play_pcm_async(ms);
+                    } else if (!ms->playing) {
+                        aw_media_stop_audio();
+                    }
+                }
+            } else if (ms->kind == AW_MEDIA_VIDEO) {
+                ms->playing = !ms->playing;
+                ms->last_tick_ms = g_monotonic_ms();
+                if (ms->playing && ms->pcm16 && !ms->muted) {
+                    if (ms->duration_ms > 0 && ms->pos_ms >= ms->duration_ms) ms->pos_ms = 0;
+                    aw_media_play_pcm_async(ms);
+                } else if (!ms->playing) {
+                    aw_media_stop_audio();
+                }
+            }
+            app->dirty = true;
+            return;
         } else if ((b->flags & AW_BOX_IS_LINK) && b->href) {
             char full[AW_MAX_URL];
             aw_resolve_url(tab->url, b->href, full, sizeof(full));
@@ -2474,11 +2545,18 @@ int main(int argc, char **argv) {
                 }
             }
         }
+        {
+            uint32_t now_ms = g_monotonic_ms();
+            if (aw_anim_tick(app, now_ms) || aw_media_tick(app, now_ms)) {
+                app->dirty = true;
+            }
+        }
         if (app->hold_ms > 0 && (int)(g_monotonic_ms() - t_start) >= app->hold_ms) {
             app->running = false;
         }
     }
 
+    aw_media_stop_audio();
     if (rx_port >= 0) amiga_rexx_port_close(rx_port);
     amiga_wb_win_close(app->wb_win);
     free(app->fb);
