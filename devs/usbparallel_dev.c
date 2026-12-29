@@ -8,47 +8,67 @@
 #define UP_BOUNCE_SZ 4096U
 
 typedef struct {
+    struct Unit unit;
+    ULONG       unit_num;
+    ULONG       bytes;
+    ULONG       jobs;
+    UBYTE       dirty;
+    UBYTE       par_flags;
+    UWORD       pad;
+    ULONG       pext_flags;
+} up_unit_t;
+
+typedef struct {
     struct Device   dd;
     struct Library *sysbase;
     UBYTE           bounce[UP_BOUNCE_SZ];
-    ULONG           unit_bytes[2];
-    ULONG           unit_jobs[2];
-    UBYTE           unit_dirty[2];
-    UBYTE           par_flags[2];
-    ULONG           pext_flags[2];
+    up_unit_t       units[2];
 } usbpar_base_t;
+
+static up_unit_t *up_unit_from_ior(usbpar_base_t *b, const struct IORequest *ior) {
+    if (!ior || !ior->io_Unit) return NULL;
+    if ((APTR)ior->io_Unit == (APTR)&b->units[0]) return &b->units[0];
+    if ((APTR)ior->io_Unit == (APTR)&b->units[1]) return &b->units[1];
+    return NULL;
+}
 
 struct Device *up_init(struct Device *dev, BPTR seglist, struct Library *sysbase) {
     (void)seglist;
     usbpar_base_t *b = (usbpar_base_t *)dev;
     b->sysbase = sysbase;
-    b->unit_bytes[0] = b->unit_bytes[1] = 0U;
-    b->unit_jobs[0]  = b->unit_jobs[1]  = 0U;
-    b->unit_dirty[0] = b->unit_dirty[1] = 0U;
-    b->par_flags[0]  = b->par_flags[1]  = 0U;
-    b->pext_flags[0] = b->pext_flags[1] = 0U;
+    for (ULONG i = 0U; i < 2U; i++) {
+        memset(&b->units[i], 0, sizeof(up_unit_t));
+        dev_init_unit(&b->units[i].unit, dev->dd_Library.lib_Node.ln_Name);
+        b->units[i].unit_num = i;
+    }
     return dev;
 }
 
 LONG up_open(struct Device *dev, struct IORequest *ior, ULONG unit, ULONG flags) {
-    (void)flags;
+    usbpar_base_t *b = (usbpar_base_t *)dev;
     if (!ior || unit >= 2U) {
         if (ior) ior->io_Error = (BYTE)IOERR_OPENFAIL;
         return IOERR_OPENFAIL;
     }
+    up_unit_t *uu = &b->units[unit];
+    uu->unit.unit_OpenCnt++;
     dev->dd_Library.lib_OpenCnt++;
-    ior->io_Unit = (struct Unit *)(uintptr_t)unit;
+    ior->io_Unit = &uu->unit;
     ior->io_Error = 0;
+    dev_init_par_defaults(ior, flags);
     return 0;
 }
 
 LONG up_close(struct Device *dev, struct IORequest *ior) {
     usbpar_base_t *b = (usbpar_base_t *)dev;
-    ULONG u = (ULONG)(uintptr_t)ior->io_Unit;
-    if (u < 2U && b->unit_dirty[u]) {
-        dev_mmio_w32(DEV_PV_PRN_BASE + DEV_PV_PRN_CMD, 3U); /* FLUSH_JOB */
-        b->unit_dirty[u] = 0U;
-        b->unit_jobs[u]++;
+    up_unit_t *uu = up_unit_from_ior(b, ior);
+    if (uu) {
+        if (uu->dirty) {
+            dev_mmio_w32(DEV_PV_PRN_BASE + DEV_PV_PRN_CMD, 3U); /* FLUSH_JOB */
+            uu->dirty = 0U;
+            uu->jobs++;
+        }
+        if (uu->unit.unit_OpenCnt > 0U) uu->unit.unit_OpenCnt--;
     }
     if (dev->dd_Library.lib_OpenCnt > 0U) dev->dd_Library.lib_OpenCnt--;
     return 0;
@@ -70,8 +90,9 @@ static void up_write_chunk(usbpar_base_t *b, ULONG len) {
 void up_beginio(struct Device *dev, struct IORequest *ior) {
     usbpar_base_t *b = (usbpar_base_t *)dev;
     struct IOStdReq *io = (struct IOStdReq *)ior;
-    ULONG u = (ULONG)(uintptr_t)ior->io_Unit;
-    if (u >= 2U) u = 0U;
+    up_unit_t *uu = up_unit_from_ior(b, ior);
+    if (!uu) uu = &b->units[0];
+    ULONG u = uu->unit_num;
 
     ior->io_Error = 0;
     switch (ior->io_Command) {
@@ -109,12 +130,12 @@ void up_beginio(struct Device *dev, struct IORequest *ior) {
                 }
                 if (out_n > 0U) up_write_chunk(b, out_n);
             }
-            b->unit_bytes[u] += len;
-            b->unit_dirty[u] = 1U;
+            uu->bytes += len;
+            uu->dirty = 1U;
             if (u == 0U && saw_ff) {
                 dev_mmio_w32(DEV_PV_PRN_BASE + DEV_PV_PRN_CMD, 3U); /* FLUSH_JOB */
-                b->unit_dirty[u] = 0U;
-                b->unit_jobs[u]++;
+                uu->dirty = 0U;
+                uu->jobs++;
             }
             io->io_Actual = len;
             break;
@@ -141,16 +162,16 @@ void up_beginio(struct Device *dev, struct IORequest *ior) {
         }
         case CMD_RESET:
             dev_mmio_w32(DEV_PV_PRN_BASE + DEV_PV_PRN_CMD, 2U); /* RESET */
-            b->unit_dirty[u] = 0U;
+            uu->dirty = 0U;
             io->io_Actual = 0U;
             break;
         case CMD_UPDATE:
         case CMD_FLUSH:
         case REDIRCMD_FLUSHJOB:
-            if (b->unit_dirty[u] || ior->io_Command == REDIRCMD_FLUSHJOB) {
+            if (uu->dirty || ior->io_Command == REDIRCMD_FLUSHJOB) {
                 dev_mmio_w32(DEV_PV_PRN_BASE + DEV_PV_PRN_CMD, 3U); /* FLUSH_JOB */
-                b->unit_dirty[u] = 0U;
-                b->unit_jobs[u]++;
+                uu->dirty = 0U;
+                uu->jobs++;
             }
             io->io_Actual = 0U;
             break;
@@ -170,8 +191,8 @@ void up_beginio(struct Device *dev, struct IORequest *ior) {
         case PDCMD_SETPARAMS:
             if (ior->io_Message.mn_Length >= 62U) {
                 const UBYTE *raw = (const UBYTE *)ior;
-                b->pext_flags[u] = dev_rd32be(raw + 48);
-                b->par_flags[u]  = raw[53];
+                uu->pext_flags = dev_rd32be(raw + 48);
+                uu->par_flags  = raw[53];
             }
             io->io_Actual = 0U;
             break;

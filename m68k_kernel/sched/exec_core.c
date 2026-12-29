@@ -1,4 +1,5 @@
 #include "k68_kernel.h"
+#include "devices/amiga_devices.h"
 #include "libraries/printer_pdf.h"
 #include "libraries/iffparse.h"
 #include "workbench_apps.h"
@@ -1548,7 +1549,7 @@ extern void ahi_dev_close(struct IORequest *ior);
 extern LONG ahi_dev_abort(struct IORequest *ior);
 
 LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior, ULONG flags) {
-    if (!devName || !ior) return -1;
+    if (!devName || !ior) return IOERR_OPENFAIL;
     const char *lookup = devName;
     if (k68_strnicmp(lookup, "DEVS:", 5) == 0) lookup += 5;
     struct Node *n = exec_find_name(&g_sysbase->DeviceList, lookup);
@@ -1572,17 +1573,34 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
             }
         }
     }
-    if (!n) return -1;
+    if (!n) {
+        ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+        ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
+        ior->io_Error  = (BYTE)IOERR_OPENFAIL;
+        return IOERR_OPENFAIL;
+    }
     struct Device *dev = (struct Device *)n;
     if (dev->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
         LONG rc = (LONG)(uintptr_t)k68_call_lib_lvo(dev, -6, unitNum, flags, ior);
-        if (rc != 0) return rc;
+        if (rc != 0) {
+            ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+            ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
+            ior->io_Error  = (BYTE)rc;
+            return rc;
+        }
         ior->io_Device = dev;
+        ior->io_Error  = 0;
         ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
         return 0;
     }
     if (k68_stricmp(lookup, "ahi.device") == 0) {
-        if (ahi_dev_open(unitNum, ior, flags) != 0) return -1;
+        if (ahi_dev_open(unitNum, ior, flags) != 0) {
+            LONG err = ior->io_Error ? (LONG)ior->io_Error : IOERR_OPENFAIL;
+            ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+            ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
+            ior->io_Error  = (BYTE)err;
+            return err;
+        }
     } else if (k68_stricmp(lookup, "audio.device") == 0) {
         ior->io_Device = dev;
         ior->io_Error = 0;
@@ -1595,13 +1613,19 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
             LONG arc = sys_dev_dispatch("audio.device", ior);
             if (arc != 0) {
                 ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
-                ior->io_Unit = NULL;
-                ior->io_Error = (BYTE)arc;
+                ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
+                ior->io_Error  = (BYTE)arc;
                 return arc;
             }
         }
     } else {
-        ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
+        LONG urc = sys_dev_open_unit(lookup, dev, unitNum, ior, flags);
+        if (urc != 0) {
+            ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+            ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
+            ior->io_Error  = (BYTE)urc;
+            return urc;
+        }
         ior->io_Error = 0;
     }
     dev->dd_Library.lib_OpenCnt++;
@@ -1621,11 +1645,14 @@ void exec_close_device(struct IORequest *ior) {
         ior->io_Unit   = (struct Unit *)(uintptr_t)0xFFFFFFFFUL;
         return;
     }
-    if (ior->io_Device->dd_Library.lib_Node.ln_Name) {
-        if (k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "ahi.device") == 0) {
+    const char *dname = ior->io_Device->dd_Library.lib_Node.ln_Name;
+    if (dname) {
+        if (k68_stricmp(dname, "ahi.device") == 0) {
             ahi_dev_close(ior);
-        } else if (k68_stricmp(ior->io_Device->dd_Library.lib_Node.ln_Name, "audio.device") == 0) {
+        } else if (k68_stricmp(dname, "audio.device") == 0) {
             audio_dev_close(ior);
+        } else {
+            sys_dev_close_unit(dname, ior->io_Device, ior);
         }
     }
     if (ior->io_Device->dd_Library.lib_OpenCnt > 0) ior->io_Device->dd_Library.lib_OpenCnt--;
@@ -1650,6 +1677,35 @@ static int async_tmr_find(const struct IORequest *ior) {
     return -1;
 }
 
+static uint32_t timer_dur_ms_for_ior(const struct IORequest *ior) {
+    const struct timerequest *tr = (const struct timerequest *)ior;
+    ULONG unit = sys_dev_unit_num(ior->io_Unit);
+    if (unit == UNIT_WAITUNTIL) {
+        struct k68_timeval now;
+        timer_GetSysTime(&now);
+        if (tr->tr_time.tv_secs < now.tv_secs ||
+            (tr->tr_time.tv_secs == now.tv_secs && tr->tr_time.tv_micro <= now.tv_micro)) {
+            return 0U;
+        }
+        uint32_t ds = tr->tr_time.tv_secs - now.tv_secs;
+        int32_t dm = (int32_t)tr->tr_time.tv_micro - (int32_t)now.tv_micro;
+        if (dm < 0) { ds--; dm += 1000000; }
+        uint32_t ms = ds * 1000U + (uint32_t)(dm / 1000);
+        return (ms > 10000U) ? 10000U : ms;
+    }
+    if (unit == UNIT_WAITECLOCK) {
+        struct EClockVal ev;
+        (void)timer_ReadEClock(&ev);
+        uint64_t cur = ((uint64_t)ev.ev_hi << 32) | (uint64_t)ev.ev_lo;
+        uint64_t tgt = ((uint64_t)tr->tr_time.tv_secs << 32) | (uint64_t)tr->tr_time.tv_micro;
+        if (tgt <= cur) return 0U;
+        uint64_t ms = (tgt - cur) / 715ULL;
+        return (ms > 10000ULL) ? 10000U : (uint32_t)ms;
+    }
+    uint32_t ms = tr->tr_time.tv_secs * 1000U + tr->tr_time.tv_micro / 1000U;
+    return (ms > 10000U) ? 10000U : ms;
+}
+
 static void async_tmr_poll_one(int idx) {
     if (idx < 0 || idx >= MAX_ASYNC_TMRS || !g_async_tmrs[idx].active) return;
     uint32_t now = pv_r32(KPV_RTC_BASE + 0x08);
@@ -1658,6 +1714,9 @@ static void async_tmr_poll_one(int idx) {
         g_async_tmrs[idx].active = 0;
         g_async_tmrs[idx].ior = NULL;
         if (ior) {
+            struct timerequest *tr = (struct timerequest *)ior;
+            tr->tr_time.tv_secs = 0U;
+            tr->tr_time.tv_micro = 0U;
             ior->io_Error = 0;
             ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
             if (ior->io_Message.mn_ReplyPort) exec_reply_msg(&ior->io_Message);
@@ -1669,15 +1728,22 @@ LONG exec_do_io(struct IORequest *ior) {
     if (!ior || !ior->io_Device ||
         ior->io_Device == (struct Device *)(uintptr_t)0xFFFFFFFFUL ||
         !ior->io_Device->dd_Library.lib_Node.ln_Name) {
-        return -1;
+        return IOERR_OPENFAIL;
     }
     ior->io_Flags |= IOF_QUICK;
     if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
         (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
+        if (!(ior->io_Flags & IOF_QUICK)) {
+            return exec_wait_io(ior);
+        }
         ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
         return (LONG)ior->io_Error;
     }
+    ior->io_Message.mn_Node.ln_Type = 0;
     LONG rc = sys_dev_dispatch(ior->io_Device->dd_Library.lib_Node.ln_Name, ior);
+    if (ior->io_Message.mn_Node.ln_Type == NT_MESSAGE) {
+        return exec_wait_io(ior);
+    }
     ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
     return rc;
 }
@@ -1694,9 +1760,7 @@ void exec_begin_io(struct IORequest *ior) {
     const char *dname = ior->io_Device->dd_Library.lib_Node.ln_Name;
     if (dname && !(ior->io_Flags & IOF_QUICK) &&
         k68_stricmp(dname, "timer.device") == 0 && ior->io_Command == 9U /* TR_ADDREQUEST */) {
-        const uint32_t *tv = (const uint32_t *)((const uint8_t *)ior + sizeof(struct IORequest));
-        uint32_t dur_ms = tv[0] * 1000U + tv[1] / 1000U;
-        if (dur_ms > 10000U) dur_ms = 10000U;
+        uint32_t dur_ms = timer_dur_ms_for_ior(ior);
         if (dur_ms > 0U) {
             int slot = async_tmr_find(ior);
             if (slot < 0) {
@@ -1740,14 +1804,11 @@ void exec_send_io(struct IORequest *ior) {
     ior->io_Flags &= (UBYTE)~IOF_QUICK;
     if (ior->io_Device->dd_Library.lib_Flags & LIBF_DISK_HUNK) {
         (void)k68_call_lib_lvo(ior->io_Device, -30, 0, 0, ior);
-        ior->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
         return;
     }
     const char *dname = ior->io_Device->dd_Library.lib_Node.ln_Name;
     if (dname && k68_stricmp(dname, "timer.device") == 0 && ior->io_Command == 9U /* TR_ADDREQUEST */) {
-        const uint32_t *tv = (const uint32_t *)((const uint8_t *)ior + sizeof(struct IORequest));
-        uint32_t dur_ms = tv[0] * 1000U + tv[1] / 1000U;
-        if (dur_ms > 10000U) dur_ms = 10000U;
+        uint32_t dur_ms = timer_dur_ms_for_ior(ior);
         if (dur_ms > 0U) {
             int slot = async_tmr_find(ior);
             if (slot < 0) {
@@ -2046,6 +2107,7 @@ static struct Library *alloc_lib_with_lvos(const char *name, UWORD ver, UWORD re
     else if (k68_stricmp(name, "graphics.library") == 0) pos_sz = 512;
     else if (k68_stricmp(name, "dos.library") == 0)      pos_sz = 96;
     else if (k68_stricmp(name, "reqtools.library") == 0) pos_sz = 96;
+    else if (k68_stricmp(name, "printer.device") == 0)   pos_sz = (UWORD)sizeof(struct PrinterData);
     uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz + 64, MEMF_PUBLIC | MEMF_CLEAR);
     if (!raw) return NULL;
     struct Library *lib = (struct Library *)(raw + neg_sz);
@@ -3202,6 +3264,7 @@ void exec_register_device(const char *name, UWORD ver, UWORD rev, const char *id
     } else if (k68_stricmp(name, "scanner.device") == 0) {
         SET_LVOS(b, nsz, g_scanner_lvos);
     }
+    sys_dev_init_base(name, (struct Device *)dev);
     exec_add_tail(&g_sysbase->DeviceList, &dev->lib_Node);
 }
 

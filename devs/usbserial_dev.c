@@ -15,6 +15,8 @@
 #define USMODE_NET_TCP     2U
 
 typedef struct {
+    struct Unit unit;
+    ULONG unit_num;
     UBYTE mode;
     UBYTE data_bits;
     UBYTE parity;
@@ -39,6 +41,14 @@ typedef struct {
     us_unit_t       units[US_UNITS];
 } usbser_base_t;
 
+static us_unit_t *us_unit_from_ior(usbser_base_t *b, const struct IORequest *ior) {
+    if (!ior || !ior->io_Unit) return NULL;
+    for (ULONG i = 0U; i < US_UNITS; i++) {
+        if ((APTR)ior->io_Unit == (APTR)&b->units[i]) return &b->units[i];
+    }
+    return NULL;
+}
+
 struct Device *us_init(struct Device *dev, BPTR seglist, struct Library *sysbase) {
     (void)seglist;
     usbser_base_t *b = (usbser_base_t *)dev;
@@ -47,6 +57,8 @@ struct Device *us_init(struct Device *dev, BPTR seglist, struct Library *sysbase
     for (ULONG i = 0; i < US_UNITS; i++) {
         us_unit_t *u = &b->units[i];
         memset(u, 0, sizeof(*u));
+        dev_init_unit(&u->unit, dev->dd_Library.lib_Node.ln_Name);
+        u->unit_num = i;
         u->mode = (i == 1U) ? USMODE_USB_PRINTER : ((i == 2U) ? USMODE_NET_TCP : USMODE_USB_SERIAL);
         u->baud = 115200U;
         u->data_bits = 8U;
@@ -101,7 +113,6 @@ static LONG us_connect_tcp(usbser_base_t *b, us_unit_t *u) {
 }
 
 LONG us_open(struct Device *dev, struct IORequest *ior, ULONG unit, ULONG flags) {
-    (void)flags;
     usbser_base_t *b = (usbser_base_t *)dev;
     if (!ior || unit >= US_UNITS) {
         if (ior) ior->io_Error = (BYTE)IOERR_OPENFAIL;
@@ -122,22 +133,24 @@ LONG us_open(struct Device *dev, struct IORequest *ior, ULONG unit, ULONG flags)
             }
         }
     }
+    u->unit.unit_OpenCnt++;
     dev->dd_Library.lib_OpenCnt++;
-    ior->io_Unit = (struct Unit *)(uintptr_t)unit;
+    ior->io_Unit = &u->unit;
     ior->io_Error = 0;
+    dev_init_ser_defaults(ior, flags);
     return 0;
 }
 
 LONG us_close(struct Device *dev, struct IORequest *ior) {
     usbser_base_t *b = (usbser_base_t *)dev;
-    ULONG unit = (ULONG)(uintptr_t)ior->io_Unit;
-    if (unit < US_UNITS) {
-        us_unit_t *u = &b->units[unit];
+    us_unit_t *u = us_unit_from_ior(b, ior);
+    if (u) {
         if (u->prn_dirty) {
             dev_mmio_w32(DEV_PV_PRN_BASE + DEV_PV_PRN_CMD, 3U); /* FLUSH_JOB */
             u->prn_dirty = 0U;
         }
         us_close_sock(b, u);
+        if (u->unit.unit_OpenCnt > 0U) u->unit.unit_OpenCnt--;
     }
     if (dev->dd_Library.lib_OpenCnt > 0U) dev->dd_Library.lib_OpenCnt--;
     return 0;
@@ -146,9 +159,9 @@ LONG us_close(struct Device *dev, struct IORequest *ior) {
 void us_beginio(struct Device *dev, struct IORequest *ior) {
     usbser_base_t *b = (usbser_base_t *)dev;
     struct IOStdReq *io = (struct IOStdReq *)ior;
-    ULONG unit = (ULONG)(uintptr_t)ior->io_Unit;
-    if (unit >= US_UNITS) unit = 0U;
-    us_unit_t *u = &b->units[unit];
+    us_unit_t *u = us_unit_from_ior(b, ior);
+    if (!u) u = &b->units[0];
+    ULONG unit = u->unit_num;
 
     ior->io_Error = 0;
     switch (ior->io_Command) {
@@ -309,8 +322,12 @@ void us_beginio(struct Device *dev, struct IORequest *ior) {
             break;
         case SDCMD_BREAK:
             if (u->mode == USMODE_USB_SERIAL) {
+                ULONG brk_us = (ior->io_Message.mn_Length >= 68U)
+                    ? dev_rd32be(((const UBYTE *)ior) + 64) : 250000U;
+                ULONG brk_ms = brk_us ? (brk_us / 1000U) : 250U;
+                if (brk_ms == 0U) brk_ms = 1U;
                 dev_mmio_w32(DEV_PV_USBSER_BASE + DEV_PV_USBSER_UNIT, unit);
-                dev_mmio_w32(DEV_PV_USBSER_BASE + DEV_PV_USBSER_ARG0, 250U);
+                dev_mmio_w32(DEV_PV_USBSER_BASE + DEV_PV_USBSER_ARG0, brk_ms);
                 dev_mmio_w32(DEV_PV_USBSER_BASE + DEV_PV_USBSER_CMD, 6U);
             }
             io->io_Actual = 0U;
@@ -327,7 +344,8 @@ void us_beginio(struct Device *dev, struct IORequest *ior) {
                 u->data_bits = raw[77] ? raw[77] : (raw[76] ? raw[76] : 8U);
                 u->stop_bits = raw[78] ? raw[78] : 1U;
                 u->ser_flags = raw[79];
-                u->parity = (u->ser_flags & 0x02U) ? ((u->ser_flags & 0x01U) ? 1U : 2U) : 0U;
+                u->parity = (u->ser_flags & SERF_PARTY_ON)
+                    ? ((u->ser_flags & SERF_PARTY_ODD) ? 1U : 2U) : 0U;
                 if (u->mode == USMODE_USB_SERIAL) us_apply_usb_line(unit, u);
             }
             io->io_Actual = 0U;

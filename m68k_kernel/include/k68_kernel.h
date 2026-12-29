@@ -298,7 +298,13 @@ int  dos_mounted_dev_get(int idx, dos_mount_spec_t *out);
 int  dos_find_mounted_dev(const char *dev_name, dos_mount_spec_t *out);
 
 /* Device/Resource dispatch hooks implemented in sys_libs_devices.c / os32_libs_ext.c */
+void sys_dev_init_base(const char *devName, struct Device *dev);
+LONG sys_dev_open_unit(const char *devName, struct Device *dev, ULONG unitNum, struct IORequest *ior, ULONG flags);
+void sys_dev_close_unit(const char *devName, struct Device *dev, struct IORequest *ior);
+ULONG sys_dev_unit_num(const struct Unit *u);
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior);
+ULONG timer_ReadEClock(struct EClockVal *dest);
+void  timer_GetSysTime(struct k68_timeval *dest);
 void audio_dev_close(struct IORequest *ior);
 LONG audio_dev_abort_io(struct IORequest *ior);
 void exec_begin_io(struct IORequest *ior);

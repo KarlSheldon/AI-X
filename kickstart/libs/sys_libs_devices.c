@@ -7,6 +7,7 @@
  *                 colorwheel NDK ABI wrappers, and 16 OS 3.2 ReAction/BOOPSI classes
  */
 #include "k68_kernel.h"
+#include "devices/amiga_devices.h"
 #include "intuition/classusr.h"
 #include "libraries/locale.h"
 #include "libraries/keymap.h"
@@ -498,6 +499,300 @@ LONG audio_dev_abort_io(struct IORequest *ior) {
     return 0;
 }
 
+/* ==================== Heap-Backed Exec Device & Unit Registry ==================== */
+#define MAX_DEV_UNIT_SLOTS 64
+#define UKIND_GEN  1U
+#define UKIND_TDU  2U
+#define UKIND_CLIP 3U
+#define UKIND_CON  4U
+#define UKIND_PRN  5U
+
+typedef struct {
+    struct Device *dev;
+    APTR           ptr;
+    ULONG          unit_num;
+    ULONG          kind;
+} dev_unit_slot_t;
+
+static dev_unit_slot_t g_dev_units[MAX_DEV_UNIT_SLOTS];
+static struct NDKKeyMap g_con_def_km_struct;
+
+typedef struct {
+    struct ClipboardUnitPartial cu;
+    ULONG open_cnt;
+} clip_unit_wrap_t;
+
+static int is_trackdisk_family(const char *devName) {
+    return (k68_stricmp(devName, "trackdisk.device") == 0 ||
+            k68_stricmp(devName, "scsi.device") == 0 ||
+            k68_stricmp(devName, "pcblk.device") == 0 ||
+            k68_stricmp(devName, "ahci.device") == 0 ||
+            k68_stricmp(devName, "nvme.device") == 0 ||
+            k68_stricmp(devName, "usbscsi.device") == 0 ||
+            k68_stricmp(devName, "ramdrive.device") == 0 ||
+            k68_stricmp(devName, "trackfile.device") == 0 ||
+            k68_stricmp(devName, "cd.device") == 0 ||
+            k68_stricmp(devName, "mfm.device") == 0 ||
+            k68_stricmp(devName, "carddisk.device") == 0);
+}
+
+static dev_unit_slot_t *dev_unit_find_ptr(const void *ptr) {
+    if (!ptr) return NULL;
+    for (int i = 0; i < MAX_DEV_UNIT_SLOTS; i++) {
+        if (g_dev_units[i].ptr == ptr) return &g_dev_units[i];
+    }
+    return NULL;
+}
+
+static dev_unit_slot_t *dev_unit_find(struct Device *dev, ULONG unitNum) {
+    for (int i = 0; i < MAX_DEV_UNIT_SLOTS; i++) {
+        if (g_dev_units[i].ptr && g_dev_units[i].dev == dev && g_dev_units[i].unit_num == unitNum) {
+            return &g_dev_units[i];
+        }
+    }
+    return NULL;
+}
+
+ULONG sys_dev_unit_num(const struct Unit *u) {
+    if (!u) return 0U;
+    if ((uintptr_t)u < 0x1000UL) return (ULONG)(uintptr_t)u;
+    const dev_unit_slot_t *s = dev_unit_find_ptr(u);
+    return s ? s->unit_num : 0U;
+}
+
+static void td_sync_unit_counter(struct Unit *u, ULONG chgnum) {
+    const dev_unit_slot_t *s = dev_unit_find_ptr(u);
+    if (s && s->kind == UKIND_TDU && u) {
+        ((struct TDU_PublicUnit *)u)->tdu_Counter = chgnum;
+    }
+}
+
+void sys_dev_init_base(const char *devName, struct Device *dev) {
+    if (!devName || !dev) return;
+    if (k68_stricmp(devName, "printer.device") == 0) {
+        struct PrinterData *pd = (struct PrinterData *)dev;
+        pd->pd_Device.dd_ExecBase = g_sysbase;
+        pd->pd_Device.dd_NumCommands = 22U;
+        pd->pd_Unit.mp_Node.ln_Type = NT_MSGPORT;
+        pd->pd_Unit.mp_Node.ln_Name = (char *)"printer.unit";
+        exec_new_list(&pd->pd_Unit.mp_MsgList, NT_MESSAGE);
+        struct PrinterSegment *seg = (struct PrinterSegment *)exec_alloc_mem(sizeof(struct PrinterSegment), MEMF_PUBLIC | MEMF_CLEAR);
+        if (seg) {
+            seg->ps_runAlert = 0x70004E75U; /* MOVEQ #0,D0 ; RTS */
+            seg->ps_Version = 47U;
+            seg->ps_Revision = 2U;
+            seg->ps_PED.ped_PrinterName = (char *)"AiX PDF/PostScript";
+            seg->ps_PED.ped_PrinterClass = (UBYTE)(PPC_COLORGFX | PPCF_EXTENDED);
+            seg->ps_PED.ped_ColorClass = (UBYTE)PCC_YMCB;
+            seg->ps_PED.ped_MaxColumns = 80U;
+            seg->ps_PED.ped_NumCharSets = 1U;
+            seg->ps_PED.ped_NumRows = 24U;
+            seg->ps_PED.ped_MaxXDots = 2400U;
+            seg->ps_PED.ped_MaxYDots = 3300U;
+            seg->ps_PED.ped_XDotsInch = 300U;
+            seg->ps_PED.ped_YDotsInch = 300U;
+            seg->ps_PED.ped_TimeoutSecs = 30;
+            pd->pd_SegmentData = seg;
+        }
+        pd->pd_PrinterType = 0U;
+        pd->pd_DriverName = (char *)"PDF/PostScript";
+        pd->pd_UnitNumber = 0U;
+        UBYTE *pr = pd->pd_Preferences;
+        k68_memset(pr, 0, sizeof(pd->pd_Preferences));
+        k68_strcpy((char *)(pr + 128), "Generic");
+        fs_wr16be(pr + 158, 0U);      /* PrintPitch = PICA */
+        fs_wr16be(pr + 160, 0x0100U); /* PrintQuality = LETTER */
+        fs_wr16be(pr + 162, 0U);      /* PrintSpacing = SIX_LPI */
+        fs_wr16be(pr + 164, 1U);      /* PrintLeftMargin */
+        fs_wr16be(pr + 166, 80U);     /* PrintRightMargin */
+        fs_wr16be(pr + 168, 0U);      /* PrintImage = IMAGE_POSITIVE */
+        fs_wr16be(pr + 170, 0U);      /* PrintAspect = ASPECT_HORIZ */
+        fs_wr16be(pr + 172, 2U);      /* PrintShade = SHADE_COLOR */
+        pr[174] = 7U;                 /* PrintThreshold */
+        fs_wr16be(pr + 176, 0x0080U); /* PaperSize = US_LETTER */
+        fs_wr16be(pr + 178, 66U);     /* PaperLength */
+        fs_wr16be(pr + 180, 0x0080U); /* PaperType = SINGLE */
+        fs_wr16be(pr + 218, 0x0002U); /* PrintFlags = BOUNDED_DIMENSIONS */
+        fs_wr16be(pr + 220, 80U);     /* PrintMaxWidth */
+        fs_wr16be(pr + 222, 100U);    /* PrintMaxHeight */
+        pr[224] = 1U;                 /* PrintDensity */
+        pr[225] = 0U;                 /* PrintXOffset */
+    }
+}
+
+static void dev_init_ior_defaults(const char *devName, struct IORequest *ior, ULONG flags) {
+    UWORD mn_len = ior->io_Message.mn_Length;
+    UBYTE *raw = (UBYTE *)ior;
+    if (k68_stricmp(devName, "serial.device") == 0 ||
+        k68_stricmp(devName, "nullmodem.device") == 0 ||
+        k68_stricmp(devName, "telser.device") == 0) {
+        if (mn_len >= 82U) {
+            if (fs_rd32be(raw + 48) == 0U) fs_wr32be(raw + 48, SER_DEFAULT_CTLCHAR);
+            if (fs_rd32be(raw + 52) == 0U) fs_wr32be(raw + 52, 512U);
+            if (fs_rd32be(raw + 60) == 0U) fs_wr32be(raw + 60, 9600U);
+            if (fs_rd32be(raw + 64) == 0U) fs_wr32be(raw + 64, 250000U);
+            if (raw[76] == 0U) raw[76] = 8U;
+            if (raw[77] == 0U) raw[77] = 8U;
+            if (raw[78] == 0U) raw[78] = 1U;
+            raw[79] |= (UBYTE)(flags & 0xFFU);
+            raw[80] = 0U; raw[81] = 0U;
+        }
+    } else if (k68_stricmp(devName, "parallel.device") == 0) {
+        if (mn_len >= 62U) {
+            raw[52] = 0U;
+            raw[53] |= (UBYTE)(flags & 0xFFU);
+        }
+    } else if (k68_stricmp(devName, "narrator.device") == 0) {
+        if (mn_len >= 88U) {
+            if (fs_rd16be(raw + 48) == 0U) fs_wr16be(raw + 48, DEFRATE);
+            if (fs_rd16be(raw + 50) == 0U) fs_wr16be(raw + 50, DEFPITCH);
+            if (fs_rd16be(raw + 62) == 0U) fs_wr16be(raw + 62, DEFVOL);
+            if (fs_rd16be(raw + 64) == 0U) fs_wr16be(raw + 64, DEFFREQ);
+            if (raw[70] == 0U) raw[70] = (UBYTE)DEFF0ENTHUS;
+            if (raw[78] == 0U) raw[78] = (UBYTE)DEFARTIC;
+            if (raw[86] == 0U) raw[86] = (UBYTE)DEFPRIORITY;
+        }
+    }
+}
+
+LONG sys_dev_open_unit(const char *devName, struct Device *dev, ULONG unitNum, struct IORequest *ior, ULONG flags) {
+    if (!devName || !dev || !ior) return IOERR_OPENFAIL;
+    if (k68_stricmp(devName, "timer.device") == 0 && unitNum > UNIT_WAITECLOCK) {
+        return IOERR_OPENFAIL;
+    }
+    if (k68_stricmp(devName, "gameport.device") == 0 && unitNum >= 2U) {
+        return IOERR_OPENFAIL;
+    }
+    if (k68_stricmp(devName, "printer.device") == 0) {
+        struct PrinterData *pd = (struct PrinterData *)dev;
+        ior->io_Unit = (struct Unit *)&pd->pd_Unit;
+        pd->pd_UnitNumber = unitNum;
+        /* NOTE: Never write unit_OpenCnt at offset +36 of pd_Unit (it overlaps pd_PrinterSegment!). */
+        return 0;
+    }
+    if (k68_stricmp(devName, "console.device") == 0) {
+        if ((LONG)unitNum == CONU_LIBRARY) {
+            ior->io_Unit = NULL;
+            return 0;
+        }
+        struct ConUnit *cu = (struct ConUnit *)exec_alloc_mem(sizeof(struct ConUnit), MEMF_PUBLIC | MEMF_CLEAR);
+        if (!cu) return IOERR_OPENFAIL;
+        cu->cu_MP.mp_Node.ln_Type = NT_MSGPORT;
+        cu->cu_MP.mp_Node.ln_Name = (char *)"console.unit";
+        exec_new_list(&cu->cu_MP.mp_MsgList, NT_MESSAGE);
+        cu->cu_Window = ((struct IOStdReq *)ior)->io_Data;
+        cu->cu_XMax = 79;
+        cu->cu_YMax = 24;
+        cu->cu_XRSize = 8;
+        cu->cu_YRSize = 8;
+        cu->cu_FgPen = 1;
+        cu->cu_BgPen = 0;
+        cu->cu_DrawMode = 1;
+        cu->cu_TxHeight = 8;
+        cu->cu_TxWidth = 8;
+        cu->cu_TxBaseline = 6;
+        cu->cu_KeyMapStruct = g_con_def_km_struct;
+        for (int i = 0; i < 9 && i < CONUNIT_MAXTABS; i++) {
+            cu->cu_TabStops[i] = (UWORD)(i * 8);
+        }
+        cu->cu_TabStops[9] = 0xFFFFU;
+        for (int i = 0; i < MAX_DEV_UNIT_SLOTS; i++) {
+            if (!g_dev_units[i].ptr) {
+                g_dev_units[i].dev = dev;
+                g_dev_units[i].ptr = cu;
+                g_dev_units[i].unit_num = unitNum;
+                g_dev_units[i].kind = UKIND_CON;
+                break;
+            }
+        }
+        ior->io_Unit = (struct Unit *)cu;
+        return 0;
+    }
+
+    dev_unit_slot_t *s = dev_unit_find(dev, unitNum);
+    if (!s) {
+        int free_idx = -1;
+        for (int i = 0; i < MAX_DEV_UNIT_SLOTS; i++) {
+            if (!g_dev_units[i].ptr) { free_idx = i; break; }
+        }
+        if (free_idx < 0) return IOERR_OPENFAIL;
+        s = &g_dev_units[free_idx];
+        s->dev = dev;
+        s->unit_num = unitNum;
+        if (k68_stricmp(devName, "clipboard.device") == 0) {
+            clip_unit_wrap_t *cw = (clip_unit_wrap_t *)exec_alloc_mem(sizeof(clip_unit_wrap_t), MEMF_PUBLIC | MEMF_CLEAR);
+            if (!cw) return IOERR_OPENFAIL;
+            cw->cu.cu_Node.ln_Type = 0U;
+            cw->cu.cu_Node.ln_Name = dev->dd_Library.lib_Node.ln_Name;
+            cw->cu.cu_UnitNum = unitNum;
+            s->ptr = cw;
+            s->kind = UKIND_CLIP;
+        } else if (is_trackdisk_family(devName)) {
+            struct TDU_PublicUnit *tdu = (struct TDU_PublicUnit *)exec_alloc_mem(sizeof(struct TDU_PublicUnit), MEMF_PUBLIC | MEMF_CLEAR);
+            if (!tdu) return IOERR_OPENFAIL;
+            tdu->tdu_Unit.unit_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+            tdu->tdu_Unit.unit_MsgPort.mp_Node.ln_Name = dev->dd_Library.lib_Node.ln_Name;
+            exec_new_list(&tdu->tdu_Unit.unit_MsgPort.mp_MsgList, NT_MESSAGE);
+            tdu->tdu_StepDelay = 3000U;
+            tdu->tdu_SettleDelay = 15000U;
+            tdu->tdu_RetryCnt = 10U;
+            tdu->tdu_Counter = 1U;
+            s->ptr = tdu;
+            s->kind = UKIND_TDU;
+        } else {
+            struct Unit *u = (struct Unit *)exec_alloc_mem(sizeof(struct Unit), MEMF_PUBLIC | MEMF_CLEAR);
+            if (!u) return IOERR_OPENFAIL;
+            u->unit_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+            u->unit_MsgPort.mp_Node.ln_Name = dev->dd_Library.lib_Node.ln_Name;
+            exec_new_list(&u->unit_MsgPort.mp_MsgList, NT_MESSAGE);
+            s->ptr = u;
+            s->kind = UKIND_GEN;
+        }
+    }
+    if (s->kind == UKIND_CLIP) {
+        ((clip_unit_wrap_t *)s->ptr)->open_cnt++;
+    } else if (s->kind == UKIND_TDU || s->kind == UKIND_GEN) {
+        ((struct Unit *)s->ptr)->unit_OpenCnt++;
+    }
+    ior->io_Unit = (struct Unit *)s->ptr;
+    dev_init_ior_defaults(devName, ior, flags);
+    return 0;
+}
+
+void sys_dev_close_unit(const char *devName, struct Device *dev, struct IORequest *ior) {
+    (void)dev;
+    if (!devName || !ior || !ior->io_Unit) return;
+    if (k68_stricmp(devName, "printer.device") == 0) return;
+    dev_unit_slot_t *s = dev_unit_find_ptr(ior->io_Unit);
+    if (!s) return;
+    if (s->kind == UKIND_CON) {
+        exec_free_mem(s->ptr, sizeof(struct ConUnit));
+        k68_memset(s, 0, sizeof(*s));
+    } else if (s->kind == UKIND_CLIP) {
+        clip_unit_wrap_t *cw = (clip_unit_wrap_t *)s->ptr;
+        if (cw->open_cnt > 0U) cw->open_cnt--;
+    } else if (s->kind == UKIND_TDU || s->kind == UKIND_GEN) {
+        struct Unit *u = (struct Unit *)s->ptr;
+        if (u->unit_OpenCnt > 0U) u->unit_OpenCnt--;
+    }
+}
+
+static int dev_uses_nonstd_offset32(const char *devName, UWORD cmd) {
+    if (k68_stricmp(devName, "audio.device") == 0) return 1;
+    if (k68_stricmp(devName, "timer.device") == 0) return 1;
+    if (k68_stricmp(devName, "amiganet.device") == 0) return 1;
+    if (k68_stricmp(devName, "printer.device") == 0 &&
+        (cmd == PRD_PRTCOMMAND || cmd == PRD_DUMPRPORT || cmd == PRD_DUMPRPORTTAGS ||
+         cmd == PRD_EDITPREFS || cmd == PRD_SETERRHOOK)) {
+        return 1;
+    }
+    if (k68_stricmp(devName, "input.device") == 0 &&
+        (cmd == IND_SETTHRESH || cmd == IND_SETPERIOD)) {
+        return 1;
+    }
+    return 0;
+}
+
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (!devName || !ior) return IOERR_OPENFAIL;
     ior->io_Error = 0;
@@ -505,6 +800,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "timer.device") == 0) {
         struct timerequest *tr = (struct timerequest *)ior;
         UWORD cmd = ior->io_Command;
+        ULONG unit = sys_dev_unit_num(ior->io_Unit);
         if (cmd == TR_GETSYSTIME) {
             timer_GetSysTime(&tr->tr_time);
             return 0;
@@ -514,10 +810,31 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             g_timer_sec_offset = (LONG)(tr->tr_time.tv_secs - am);
             return 0;
         } else if (cmd == TR_ADDREQUEST) {
-            uint32_t ms = tr->tr_time.tv_secs * 1000U + tr->tr_time.tv_micro / 1000U;
+            uint32_t ms = 0U;
+            if (unit == UNIT_WAITUNTIL) {
+                struct k68_timeval now;
+                timer_GetSysTime(&now);
+                if (tr->tr_time.tv_secs > now.tv_secs ||
+                    (tr->tr_time.tv_secs == now.tv_secs && tr->tr_time.tv_micro > now.tv_micro)) {
+                    uint32_t ds = tr->tr_time.tv_secs - now.tv_secs;
+                    int32_t dm = (int32_t)tr->tr_time.tv_micro - (int32_t)now.tv_micro;
+                    if (dm < 0) { ds--; dm += 1000000; }
+                    ms = ds * 1000U + (uint32_t)(dm / 1000);
+                }
+            } else if (unit == UNIT_WAITECLOCK) {
+                struct EClockVal ev;
+                (void)timer_ReadEClock(&ev);
+                uint64_t cur = ((uint64_t)ev.ev_hi << 32) | (uint64_t)ev.ev_lo;
+                uint64_t tgt = ((uint64_t)tr->tr_time.tv_secs << 32) | (uint64_t)tr->tr_time.tv_micro;
+                if (tgt > cur) ms = (uint32_t)((tgt - cur) / 715ULL);
+            } else {
+                ms = tr->tr_time.tv_secs * 1000U + tr->tr_time.tv_micro / 1000U;
+            }
             if (ms > 2000U) ms = 2000U;
             uint32_t st = pv_r32(KPV_RTC_BASE + 0x08);
             while ((pv_r32(KPV_RTC_BASE + 0x08) - st) < ms) { }
+            tr->tr_time.tv_secs = 0U;
+            tr->tr_time.tv_micro = 0U;
             return 0;
         } else if (cmd == NSCMD_DEVICEQUERY) {
             static const UWORD cmds[] = { TR_ADDREQUEST, TR_GETSYSTIME, TR_SETSYSTIME, NSCMD_DEVICEQUERY, 0 };
@@ -532,12 +849,12 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     struct IOStdReq *io = (struct IOStdReq *)ior;
     UWORD raw_cmd = ior->io_Command;
     ULONG hi_off = is_64bit_blk_cmd(raw_cmd) ? io->io_Actual : 0U;
-    if (k68_stricmp(devName, "audio.device") != 0) io->io_Actual = 0;
+    if (!dev_uses_nonstd_offset32(devName, raw_cmd)) io->io_Actual = 0;
 
     if (k68_stricmp(devName, "clipboard.device") == 0) {
         static APTR g_clip_hooks[CLIP_MAX_UNITS][8];
         struct IOClipReq *cr = (struct IOClipReq *)ior;
-        int unit = (int)(uintptr_t)ior->io_Unit;
+        int unit = (int)sys_dev_unit_num(ior->io_Unit);
         if (unit < 0 || unit >= CLIP_MAX_UNITS) unit = 0;
         switch (raw_cmd) {
             case CMD_WRITE:
@@ -550,6 +867,9 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 io->io_Offset += io->io_Actual;
                 return 0;
             case CMD_UPDATE:
+                g_clip_id[unit]++;
+                cr->io_ClipID = g_clip_id[unit];
+                return 0;
             case CMD_RESET:
             case CMD_FLUSH:
                 return 0;
@@ -590,9 +910,8 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     }
 
     if (k68_stricmp(devName, "console.device") == 0) {
-        static const struct KeyMap *g_con_km = NULL;
-        static const struct KeyMap *g_con_def_km = NULL;
         static UWORD g_con_sb_lines = 0;
+        struct ConUnit *cu = (struct ConUnit *)ior->io_Unit;
         switch (raw_cmd) {
             case CMD_WRITE:
                 if (io->io_Data) {
@@ -619,37 +938,57 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case CMD_RESET:
             case CMD_FLUSH:
                 return 0;
-            case 9U /* CD_ASKKEYMAP */:
-                if (io->io_Data && io->io_Length >= 4U) {
-                    fs_wr32be((uint8_t *)io->io_Data, (uint32_t)(uintptr_t)g_con_km);
-                    io->io_Actual = 4U;
+            case CD_ASKKEYMAP:
+                if (io->io_Data && io->io_Length >= sizeof(struct NDKKeyMap)) {
+                    const struct NDKKeyMap *src = cu ? &cu->cu_KeyMapStruct : &g_con_def_km_struct;
+                    k68_memcpy(io->io_Data, src, sizeof(struct NDKKeyMap));
+                    io->io_Actual = (ULONG)sizeof(struct NDKKeyMap);
+                } else {
+                    ior->io_Error = (BYTE)IOERR_BADLENGTH;
+                    return IOERR_BADLENGTH;
                 }
                 return 0;
-            case 10U /* CD_SETKEYMAP */:
-                g_con_km = (const struct KeyMap *)io->io_Data;
-                return 0;
-            case 11U /* CD_ASKDEFAULTKEYMAP */:
-                if (io->io_Data && io->io_Length >= 4U) {
-                    fs_wr32be((uint8_t *)io->io_Data, (uint32_t)(uintptr_t)g_con_def_km);
-                    io->io_Actual = 4U;
+            case CD_SETKEYMAP:
+                if (io->io_Data && io->io_Length >= sizeof(struct NDKKeyMap)) {
+                    if (cu) k68_memcpy(&cu->cu_KeyMapStruct, io->io_Data, sizeof(struct NDKKeyMap));
+                    io->io_Actual = (ULONG)sizeof(struct NDKKeyMap);
+                } else {
+                    ior->io_Error = (BYTE)IOERR_BADLENGTH;
+                    return IOERR_BADLENGTH;
                 }
                 return 0;
-            case 12U /* CD_SETDEFAULTKEYMAP */:
-                g_con_def_km = (const struct KeyMap *)io->io_Data;
+            case CD_ASKDEFAULTKEYMAP:
+                if (io->io_Data && io->io_Length >= sizeof(struct NDKKeyMap)) {
+                    k68_memcpy(io->io_Data, &g_con_def_km_struct, sizeof(struct NDKKeyMap));
+                    io->io_Actual = (ULONG)sizeof(struct NDKKeyMap);
+                } else {
+                    ior->io_Error = (BYTE)IOERR_BADLENGTH;
+                    return IOERR_BADLENGTH;
+                }
                 return 0;
-            case 13U /* CD_SETUPSCROLLBACK */:
+            case CD_SETDEFAULTKEYMAP:
+                if (io->io_Data && io->io_Length >= sizeof(struct NDKKeyMap)) {
+                    k68_memcpy(&g_con_def_km_struct, io->io_Data, sizeof(struct NDKKeyMap));
+                    io->io_Actual = (ULONG)sizeof(struct NDKKeyMap);
+                } else {
+                    ior->io_Error = (BYTE)IOERR_BADLENGTH;
+                    return IOERR_BADLENGTH;
+                }
+                return 0;
+            case CD_SETUPSCROLLBACK:
                 if (io->io_Data && io->io_Length >= 6U) {
                     g_con_sb_lines = fs_rd16be((const uint8_t *)io->io_Data + 4);
                     io->io_Actual = 6U;
                 }
                 return 0;
-            case 14U /* CD_SETSCROLLBACKPOSITION */:
+            case CD_SETSCROLLBACKPOSITION:
                 (void)g_con_sb_lines;
                 return 0;
             case NSCMD_DEVICEQUERY: {
                 static const UWORD cmds[] = {
                     CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_FLUSH,
-                    9U, 10U, 11U, 12U, 13U, 14U, NSCMD_DEVICEQUERY, 0
+                    CD_ASKKEYMAP, CD_SETKEYMAP, CD_ASKDEFAULTKEYMAP, CD_SETDEFAULTKEYMAP,
+                    CD_SETUPSCROLLBACK, CD_SETSCROLLBACKPOSITION, NSCMD_DEVICEQUERY, 0
                 };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_CONSOLE, 0, cmds);
             }
@@ -660,6 +999,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     }
 
     if (k68_stricmp(devName, "printer.device") == 0) {
+        static APTR g_prn_err_hook = NULL;
         switch (raw_cmd) {
             case CMD_RESET: {
                 char st[96];
@@ -680,11 +1020,24 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 }
                 return 0;
             case PRD_PRTCOMMAND:
-            case PRD_DUMPRPORT:
-            case PRD_DUMPRPORTTAGS:
             case PRD_EDITPREFS:
-                io->io_Actual = 0;
                 return 0;
+            case PRD_SETERRHOOK:
+                g_prn_err_hook = ((struct IOPrtErrReq *)ior)->io_Hook;
+                (void)g_prn_err_hook;
+                return 0;
+            case PRD_DUMPRPORT:
+            case PRD_DUMPRPORTTAGS: {
+                struct IODRPReq *drp = (struct IODRPReq *)ior;
+                if (ior->io_Message.mn_Length >= sizeof(struct IODRPReq) &&
+                    (drp->io_Special & SPECIAL_NOPRINT)) {
+                    UWORD sw = drp->io_SrcWidth ? drp->io_SrcWidth : 640U;
+                    UWORD sh = drp->io_SrcHeight ? drp->io_SrcHeight : 400U;
+                    if (drp->io_DestCols <= 0) drp->io_DestCols = (LONG)sw;
+                    if (drp->io_DestRows <= 0) drp->io_DestRows = (LONG)sh;
+                }
+                return 0;
+            }
             case PRD_QUERY:
                 if (io->io_Data && io->io_Length >= 2U) {
                     uint8_t *q = (uint8_t *)io->io_Data;
@@ -708,8 +1061,8 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 static const UWORD cmds[] = {
                     CMD_RESET, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
                     PRD_RAWWRITE, PRD_PRTCOMMAND, PRD_DUMPRPORT, PRD_QUERY,
-                    PRD_READPREFS, PRD_WRITEPREFS, PRD_EDITPREFS, PRD_DUMPRPORTTAGS,
-                    NSCMD_DEVICEQUERY, 0
+                    PRD_READPREFS, PRD_WRITEPREFS, PRD_EDITPREFS, PRD_SETERRHOOK,
+                    PRD_DUMPRPORTTAGS, NSCMD_DEVICEQUERY, 0
                 };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_PRINTER, 0, cmds);
             }
@@ -765,6 +1118,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_CHANGENUM:
                 io->io_Actual = g_rad_chgnum;
+                td_sync_unit_counter(ior->io_Unit, g_rad_chgnum);
                 return 0;
             case TD_CHANGESTATE:
                 io->io_Actual = 0U; /* always present */
@@ -816,11 +1170,12 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
 
     if (k68_stricmp(devName, "trackfile.device") == 0) {
         static ULONG g_tf_motor[8];
-        int unit = (int)(uintptr_t)ior->io_Unit;
+        int unit = (int)sys_dev_unit_num(ior->io_Unit);
         if (unit < 0 || unit >= 8) unit = 0;
         int has_media = 0, is_ro = 0;
         uint32_t msz = 0, chgnum = 0;
         (void)tf_unit_get_info(unit, &has_media, &is_ro, &msz, &chgnum);
+        td_sync_unit_counter(ior->io_Unit, chgnum);
         UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
         if (is_etd_cmd(raw_cmd) && ior->io_Message.mn_Length >= 52U) {
             ULONG cnt = fs_rd32be((const uint8_t *)ior + 48);
@@ -869,6 +1224,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_CHANGENUM:
                 io->io_Actual = chgnum;
+                td_sync_unit_counter(ior->io_Unit, chgnum);
                 return 0;
             case TD_CHANGESTATE:
                 io->io_Actual = has_media ? 0U : 1U;
@@ -896,6 +1252,8 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_EJECT:
                 tf_unit_eject_notify(unit);
+                (void)tf_unit_get_info(unit, &has_media, &is_ro, &msz, &chgnum);
+                td_sync_unit_counter(ior->io_Unit, chgnum);
                 return 0;
             case CMD_UPDATE:
             case CMD_CLEAR:
@@ -984,11 +1342,28 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     fs_wr16be(ci + 10, g_cd_ejrst);
                     fs_wr16be(ci + 20, 150U); /* MaxSpeed */
                     fs_wr16be(ci + 22, 0U);   /* AudioPrecision */
-                    fs_wr16be(ci + 24, g_cd_paused ? 0x0040U : 0x0001U); /* Status */
+                    UWORD st = CDSTSF_CLOSED | (g_cd_motor ? CDSTSF_SPIN : 0U) | (g_cd_paused ? CDSTSF_PAUSED : 0U);
+                    fs_wr16be(ci + 24, st); /* Status */
                     io->io_Actual = 34U;
                 }
                 return 0;
             case 33U /* CD_CONFIG */:
+                if (io->io_Data) {
+                    /* NDK devices/cd.h: TAGCD_* values are 1..6 (NOT TAG_USER-based),
+                     * so do NOT interpret 1/2/3 as utility TAG_IGNORE/TAG_MORE/TAG_SKIP. */
+                    const struct TagItem *ti = (const struct TagItem *)io->io_Data;
+                    while (ti->ti_Tag != TAG_DONE) {
+                        switch (ti->ti_Tag) {
+                            case TAGCD_PLAYSPEED:   g_cd_playspeed = (UWORD)ti->ti_Data; break;
+                            case TAGCD_READSPEED:   g_cd_readspeed = (UWORD)ti->ti_Data; break;
+                            case TAGCD_READXLSPEED: g_cd_xl        = (UWORD)ti->ti_Data; break;
+                            case TAGCD_XLECC:       g_cd_xlecc     = (UWORD)ti->ti_Data; break;
+                            case TAGCD_EJECTRESET:  g_cd_ejrst     = (UWORD)ti->ti_Data; break;
+                            default: break;
+                        }
+                        ti++;
+                    }
+                }
                 io->io_Actual = 0U;
                 return 0;
             case 34U /* CD_TOCMSF */:
@@ -1041,6 +1416,9 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case CMD_CLEAR:
             case CMD_FLUSH:
             case CMD_UPDATE:
+            case TD_SEEK:
+            case TD_SEEK64:
+            case NSCMD_TD_SEEK64:
             case TD_ADDCHANGEINT:
             case TD_REMCHANGEINT:
                 return 0;
@@ -1050,11 +1428,18 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_CHANGENUM:
                 io->io_Actual = card_CardChangeCount();
+                td_sync_unit_counter(ior->io_Unit, io->io_Actual);
                 return 0;
             case TD_CHANGESTATE:
                 io->io_Actual = 1U; /* no PCMCIA card inserted */
                 return 0;
             case TD_PROTSTATUS:
+                io->io_Actual = 0U;
+                return 0;
+            case TD_GETDRIVETYPE:
+                io->io_Actual = 0U; /* DRIVE_NEWSTYLE / card */
+                return 0;
+            case TD_GETNUMTRACKS:
                 io->io_Actual = 0U;
                 return 0;
             case TD_GETGEOMETRY:
@@ -1066,13 +1451,22 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case CMD_READ:
             case CMD_WRITE:
             case TD_FORMAT:
+            case TD_READ64:
+            case TD_WRITE64:
+            case TD_FORMAT64:
+            case NSCMD_TD_READ64:
+            case NSCMD_TD_WRITE64:
+            case NSCMD_TD_FORMAT64:
                 ior->io_Error = (BYTE)TDERR_DiskChanged;
                 return TDERR_DiskChanged;
             case NSCMD_DEVICEQUERY: {
                 static const UWORD cmds[] = {
                     CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_CLEAR, CMD_FLUSH,
-                    TD_MOTOR, TD_FORMAT, TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS,
-                    TD_ADDCHANGEINT, TD_REMCHANGEINT, TD_GETGEOMETRY, NSCMD_DEVICEQUERY, 0
+                    TD_MOTOR, TD_SEEK, TD_FORMAT, TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS,
+                    TD_GETDRIVETYPE, TD_GETNUMTRACKS, TD_ADDCHANGEINT, TD_REMCHANGEINT,
+                    TD_GETGEOMETRY, TD_READ64, TD_WRITE64, TD_SEEK64, TD_FORMAT64,
+                    NSCMD_TD_READ64, NSCMD_TD_WRITE64, NSCMD_TD_SEEK64, NSCMD_TD_FORMAT64,
+                    NSCMD_DEVICEQUERY, 0
                 };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_TRACKDISK, 0, cmds);
             }
@@ -1085,7 +1479,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "mfm.device") == 0) {
         static ULONG g_mfm_motor[4];
         static ULONG g_mfm_chgnum = 1;
-        int unit = (int)(uintptr_t)ior->io_Unit;
+        int unit = (int)sys_dev_unit_num(ior->io_Unit);
         if (unit < 0 || unit >= 4) unit = 0;
         UWORD cmd = is_etd_cmd(raw_cmd) ? (UWORD)(raw_cmd & ~TDF_EXTCOM) : raw_cmd;
         if (is_etd_cmd(raw_cmd) && ior->io_Message.mn_Length >= 52U) {
@@ -1132,6 +1526,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_CHANGENUM:
                 io->io_Actual = g_mfm_chgnum;
+                td_sync_unit_counter(ior->io_Unit, g_mfm_chgnum);
                 return 0;
             case TD_CHANGESTATE:
                 io->io_Actual = 0U;
@@ -1154,6 +1549,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_EJECT:
                 g_mfm_chgnum++;
+                td_sync_unit_counter(ior->io_Unit, g_mfm_chgnum);
                 return 0;
             case NSCMD_DEVICEQUERY: {
                 static const UWORD cmds[] = {
@@ -1181,7 +1577,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         k68_stricmp(devName, "usbscsi.device") == 0) {
         static ULONG g_td_motor[8];
         static ULONG g_td_chgnum[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
-        int unit = (int)(uintptr_t)ior->io_Unit;
+        int unit = (int)sys_dev_unit_num(ior->io_Unit);
         int ui = (unit >= 0 && unit < 8) ? unit : 0;
         k68_disk_t *dk = k68_blk_get(unit);
         if (!dk) dk = k68_blk_get(0);
@@ -1203,7 +1599,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case TD_REMCHANGEINT:
             case TD_RAWREAD:
             case TD_RAWWRITE:
+                return 0;
             case TD_EJECT:
+                g_td_chgnum[ui]++;
+                td_sync_unit_counter(ior->io_Unit, g_td_chgnum[ui]);
                 return 0;
             case TD_GETGEOMETRY:
                 if (io->io_Data && io->io_Length >= 32U && dk) {
@@ -1232,6 +1631,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case TD_CHANGENUM:
                 io->io_Actual = g_td_chgnum[ui];
+                td_sync_unit_counter(ior->io_Unit, g_td_chgnum[ui]);
                 return 0;
             case TD_CHANGESTATE:
                 io->io_Actual = dk ? 0U : 1U;
@@ -1281,20 +1681,21 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     uint32_t slen = fs_rd32be(sc + 4);
                     const uint8_t *cdb = (const uint8_t *)(uintptr_t)fs_rd32be(sc + 12);
                     uint16_t clen = fs_rd16be(sc + 16);
+                    uint8_t sflags = sc[20];
                     fs_wr32be(sc + 8, 0);
                     fs_wr16be(sc + 18, clen);
                     sc[21] = 0; /* GOOD */
+                    if (io->io_Length >= 30U) fs_wr16be(sc + 28, 0);
+                    io->io_Actual = (ULONG)sizeof(struct SCSICmd);
                     if (!cdb || clen == 0) { ior->io_Error = 45; return 45; }
                     uint8_t op = cdb[0];
                     if (op == 0x00U) { /* TEST UNIT READY */
-                        io->io_Actual = 28U;
                         return 0;
                     } else if (op == 0x03U && sdata && slen >= 18U) { /* REQUEST SENSE */
                         k68_memset(sdata, 0, 18);
                         sdata[0] = 0x70;
                         sdata[7] = 10;
                         fs_wr32be(sc + 8, 18);
-                        io->io_Actual = 18;
                         return 0;
                     } else if (op == 0x12U && sdata && slen >= 36U) { /* INQUIRY */
                         k68_memset(sdata, 0, 36);
@@ -1303,13 +1704,11 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                         k68_memcpy(sdata + 16, "VIRTUAL SCSI HD ", 16);
                         k68_memcpy(sdata + 32, "4710", 4);
                         fs_wr32be(sc + 8, 36);
-                        io->io_Actual = 36;
                         return 0;
                     } else if (op == 0x1AU && sdata && slen >= 4U) { /* MODE SENSE(6) */
                         k68_memset(sdata, 0, slen < 12U ? slen : 12U);
                         sdata[0] = 3;
                         fs_wr32be(sc + 8, 4);
-                        io->io_Actual = 4;
                         return 0;
                     } else if (op == 0x25U && sdata && slen >= 8U) { /* READ CAPACITY */
                         uint32_t last_lba = dk->total_sectors ? (uint32_t)(dk->total_sectors - 1ULL) : 0U;
@@ -1317,28 +1716,57 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                         fs_wr32be(sdata + 0, last_lba);
                         fs_wr32be(sdata + 4, blk_sz);
                         fs_wr32be(sc + 8, 8);
-                        io->io_Actual = 8;
                         return 0;
                     } else if (op == 0x28U && sdata && clen >= 10U) { /* READ(10) */
                         uint32_t lba = fs_rd32be(cdb + 2);
                         uint32_t cnt = fs_rd16be(cdb + 7);
                         if (cnt > 0 && slen >= cnt * 512U && dk->bdev.read(&dk->bdev, lba, cnt, sdata) == 0) {
                             fs_wr32be(sc + 8, cnt * 512U);
-                            io->io_Actual = cnt * 512U;
                             return 0;
                         }
-                        sc[21] = 2; ior->io_Error = -1; return -1;
+                        sc[21] = 2;
+                        if (io->io_Length >= 30U && (sflags & SCSIF_AUTOSENSE)) {
+                            uint8_t *sd = (uint8_t *)(uintptr_t)fs_rd32be(sc + 22);
+                            uint16_t sdl = fs_rd16be(sc + 26);
+                            if (sd && sdl >= 18U) {
+                                k68_memset(sd, 0, 18);
+                                sd[0] = 0x70; sd[2] = 0x03; sd[7] = 10; sd[12] = 0x11;
+                                fs_wr16be(sc + 28, 18);
+                            }
+                        }
+                        ior->io_Error = 45;
+                        return 45;
                     } else if (op == 0x2AU && sdata && clen >= 10U) { /* WRITE(10) */
                         uint32_t lba = fs_rd32be(cdb + 2);
                         uint32_t cnt = fs_rd16be(cdb + 7);
                         if (cnt > 0 && slen >= cnt * 512U && dk->bdev.write && dk->bdev.write(&dk->bdev, lba, cnt, sdata) == 0) {
                             fs_wr32be(sc + 8, cnt * 512U);
-                            io->io_Actual = cnt * 512U;
                             return 0;
                         }
-                        sc[21] = 2; ior->io_Error = -1; return -1;
+                        sc[21] = 2;
+                        if (io->io_Length >= 30U && (sflags & SCSIF_AUTOSENSE)) {
+                            uint8_t *sd = (uint8_t *)(uintptr_t)fs_rd32be(sc + 22);
+                            uint16_t sdl = fs_rd16be(sc + 26);
+                            if (sd && sdl >= 18U) {
+                                k68_memset(sd, 0, 18);
+                                sd[0] = 0x70; sd[2] = 0x03; sd[7] = 10; sd[12] = 0x0C;
+                                fs_wr16be(sc + 28, 18);
+                            }
+                        }
+                        ior->io_Error = 45;
+                        return 45;
                     }
                     sc[21] = 2; /* CHECK CONDITION */
+                    if (io->io_Length >= 30U && (sflags & SCSIF_AUTOSENSE)) {
+                        uint8_t *sd = (uint8_t *)(uintptr_t)fs_rd32be(sc + 22);
+                        uint16_t sdl = fs_rd16be(sc + 26);
+                        if (sd && sdl >= 18U) {
+                            k68_memset(sd, 0, 18);
+                            sd[0] = 0x70; sd[2] = 0x05; /* ILLEGAL REQUEST */
+                            sd[7] = 10;   sd[12] = 0x20; /* INVALID COMMAND OP CODE */
+                            fs_wr16be(sc + 28, 18);
+                        }
+                    }
                     ior->io_Error = 45;
                     return 45;
                 }
@@ -1352,7 +1780,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
 
     if (k68_stricmp(devName, "input.device") == 0) {
         static APTR g_inp_handlers[16];
-        static ULONG g_inp_thresh = 0, g_inp_period = 0;
+        static struct k68_timeval g_inp_thresh = { 0, 0 }, g_inp_period = { 0, 0 };
         static APTR g_inp_mport = NULL;
         static UBYTE g_inp_mtype = 1;
         static UBYTE g_inp_mtrig[8];
@@ -1378,11 +1806,15 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case 24U /* IND_ADDEVENT (V47) */:
                 return 0;
             case 12U /* IND_SETTHRESH */:
-                g_inp_thresh = io->io_Length;
+                if (ior->io_Message.mn_Length >= 40U) {
+                    g_inp_thresh = ((const struct timerequest *)ior)->tr_time;
+                }
                 (void)g_inp_thresh;
                 return 0;
             case 13U /* IND_SETPERIOD */:
-                g_inp_period = io->io_Length;
+                if (ior->io_Message.mn_Length >= 40U) {
+                    g_inp_period = ((const struct timerequest *)ior)->tr_time;
+                }
                 (void)g_inp_period;
                 return 0;
             case 14U /* IND_SETMPORT */:
@@ -1390,7 +1822,11 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 (void)g_inp_mport;
                 return 0;
             case 15U /* IND_SETMTYPE */:
-                g_inp_mtype = (UBYTE)(io->io_Length & 0xFFU);
+                if (io->io_Data && io->io_Length >= 1U) {
+                    g_inp_mtype = *(const UBYTE *)io->io_Data;
+                } else {
+                    g_inp_mtype = (UBYTE)(io->io_Length & 0xFFU);
+                }
                 (void)g_inp_mtype;
                 return 0;
             case 16U /* IND_SETMTRIG */:
@@ -1423,7 +1859,12 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case 10U /* KBD_READMATRIX */:
                 if (io->io_Data) {
                     ULONG n = io->io_Length < 16U ? io->io_Length : 16U;
-                    k68_memset(io->io_Data, 0, n);
+                    UBYTE km[16];
+                    fs_wr32be(km + 0,  pv_r32(KPV_CHIPSET_BASE + KPV_CS_KEYMAP0 + 0U));
+                    fs_wr32be(km + 4,  pv_r32(KPV_CHIPSET_BASE + KPV_CS_KEYMAP0 + 4U));
+                    fs_wr32be(km + 8,  pv_r32(KPV_CHIPSET_BASE + KPV_CS_KEYMAP0 + 8U));
+                    fs_wr32be(km + 12, pv_r32(KPV_CHIPSET_BASE + KPV_CS_KEYMAP0 + 12U));
+                    k68_memcpy(io->io_Data, km, n);
                     io->io_Actual = n;
                 }
                 return 0;
@@ -1459,7 +1900,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "gameport.device") == 0) {
         static uint8_t g_gp_ctype[2] = { 1, 0 }; /* unit 0 = GPCT_MOUSE, unit 1 = GPCT_NOCONTROLLER */
         static uint8_t g_gp_trig[2][8];
-        int u = (int)(uintptr_t)ior->io_Unit;
+        int u = (int)sys_dev_unit_num(ior->io_Unit);
         if (u < 0 || u >= 2) u = 0;
         switch (raw_cmd) {
             case CMD_RESET:
@@ -1479,6 +1920,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     fs_wr16be(ev + 6, code);
                     fs_wr16be(ev + 10, (UWORD)(jp & 0xFFU));
                     fs_wr16be(ev + 12, (UWORD)((jp >> 8) & 0xFFU));
+                    struct k68_timeval tv;
+                    timer_GetSysTime(&tv);
+                    fs_wr32be(ev + 14, tv.tv_secs);
+                    fs_wr32be(ev + 18, tv.tv_micro);
                     io->io_Actual = 22U;
                 }
                 return 0;
@@ -1522,7 +1967,7 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     {
         int is_ser = (k68_stricmp(devName, "serial.device") == 0);
         if (is_ser || k68_stricmp(devName, "parallel.device") == 0) {
-            int u = (int)(uintptr_t)ior->io_Unit;
+            int u = (int)sys_dev_unit_num(ior->io_Unit);
             if (u < 0 || u >= 4) u = 0;
             int use_prn = (!is_ser) || (u == 1);
             uint32_t base = use_prn ? KPV_PRN_BASE : KPV_USBSER_BASE;
@@ -1550,7 +1995,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     return 0;
                 case 9U /* SDCMD_QUERY / PDCMD_QUERY */:
                     if (is_ser) {
-                        if (ior->io_Message.mn_Length >= 82U) { ((uint8_t *)ior)[80] = 0; ((uint8_t *)ior)[81] = 0; }
+                        if (ior->io_Message.mn_Length >= 82U) {
+                            ((uint8_t *)ior)[80] = 0U;
+                            ((uint8_t *)ior)[81] = 0U;
+                        }
                         io->io_Actual = use_prn ? 0 : pv_r32(KPV_USBSER_BASE + KPV_USBSER_RX_AVAIL);
                     } else {
                         if (ior->io_Message.mn_Length >= 53U) {
@@ -1561,7 +2009,11 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     return 0;
                 case 10U /* SDCMD_BREAK / PDCMD_SETPARAMS */:
                     if (is_ser && !use_prn) {
-                        pv_w32(KPV_USBSER_BASE + KPV_USBSER_ARG0, 250U);
+                        ULONG brk_us = (ior->io_Message.mn_Length >= 68U)
+                            ? fs_rd32be((const uint8_t *)ior + 64) : 250000U;
+                        ULONG brk_ms = brk_us ? (brk_us / 1000U) : 250U;
+                        if (brk_ms == 0U) brk_ms = 1U;
+                        pv_w32(KPV_USBSER_BASE + KPV_USBSER_ARG0, brk_ms);
                         pv_w32(KPV_USBSER_BASE + KPV_USBSER_CMD, 6U);
                     }
                     io->io_Actual = 0;
@@ -1571,9 +2023,13 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     if (ior->io_Message.mn_Length >= 80U) {
                         const uint8_t *raw = (const uint8_t *)ior;
                         ULONG baud = fs_rd32be(raw + 60);
-                        if (baud == 0U) { ior->io_Error = 1; return 1; }
+                        if (baud == 0U) {
+                            ior->io_Error = (BYTE)SerErr_BaudMismatch;
+                            return SerErr_BaudMismatch;
+                        }
                         if (!use_prn) {
-                            uint8_t par = (raw[79] & 2U) ? ((raw[79] & 1U) ? 1U : 2U) : 0U;
+                            uint8_t par = (raw[79] & SERF_PARTY_ON)
+                                ? ((raw[79] & SERF_PARTY_ODD) ? 1U : 2U) : 0U;
                             pv_w32(KPV_USBSER_BASE + KPV_USBSER_BAUD, baud);
                             pv_w32(KPV_USBSER_BASE + KPV_USBSER_LINE,
                                    (uint32_t)(raw[77] ? raw[77] : 8U) | ((uint32_t)par << 8) |
@@ -1604,92 +2060,147 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "amiganet.device") == 0) {
         static BOOL g_s2_online = TRUE;
         static ULONG g_s2_tx_pkts = 0, g_s2_rx_pkts = 0, g_s2_reconfigs = 0;
+        static struct k68_timeval g_s2_last_start = { 0, 0 };
+        uint8_t *raw = (uint8_t *)ior;
+        UWORD mn_len = ior->io_Message.mn_Length;
+        APTR stat_ptr = (mn_len >= 84U) ? ((struct IOSana2Req *)ior)->ios2_StatData : io->io_Data;
+        if (mn_len >= 36U) fs_wr32be(raw + 32, 0U); /* clear ios2_WireError */
         switch (raw_cmd) {
             case CMD_RESET:
             case CMD_FLUSH:
-            case 11U /* S2_CONFIGINTERFACE */:
+            case S2_CONFIGINTERFACE:
                 g_s2_online = TRUE;
                 g_s2_reconfigs++;
+                timer_GetSysTime(&g_s2_last_start);
                 return 0;
-            case 23U /* S2_ONLINE */:
+            case S2_ONLINE:
                 g_s2_online = TRUE;
+                timer_GetSysTime(&g_s2_last_start);
                 return 0;
-            case 22U /* S2_OFFLINE */:
+            case S2_OFFLINE:
                 g_s2_online = FALSE;
                 return 0;
-            case 9U /* S2_DEVICEQUERY */:
-                if (io->io_Data) {
-                    uint8_t *q = (uint8_t *)io->io_Data;
+            case S2_DEVICEQUERY:
+                if (stat_ptr) {
+                    uint8_t *q = (uint8_t *)stat_ptr;
                     uint32_t avail = fs_rd32be(q + 0);
                     if (avail >= 30U) {
-                        fs_wr32be(q + 4, 30U);         /* SizeSupplied */
+                        uint32_t sup = (avail >= 34U) ? 34U : 30U;
+                        fs_wr32be(q + 4, sup);         /* SizeSupplied */
                         fs_wr32be(q + 8, 0U);          /* DevQueryFormat */
-                        fs_wr32be(q + 12, 2U);         /* DeviceLevel = SANA-II v2 */
+                        fs_wr32be(q + 12, 2U);         /* DeviceLevel = SANA-II Rev 2 */
                         fs_wr16be(q + 16, 48U);        /* AddrFieldSize (bits) */
                         fs_wr32be(q + 18, 1500U);      /* MTU */
                         fs_wr32be(q + 22, 100000000U); /* BPS (100 Mbps) */
-                        fs_wr32be(q + 26, 1U);         /* S2WireType_Ethernet */
+                        fs_wr32be(q + 26, S2WireType_Ethernet);
+                        if (avail >= 34U) fs_wr32be(q + 30, 1514U); /* RawMTU */
+                    } else {
+                        ior->io_Error = (BYTE)S2ERR_BAD_ARGUMENT;
+                        if (mn_len >= 36U) fs_wr32be(raw + 32, S2WERR_BAD_STATDATA);
+                        return S2ERR_BAD_ARGUMENT;
                     }
+                } else {
+                    ior->io_Error = (BYTE)S2ERR_BAD_ARGUMENT;
+                    if (mn_len >= 36U) fs_wr32be(raw + 32, S2WERR_NULL_POINTER);
+                    return S2ERR_BAD_ARGUMENT;
                 }
                 return 0;
-            case 10U /* S2_GETSTATIONADDRESS */: {
+            case S2_GETSTATIONADDRESS: {
                 uint32_t mlo = pv_r32(KPV_NET_BASE + 0x04);
                 uint32_t mhi = pv_r32(KPV_NET_BASE + 0x08);
                 uint8_t mac[6];
                 mac[0] = (uint8_t)(mlo >> 24); mac[1] = (uint8_t)(mlo >> 16);
                 mac[2] = (uint8_t)(mlo >> 8);  mac[3] = (uint8_t)mlo;
                 mac[4] = (uint8_t)(mhi >> 8);  mac[5] = (uint8_t)mhi;
-                if (ior->io_Message.mn_Length >= 74U) {
-                    uint8_t *raw = (uint8_t *)ior;
-                    k68_memcpy(raw + 52, mac, 6); /* ios2_SrcAddr */
-                    k68_memcpy(raw + 68, mac, 6); /* ios2_DstAddr */
+                if (mn_len >= 72U) {
+                    k68_memset(raw + 40, 0, 16);
+                    k68_memset(raw + 56, 0, 16);
+                    k68_memcpy(raw + 40, mac, 6); /* ios2_SrcAddr */
+                    k68_memcpy(raw + 56, mac, 6); /* ios2_DstAddr */
                 }
                 return 0;
             }
-            case 12U /* S2_ADDMULTICASTADDRESS */:
-            case 13U /* S2_DELMULTICASTADDRESS */:
-            case 15U /* S2_TRACKTYPE */:
-            case 16U /* S2_UNTRACKTYPE */:
-            case 24U /* S2_ONEVENT */:
-            case 25U /* S2_READORPHAN */:
-            case 0xC004U /* S2_SANA2HOOK */:
+            case S2_ADDMULTICASTADDRESS:
+            case S2_DELMULTICASTADDRESS:
+            case S2_TRACKTYPE:
+            case S2_UNTRACKTYPE:
+            case S2_ONEVENT:
+            case S2_READORPHAN:
+            case S2_ADDMULTICASTADDRESSES:
+            case S2_DELMULTICASTADDRESSES:
                 return 0;
-            case 17U /* S2_GETTYPESTATS */:
-            case 19U /* S2_GETSPECIALSTATS */:
-                if (io->io_Data) {
-                    k68_memset(io->io_Data, 0, io->io_Length ? io->io_Length : 64U);
+            case S2_GETTYPESTATS:
+                if (stat_ptr) {
+                    k68_memset(stat_ptr, 0, sizeof(struct Sana2PacketTypeStats));
                 }
                 return 0;
-            case 18U /* S2_GETGLOBALSTATS */:
-            case 0xC005U /* S2_GETEXTENDEDGLOBALSTATS */:
-                if (io->io_Data) {
-                    uint32_t sz = io->io_Length ? io->io_Length : 64U;
-                    uint8_t *st = (uint8_t *)io->io_Data;
-                    k68_memset(st, 0, sz);
+            case S2_GETSPECIALSTATS:
+                if (stat_ptr) {
+                    struct Sana2SpecialStatHeader *hdr = (struct Sana2SpecialStatHeader *)stat_ptr;
+                    hdr->RecordCountSupplied = 0U;
+                }
+                return 0;
+            case S2_GETGLOBALSTATS:
+                if (stat_ptr) {
+                    uint8_t *st = (uint8_t *)stat_ptr;
+                    k68_memset(st, 0, sizeof(struct Sana2DeviceStats));
                     k68_net_info_t ni;
                     net_get_info(&ni);
-                    if (sz >= 24U) {
-                        fs_wr32be(st + 0,  ni.rx_pkts + g_s2_rx_pkts);
-                        fs_wr32be(st + 4,  ni.tx_pkts + g_s2_tx_pkts);
-                        fs_wr32be(st + 20, g_s2_reconfigs);
+                    fs_wr32be(st + 0,  ni.rx_pkts + g_s2_rx_pkts);
+                    fs_wr32be(st + 4,  ni.tx_pkts + g_s2_tx_pkts);
+                    fs_wr32be(st + 24, g_s2_reconfigs);
+                    fs_wr32be(st + 28, g_s2_last_start.tv_secs);
+                    fs_wr32be(st + 32, g_s2_last_start.tv_micro);
+                }
+                return 0;
+            case S2_GETEXTENDEDGLOBALSTATS:
+                if (stat_ptr) {
+                    uint8_t *st = (uint8_t *)stat_ptr;
+                    uint32_t req_len = fs_rd32be(st + 0);
+                    if (req_len == 0U) req_len = sizeof(struct Sana2ExtDeviceStats);
+                    uint32_t sup = (req_len < sizeof(struct Sana2ExtDeviceStats))
+                        ? req_len : (uint32_t)sizeof(struct Sana2ExtDeviceStats);
+                    k68_memset(st, 0, sup);
+                    fs_wr32be(st + 0, req_len);
+                    fs_wr32be(st + 4, sup);
+                    k68_net_info_t ni;
+                    net_get_info(&ni);
+                    if (sup >= 16U) fs_wr32be(st + 12, ni.rx_pkts + g_s2_rx_pkts);
+                    if (sup >= 24U) fs_wr32be(st + 20, ni.tx_pkts + g_s2_tx_pkts);
+                    if (sup >= 56U) fs_wr32be(st + 52, g_s2_reconfigs);
+                    if (sup >= 64U) {
+                        fs_wr32be(st + 56, g_s2_last_start.tv_secs);
+                        fs_wr32be(st + 60, g_s2_last_start.tv_micro);
                     }
                 }
                 return 0;
             case CMD_WRITE:
-            case 26U /* S2_BROADCAST */:
-            case 27U /* S2_MULTICAST */:
-                if (!g_s2_online) { ior->io_Error = 1; return 1; }
+            case S2_BROADCAST:
+            case S2_MULTICAST:
+                if (!g_s2_online) {
+                    ior->io_Error = (BYTE)S2ERR_OUTOFSERVICE;
+                    if (mn_len >= 36U) fs_wr32be(raw + 32, S2WERR_UNIT_OFFLINE);
+                    return S2ERR_OUTOFSERVICE;
+                }
                 g_s2_tx_pkts++;
-                io->io_Actual = io->io_Length;
                 return 0;
             case CMD_READ:
-                io->io_Actual = 0;
+                if (!g_s2_online) {
+                    ior->io_Error = (BYTE)S2ERR_OUTOFSERVICE;
+                    if (mn_len >= 36U) fs_wr32be(raw + 32, S2WERR_UNIT_OFFLINE);
+                    return S2ERR_OUTOFSERVICE;
+                }
+                if (mn_len >= 76U) fs_wr32be(raw + 72, 0U); /* ios2_DataLength = 0 */
                 return 0;
             case NSCMD_DEVICEQUERY: {
                 static const UWORD cmds[] = {
                     CMD_RESET, CMD_READ, CMD_WRITE, CMD_FLUSH,
-                    9U, 10U, 11U, 12U, 13U, 15U, 16U, 17U, 18U, 19U, 22U, 23U, 24U, 25U, 26U, 27U,
-                    0xC004U, 0xC005U, NSCMD_DEVICEQUERY, 0
+                    S2_DEVICEQUERY, S2_GETSTATIONADDRESS, S2_CONFIGINTERFACE,
+                    S2_ADDMULTICASTADDRESS, S2_DELMULTICASTADDRESS,
+                    S2_MULTICAST, S2_BROADCAST, S2_TRACKTYPE, S2_UNTRACKTYPE,
+                    S2_GETTYPESTATS, S2_GETSPECIALSTATS, S2_GETGLOBALSTATS,
+                    S2_ONEVENT, S2_READORPHAN, S2_ONLINE, S2_OFFLINE,
+                    S2_GETEXTENDEDGLOBALSTATS, NSCMD_DEVICEQUERY, 0
                 };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_SANA2, 0, cmds);
             }
@@ -1743,13 +2254,18 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
     if (k68_stricmp(devName, "nullmodem.device") == 0) {
         static uint8_t  g_nm_buf[2][1024];
         static uint32_t g_nm_r[2], g_nm_w[2], g_nm_cnt[2];
-        uint32_t u = ((ULONG)(uintptr_t)ior->io_Unit) & 1U;
+        uint32_t u = sys_dev_unit_num(ior->io_Unit) & 1U;
         uint32_t peer = u ^ 1U;
         switch (raw_cmd) {
             case CMD_RESET:
             case CMD_CLEAR:
             case CMD_FLUSH:
                 g_nm_r[u] = g_nm_w[u] = g_nm_cnt[u] = 0U;
+                return 0;
+            case CMD_STOP:
+            case CMD_START:
+            case 10U /* SDCMD_BREAK */:
+                io->io_Actual = 0U;
                 return 0;
             case CMD_WRITE:
                 if (io->io_Data && io->io_Length > 0) {
@@ -1784,7 +2300,10 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case 11U /* SDCMD_SETPARAMS */:
                 return 0;
             case NSCMD_DEVICEQUERY: {
-                static const UWORD cmds[] = { CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_FLUSH, 9U, 11U, NSCMD_DEVICEQUERY, 0 };
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                    9U, 10U, 11U, NSCMD_DEVICEQUERY, 0
+                };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_SERIAL, 0, cmds);
             }
             default:
@@ -1803,6 +2322,11 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
             case CMD_FLUSH:
                 if (g_ts_sock >= 0) { (void)bsd_close_socket(g_ts_sock); g_ts_sock = -1; }
                 g_ts_r = g_ts_w = g_ts_cnt = 0U;
+                return 0;
+            case CMD_STOP:
+            case CMD_START:
+            case 10U /* SDCMD_BREAK */:
+                io->io_Actual = 0U;
                 return 0;
             case CMD_WRITE:
                 if (io->io_Data && io->io_Length > 0) {
@@ -1868,11 +2392,19 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 return 0;
             case 9U /* SDCMD_QUERY */:
                 io->io_Actual = g_ts_cnt;
+                if (ior->io_Message.mn_Length >= 82U) {
+                    /* Active-low CIA-B bits: bit 5 = DCD (0 when connected, 1 when offline) */
+                    UWORD st = (g_ts_sock >= 0) ? 0x0000U : 0x0020U;
+                    fs_wr16be((uint8_t *)ior + 80, st);
+                }
                 return 0;
             case 11U /* SDCMD_SETPARAMS */:
                 return 0;
             case NSCMD_DEVICEQUERY: {
-                static const UWORD cmds[] = { CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_FLUSH, 9U, 11U, NSCMD_DEVICEQUERY, 0 };
+                static const UWORD cmds[] = {
+                    CMD_RESET, CMD_READ, CMD_WRITE, CMD_CLEAR, CMD_STOP, CMD_START, CMD_FLUSH,
+                    9U, 10U, 11U, NSCMD_DEVICEQUERY, 0
+                };
                 return fill_nsd_query(io, (UWORD)NSDEVTYPE_SERIAL, 0, cmds);
             }
             default:
@@ -2089,11 +2621,6 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         switch (raw_cmd) {
             case CMD_WRITE:
                 if (io->io_Data && io->io_Length > 0) {
-                    ULONG len = io->io_Length;
-                    if (len > 511U) len = 511U;
-                    char ph[512];
-                    k68_memcpy(ph, io->io_Data, len);
-                    ph[len] = '\0';
                     int speed_pct = 100, pitch_pct = 100, mode = NARRATOR_MODE_NATURAL, vol_64 = 64;
                     ULONG play_rate = NARRATOR_SAMPLE_RATE;
                     BOOL female = FALSE;
@@ -2103,22 +2630,36 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                         UWORD npitch = fs_rd16be(raw + 50);
                         UWORD nmode  = fs_rd16be(raw + 52);
                         UWORD nsex   = fs_rd16be(raw + 54);
-                        if (nrate >= 40U && nrate <= 400U) speed_pct = (int)(((ULONG)nrate * 100U) / 150U);
-                        if (npitch >= 65U && npitch <= 320U) pitch_pct = (int)(((ULONG)npitch * 100U) / 110U);
-                        if (nmode <= 2U) mode = (int)nmode;
-                        if (nsex == 1U) female = TRUE;
+                        if (nrate < 40U || nrate > 400U) { ior->io_Error = (BYTE)ND_RateErr; return ND_RateErr; }
+                        if (npitch < 65U || npitch > 320U) { ior->io_Error = (BYTE)ND_PitchErr; return ND_PitchErr; }
+                        if (nmode > 2U) { ior->io_Error = (BYTE)ND_ModeErr; return ND_ModeErr; }
+                        if (nsex > 1U) { ior->io_Error = (BYTE)ND_SexErr; return ND_SexErr; }
+                        speed_pct = (int)(((ULONG)nrate * 100U) / 150U);
+                        pitch_pct = (int)(((ULONG)npitch * 100U) / 110U);
+                        mode = (int)nmode;
+                        female = (nsex == 1U) ? TRUE : FALSE;
                         if (ior->io_Message.mn_Length >= 64U) {
                             UWORD nvol = fs_rd16be(raw + 62);
-                            if (nvol > 0U && nvol <= 64U) vol_64 = (int)nvol;
+                            if (nvol > 64U) { ior->io_Error = (BYTE)ND_VolErr; return ND_VolErr; }
+                            if (nvol > 0U) vol_64 = (int)nvol;
                         }
                         if (ior->io_Message.mn_Length >= 66U) {
                             UWORD nfreq = fs_rd16be(raw + 64);
-                            if (nfreq >= 5000U && nfreq <= 28000U && nfreq != 22200U) {
+                            if (nfreq != 0U && (nfreq < 5000U || nfreq > 28000U)) {
+                                ior->io_Error = (BYTE)ND_FreqErr;
+                                return ND_FreqErr;
+                            }
+                            if (nfreq >= 5000U && nfreq != 22200U) {
                                 ULONG scaled = ((ULONG)NARRATOR_SAMPLE_RATE * (ULONG)nfreq) / 22200U;
                                 if (scaled >= 8000U && scaled <= 32000U) play_rate = scaled;
                             }
                         }
                     }
+                    ULONG len = io->io_Length;
+                    if (len > 511U) len = 511U;
+                    char ph[512];
+                    k68_memcpy(ph, io->io_Data, len);
+                    ph[len] = '\0';
                     int16_t *pcm = (int16_t *)k68_malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
                     if (pcm) {
                         ULONG n = narrator_synth_phonemes_ex(ph, pitch_pct, speed_pct, female, mode, vol_64, pcm, NARRATOR_MAX_SAMPLES);
@@ -2129,11 +2670,18 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                 }
                 return 0;
             case CMD_READ:
-                /* Exact NDK 3.2R4 struct mouth_rb: width@88, height@89 */
-                if (ior->io_Message.mn_Length >= 90U) {
+                /* Exact NDK 3.2R4 struct mouth_rb: width@88, height@89, shape@90, sync@91 */
+                if (ior->io_Message.mn_Length >= 92U) {
                     UBYTE *raw = (UBYTE *)ior;
-                    raw[88] = 0; /* mouth width */
-                    raw[89] = 0; /* mouth height */
+                    raw[88] = 0U; /* mouth width */
+                    raw[89] = 0U; /* mouth height */
+                    raw[90] = 0U; /* mouth shape */
+                    raw[91] = 0U; /* sync */
+                    io->io_Actual = 4U;
+                } else if (ior->io_Message.mn_Length >= 90U) {
+                    UBYTE *raw = (UBYTE *)ior;
+                    raw[88] = 0U;
+                    raw[89] = 0U;
                     io->io_Actual = 2U;
                 }
                 return 0;

@@ -45,10 +45,14 @@ HUNK_TEST_C = r"""
 #include <devices/input.h>
 #include <devices/keyboard.h>
 #include <devices/console.h>
+#include <devices/conunit.h>
 #include <devices/printer.h>
+#include <devices/prtbase.h>
+#include <devices/ahi.h>
 #include <devices/timer.h>
 #include <devices/narrator.h>
 #include <devices/trackfile.h>
+#include <utility/tagitem.h>
 
 static struct ExecBase *g_sys;
 static struct Library  *g_dos;
@@ -713,6 +717,329 @@ int main(void) {
         check(dos_dopkt(fs_mp, 1027 /* ACTION_IS_FILESYSTEM */, 0, 0, 0, 0, 0) == -1 &&
               dos_dopkt(con_mp, 1027, 0, 0, 0, 0, 0) == 0,
               "DoPkt ACTION_IS_FILESYSTEM distinguishes FS vs CON");
+    }
+
+    /* 9. NDK 3.2R4 & SANA-II Rev 2/5 structure, Unit*, defaults, and error semantics */
+    dos_putstr("  [STEP] 9 ndk-structs\n");
+    {
+        /* 9.1 Real non-NULL struct Unit * + CONU_LIBRARY / AHI_NO_UNIT == NULL */
+        {
+            int u_ok = 1;
+            const char *u_devs[] = { "timer.device", "scsi.device", "serial.device", "ahi.device" };
+            for (int i = 0; i < 4; i++) {
+                struct IOStdReq r;
+                zero(&r, sizeof(r));
+                r.io_Message.mn_Length = sizeof(r);
+                if (lvo_opendev(u_devs[i], 0, &r, 0) == 0) {
+                    struct Unit *u = r.io_Unit;
+                    if (((ULONG)u) < 0x1000UL || u->unit_MsgPort.mp_Node.ln_Type != NT_MSGPORT) u_ok = 0;
+                    lvo_closedev(&r);
+                } else u_ok = 0;
+            }
+            struct IOStdReq conlib; zero(&conlib, sizeof(conlib));
+            conlib.io_Message.mn_Length = sizeof(conlib);
+            if (lvo_opendev("console.device", (ULONG)CONU_LIBRARY, &conlib, 0) == 0) {
+                if (conlib.io_Unit != NULL) u_ok = 0;
+                lvo_closedev(&conlib);
+            } else u_ok = 0;
+            struct IOStdReq ahinone; zero(&ahinone, sizeof(ahinone));
+            ahinone.io_Message.mn_Length = sizeof(ahinone);
+            if (lvo_opendev("ahi.device", AHI_NO_UNIT, &ahinone, 0) == 0) {
+                if (ahinone.io_Unit != NULL) u_ok = 0;
+                lvo_closedev(&ahinone);
+            } else u_ok = 0;
+            check(u_ok, "9.1 real Unit* + CONU_LIBRARY/AHI_NO_UNIT == NULL");
+        }
+
+        /* 9.2 OpenDevice failure poisoning */
+        {
+            struct timerequest bad; zero(&bad, sizeof(bad));
+            bad.tr_node.io_Message.mn_Length = sizeof(bad);
+            LONG rc = lvo_opendev("timer.device", 9, &bad, 0);
+            check(rc != 0 && (ULONG)bad.tr_node.io_Device == 0xFFFFFFFFUL &&
+                  (ULONG)bad.tr_node.io_Unit == 0xFFFFFFFFUL,
+                  "9.2 OpenDevice fail poisons io_Device/io_Unit == -1");
+        }
+
+        /* 9.3 printer.device PrinterData / PrinterSegment / PED / SPECIAL_NOPRINT */
+        {
+            struct IODRPReq drp; zero(&drp, sizeof(drp));
+            drp.io_Message.mn_Length = sizeof(drp);
+            if (lvo_opendev("printer.device", 0, &drp, 0) == 0) {
+                struct PrinterData *pd = (struct PrinterData *)drp.io_Device;
+                int pd_ok = (pd != NULL &&
+                             (APTR)drp.io_Unit == (APTR)&pd->pd_Unit &&
+                             pd->pd_SegmentData != NULL &&
+                             pd->pd_SegmentData->ps_PED.ped_MaxXDots > 0U &&
+                             pd->pd_Preferences.PaperLength > 0);
+                drp.io_Command = PRD_DUMPRPORT;
+                drp.io_SrcWidth = 320;
+                drp.io_SrcHeight = 200;
+                drp.io_DestCols = 0;
+                drp.io_DestRows = 0;
+                drp.io_Special = SPECIAL_NOPRINT;
+                LONG prc = lvo_doio(&drp);
+                check(pd_ok && prc == 0 && drp.io_DestCols > 0 && drp.io_DestRows > 0,
+                      "9.3 printer.device PrinterData/PED/SPECIAL_NOPRINT");
+                lvo_closedev(&drp);
+            } else check(0, "9.3 printer.device OpenDevice");
+        }
+
+        /* 9.4 console.device ConUnit + 32-byte KeyMap */
+        {
+            struct IOStdReq con; zero(&con, sizeof(con));
+            con.io_Message.mn_Length = sizeof(con);
+            if (lvo_opendev("console.device", CONU_STANDARD, &con, 0) == 0) {
+                struct ConUnit *cu = (struct ConUnit *)con.io_Unit;
+                UBYTE km1[32], km2[32]; zero(km1, 32); zero(km2, 32);
+                con.io_Command = CD_ASKKEYMAP;
+                con.io_Data = km1; con.io_Length = 32;
+                LONG r1 = lvo_doio(&con); ULONG a1 = con.io_Actual;
+                con.io_Command = CD_ASKDEFAULTKEYMAP;
+                con.io_Data = km2; con.io_Length = 32;
+                LONG r2 = lvo_doio(&con); ULONG a2 = con.io_Actual;
+                check(cu != NULL && cu->cu_XMax > 0 && cu->cu_TabStops[0] == 0 &&
+                      r1 == 0 && a1 == 32 && r2 == 0 && a2 == 32,
+                      "9.4 console.device ConUnit + 32B KeyMap");
+                lvo_closedev(&con);
+            } else check(0, "9.4 console.device OpenDevice");
+        }
+
+        /* 9.5 trackdisk/ramdrive TDU_PublicUnit tdu_Counter == TD_CHANGENUM */
+        {
+            struct IOExtTD td; zero(&td, sizeof(td));
+            td.iotd_Req.io_Message.mn_Length = sizeof(td);
+            if (lvo_opendev("ramdrive.device", 0, &td, 0) == 0) {
+                struct TDU_PublicUnit *tdu = (struct TDU_PublicUnit *)td.iotd_Req.io_Unit;
+                td.iotd_Req.io_Command = TD_CHANGENUM;
+                LONG rc = lvo_doio(&td);
+                check(rc == 0 && tdu != NULL && tdu->tdu_Counter == td.iotd_Req.io_Actual,
+                      "9.5 ramdrive.device TDU_PublicUnit.tdu_Counter == TD_CHANGENUM");
+                lvo_closedev(&td);
+            } else check(0, "9.5 ramdrive.device OpenDevice");
+        }
+
+        /* 9.6 clipboard.device ClipboardUnitPartial.cu_UnitNum == 0 */
+        {
+            struct IOClipReq clip; zero(&clip, sizeof(clip));
+            clip.io_Message.mn_Length = sizeof(clip);
+            if (lvo_opendev("clipboard.device", 0, &clip, 0) == 0) {
+                struct ClipboardUnitPartial *cu = (struct ClipboardUnitPartial *)clip.io_Unit;
+                check(cu != NULL && cu->cu_UnitNum == 0U, "9.6 clipboard.device ClipboardUnitPartial");
+                lvo_closedev(&clip);
+            } else check(0, "9.6 clipboard.device OpenDevice");
+        }
+
+        /* 9.7 amiganet.device SANA-II Rev 2/5 (88B IOSana2Req) */
+        {
+            UBYTE s2[88]; zero(s2, sizeof(s2));
+            struct IORequest *r = (struct IORequest *)s2;
+            r->io_Message.mn_Length = sizeof(s2);
+            if (lvo_opendev("amiganet.device", 0, s2, 0) == 0) {
+                UBYTE dq[34]; zero(dq, sizeof(dq));
+                dq[3] = 34;
+                r->io_Command = 9; /* S2_DEVICEQUERY */
+                *(ULONG *)(s2 + 80) = (ULONG)dq;
+                LONG qrc = lvo_doio(s2);
+                ULONG sup = *(ULONG *)(dq + 4);
+                ULONG raw_mtu = *(ULONG *)(dq + 30);
+                zero(s2 + 40, 16);
+                r->io_Command = 10; /* S2_GETSTATIONADDRESS */
+                LONG arc = lvo_doio(s2);
+                ULONG mac_nz = (*(ULONG *)(s2 + 40)) | (*(UWORD *)(s2 + 44));
+                r->io_Command = 26; /* S2_OFFLINE */
+                LONG offrc = lvo_doio(s2);
+                r->io_Command = CMD_WRITE;
+                LONG tx_off = lvo_doio(s2);
+                BYTE tx_err = r->io_Error;
+                ULONG tx_werr = *(ULONG *)(s2 + 32);
+                r->io_Command = 25; /* S2_ONLINE */
+                LONG onrc = lvo_doio(s2);
+                UBYTE gs[36]; zero(gs, sizeof(gs));
+                r->io_Command = 22; /* S2_GETGLOBALSTATS */
+                *(ULONG *)(s2 + 80) = (ULONG)gs;
+                LONG grc = lvo_doio(s2);
+                UBYTE xgs[88]; zero(xgs, sizeof(xgs));
+                *(ULONG *)(xgs + 0) = 88U;
+                r->io_Command = 0xC004U; /* S2_GETEXTENDEDGLOBALSTATS */
+                *(ULONG *)(s2 + 80) = (ULONG)xgs;
+                LONG xrc = lvo_doio(s2);
+                check(qrc == 0 && sup == 34U && raw_mtu == 1514U &&
+                      arc == 0 && mac_nz != 0U &&
+                      offrc == 0 && tx_off == 10 && tx_err == 10 && tx_werr == 3U &&
+                      onrc == 0 && grc == 0 && xrc == 0,
+                      "9.7 amiganet.device SANA-II Rev 2/5 ABI + offline errors");
+                lvo_closedev(s2);
+            } else check(0, "9.7 amiganet.device OpenDevice");
+        }
+
+        /* 9.8 serial.device OpenDevice defaults + SerErr_BaudMismatch(2) */
+        {
+            struct IOExtSer ser; zero(&ser, sizeof(ser));
+            ser.IOSer.io_Message.mn_Length = sizeof(ser);
+            if (lvo_opendev("serial.device", 0, &ser, 0) == 0) {
+                int def_ok = (ser.io_Baud == 9600U &&
+                              ser.io_CtlChar == 0x11130000UL &&
+                              ser.io_ReadLen == 8 &&
+                              ser.io_WriteLen == 8 &&
+                              ser.io_StopBits == 1 &&
+                              ser.io_BrkTime == 250000U);
+                ser.io_Baud = 0;
+                ser.IOSer.io_Command = SDCMD_SETPARAMS;
+                LONG brc = lvo_doio(&ser);
+                check(def_ok && brc == SerErr_BaudMismatch && SerErr_BaudMismatch == 2,
+                      "9.8 serial.device defaults + SerErr_BaudMismatch(2)");
+                lvo_closedev(&ser);
+            } else check(0, "9.8 serial.device OpenDevice");
+        }
+
+        /* 9.9 scsi.device HD_SCSICMD io_Actual==30 + SCSIF_AUTOSENSE */
+        {
+            struct IOStdReq sc_io; zero(&sc_io, sizeof(sc_io));
+            sc_io.io_Message.mn_Length = sizeof(sc_io);
+            if (lvo_opendev("scsi.device", 0, &sc_io, 0) == 0) {
+                struct SCSICmd sc; zero(&sc, sizeof(sc));
+                UBYTE inq_cdb[6] = { 0x12, 0, 0, 0, 36, 0 };
+                UBYTE inq_buf[36]; zero(inq_buf, sizeof(inq_buf));
+                sc.scsi_Data = (UWORD *)inq_buf;
+                sc.scsi_Length = 36;
+                sc.scsi_Command = inq_cdb;
+                sc.scsi_CmdLength = 6;
+                sc.scsi_Flags = SCSIF_READ;
+                sc_io.io_Command = HD_SCSICMD;
+                sc_io.io_Data = &sc;
+                sc_io.io_Length = sizeof(sc);
+                LONG rc1 = lvo_doio(&sc_io);
+                int ok1 = (rc1 == 0 && sc_io.io_Actual == 30U && sc.scsi_Actual == 36U);
+
+                UBYTE bad_cdb[6] = { 0xFE, 0, 0, 0, 0, 0 };
+                UBYTE sense[18]; zero(sense, sizeof(sense));
+                zero(&sc, sizeof(sc));
+                sc.scsi_Command = bad_cdb;
+                sc.scsi_CmdLength = 6;
+                sc.scsi_Flags = SCSIF_AUTOSENSE;
+                sc.scsi_SenseData = sense;
+                sc.scsi_SenseLength = 18;
+                sc_io.io_Data = &sc;
+                sc_io.io_Length = sizeof(sc);
+                LONG rc2 = lvo_doio(&sc_io);
+                check(ok1 && rc2 == 45 && sc.scsi_Status == 2 &&
+                      sc.scsi_SenseActual == 18 && sense[0] == 0x70,
+                      "9.9 scsi.device HD_SCSICMD io_Actual=30 + AUTOSENSE");
+                lvo_closedev(&sc_io);
+            } else check(0, "9.9 scsi.device OpenDevice");
+        }
+
+        /* 9.10 cd.device CD_CONFIG + CDSTSF_SPIN */
+        {
+            struct IOStdReq cd; zero(&cd, sizeof(cd));
+            cd.io_Message.mn_Length = sizeof(cd);
+            if (lvo_opendev("cd.device", 0, &cd, 0) == 0) {
+                struct TagItem tags[2] = { { TAGCD_PLAYSPEED, 150 }, { TAG_DONE, 0 } };
+                cd.io_Command = CD_CONFIG;
+                cd.io_Data = tags;
+                LONG r1 = lvo_doio(&cd);
+                cd.io_Command = CD_MOTOR;
+                cd.io_Length = 1;
+                LONG r2 = lvo_doio(&cd);
+                struct CDInfo ci; zero(&ci, sizeof(ci));
+                cd.io_Command = CD_INFO;
+                cd.io_Data = &ci; cd.io_Length = sizeof(ci);
+                LONG r3 = lvo_doio(&cd);
+                check(r1 == 0 && r2 == 0 && r3 == 0 &&
+                      ci.PlaySpeed == 150 && (ci.Status & CDSTSF_SPIN) != 0,
+                      "9.10 cd.device CD_CONFIG + CDSTSF_SPIN");
+                lvo_closedev(&cd);
+            } else check(0, "9.10 cd.device OpenDevice");
+        }
+
+        /* 9.11 keyboard.device KBD_READMATRIX + gameport.device ie_TimeStamp */
+        {
+            struct IOStdReq kb; zero(&kb, sizeof(kb));
+            kb.io_Message.mn_Length = sizeof(kb);
+            int kb_ok = 0;
+            if (lvo_opendev("keyboard.device", 0, &kb, 0) == 0) {
+                UBYTE mat[16]; zero(mat, 16);
+                kb.io_Command = KBD_READMATRIX;
+                kb.io_Data = mat; kb.io_Length = 16;
+                kb_ok = (lvo_doio(&kb) == 0 && kb.io_Actual == 16U);
+                lvo_closedev(&kb);
+            }
+            struct IOStdReq gp; zero(&gp, sizeof(gp));
+            gp.io_Message.mn_Length = sizeof(gp);
+            int gp_ok = 0;
+            if (lvo_opendev("gameport.device", 0, &gp, 0) == 0) {
+                struct InputEvent ie; zero(&ie, sizeof(ie));
+                gp.io_Command = GPD_READEVENT;
+                gp.io_Data = &ie; gp.io_Length = sizeof(ie);
+                gp_ok = (lvo_doio(&gp) == 0 && gp.io_Actual == 22U && ie.ie_TimeStamp.tv_secs != 0U);
+                lvo_closedev(&gp);
+            }
+            check(kb_ok && gp_ok, "9.11 keyboard KBD_READMATRIX + gameport ie_TimeStamp");
+        }
+
+        /* 9.12 narrator.device defaults + ND_RateErr(-21) + mouth_rb io_Actual==4 */
+        {
+            struct mouth_rb mr; zero(&mr, sizeof(mr));
+            mr.voice.message.io_Message.mn_Length = sizeof(mr);
+            if (lvo_opendev("narrator.device", 0, &mr, 0) == 0) {
+                int def_ok = (mr.voice.rate == 150 && mr.voice.pitch == 110 &&
+                              mr.voice.volume == 64 && mr.voice.sampfreq == 22200);
+                mr.voice.rate = 10;
+                mr.voice.message.io_Command = CMD_WRITE;
+                mr.voice.message.io_Data = (APTR)"AH";
+                mr.voice.message.io_Length = 2;
+                LONG r_err = lvo_doio(&mr);
+                mr.voice.rate = 150;
+                mr.voice.message.io_Command = CMD_READ;
+                LONG r_m = lvo_doio(&mr);
+                check(def_ok && r_err == ND_RateErr && r_m == 0 && mr.voice.message.io_Actual == 4U,
+                      "9.12 narrator.device defaults + ND_RateErr(-21) + mouth_rb(4)");
+                lvo_closedev(&mr);
+            } else check(0, "9.12 narrator.device OpenDevice");
+        }
+
+        /* 9.13 timer.device UNIT_WAITUNTIL clears tr_time */
+        {
+            struct timerequest tr; zero(&tr, sizeof(tr));
+            tr.tr_node.io_Message.mn_Length = sizeof(tr);
+            if (lvo_opendev("timer.device", UNIT_WAITUNTIL, &tr, 0) == 0) {
+                tr.tr_node.io_Command = TR_ADDREQUEST;
+                tr.tr_time.tv_secs = 0;
+                tr.tr_time.tv_micro = 1;
+                LONG trc = lvo_doio(&tr);
+                check(trc == 0 && tr.tr_time.tv_secs == 0 && tr.tr_time.tv_micro == 0,
+                      "9.13 timer.device UNIT_WAITUNTIL clears tr_time");
+                lvo_closedev(&tr);
+            } else check(0, "9.13 timer.device UNIT_WAITUNTIL OpenDevice");
+        }
+
+        /* 9.14 On-disk Hunk drivers: real Unit*, NSDEVTYPE_PARALLEL=12, NSDEVTYPE_SERIAL=11, SerErr_BaudMismatch=2 */
+        {
+            int hunk_ok = 1;
+            const char *hd[3] = { "usbparallel.device", "usbserial.device", "netserial.device" };
+            UWORD want_dt[3] = { 12U, 11U, 11U };
+            for (int i = 0; i < 3; i++) {
+                UBYTE buf[82]; zero(buf, sizeof(buf));
+                struct IOStdReq *io = (struct IOStdReq *)buf;
+                io->io_Message.mn_Length = (i == 0) ? 62U : 82U;
+                if (lvo_opendev(hd[i], 0, io, 0) == 0) {
+                    struct Unit *u = io->io_Unit;
+                    if (((ULONG)u) < 0x1000UL || u->unit_MsgPort.mp_Node.ln_Type != NT_MSGPORT) hunk_ok = 0;
+                    struct NSDeviceQueryResult q; zero(&q, sizeof(q));
+                    io->io_Command = NSCMD_DEVICEQUERY;
+                    io->io_Data = &q; io->io_Length = sizeof(q);
+                    if (lvo_doio(io) != 0 || q.nsdqr_DeviceType != want_dt[i]) hunk_ok = 0;
+                    if (i > 0) {
+                        *(ULONG *)(buf + 60) = 0U; /* io_Baud = 0 */
+                        io->io_Command = SDCMD_SETPARAMS;
+                        if (lvo_doio(io) != 2) hunk_ok = 0;
+                    }
+                    lvo_closedev(io);
+                } else hunk_ok = 0;
+            }
+            check(hunk_ok, "9.14 Hunk drivers real Unit* + NSDEVTYPE 12/11 + SerErr_BaudMismatch(2)");
+        }
     }
 
     if (g_fails == 0) {

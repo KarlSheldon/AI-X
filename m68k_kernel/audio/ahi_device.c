@@ -348,6 +348,25 @@ static void ahi_gain_pair(Fixed vol, Fixed pan, int32_t *gl, int32_t *gr) {
 }
 
 /* ==================== Device-Level API (ahi.device) ==================== */
+#define AHI_UNIT_MAGIC 0x41484955U /* 'AHIU' */
+typedef struct {
+    struct Unit unit;
+    ULONG       magic;
+    ULONG       unit_num;
+} ahi_unit_t;
+static ahi_unit_t g_ahi_units[AHI_MAX_UNITS];
+
+static ULONG ahi_unit_from_ior(const struct IORequest *ior) {
+    if (!ior || !ior->io_Unit) return 0U;
+    uintptr_t p = (uintptr_t)ior->io_Unit;
+    if (p < 0x1000UL) return ((ULONG)p < AHI_MAX_UNITS) ? (ULONG)p : 0U;
+    const ahi_unit_t *au = (const ahi_unit_t *)ior->io_Unit;
+    if (au->magic == AHI_UNIT_MAGIC && au->unit_num < AHI_MAX_UNITS) {
+        return au->unit_num;
+    }
+    return 0U;
+}
+
 LONG ahi_dev_open(ULONG unit, struct IORequest *ior, ULONG flags) {
     (void)flags;
     ahi_ensure_init();
@@ -363,13 +382,30 @@ LONG ahi_dev_open(ULONG unit, struct IORequest *ior, ULONG flags) {
             return -1;
         }
     }
-    ior->io_Unit = (struct Unit *)(uintptr_t)(0xA4100000UL | (unit & 0xFFUL));
+    if (unit == AHI_NO_UNIT) {
+        ior->io_Unit = NULL;
+    } else {
+        ahi_unit_t *au = &g_ahi_units[unit];
+        au->unit.unit_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+        au->unit.unit_MsgPort.mp_Node.ln_Name = (char *)"ahi.unit";
+        au->unit.unit_OpenCnt++;
+        au->magic = AHI_UNIT_MAGIC;
+        au->unit_num = unit;
+        ior->io_Unit = &au->unit;
+    }
     ior->io_Error = 0;
     return 0;
 }
 
 void ahi_dev_close(struct IORequest *ior) {
-    if (ior) ior->io_Unit = NULL;
+    if (!ior) return;
+    if (ior->io_Unit) {
+        ahi_unit_t *au = (ahi_unit_t *)ior->io_Unit;
+        if (au >= &g_ahi_units[0] && au < &g_ahi_units[AHI_MAX_UNITS] && au->magic == AHI_UNIT_MAGIC) {
+            if (au->unit.unit_OpenCnt > 0U) au->unit.unit_OpenCnt--;
+        }
+    }
+    ior->io_Unit = NULL;
 }
 
 LONG ahi_dev_abort(struct IORequest *ior) {
@@ -384,7 +420,7 @@ LONG ahi_dev_dispatch(struct IORequest *ior) {
     struct IOStdReq *io = (struct IOStdReq *)ior;
     io->io_Actual = 0;
     ior->io_Error = 0;
-    ULONG unit = ((ULONG)(uintptr_t)ior->io_Unit) & 0xFFUL;
+    ULONG unit = ahi_unit_from_ior(ior);
     if (unit >= AHI_MAX_UNITS) unit = 0;
 
     switch (ior->io_Command) {

@@ -31,6 +31,8 @@ typedef int32_t  BOOL;
 #define RTC_MATCHWORD 0x4AFCU
 #define RTF_AUTOINIT  0x80U
 #define NT_DEVICE     3U
+#define NT_MSGPORT    4U
+#define NT_MESSAGE    5U
 #define NT_LIBRARY    9U
 #define NT_REPLYMSG   7U
 
@@ -64,11 +66,17 @@ typedef int32_t  BOOL;
 #define SDCMD_BREAK     10U
 #define SDCMD_SETPARAMS 11U
 
-#define SerErr_BaudMismatch 1
+#define SERF_PARTY_ON       0x01U
+#define SERF_PARTY_ODD      0x02U
+#define SER_DEFAULT_CTLCHAR 0x11130000U
 
-#define NSCMD_DEVICEQUERY 0x4000U
-#define NSDEVTYPE_SERIAL   8U
-#define NSDEVTYPE_PARALLEL 7U
+#define SerErr_DevBusy       1
+#define SerErr_BaudMismatch  2
+#define SerErr_InvParam      5
+
+#define NSCMD_DEVICEQUERY  0x4000U
+#define NSDEVTYPE_SERIAL   11U
+#define NSDEVTYPE_PARALLEL 12U
 
 /* Custom redirection control commands shared by usbparallel / usbserial / netserial */
 #define REDIRCMD_GETINFO   0x8001U /* io_Data=buf, io_Length=max -> io_Actual=len */
@@ -283,6 +291,40 @@ static inline void dev_wr32be(UBYTE *p, ULONG v) {
 static inline void dev_wr16be(UBYTE *p, UWORD v) {
     p[0] = (UBYTE)((v >> 8) & 0xFFU);
     p[1] = (UBYTE)(v & 0xFFU);
+}
+
+static inline void dev_init_unit(struct Unit *u, char *name) {
+    u->unit_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+    u->unit_MsgPort.mp_Node.ln_Name = name;
+    u->unit_MsgPort.mp_MsgList.lh_Head = (struct Node *)&u->unit_MsgPort.mp_MsgList.lh_Tail;
+    u->unit_MsgPort.mp_MsgList.lh_Tail = NULL;
+    u->unit_MsgPort.mp_MsgList.lh_TailPred = (struct Node *)&u->unit_MsgPort.mp_MsgList.lh_Head;
+    u->unit_MsgPort.mp_MsgList.lh_Type = NT_MESSAGE;
+    u->unit_flags = 0U;
+    u->unit_pad = 0U;
+    u->unit_OpenCnt = 0U;
+}
+
+static inline void dev_init_ser_defaults(struct IORequest *ior, ULONG flags) {
+    if (!ior || ior->io_Message.mn_Length < 82U) return;
+    UBYTE *raw = (UBYTE *)ior;
+    if (dev_rd32be(raw + 48) == 0U) dev_wr32be(raw + 48, SER_DEFAULT_CTLCHAR);
+    if (dev_rd32be(raw + 52) == 0U) dev_wr32be(raw + 52, 512U);
+    if (dev_rd32be(raw + 60) == 0U) dev_wr32be(raw + 60, 9600U);
+    if (dev_rd32be(raw + 64) == 0U) dev_wr32be(raw + 64, 250000U);
+    if (raw[76] == 0U) raw[76] = 8U;
+    if (raw[77] == 0U) raw[77] = 8U;
+    if (raw[78] == 0U) raw[78] = 1U;
+    raw[79] |= (UBYTE)(flags & 0xFFU);
+    raw[80] = 0U;
+    raw[81] = 0U;
+}
+
+static inline void dev_init_par_defaults(struct IORequest *ior, ULONG flags) {
+    if (!ior || ior->io_Message.mn_Length < 62U) return;
+    UBYTE *raw = (UBYTE *)ior;
+    raw[52] = 0U;
+    raw[53] |= (UBYTE)(flags & 0xFFU);
 }
 
 /* Exec LVO wrappers */

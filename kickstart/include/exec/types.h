@@ -114,6 +114,18 @@ struct Device {
     struct Library dd_Library;
 };
 
+struct Unit {
+    struct MsgPort unit_MsgPort;
+    UBYTE          unit_flags;
+    UBYTE          unit_pad;
+    UWORD          unit_OpenCnt;
+};
+
+#define UNITF_ACTIVE   (1U << 0)
+#define UNITF_INTASK   (1U << 1)
+#define DEV_BEGINIO    (-30)
+#define DEV_ABORTIO    (-36)
+
 #define LIBF_DISK_HUNK 0x80U
 
 struct MemEntry {

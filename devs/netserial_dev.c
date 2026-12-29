@@ -9,6 +9,8 @@
 #define NS_UNITS 4U
 
 typedef struct {
+    struct Unit unit;
+    ULONG unit_num;
     LONG  sock_fd;
     ULONG baud;
     char  target_host[96];
@@ -24,6 +26,14 @@ typedef struct {
     ns_unit_t       units[NS_UNITS];
 } netser_base_t;
 
+static ns_unit_t *ns_unit_from_ior(netser_base_t *b, const struct IORequest *ior) {
+    if (!ior || !ior->io_Unit) return NULL;
+    for (ULONG i = 0U; i < NS_UNITS; i++) {
+        if ((APTR)ior->io_Unit == (APTR)&b->units[i]) return &b->units[i];
+    }
+    return NULL;
+}
+
 struct Device *ns_init(struct Device *dev, BPTR seglist, struct Library *sysbase) {
     (void)seglist;
     netser_base_t *b = (netser_base_t *)dev;
@@ -31,6 +41,8 @@ struct Device *ns_init(struct Device *dev, BPTR seglist, struct Library *sysbase
     b->bsdbase = NULL;
     for (ULONG i = 0; i < NS_UNITS; i++) {
         memset(&b->units[i], 0, sizeof(ns_unit_t));
+        dev_init_unit(&b->units[i].unit, dev->dd_Library.lib_Node.ln_Name);
+        b->units[i].unit_num = i;
         b->units[i].sock_fd = -1;
         b->units[i].baud = 115200U;
     }
@@ -77,22 +89,26 @@ static LONG ns_connect_unit(netser_base_t *b, ULONG unit, ns_unit_t *u) {
 }
 
 LONG ns_open(struct Device *dev, struct IORequest *ior, ULONG unit, ULONG flags) {
-    (void)flags;
+    netser_base_t *b = (netser_base_t *)dev;
     if (!ior || unit >= NS_UNITS) {
         if (ior) ior->io_Error = (BYTE)IOERR_OPENFAIL;
         return IOERR_OPENFAIL;
     }
+    ns_unit_t *u = &b->units[unit];
+    u->unit.unit_OpenCnt++;
     dev->dd_Library.lib_OpenCnt++;
-    ior->io_Unit = (struct Unit *)(uintptr_t)unit;
+    ior->io_Unit = &u->unit;
     ior->io_Error = 0;
+    dev_init_ser_defaults(ior, flags);
     return 0;
 }
 
 LONG ns_close(struct Device *dev, struct IORequest *ior) {
     netser_base_t *b = (netser_base_t *)dev;
-    ULONG unit = (ULONG)(uintptr_t)ior->io_Unit;
-    if (unit < NS_UNITS) {
-        ns_close_sock(b, &b->units[unit]);
+    ns_unit_t *u = ns_unit_from_ior(b, ior);
+    if (u) {
+        ns_close_sock(b, u);
+        if (u->unit.unit_OpenCnt > 0U) u->unit.unit_OpenCnt--;
     }
     if (dev->dd_Library.lib_OpenCnt > 0U) dev->dd_Library.lib_OpenCnt--;
     return 0;
@@ -101,9 +117,9 @@ LONG ns_close(struct Device *dev, struct IORequest *ior) {
 void ns_beginio(struct Device *dev, struct IORequest *ior) {
     netser_base_t *b = (netser_base_t *)dev;
     struct IOStdReq *io = (struct IOStdReq *)ior;
-    ULONG unit = (ULONG)(uintptr_t)ior->io_Unit;
-    if (unit >= NS_UNITS) unit = 0U;
-    ns_unit_t *u = &b->units[unit];
+    ns_unit_t *u = ns_unit_from_ior(b, ior);
+    if (!u) u = &b->units[0];
+    ULONG unit = u->unit_num;
 
     ior->io_Error = 0;
     switch (ior->io_Command) {
@@ -173,7 +189,7 @@ void ns_beginio(struct Device *dev, struct IORequest *ior) {
             if (ior->io_Message.mn_Length >= 82U) {
                 UBYTE *raw = (UBYTE *)ior;
                 raw[80] = 0U;
-                raw[81] = (u->sock_fd >= 0) ? 0x20U : 0U; /* DCD when connected */
+                raw[81] = (u->sock_fd >= 0) ? 0x00U : 0x20U; /* active-low CIA-B DCD bit 5 */
             }
             io->io_Actual = 0U;
             break;
