@@ -9,6 +9,7 @@
 #include "rexx/storage.h"
 #include "libraries/scanner_vendors.h"
 #include "libraries/toolbar.h"
+#include "libraries/ribbon.h"
 
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
 extern void            exec_delete_port(struct MsgPort *mp);
@@ -6833,7 +6834,10 @@ static wb_ext_win_t g_ext_wins[MAX_EXT_WINS];
 static void ext_win_free_tb_edge(ext_win_chrome_t *ch, ULONG edge) {
     if (!ch || edge > 3U) return;
     if (ch->tb_strips[edge]) {
-        win_tb_dispose(ch->tb_strips[edge]);
+        if (win_rb_is_ribbon(ch->tb_strips[edge]))
+            win_rb_dispose(ch->tb_strips[edge]);
+        else
+            win_tb_dispose(ch->tb_strips[edge]);
         ch->tb_strips[edge] = NULL;
     }
     for (int i = 0; i < 24; i++) {
@@ -11966,7 +11970,10 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else if (subop == 2) {
                     uint32_t edge = (uint32_t)d5;
                     if (edge > TB_DOCK_RIGHT) { res = -EINVAL; break; }
-                    (void)win_tb_detach(ew->win, edge);
+                    if (ch->tb_strips[edge] && win_rb_is_ribbon(ch->tb_strips[edge]))
+                        (void)win_rb_detach(ew->win, edge);
+                    else
+                        (void)win_tb_detach(ew->win, edge);
                     ext_win_free_tb_edge(ch, edge);
                     res = 0;
                 } else if (subop == 3) {
@@ -11996,10 +12003,148 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     out4[0] = bx.Left; out4[1] = bx.Top; out4[2] = bx.Width; out4[3] = bx.Height;
                     if (!d4 || u_copy_to(p, d4, out4, sizeof(out4)) != 0) { res = -EFAULT; break; }
                     res = ok ? 0 : -ENOENT;
+                } else if (subop == 8) {
+                    /* Create & attach ribbon.library tabbed toolbar/ribbon from amiga_wb_ribbon_spec_t */
+                    typedef struct {
+                        uint16_t tab_id, flags;
+                        uint32_t accent_argb;
+                        char     label[24];
+                        char     tooltip[48];
+                    } rb_tab_k_t;
+                    typedef struct {
+                        uint16_t tab_id, group_id, flags, pad;
+                        char     label[24];
+                    } rb_grp_k_t;
+                    typedef struct {
+                        uint16_t tab_id, group_id, item_id, menu_code;
+                        uint16_t layout, flags, gfx_type, pad;
+                        uint32_t gfx_ptr;
+                        uint16_t gfx_w, gfx_h, min_w, radio_group;
+                        uint32_t accent_argb;
+                        char     label[24];
+                        char     tooltip[48];
+                    } rb_item_k_t;
+                    typedef struct {
+                        uint32_t    dock_edge, mode, display_style, bg_argb, accent_argb, flags;
+                        uint32_t    tab_count;
+                        rb_tab_k_t  tabs[8];
+                        uint32_t    group_count;
+                        rb_grp_k_t  groups[16];
+                        uint32_t    item_count;
+                        rb_item_k_t items[48];
+                    } rb_spec_k_t;
+                    if (!d4) { res = -EFAULT; break; }
+                    rb_spec_k_t *rspec = (rb_spec_k_t *)exec_alloc_vec(sizeof(rb_spec_k_t), MEMF_PUBLIC);
+                    if (!rspec) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, rspec, d4, sizeof(*rspec)) != 0) {
+                        exec_free_vec(rspec);
+                        res = -EFAULT;
+                        break;
+                    }
+                    if (rspec->dock_edge > RB_DOCK_BOTTOM) {
+                        exec_free_vec(rspec);
+                        res = -EINVAL;
+                        break;
+                    }
+                    ext_win_free_tb_edge(ch, rspec->dock_edge);
+                    struct TagItem rtags[8];
+                    int rti = 0;
+                    rtags[rti].ti_Tag = RBA_Mode;         rtags[rti].ti_Data = rspec->mode; rti++;
+                    rtags[rti].ti_Tag = RBA_DockEdge;     rtags[rti].ti_Data = rspec->dock_edge; rti++;
+                    rtags[rti].ti_Tag = RBA_DisplayStyle; rtags[rti].ti_Data = rspec->display_style; rti++;
+                    if (rspec->bg_argb)     { rtags[rti].ti_Tag = RBA_BgColor;     rtags[rti].ti_Data = rspec->bg_argb; rti++; }
+                    if (rspec->accent_argb) { rtags[rti].ti_Tag = RBA_AccentColor; rtags[rti].ti_Data = rspec->accent_argb; rti++; }
+                    if (rspec->flags)       { rtags[rti].ti_Tag = RBA_Flags;       rtags[rti].ti_Data = rspec->flags; rti++; }
+                    rtags[rti].ti_Tag = TAG_DONE; rtags[rti].ti_Data = 0;
+                    APTR rb = win_rb_create(rtags);
+                    if (!rb) { exec_free_vec(rspec); res = -ENOMEM; break; }
+                    ch->tb_strips[rspec->dock_edge] = rb;
+                    uint32_t tc = rspec->tab_count > 8U ? 8U : rspec->tab_count;
+                    for (uint32_t i = 0; i < tc; i++) {
+                        struct TagItem tt[6];
+                        int ti = 0;
+                        rspec->tabs[i].label[23] = '\0';
+                        rspec->tabs[i].tooltip[47] = '\0';
+                        tt[ti].ti_Tag = RBT_ID;          tt[ti].ti_Data = rspec->tabs[i].tab_id; ti++;
+                        tt[ti].ti_Tag = RBT_Label;       tt[ti].ti_Data = (IPTR)rspec->tabs[i].label; ti++;
+                        tt[ti].ti_Tag = RBT_Flags;       tt[ti].ti_Data = rspec->tabs[i].flags; ti++;
+                        if (rspec->tabs[i].accent_argb) { tt[ti].ti_Tag = RBT_AccentColor; tt[ti].ti_Data = rspec->tabs[i].accent_argb; ti++; }
+                        if (rspec->tabs[i].tooltip[0])  { tt[ti].ti_Tag = RBT_Tooltip;     tt[ti].ti_Data = (IPTR)rspec->tabs[i].tooltip; ti++; }
+                        tt[ti].ti_Tag = TAG_DONE; tt[ti].ti_Data = 0;
+                        (void)win_rb_add_tab(rb, tt);
+                    }
+                    uint32_t gc = rspec->group_count > 16U ? 16U : rspec->group_count;
+                    for (uint32_t i = 0; i < gc; i++) {
+                        struct TagItem gt[4];
+                        int gi = 0;
+                        rspec->groups[i].label[23] = '\0';
+                        gt[gi].ti_Tag = RBG_ID;    gt[gi].ti_Data = rspec->groups[i].group_id; gi++;
+                        gt[gi].ti_Tag = RBG_Label; gt[gi].ti_Data = (IPTR)rspec->groups[i].label; gi++;
+                        gt[gi].ti_Tag = RBG_Flags; gt[gi].ti_Data = rspec->groups[i].flags; gi++;
+                        gt[gi].ti_Tag = TAG_DONE;  gt[gi].ti_Data = 0;
+                        (void)win_rb_add_group(rb, rspec->groups[i].tab_id, gt);
+                    }
+                    uint32_t ic = rspec->item_count > 48U ? 48U : rspec->item_count;
+                    uint32_t gfx_slot = 0U;
+                    for (uint32_t i = 0; i < ic; i++) {
+                        struct RibbonItem ri;
+                        k68_memset(&ri, 0, sizeof(ri));
+                        rspec->items[i].label[23] = '\0';
+                        rspec->items[i].tooltip[47] = '\0';
+                        ri.item_id     = rspec->items[i].item_id;
+                        ri.menu_code   = rspec->items[i].menu_code;
+                        ri.layout      = rspec->items[i].layout;
+                        ri.flags       = rspec->items[i].flags;
+                        ri.radio_group = rspec->items[i].radio_group;
+                        ri.gfx_type    = rspec->items[i].gfx_type;
+                        ri.gfx_w       = rspec->items[i].gfx_w;
+                        ri.gfx_h       = rspec->items[i].gfx_h;
+                        ri.min_w       = rspec->items[i].min_w;
+                        ri.accent_argb = rspec->items[i].accent_argb;
+                        ri.label       = rspec->items[i].label;
+                        ri.tooltip     = rspec->items[i].tooltip;
+                        if (ri.gfx_type == RBG_ARGB32 && rspec->items[i].gfx_ptr &&
+                            gfx_slot < 24U && ri.gfx_w > 0 && ri.gfx_h > 0 && ri.gfx_w <= 64 && ri.gfx_h <= 64) {
+                            uint32_t bytes = (uint32_t)ri.gfx_w * (uint32_t)ri.gfx_h * 4U;
+                            ULONG *kpx = (ULONG *)exec_alloc_vec(bytes, MEMF_PUBLIC);
+                            if (kpx && u_copy_from(p, kpx, rspec->items[i].gfx_ptr, bytes) == 0) {
+                                ch->tb_gfx[rspec->dock_edge][gfx_slot++] = kpx;
+                                ri.gfx_data = kpx;
+                            } else {
+                                if (kpx) exec_free_vec(kpx);
+                                ri.gfx_type = RBG_NONE;
+                            }
+                        } else if (ri.gfx_type == RBG_BUILTIN) {
+                            ri.gfx_data = (APTR)(uintptr_t)rspec->items[i].gfx_ptr;
+                        }
+                        (void)win_rb_add_item_struct(rb, rspec->items[i].tab_id, rspec->items[i].group_id, &ri);
+                    }
+                    res = win_rb_attach(ew->win, rb, rspec->dock_edge) ? 0 : -EINVAL;
+                    exec_free_vec(rspec);
+                } else if (subop == 9) {
+                    uint32_t edge = (uint32_t)d4;
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    res = win_rb_set_active_tab(ch->tb_strips[edge], (UWORD)d5) ? 0 : -ENOENT;
+                } else if (subop == 10) {
+                    uint32_t edge = ((uint32_t)d4 >> 16) & 0xFFFFU;
+                    uint16_t iid  = (uint16_t)((uint32_t)d4 & 0xFFFFU);
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    struct TagItem ut[2];
+                    ut[0].ti_Tag = RBI_Flags; ut[0].ti_Data = (ULONG)d5;
+                    ut[1].ti_Tag = TAG_DONE;  ut[1].ti_Data = 0;
+                    res = (int)win_rb_set_item_attrs(ch->tb_strips[edge], iid, ut);
+                } else if (subop == 11) {
+                    uint32_t edge = (uint32_t)d4;
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    res = win_rb_trigger_item(ew->win, edge, (UWORD)d5) ? 0 : -ENOENT;
+                } else if (subop == 12) {
+                    uint32_t edge = (uint32_t)d4;
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    res = (int)win_rb_get_active_tab(ch->tb_strips[edge]);
                 } else {
                     res = -EINVAL;
                 }
-                if (res == 0 && subop >= 0 && subop <= 3 && ew->win) {
+                if (res == 0 && ((subop >= 0 && subop <= 3) || subop == 8) && ew->win) {
                     ext_wb_ev_t rev;
                     k68_memset(&rev, 0, sizeof(rev));
                     rev.type = EXT_EV_RESIZE;

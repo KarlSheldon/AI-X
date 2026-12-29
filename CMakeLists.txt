@@ -1882,6 +1882,32 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(aixopus_m68k ALL DEPENDS ${AIXOPUS_BIN})
 
+        set(AERION_BIN ${CMAKE_BINARY_DIR}/aerion)
+        add_custom_command(
+            OUTPUT ${AERION_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aerion
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_store.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_net.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_dt.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -Wl,--start-group -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${AERION_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AERION_BIN} ${AERION_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AERION_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aerion/aerion.h
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_store.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_net.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_dt.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aerion_m68k ALL DEPENDS ${AERION_BIN})
+
         set(IFFCHECK_BIN ${CMAKE_BINARY_DIR}/iffcheck)
         add_custom_command(
             OUTPUT ${IFFCHECK_BIN}
@@ -1909,7 +1935,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

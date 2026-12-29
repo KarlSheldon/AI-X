@@ -34,10 +34,14 @@
 #include "datatypes/datatypes.h"
 #include "devices/narrator_synth.h"
 #include "k68_net.h"
+#include "rexx/storage.h"
 
 extern void dos_set_ioerr(LONG err);
 extern int  dos_ext_open(const char *name, LONG mode, int *is_con, int *is_raw,
                          int *is_nil, int *is_prt, uint64_t *size_out);
+extern BOOL wb_cx_is_active(const char *name);
+extern void wb_app_aerion(const char *arg);
+extern struct MsgPort *exec_find_port(const char *name);
 
 #define ERR_NO_FREE_STORE    103
 #define ERR_OBJECT_NOT_FOUND 205
@@ -78,6 +82,7 @@ enum {
     E2_AUXSER,
     E2_PLAY,
     E2_CLOUD,
+    E2_MAILTO,
     E2_DEV_DELEG
 };
 
@@ -297,6 +302,7 @@ typedef struct {
     uint32_t len;
     uint32_t cap;
     char     path[192];
+    char     mailto_uri[256];
     char     key[64];
     /* TEE: targets */
     char     tee_paths[EXT2_TEE_MAX][128];
@@ -316,6 +322,154 @@ static uint32_t    g_syslog_len = 0U;
 static uint8_t    *g_tape_buf   = NULL;
 static uint32_t    g_tape_pos   = 0U;
 static uint32_t    g_tape_end   = 0U;
+
+/* ==================== MAILTO: Device Handler & Queue ==================== */
+static uint32_t g_mailto_seq = 0U;
+static uint32_t g_mailto_count = 0U;
+static char     g_mailto_last_uri[256];
+static char     g_mailto_last_status[128] = "Idle (ready)";
+
+static int e2_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void e2_url_decode(const char *src, size_t slen, char *dst, size_t dsz) {
+    size_t di = 0;
+    for (size_t i = 0; i < slen && di + 1 < dsz; i++) {
+        if (src[i] == '%' && i + 2 < slen) {
+            int hi = e2_hex_val(src[i + 1]);
+            int lo = e2_hex_val(src[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                dst[di++] = (char)((hi << 4) | lo);
+                i += 2;
+                continue;
+            }
+        }
+        dst[di++] = (src[i] == '+') ? ' ' : src[i];
+    }
+    dst[di] = '\0';
+}
+
+int dos_mailto_get_status(char *out, size_t cap) {
+    if (!out || cap == 0) return -1;
+    BOOL cx_on = wb_cx_is_active("MailtoHandler");
+    BOOL aerion_on = (exec_find_port("AERION.1") != NULL);
+    k68_snprintf(out, cap,
+                 "Handler:    MAILTO: v47.1\n"
+                 "Commodity:  MailtoHandler (%s)\n"
+                 "Client:     Aerion (AERION.1 %s)\n"
+                 "Dispatched: %lu\n"
+                 "QueueDir:   RAM:mailto_queue\n"
+                 "LastURI:    %s\n"
+                 "LastStatus: %s\n",
+                 cx_on ? "Active" : "Inactive",
+                 aerion_on ? "Running" : "Standby",
+                 (unsigned long)g_mailto_count,
+                 g_mailto_last_uri[0] ? g_mailto_last_uri : "(none)",
+                 g_mailto_last_status[0] ? g_mailto_last_status : "Idle");
+    return 0;
+}
+
+int dos_mailto_dispatch(const char *uri, const char *body, uint32_t body_len) {
+    if (!uri) uri = "";
+    while (*uri == ' ' || *uri == '\t') uri++;
+    const char *rest = uri;
+    if (k68_strnicmp(rest, "mailto:", 7) == 0) rest += 7;
+
+    char full_uri[256];
+    k68_snprintf(full_uri, sizeof(full_uri), "mailto:%s", rest);
+    k68_strncpy(g_mailto_last_uri, full_uri, sizeof(g_mailto_last_uri) - 1);
+    g_mailto_last_uri[sizeof(g_mailto_last_uri) - 1] = '\0';
+
+    char to[160], cc[128], bcc[128], subj[160], qbody[256];
+    to[0] = cc[0] = bcc[0] = subj[0] = qbody[0] = '\0';
+
+    const char *q = k68_strchr(rest, '?');
+    size_t to_len = q ? (size_t)(q - rest) : k68_strlen(rest);
+    e2_url_decode(rest, to_len, to, sizeof(to));
+    if (q) {
+        const char *p = q + 1;
+        while (*p) {
+            const char *amp = k68_strchr(p, '&');
+            size_t plen = amp ? (size_t)(amp - p) : k68_strlen(p);
+            const char *eq = NULL;
+            for (size_t k = 0; k < plen; k++) {
+                if (p[k] == '=') { eq = p + k; break; }
+            }
+            if (eq) {
+                size_t kl = (size_t)(eq - p);
+                const char *val = eq + 1;
+                size_t vl = plen - kl - 1U;
+                if (kl == 7 && k68_strnicmp(p, "subject", 7) == 0) e2_url_decode(val, vl, subj, sizeof(subj));
+                else if (kl == 2 && k68_strnicmp(p, "cc", 2) == 0) e2_url_decode(val, vl, cc, sizeof(cc));
+                else if (kl == 3 && k68_strnicmp(p, "bcc", 3) == 0) e2_url_decode(val, vl, bcc, sizeof(bcc));
+                else if (kl == 4 && k68_strnicmp(p, "body", 4) == 0) e2_url_decode(val, vl, qbody, sizeof(qbody));
+            }
+            if (!amp) break;
+            p = amp + 1;
+        }
+    }
+
+    (void)vfs_mkdir("/ram/mailto_queue");
+    uint32_t seq = ++g_mailto_seq;
+    char qpath[96];
+    k68_snprintf(qpath, sizeof(qpath), "/ram/mailto_queue/msg_%04lu.mailto", (unsigned long)seq);
+
+    uint32_t hdr_cap = 1024U;
+    uint32_t extra = (body && body_len > 0U) ? (body_len < 16384U ? body_len : 16384U) : 0U;
+    uint8_t *qdata = (uint8_t *)k68_malloc(hdr_cap + extra + 4U);
+    if (qdata) {
+        k68_snprintf((char *)qdata, hdr_cap,
+                     "URI=%s\nTO=%s\nCC=%s\nBCC=%s\nSUBJECT=%s\nBODY:\n",
+                     full_uri, to, cc, bcc, subj);
+        uint32_t pos = (uint32_t)k68_strlen((const char *)qdata);
+        if (qbody[0]) {
+            uint32_t qb = (uint32_t)k68_strlen(qbody);
+            if (pos + qb < hdr_cap + extra) {
+                k68_memcpy(qdata + pos, qbody, qb);
+                pos += qb;
+                if (extra > 0U) qdata[pos++] = '\n';
+            }
+        }
+        if (extra > 0U && body) {
+            k68_memcpy(qdata + pos, body, extra);
+            pos += extra;
+        }
+        (void)vfs_write_all(qpath, qdata, pos);
+        k68_free(qdata);
+    }
+
+    g_mailto_count++;
+    BOOL cx_on = wb_cx_is_active("MailtoHandler");
+    if (!cx_on) {
+        k68_snprintf(g_mailto_last_status, sizeof(g_mailto_last_status),
+                     "Queued (MailtoHandler disabled): %s", qpath);
+        return 1;
+    }
+
+    if (exec_find_port("AERION.1") != NULL) {
+        char cmd[320];
+        char rbuf[128];
+        rbuf[0] = '\0';
+        k68_snprintf(cmd, sizeof(cmd), "MAILTO %s", full_uri);
+        int rc = arexx_send_to_port_ex("AERION.1", cmd, 1, rbuf, sizeof(rbuf));
+        if (rc == 0) {
+            k68_snprintf(g_mailto_last_status, sizeof(g_mailto_last_status),
+                         "Dispatched to AERION.1 (%s)", rbuf[0] ? rbuf : "OK");
+            return 0;
+        }
+    }
+
+    char arg[144];
+    k68_snprintf(arg, sizeof(arg), "--mailto-file %s", qpath);
+    wb_app_aerion(arg);
+    k68_snprintf(g_mailto_last_status, sizeof(g_mailto_last_status),
+                 "Queued & launched Aerion (%s)", qpath);
+    return 0;
+}
 
 static int e2_starts(const char *s, const char *pfx) {
     return k68_strnicmp(s, pfx, k68_strlen(pfx)) == 0;
@@ -385,6 +539,7 @@ static const char *const k_e2_nonfs[] = {
     "ARC:", "TAR:", "LHA:", "ZIP:", "XAD:",
     "TAPE:", "BTN:", "MWTAPE:", "UDP:", "WEBDAV:",
     "PROC:", "HASH:", "B64:", "SORT:", "TIME:", "DATE:",
+    "MAILTO:",
     NULL
 };
 
@@ -398,6 +553,7 @@ static const struct { const char *name; int cls; } k_e2_devs[] = {
     { "ARC", 3 }, { "TAR", 3 }, { "LHA", 3 }, { "ZIP", 3 }, { "XAD", 3 },
     { "TAPE", 3 }, { "BTN", 3 }, { "MWTAPE", 3 }, { "UDP", 3 }, { "WEBDAV", 3 },
     { "PROC", 3 }, { "HASH", 3 }, { "B64", 3 }, { "SORT", 3 }, { "TIME", 3 }, { "DATE", 3 },
+    { "MAILTO", 3 },
     { NULL, 0 }
 };
 
@@ -1260,6 +1416,42 @@ int dos_ext2_open(const char *name, LONG mode,
         dos_set_ioerr(0);
         return id;
     }
+    if (e2_starts(name, "MAILTO:")) {
+        const char *spec = name + 7;
+        int id = e2_alloc();
+        if (id < 0) { dos_set_ioerr(ERR_NO_FREE_STORE); return -3; }
+        e2_handle_t *h = &g_e2[id];
+        h->mode = mode;
+        k68_strncpy(h->mailto_uri, spec, sizeof(h->mailto_uri) - 1);
+        h->mailto_uri[sizeof(h->mailto_uri) - 1] = '\0';
+        if (mode == MODE_OLDFILE &&
+            (!spec[0] || k68_stricmp(spec, "STATUS") == 0 || k68_stricmp(spec, "QUEUE") == 0)) {
+            uint8_t *buf = (uint8_t *)k68_malloc(1024U);
+            if (!buf) { h->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return -3; }
+            (void)dos_mailto_get_status((char *)buf, 1024U);
+            uint32_t ln = (uint32_t)k68_strlen((const char *)buf);
+            h->kind = E2_STATIC_RD;
+            h->buf = buf; h->cap = 1024U; h->len = ln;
+            if (size_out) *size_out = ln;
+            dos_set_ioerr(0);
+            return id;
+        }
+        if (mode == MODE_OLDFILE) {
+            (void)dos_mailto_dispatch(spec, NULL, 0U);
+            uint8_t *buf = (uint8_t *)k68_malloc(256U);
+            if (!buf) { h->in_use = 0; dos_set_ioerr(ERR_NO_FREE_STORE); return -3; }
+            k68_snprintf((char *)buf, 256U, "%s\n", g_mailto_last_status);
+            uint32_t ln = (uint32_t)k68_strlen((const char *)buf);
+            h->kind = E2_STATIC_RD;
+            h->buf = buf; h->cap = 256U; h->len = ln;
+            if (size_out) *size_out = ln;
+            dos_set_ioerr(0);
+            return id;
+        }
+        h->kind = E2_MAILTO;
+        dos_set_ioerr(0);
+        return id;
+    }
     return -1;
 }
 
@@ -1551,6 +1743,8 @@ void dos_ext2_close(int id) {
         ULONG ns = h->len >> 1;
         if (ns > 16000U) ns = 16000U;
         narrator_play_pcm16((const int16_t *)h->buf, ns, NARRATOR_SAMPLE_RATE);
+    } else if (h->kind == E2_MAILTO) {
+        (void)dos_mailto_dispatch(h->mailto_uri, (const char *)h->buf, h->len);
     }
     if (h->buf) k68_free(h->buf);
     k68_memset(h, 0, sizeof(*h));

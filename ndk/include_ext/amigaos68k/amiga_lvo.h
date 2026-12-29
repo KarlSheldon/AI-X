@@ -83,6 +83,62 @@ typedef struct amiga_wb_tb_strip_spec {
     amiga_wb_tb_tile_spec_t tiles[24];
 } amiga_wb_tb_strip_spec_t;
 
+#define AMIGA_WB_CHROME_SET_RIBBON    8
+#define AMIGA_WB_CHROME_RIBBON_TAB    9
+#define AMIGA_WB_CHROME_RIBBON_ITEM   10
+#define AMIGA_WB_CHROME_RIBBON_TRIG   11
+#define AMIGA_WB_CHROME_RIBBON_GETTAB 12
+
+typedef struct amiga_wb_rb_tab_spec {
+    uint16_t tab_id;
+    uint16_t flags;        /* RBTF_* (include RBTF_NOTIFY=0x0008 for click events) */
+    uint32_t accent_argb;
+    char     label[24];
+    char     tooltip[48];
+} amiga_wb_rb_tab_spec_t;
+
+typedef struct amiga_wb_rb_group_spec {
+    uint16_t tab_id;
+    uint16_t group_id;
+    uint16_t flags;
+    uint16_t pad;
+    char     label[24];
+} amiga_wb_rb_group_spec_t;
+
+typedef struct amiga_wb_rb_item_spec {
+    uint16_t tab_id;
+    uint16_t group_id;
+    uint16_t item_id;
+    uint16_t menu_code;    /* 0xFFFF = emit AMIGA_WB_EV_TOOLBAR(item_id) */
+    uint16_t layout;       /* RBL_* */
+    uint16_t flags;        /* RBF_* */
+    uint16_t gfx_type;     /* RBG_BUILTIN=3, RBG_ARGB32=1, RBG_NONE=0 */
+    uint16_t pad;
+    uint32_t gfx_ptr;      /* RBI_* id or user ARGB32 ptr */
+    uint16_t gfx_w;
+    uint16_t gfx_h;
+    uint16_t min_w;
+    uint16_t radio_group;
+    uint32_t accent_argb;
+    char     label[24];
+    char     tooltip[48];
+} amiga_wb_rb_item_spec_t;
+
+typedef struct amiga_wb_ribbon_spec {
+    uint32_t dock_edge;     /* 0=TOP, 1=BOTTOM */
+    uint32_t mode;          /* 0=RBM_RIBBON, 1=RBM_TABBED */
+    uint32_t display_style; /* 0=ICON_TEXT_BELOW, 1=ICON_TEXT_RIGHT, 2=ICON_ONLY, 3=TEXT_ONLY */
+    uint32_t bg_argb;
+    uint32_t accent_argb;
+    uint32_t flags;         /* RBAF_* */
+    uint32_t tab_count;
+    amiga_wb_rb_tab_spec_t   tabs[8];
+    uint32_t group_count;
+    amiga_wb_rb_group_spec_t groups[16];
+    uint32_t item_count;
+    amiga_wb_rb_item_spec_t  items[48];
+} amiga_wb_ribbon_spec_t;
+
 #ifdef __AMIGAOS68K_POSIX__
 void *amiga_sysbase(void);
 void *amiga_open_library(const char *name, unsigned long version);

@@ -489,7 +489,7 @@ def main():
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
-                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck"):
+                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck", "aerion"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -562,6 +562,29 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("iffcheck", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "aerion")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("Aerion", "mail", "email"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("aerion", sp)
+        rexx_dir_ae = os.path.join(sys_dir, "REXX")
+        os.makedirs(rexx_dir_ae, exist_ok=True)
+        with open(os.path.join(rexx_dir_ae, "aerion_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
+            rf.write(
+                "/* Aerion Email Client ARexx Automation Demo */\n"
+                "OPTIONS RESULTS\n"
+                "IF SHOW('P', 'AERION.1') THEN DO\n"
+                "  ADDRESS 'AERION.1'\n"
+                "  GETSTATUS; SAY 'STATUS:' RESULT\n"
+                "  LIST_ACCOUNTS; SAY 'ACCOUNTS:' RESULT\n"
+                "  LIST_FOLDERS; SAY 'FOLDERS:' RESULT\n"
+                "  GET_CONTACTS; SAY 'CONTACTS:' RESULT\n"
+                "  ATTACH_PREVIEW 0; SAY 'DT_PREVIEW:' RESULT\n"
+                "END\n"
+                "ELSE SAY 'Aerion is not running (launch SYS:Tools/Aerion first).'\n"
+            )
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
             c_dir = os.path.join(sys_dir, "C")
             os.makedirs(c_dir, exist_ok=True)

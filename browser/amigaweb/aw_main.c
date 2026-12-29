@@ -318,6 +318,7 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
         strncasecmp(url, "GDRIVE:", 7) != 0 &&
         strncasecmp(url, "DH0:", 4) != 0 &&
         strncasecmp(url, "about:", 6) != 0 &&
+        strncasecmp(url, "mailto:", 7) != 0 &&
         url[0] != '/') {
         snprintf(norm_url, sizeof(norm_url), "https://%s", url);
         url = norm_url;
@@ -335,6 +336,37 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
             aw_dom_parse_html(app, tab, html, strlen(html));
             free(html);
         }
+        aw_layout_tab(app, tab, app->win_w);
+        app->dirty = true;
+        return 0;
+    }
+
+    /* Protocol handoff: mailto: -> AERION.1 ARexx / MAILTO: / /usr/bin/aerion */
+    if (strncasecmp(url, "mailto:", 7) == 0) {
+        char cmd[512], rbuf[128];
+        rbuf[0] = '\0';
+        snprintf(cmd, sizeof(cmd), "MAILTO %s", url);
+        int sent = amiga_rexx_send("AERION.1", cmd, rbuf, sizeof(rbuf));
+        if (sent != 0) {
+            pid_t pid = fork();
+            if (pid == 0) {
+                execl("/usr/bin/aerion", "aerion", "--mailto", url, (char *)NULL);
+                _exit(127);
+            }
+        }
+        char html[1024];
+        snprintf(html, sizeof(html),
+                 "<html><head><title>MAILTO: Handoff</title></head>"
+                 "<body style=\"background:#101c2e;color:#e8eef6\">"
+                 "<h1>Aerion Mail</h1><div class=\"card\">"
+                 "<p>Dispatched link: <b>%s</b></p>"
+                 "<p>Route: %s</p>"
+                 "<p>Handler: MAILTO: / MailtoHandler Commodity (Ctrl+Alt+E)</p></div></body></html>",
+                 url, sent == 0 ? "AERION.1 ARexx Port" : "Launched /usr/bin/aerion --mailto");
+        tab->is_tls = false;
+        tab->last_status = 200;
+        strcpy(tab->http_ver, "MAILTO");
+        aw_dom_parse_html(app, tab, html, strlen(html));
         aw_layout_tab(app, tab, app->win_w);
         app->dirty = true;
         return 0;

@@ -3310,6 +3310,7 @@ def main():
             ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
             ("SysSpeed",(52,185,125)), ("KModCtl",(115,135,165)), ("AminetSearch",(45,155,205)), ("AiXDev",(45,95,195)), ("AiXAsm",(65,90,210)), ("AiXHelp",(55,145,195)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
+            ("Aerion",(66,133,244)),
         ],
         "Tools/Commodities": [
             ("Exchange",(150,70,170)), ("AutoPoint",(90,140,190)), ("ClickToFront",(90,140,190)),
@@ -3318,6 +3319,7 @@ def main():
             ("IHelp",(65,140,210)),
             ("EdgeSnap",(75,150,195)), ("WinSwitcher",(105,125,205)), ("ClipHistory",(175,130,65)),
             ("ToolsMenu",(135,105,185)), ("TitleClock",(70,155,145)), ("MouseAccel",(180,105,90)),
+            ("MailtoHandler",(66,133,244)),
         ],
         "Prefs": [
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
@@ -3349,6 +3351,7 @@ def main():
         ("Tools/Commodities", "ToolsMenu"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt t", "CX_PRIORITY=1"],
         ("Tools/Commodities", "TitleClock"): ["CX_POPUP=NO", "CX_PRIORITY=0"],
         ("Tools/Commodities", "MouseAccel"): ["CX_POPUP=NO", "CX_PRIORITY=0"],
+        ("Tools/Commodities", "MailtoHandler"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt e", "CX_PRIORITY=1"],
     }
     for sub, items in apps.items():
         os.makedirs(os.path.join(sys_dir, sub), exist_ok=True)
@@ -3424,8 +3427,23 @@ def main():
         ("ToolsMenu",    (135,105,185),-12),
         ("TitleClock",   (70,155,145), -13),
         ("MouseAccel",   (180,105,90), -14),
+        ("MailtoHandler",(66,133,244), -15),
         ("AmiDock",      (56,140,220), -10),
     ]
+    # MAILTO: DOSDriver mountlist entry
+    dd_mt = os.path.join(sys_dir, "Devs", "DOSDrivers", "MAILTO")
+    os.makedirs(os.path.dirname(dd_mt), exist_ok=True)
+    with open(dd_mt, "w") as f:
+        f.write(
+            "/* MAILTO: DOS device handler (Aerion Email Client) */\n"
+            "Handler   = L:mailto-handler\n"
+            "Stacksize = 8192\n"
+            "Priority  = 5\n"
+            "GlobVec   = -1\n"
+            "Startup   = \"AERION\"\n"
+        )
+    with open(dd_mt + ".info", "wb") as f:
+        f.write(build_info_bytes(4, (66, 133, 244), tooltypes=["ACTIVATE=1"]))
     for nm, col, pri in wbstartup_items:
         p = os.path.join(sys_dir, "WBStartup", nm)
         with open(p, "w") as f: f.write(f"WBAPP={nm}\n")

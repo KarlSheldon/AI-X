@@ -780,6 +780,118 @@ static void mm_pop_fn(struct CxObj *o, struct InputEvent *ie, BOOL *sw) {
     if (sw) *sw = TRUE;
 }
 
+/* ==================== 8. MailtoHandler ==================== */
+#ifdef PFS3_FREESTANDING
+extern int dos_mailto_get_status(char *out, size_t cap);
+extern int dos_mailto_dispatch(const char *uri, const char *body, uint32_t body_len);
+#endif
+
+typedef struct mh_st {
+    struct Gadget *glist;
+    struct Gadget *g_list;
+    struct List    labels;
+    char           lines[8][96];
+    struct Node    nodes[8];
+} mh_st_t;
+
+static void mh_refresh(mh_st_t *ms) {
+    if (!ms) return;
+    wb_memset(&ms->labels, 0, sizeof(ms->labels));
+    ms->labels.lh_Head = (struct Node *)&ms->labels.lh_Tail;
+    ms->labels.lh_Tail = NULL;
+    ms->labels.lh_TailPred = (struct Node *)&ms->labels.lh_Head;
+
+    char raw[768];
+    raw[0] = '\0';
+#ifdef PFS3_FREESTANDING
+    (void)dos_mailto_get_status(raw, sizeof(raw));
+#else
+    wb_strcpy(raw, "Handler:    MAILTO: v47.1\nCommodity:  MailtoHandler (Active)\nClient:     Aerion (Standby)\n");
+#endif
+    int li = 0;
+    const char *p = raw;
+    while (*p && li < 8) {
+        size_t ci = 0;
+        while (*p && *p != '\n' && ci + 1 < sizeof(ms->lines[0])) ms->lines[li][ci++] = *p++;
+        ms->lines[li][ci] = '\0';
+        if (*p == '\n') p++;
+        ms->nodes[li].ln_Name = ms->lines[li];
+        ms->nodes[li].ln_Succ = (struct Node *)&ms->labels.lh_Tail;
+        ms->nodes[li].ln_Pred = ms->labels.lh_TailPred;
+        ms->labels.lh_TailPred->ln_Succ = &ms->nodes[li];
+        ms->labels.lh_TailPred = &ms->nodes[li];
+        li++;
+    }
+    if (ms->g_list) {
+        struct TagItem t[2] = { { GTLV_Labels, (IPTR)&ms->labels }, { TAG_DONE, 0 } };
+        GT_SetGadgetAttrsA(ms->g_list, NULL, NULL, t);
+    }
+}
+
+static void mh_close(struct Window *w) {
+    mh_st_t *ms = w ? (mh_st_t *)w->UserData : NULL;
+    if (ms) {
+        if (ms->glist) FreeGadgets(ms->glist);
+        wb_free(ms);
+    }
+}
+
+static void mh_ev(struct Window *w, struct IntuiMessage *m) {
+    mh_st_t *ms = w ? (mh_st_t *)w->UserData : NULL;
+    if (!ms || !m) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { CloseWindow(w); return; }
+    if (m->Class == IDCMP_GADGETUP && m->IAddress) {
+        UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
+        if (gid == 2) {
+            wb_app_aerion("");
+        } else if (gid == 3) {
+#ifdef PFS3_FREESTANDING
+            (void)dos_mailto_dispatch("mailto:dev@amiga.org?subject=MailtoHandler%20Test", "Dispatched via MailtoHandler commodity.\n", 40U);
+#endif
+            mh_refresh(ms);
+        } else if (gid == 4) {
+            mh_refresh(ms);
+        }
+        intuition_redraw_window(w);
+    }
+}
+
+void wb_app_mailtohandler(void) {
+    mh_st_t *ms = (mh_st_t *)wb_zalloc(sizeof(mh_st_t));
+    if (!ms) return;
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget nl = { 14, 24, 384, 128, NULL, NULL, 1, 0, NULL, NULL };
+    g = ms->g_list = CreateGadgetA(LISTVIEW_KIND, g, &nl, NULL);
+    struct NewGadget b1 = { 14, 160, 122, 22, (STRPTR)"Launch Aerion", NULL, 2, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b1, NULL);
+    struct NewGadget b2 = { 144, 160, 134, 22, (STRPTR)"Test MAILTO:", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &b2, NULL);
+    struct NewGadget b3 = { 286, 160, 112, 22, (STRPTR)"Refresh", NULL, 4, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &b3, NULL);
+    ms->glist = glist;
+    mh_refresh(ms);
+    struct TagItem wt[] = {
+        { WA_Left, 180 }, { WA_Top, 140 }, { WA_Width, 412 }, { WA_Height, 198 },
+        { WA_Title, (IPTR)"MailtoHandler (Ctrl+Alt+E)" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)ms }, { TAG_DONE, 0 }
+    };
+    struct Window *w = OpenWindowTagList(NULL, wt);
+    if (w) { w->OnEvent = mh_ev; w->OnClose = mh_close; }
+    else { FreeGadgets(glist); wb_free(ms); }
+    intuition_redraw_all();
+}
+
+static void mailto_cmd(LONG cmd) {
+    if (cmd == CXCMD_APPEAR) wb_app_mailtohandler();
+}
+
+static void mailto_pop_fn(struct CxObj *o, struct InputEvent *ie, BOOL *sw) {
+    (void)o; (void)ie;
+    wb_app_mailtohandler();
+    if (sw) *sw = TRUE;
+}
+
 void wb_commodities_ext_register(void) {
     clip_seed_defaults();
     tm_load();
@@ -792,16 +904,17 @@ void wb_commodities_ext_register(void) {
         BYTE pri;
         void (*cmd)(LONG);
     } exts[] = {
-        { "EdgeSnap",    "EdgeSnap v47",    "Window edge snapping & tiling",      "ctrl alt s",  2, edgesnap_cmd },
-        { "WinSwitcher", "WinSwitcher v47", "Alt+Tab window & icon switcher",     "lalt tab",    2, winsw_cmd },
-        { "ClipHistory", "ClipHistory v47", "16-slot clipboard ring & paste",     "ctrl alt v",  1, clip_cmd },
-        { "ToolsMenu",   "ToolsMenu v47",   "Custom quick-launch tools menu",     "ctrl alt t",  1, tm_cmd },
-        { "TitleClock",  "TitleClock v47",  "Titlebar date/sec/12h/mem format",   "",            0, tc_cmd },
-        { "MouseAccel",  "MouseAccel v47",  "Threshold, accel & button swap",     "",            0, ma_cmd },
-        { "MagicMenu",   "MagicMenu v47",   "Pop-up 3D sticky menus at pointer",  "ctrl alt m",  3, mm_cmd },
+        { "EdgeSnap",      "EdgeSnap v47",      "Window edge snapping & tiling",            "ctrl alt s",  2, edgesnap_cmd },
+        { "WinSwitcher",   "WinSwitcher v47",   "Alt+Tab window & icon switcher",           "lalt tab",    2, winsw_cmd },
+        { "ClipHistory",   "ClipHistory v47",   "16-slot clipboard ring & paste",           "ctrl alt v",  1, clip_cmd },
+        { "ToolsMenu",     "ToolsMenu v47",     "Custom quick-launch tools menu",           "ctrl alt t",  1, tm_cmd },
+        { "TitleClock",    "TitleClock v47",    "Titlebar date/sec/12h/mem format",         "",            0, tc_cmd },
+        { "MouseAccel",    "MouseAccel v47",    "Threshold, accel & button swap",           "",            0, ma_cmd },
+        { "MagicMenu",     "MagicMenu v47",     "Pop-up 3D sticky menus at pointer",        "ctrl alt m",  3, mm_cmd },
+        { "MailtoHandler", "MailtoHandler v47", "Routes mailto: & MAILTO: to Aerion",       "ctrl alt e",  1, mailto_cmd },
     };
     LONG err = 0;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         struct NewBroker nb;
         wb_memset(&nb, 0, sizeof(nb));
         nb.nb_Version = NB_VERSION;
@@ -830,6 +943,8 @@ void wb_commodities_ext_register(void) {
             attach_hotkey(b, "ctrl alt t", tm_pop_fn, 1);
         } else if (i == 6) {
             attach_hotkey(b, "ctrl alt m", mm_pop_fn, 1);
+        } else if (i == 7) {
+            attach_hotkey(b, "ctrl alt e", mailto_pop_fn, 1);
         }
         ActivateCxObj(b, 1);
     }

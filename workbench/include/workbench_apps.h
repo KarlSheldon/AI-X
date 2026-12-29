@@ -85,6 +85,7 @@ void wb_app_cliphistory(void);
 void wb_app_toolsmenu(void);
 void wb_app_titleclock_prefs(void);
 void wb_app_mouseaccel_prefs(void);
+void wb_app_mailtohandler(void);
 
 /* Prefs (SYS:Prefs/) */
 struct wb_prefs_state;
@@ -162,6 +163,7 @@ void wb_app_memacs(const char *arg);
 void wb_app_wbmenuprefs(const char *arg);
 void wb_app_github(const char *arg);
 void wb_app_aixopus(const char *arg);
+void wb_app_aerion(const char *arg);
 
 /* Dynamic Workbench Menu Engine (ENV:Sys/wbmenus.cfg & ENVARC:Sys/wbmenus.cfg) */
 int  wb_desktop_reload_menus(void);
