@@ -148,6 +148,11 @@ void datatypes_init(void) {
     reg_dt("UNIX CPIO Archive", "cpio",       "*.cpio",                 GID_ARCHIVE,   MAKE_ID('C','P','I','O')); /* 110 */
     reg_dt("Zstd/LZ4/LZMA",     "zstd",       "*.zst|*.zstd|*.lz4|*.lzma", GID_ARCHIVE,MAKE_ID('Z','S','T','D')); /* 111 */
     reg_dt("Linux Man/Cfg/Diff","linuxdoc",   "*.desktop|*.service|*.diff|*.patch|*.sh|*.1", GID_TEXT, MAKE_ID('L','D','O','C')); /* 112 */
+    /* EA IFF 85 Addenda & Universal Containers */
+    reg_dt("IFF HEAD Outline",  "head",       "*.head",                 GID_DOCUMENT,  MAKE_ID('H','E','A','D')); /* 113 */
+    reg_dt("IFF WORD Document", "word",       "*.word|*.pw",            GID_DOCUMENT,  MAKE_ID('W','O','R','D')); /* 114 */
+    reg_dt("IFF PREF Settings", "pref",       "*.prefs|*.pref",         GID_DOCUMENT,  MAKE_ID('P','R','E','F')); /* 115 */
+    reg_dt("IFF LIST/CAT",      "iff",        "*.iff|*.scrap",          GID_DOCUMENT,  MAKE_ID('L','I','S','T')); /* 116 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -317,8 +322,49 @@ void dt_pcm16_set(dt_object_t *out, const int16_t *pcm, ULONG frames, ULONG rate
     }
 }
 
-/* ==================== 1. IFF ILBM Decoder ==================== */
-static ULONG byterun1_decode(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dlen) {
+/* ==================== 1. IFF ILBM Decoder (EA IFF 85 Full Spec) ==================== */
+typedef struct iff_shared_props {
+    const UBYTE *bmhd; ULONG bmhd_sz;
+    const UBYTE *cmap; ULONG cmap_sz;
+    const UBYTE *camg; ULONG camg_sz;
+    const UBYTE *grab; ULONG grab_sz;
+    const UBYTE *sprt; ULONG sprt_sz;
+    const UBYTE *vhdr; ULONG vhdr_sz;
+    const UBYTE *chan; ULONG chan_sz;
+    const UBYTE *pan;  ULONG pan_sz;
+    const UBYTE *name; ULONG name_sz;
+    const UBYTE *auth; ULONG auth_sz;
+    const UBYTE *copy; ULONG copy_sz;
+    const UBYTE *anno; ULONG anno_sz;
+    const UBYTE *fver; ULONG fver_sz;
+} iff_shared_props_t;
+
+static void iff_copy_str(char *dst, size_t cap, const UBYTE *src, ULONG sz) {
+    if (!dst || cap == 0 || !src || sz == 0) return;
+    ULONG n = (sz < cap - 1U) ? sz : (ULONG)(cap - 1U);
+    wb_memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static void iff_apply_meta(dt_object_t *out, ULONG cid, const UBYTE *p, ULONG csz) {
+    if (!out || !p || csz == 0) return;
+    if (cid == ID_NAME) iff_copy_str(out->meta_title, sizeof(out->meta_title), p, csz);
+    else if (cid == ID_AUTH) iff_copy_str(out->meta_artist, sizeof(out->meta_artist), p, csz);
+    else if (cid == ID_COPY) iff_copy_str(out->iff_copyright, sizeof(out->iff_copyright), p, csz);
+    else if (cid == ID_ANNO) iff_copy_str(out->iff_anno, sizeof(out->iff_anno), p, csz);
+    else if (cid == ID_FVER) iff_copy_str(out->iff_fver, sizeof(out->iff_fver), p, csz);
+}
+
+static void iff_apply_shared_meta(dt_object_t *out, const iff_shared_props_t *sp) {
+    if (!out || !sp) return;
+    if (sp->name && !out->meta_title[0]) iff_copy_str(out->meta_title, sizeof(out->meta_title), sp->name, sp->name_sz);
+    if (sp->auth && !out->meta_artist[0]) iff_copy_str(out->meta_artist, sizeof(out->meta_artist), sp->auth, sp->auth_sz);
+    if (sp->copy && !out->iff_copyright[0]) iff_copy_str(out->iff_copyright, sizeof(out->iff_copyright), sp->copy, sp->copy_sz);
+    if (sp->anno && !out->iff_anno[0]) iff_copy_str(out->iff_anno, sizeof(out->iff_anno), sp->anno, sp->anno_sz);
+    if (sp->fver && !out->iff_fver[0]) iff_copy_str(out->iff_fver, sizeof(out->iff_fver), sp->fver, sp->fver_sz);
+}
+
+static ULONG byterun1_decode_adv(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dlen, ULONG *src_used) {
     ULONG sp = 0, dp = 0;
     while (sp < slen && dp < dlen) {
         int8_t n = (int8_t)src[sp++];
@@ -332,80 +378,70 @@ static ULONG byterun1_decode(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dle
             while (cnt-- && dp < dlen) dst[dp++] = v;
         }
     }
+    if (src_used) *src_used = sp;
     return dp;
 }
 
-static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
-    const UBYTE *bmhd = NULL, *cmap = NULL, *body = NULL;
-    ULONG bmhd_sz = 0, cmap_sz = 0, body_sz = 0, camg = 0;
-    ULONG p = 0;
-    while (p + 8 <= form_len) {
-        ULONG cid = wb_be32(form_data + p);
-        ULONG csz = wb_be32(form_data + p + 4);
-        p += 8;
-        if (p + csz > form_len) break;
-        if (cid == MAKE_ID('B','M','H','D')) { bmhd = form_data + p; bmhd_sz = csz; }
-        else if (cid == MAKE_ID('C','M','A','P')) { cmap = form_data + p; cmap_sz = csz; }
-        else if (cid == MAKE_ID('C','A','M','G') && csz >= 4) { camg = wb_be32(form_data + p); }
-        else if (cid == MAKE_ID('B','O','D','Y')) { body = form_data + p; body_sz = csz; }
-        p += csz; if (csz & 1) p++;
-    }
-    if (!bmhd || bmhd_sz < 16 || !body) return -1;
-    UWORD w = wb_be16(bmhd + 0), h = wb_be16(bmhd + 2);
-    UBYTE nplanes = bmhd[8], masking = bmhd[9], comp = bmhd[10];
-    if (w == 0 || h == 0 || w > 1024 || h > 1024 || (nplanes != 24 && nplanes > 8)) return -1;
-
-    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
-    ULONG stride_planes = (ULONG)nplanes + (masking == 1 ? 1U : 0U);
-    ULONG uncomp_sz = row_bytes * stride_planes * (ULONG)h;
-    UBYTE *raw = (UBYTE *)body;
-    BOOL owns_raw = FALSE;
-    if (comp == 1) {
-        raw = (UBYTE *)wb_zalloc(uncomp_sz);
-        if (!raw) return -1;
-        byterun1_decode(body, body_sz, raw, uncomp_sz);
-        owns_raw = TRUE;
-    } else if (body_sz < uncomp_sz) {
-        return -1;
-    }
-
-    ULONG pal[256];
+static void ilbm_build_palette(const UBYTE *cmap, ULONG cmap_sz, ULONG camg, UBYTE nplanes, ULONG pal[256]) {
     for (int i = 0; i < 256; i++) pal[i] = 0xFF000000U | ((ULONG)i << 16) | ((ULONG)i << 8) | (ULONG)i;
-    if (cmap) {
-        int nc = (int)(cmap_sz / 3U);
-        if (nc > 256) nc = 256;
-        for (int i = 0; i < nc; i++) {
-            pal[i] = 0xFF000000U | ((ULONG)cmap[i*3] << 16) | ((ULONG)cmap[i*3+1] << 8) | cmap[i*3+2];
-        }
-        if ((camg & 0x80U) && nplanes == 6 && nc >= 32) {
-            for (int i = 0; i < 32; i++) {
-                ULONG c = pal[i];
-                pal[32 + i] = 0xFF000000U | (((c >> 16) & 0xFEU) >> 1 << 16) |
-                              (((c >> 8) & 0xFEU) >> 1 << 8) | ((c & 0xFEU) >> 1);
-            }
+    if (!cmap || cmap_sz < 3) return;
+    int nc = (int)(cmap_sz / 3U);
+    if (nc > 256) nc = 256;
+    /* EA IFF 85: detect 4-bit OCS/ECS left-justified palettes (all low nibbles 0) */
+    BOOL ocs4 = TRUE;
+    for (int i = 0; i < nc * 3; i++) {
+        if (cmap[i] & 0x0FU) { ocs4 = FALSE; break; }
+    }
+    for (int i = 0; i < nc; i++) {
+        ULONG r = cmap[i * 3], g = cmap[i * 3 + 1], b = cmap[i * 3 + 2];
+        if (ocs4) { r |= (r >> 4); g |= (g >> 4); b |= (b >> 4); }
+        pal[i] = 0xFF000000U | (r << 16) | (g << 8) | b;
+    }
+    if ((camg & 0x80U) && nplanes == 6) {
+        for (int i = 0; i < 32; i++) {
+            ULONG c = pal[i];
+            pal[32 + i] = 0xFF000000U | (((c >> 16) & 0xFEU) >> 1 << 16) |
+                          (((c >> 8) & 0xFEU) >> 1 << 8) | ((c & 0xFEU) >> 1);
         }
     }
+}
 
+static ULONG *ilbm_planar_to_argb(const UBYTE *raw, UWORD w, UWORD h, UBYTE nplanes,
+                                  UBYTE masking, UWORD transp, ULONG camg, const ULONG pal[256]) {
+    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
+    ULONG stride_planes = (ULONG)nplanes + (masking == mskHasMask ? 1U : 0U);
     ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
-    if (!argb) { if (owns_raw) wb_free(raw); return -1; }
+    if (!argb) return NULL;
     BOOL is_ham = (camg & 0x800U) != 0 && (nplanes == 6 || nplanes == 8);
-
     for (UWORD y = 0; y < h; y++) {
         const UBYTE *rbase = raw + (ULONG)y * row_bytes * stride_planes;
         ULONG cur_rgb = pal[0];
         for (UWORD x = 0; x < w; x++) {
-            if (nplanes == 24) {
-                ULONG r = 0, g = 0, b = 0;
+            ULONG alpha = 0xFF000000U;
+            if (masking == mskHasMask) {
+                if (!(rbase[(ULONG)nplanes * row_bytes + (x >> 3)] & (0x80U >> (x & 7))))
+                    alpha = 0x00000000U;
+            }
+            if (nplanes == 24 || nplanes == 32) {
+                ULONG r = 0, g = 0, b = 0, a = 0xFFU;
                 for (int bp = 0; bp < 8; bp++) {
-                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) r |= (1U << bp);
-                    if (rbase[(ULONG)(bp+8) * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) g |= (1U << bp);
-                    if (rbase[(ULONG)(bp+16) * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) b |= (1U << bp);
+                    UBYTE bit = (UBYTE)(0x80U >> (x & 7));
+                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & bit) r |= (1U << bp);
+                    if (rbase[(ULONG)(bp + 8) * row_bytes + (x >> 3)] & bit) g |= (1U << bp);
+                    if (rbase[(ULONG)(bp + 16) * row_bytes + (x >> 3)] & bit) b |= (1U << bp);
                 }
-                argb[(ULONG)y * w + x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                if (nplanes == 32) {
+                    a = 0;
+                    for (int bp = 0; bp < 8; bp++) {
+                        if (rbase[(ULONG)(bp + 24) * row_bytes + (x >> 3)] & (0x80U >> (x & 7))) a |= (1U << bp);
+                    }
+                    alpha = (a << 24);
+                }
+                argb[(ULONG)y * w + x] = alpha | (r << 16) | (g << 8) | b;
             } else {
                 ULONG val = 0;
                 for (int bp = 0; bp < nplanes; bp++) {
-                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) val |= (1U << bp);
+                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & (0x80U >> (x & 7))) val |= (1U << bp);
                 }
                 if (is_ham) {
                     int shift = (nplanes == 8) ? 6 : 4;
@@ -415,23 +451,133 @@ static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w
                     else if (ctrl == 1) cur_rgb = (cur_rgb & 0xFFFFFF00U) | d8;
                     else if (ctrl == 2) cur_rgb = (cur_rgb & 0xFF00FFFFU) | (d8 << 16);
                     else                cur_rgb = (cur_rgb & 0xFFFF00FFU) | (d8 << 8);
-                    argb[(ULONG)y * w + x] = cur_rgb | 0xFF000000U;
+                    argb[(ULONG)y * w + x] = (cur_rgb & 0x00FFFFFFU) | alpha;
                 } else {
-                    argb[(ULONG)y * w + x] = pal[val & 255U];
+                    if (masking == mskHasTransparentColor && val == (ULONG)transp) alpha = 0x00000000U;
+                    argb[(ULONG)y * w + x] = (pal[val & 255U] & 0x00FFFFFFU) | alpha;
                 }
             }
         }
     }
+    return argb;
+}
+
+static int decode_ilbm_form_ex(const UBYTE *form_data, ULONG form_len, const iff_shared_props_t *props,
+                               dt_object_t *meta_out, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
+    const UBYTE *bmhd = props ? props->bmhd : NULL;
+    ULONG bmhd_sz = props ? props->bmhd_sz : 0;
+    const UBYTE *cmap = props ? props->cmap : NULL;
+    ULONG cmap_sz = props ? props->cmap_sz : 0;
+    const UBYTE *body = NULL;
+    ULONG body_sz = 0;
+    ULONG camg = (props && props->camg && props->camg_sz >= 4) ? wb_be32(props->camg) : 0;
+    if (meta_out && props) {
+        iff_apply_shared_meta(meta_out, props);
+        if (props->grab && props->grab_sz >= 4) {
+            meta_out->iff_grab_x = (WORD)wb_be16(props->grab);
+            meta_out->iff_grab_y = (WORD)wb_be16(props->grab + 2);
+        }
+        if (props->sprt && props->sprt_sz >= 2) meta_out->iff_sprt = wb_be16(props->sprt);
+    }
+    ULONG p = 0;
+    while (p + 8 <= form_len) {
+        ULONG cid = wb_be32(form_data + p);
+        ULONG csz = wb_be32(form_data + p + 4);
+        p += 8;
+        if (p + csz > form_len) break;
+        if (cid == ID_BMHD) { bmhd = form_data + p; bmhd_sz = csz; }
+        else if (cid == ID_CMAP) { cmap = form_data + p; cmap_sz = csz; }
+        else if (cid == ID_CAMG && csz >= 4) { camg = wb_be32(form_data + p); }
+        else if (cid == ID_GRAB && csz >= 4 && meta_out) {
+            meta_out->iff_grab_x = (WORD)wb_be16(form_data + p);
+            meta_out->iff_grab_y = (WORD)wb_be16(form_data + p + 2);
+        } else if (cid == ID_SPRT && csz >= 2 && meta_out) {
+            meta_out->iff_sprt = wb_be16(form_data + p);
+        } else if (cid == ID_CRNG && csz >= 8 && meta_out && meta_out->iff_crng_count < 8) {
+            struct CRange *cr = &meta_out->iff_crng[meta_out->iff_crng_count++];
+            cr->pad1   = (WORD)wb_be16(form_data + p);
+            cr->rate   = (WORD)wb_be16(form_data + p + 2);
+            cr->active = (WORD)wb_be16(form_data + p + 4);
+            cr->low    = form_data[p + 6];
+            cr->high   = form_data[p + 7];
+        } else if (cid == ID_CCRT && csz >= 14 && meta_out && meta_out->iff_crng_count < 8) {
+            struct CRange *cr = &meta_out->iff_crng[meta_out->iff_crng_count++];
+            WORD dir = (WORD)wb_be16(form_data + p);
+            cr->active = (dir != 0) ? 1 : 0;
+            cr->low    = form_data[p + 2];
+            cr->high   = form_data[p + 3];
+            cr->rate   = (dir != 0) ? 16384 / 4 : 0;
+        } else if (cid == ID_BODY) { body = form_data + p; body_sz = csz; }
+        else if (meta_out) { iff_apply_meta(meta_out, cid, form_data + p, csz); }
+        p += csz; if (csz & 1) p++;
+    }
+    if (!bmhd || bmhd_sz < 16 || !body) return -1;
+    UWORD w = wb_be16(bmhd + 0), h = wb_be16(bmhd + 2);
+    UBYTE nplanes = bmhd[8], masking = bmhd[9], comp = bmhd[10];
+    UWORD transp = wb_be16(bmhd + 12);
+    if (w == 0 || h == 0 || w > 2048 || h > 2048 || (nplanes != 24 && nplanes != 32 && nplanes > 8)) return -1;
+
+    if (meta_out) {
+        meta_out->iff_has_bmhd = TRUE;
+        meta_out->iff_bmhd.w = w; meta_out->iff_bmhd.h = h;
+        meta_out->iff_bmhd.x = (WORD)wb_be16(bmhd + 4);
+        meta_out->iff_bmhd.y = (WORD)wb_be16(bmhd + 6);
+        meta_out->iff_bmhd.nPlanes = nplanes;
+        meta_out->iff_bmhd.masking = masking;
+        meta_out->iff_bmhd.compression = comp;
+        meta_out->iff_bmhd.transparentColor = transp;
+        meta_out->iff_bmhd.xAspect = bmhd[14];
+        meta_out->iff_bmhd.yAspect = bmhd[15];
+        if (bmhd_sz >= 20) {
+            meta_out->iff_bmhd.pageWidth = (WORD)wb_be16(bmhd + 16);
+            meta_out->iff_bmhd.pageHeight = (WORD)wb_be16(bmhd + 18);
+        }
+        meta_out->iff_camg = camg;
+    }
+
+    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
+    ULONG stride_planes = (ULONG)nplanes + (masking == mskHasMask ? 1U : 0U);
+    ULONG uncomp_sz = row_bytes * stride_planes * (ULONG)h;
+    UBYTE *raw = (UBYTE *)body;
+    BOOL owns_raw = FALSE;
+    if (comp == cmpByteRun1) {
+        raw = (UBYTE *)wb_zalloc(uncomp_sz);
+        if (!raw) return -1;
+        /* Per-row ByteRun1 unpacking (EA IFF 85 rule: runs do not cross row boundaries) */
+        ULONG sp = 0;
+        for (UWORD y = 0; y < h && sp < body_sz; y++) {
+            for (ULONG pl = 0; pl < stride_planes && sp < body_sz; pl++) {
+                ULONG used = 0;
+                byterun1_decode_adv(body + sp, body_sz - sp,
+                                    raw + ((ULONG)y * stride_planes + pl) * row_bytes,
+                                    row_bytes, &used);
+                sp += used;
+            }
+        }
+        owns_raw = TRUE;
+    } else if (body_sz < uncomp_sz) {
+        return -1;
+    }
+
+    ULONG pal[256];
+    ilbm_build_palette(cmap, cmap_sz, camg, nplanes, pal);
+    ULONG *argb = ilbm_planar_to_argb(raw, w, h, nplanes, masking, transp, camg, pal);
     if (owns_raw) wb_free(raw);
+    if (!argb) return -1;
     *out_w = w; *out_h = h; *out_argb = argb;
     return 0;
 }
 
+static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
+    return decode_ilbm_form_ex(form_data, form_len, NULL, NULL, out_w, out_h, out_argb);
+}
+
 int dt_decode_ilbm(const UBYTE *data, ULONG len, dt_object_t *out) {
-    if (!data || len < 12 || wb_be32(data) != ID_FORM || wb_be32(data + 8) != MAKE_ID('I','L','B','M')) return -1;
+    if (!data || len < 12 || wb_be32(data) != ID_FORM || wb_be32(data + 8) != ID_ILBM) return -1;
     ULONG fsz = wb_be32(data + 4);
+    if (fsz < 4) return -1;
     if (fsz + 8 > len) fsz = len - 8;
-    if (decode_ilbm_form(data + 12, fsz - 4, &out->pic_w, &out->pic_h, &out->pic_argb) != 0) return -1;
+    if (decode_ilbm_form_ex(data + 12, fsz - 4, NULL, out, &out->pic_w, &out->pic_h, &out->pic_argb) != 0) return -1;
     out->dt_GroupID = GID_PICTURE;
     return 0;
 }
@@ -2089,38 +2235,105 @@ int dt_decode_ico(const UBYTE *d, ULONG len, dt_object_t *out) {
 }
 
 /* ==================== 8. Sound Decoders (8SVX, WAV+, AIFF, AU) ==================== */
-int dt_decode_8svx(const UBYTE *d, ULONG len, dt_object_t *out) {
-    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != MAKE_ID('8','S','V','X')) return -1;
+static int dt_decode_8svx_ex(const UBYTE *d, ULONG len, const iff_shared_props_t *props, dt_object_t *out) {
+    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != ID_8SVX) return -1;
     ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
-    ULONG rate = 8000; UBYTE comp = 0; const UBYTE *body = NULL; ULONG bsz = 0;
+    const UBYTE *vhdr = props ? props->vhdr : NULL;
+    ULONG vhdr_sz = props ? props->vhdr_sz : 0;
+    ULONG chan = (props && props->chan && props->chan_sz >= 4) ? wb_be32(props->chan) : 0;
+    LONG  pan  = (props && props->pan  && props->pan_sz  >= 4) ? (LONG)wb_be32(props->pan) : 0;
+    const UBYTE *body = NULL; ULONG bsz = 0;
+    if (props) iff_apply_shared_meta(out, props);
     while (p + 8 <= end) {
         ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4); p += 8;
         if (p + csz > end) break;
-        if (cid == MAKE_ID('V','H','D','R') && csz >= 16) {
-            rate = wb_be16(d + p + 12); comp = d[p + 15];
-        } else if (cid == MAKE_ID('B','O','D','Y')) { body = d + p; bsz = csz; }
+        if (cid == ID_VHDR) { vhdr = d + p; vhdr_sz = csz; }
+        else if (cid == ID_CHAN && csz >= 4) { chan = wb_be32(d + p); }
+        else if (cid == ID_PAN  && csz >= 4) { pan  = (LONG)wb_be32(d + p); }
+        else if (cid == ID_BODY) { body = d + p; bsz = csz; }
+        else iff_apply_meta(out, cid, d + p, csz);
         p += csz; if (csz & 1) p++;
     }
     if (!body || !bsz) return -1;
+    ULONG rate = 8000, oneshot = 0, repeat = 0;
+    UBYTE octaves = 1, comp = 0;
+    LONG volume = 0x10000L;
+    if (vhdr && vhdr_sz >= 16) {
+        oneshot = wb_be32(vhdr + 0);
+        repeat  = wb_be32(vhdr + 4);
+        rate    = wb_be16(vhdr + 12);
+        octaves = vhdr[14] ? vhdr[14] : 1;
+        comp    = vhdr[15];
+        if (vhdr_sz >= 20) volume = (LONG)wb_be32(vhdr + 16);
+    }
+    out->iff_oneshot = oneshot;
+    out->iff_repeat  = repeat;
+    out->iff_octaves = octaves;
+    out->iff_volume  = volume;
+    out->iff_chan    = chan;
+    out->iff_pan     = pan;
     out->pcm_rate = rate ? rate : 8000;
-    out->pcm_bits = 8; out->pcm_ch = 1;
-    if (comp == 1) {
-        static const int8_t fib[16] = {-34,-21,-13,-8,-5,-3,-2,-1,0,1,2,3,5,8,13,21};
-        out->pcm_len = (bsz - 2) * 2;
-        out->pcm_samples = (UBYTE *)wb_malloc(out->pcm_len);
+    out->pcm_bits = 8;
+
+    static const int8_t fib[16] = {-34,-21,-13,-8,-5,-3,-2,-1,0,1,2,3,5,8,13,21};
+    UBYTE *dec = NULL;
+    ULONG dlen = 0;
+    if (comp == cmpFibDelta) {
+        if (bsz < 2) return -1;
+        dlen = (bsz - 2U) * 2U;
+        if (dlen > DT_AUDIO_MAX_FRAMES * 2U) dlen = DT_AUDIO_MAX_FRAMES * 2U;
+        if (dlen == 0) return -1;
+        dec = (UBYTE *)wb_malloc(dlen);
+        if (!dec) return -1;
         int8_t v = (int8_t)body[1]; ULONG o = 0;
-        for (ULONG i = 2; i < bsz; i++) {
-            v = (int8_t)(v + fib[body[i] >> 4]); out->pcm_samples[o++] = (UBYTE)(v + 128);
-            v = (int8_t)(v + fib[body[i] & 15]); out->pcm_samples[o++] = (UBYTE)(v + 128);
+        for (ULONG i = 2; i < bsz && o + 1 < dlen; i++) {
+            v = (int8_t)(v + fib[body[i] >> 4]);  dec[o++] = (UBYTE)(v + 128);
+            v = (int8_t)(v + fib[body[i] & 15]);  dec[o++] = (UBYTE)(v + 128);
         }
+        dlen = o;
     } else {
-        out->pcm_len = bsz;
-        out->pcm_samples = (UBYTE *)wb_malloc(bsz);
-        for (ULONG i = 0; i < bsz; i++) out->pcm_samples[i] = (UBYTE)((int8_t)body[i] + 128);
+        dlen = bsz;
+        if (dlen > DT_AUDIO_MAX_FRAMES * 2U) dlen = DT_AUDIO_MAX_FRAMES * 2U;
+        dec = (UBYTE *)wb_malloc(dlen);
+        if (!dec) return -1;
+        for (ULONG i = 0; i < dlen; i++) dec[i] = (UBYTE)((int8_t)body[i] + 128);
+    }
+
+    if (chan == 6U && dlen >= 2U) {
+        /* EA IFF 85 8SVX Stereo: first half = left, second half = right */
+        ULONG frames = dlen / 2U;
+        if (frames > DT_AUDIO_MAX_FRAMES) frames = DT_AUDIO_MAX_FRAMES;
+        out->pcm_ch = 2;
+        out->pcm_len = frames;
+        out->pcm_samples = (UBYTE *)wb_malloc(frames);
+        if (!out->pcm_samples) { wb_free(dec); return -1; }
+        int16_t *pcm16 = (int16_t *)wb_malloc(frames * 2U * sizeof(int16_t));
+        for (ULONG i = 0; i < frames; i++) {
+            int l = (int)dec[i] - 128;
+            int r = (int)dec[frames + i] - 128;
+            out->pcm_samples[i] = (UBYTE)(((l + r) / 2) + 128);
+            if (pcm16) {
+                pcm16[i * 2]     = (int16_t)(l << 8);
+                pcm16[i * 2 + 1] = (int16_t)(r << 8);
+            }
+        }
+        if (pcm16) {
+            dt_pcm16_set(out, pcm16, frames, out->pcm_rate, 2, TRUE);
+            wb_free(pcm16);
+        }
+        wb_free(dec);
+    } else {
+        out->pcm_ch = 1;
+        out->pcm_len = dlen;
+        out->pcm_samples = dec;
     }
     out->dt_GroupID = GID_SOUND;
     wb_strcpy(out->audio_codec, "8SVX");
     return 0;
+}
+
+int dt_decode_8svx(const UBYTE *d, ULONG len, dt_object_t *out) {
+    return dt_decode_8svx_ex(d, len, NULL, out);
 }
 
 static int16_t ulaw_decode_s16(UBYTE u) {
@@ -2301,26 +2514,352 @@ int dt_decode_au(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* ==================== 9. IFF ANIM Decoder ==================== */
+/* ==================== 9. IFF ANIM Decoder (Methods 0/1/2/3/5 + ANHD) ==================== */
+static void anim_apply_long_delta(UBYTE *planes, ULONG plane_sz, UBYTE nplanes,
+                                  const UBYTE *dlta, ULONG dlta_sz) {
+    if (dlta_sz < 32) return;
+    ULONG np = (nplanes < 8) ? nplanes : 8;
+    for (ULONG pl = 0; pl < np; pl++) {
+        ULONG off = wb_be32(dlta + pl * 4U);
+        if (off == 0 || off >= dlta_sz) continue;
+        UBYTE *dst = planes + pl * plane_sz;
+        ULONG sp = off, di = 0;
+        while (sp + 2 <= dlta_sz) {
+            int16_t op = (int16_t)wb_be16(dlta + sp); sp += 2;
+            if (op == -1) break; /* 0xFFFF terminator per EA IFF 85 ANIM spec */
+            if (op >= 0) {
+                di += (ULONG)op * 4U;
+                if (sp + 4 > dlta_sz) break;
+                if (di + 4 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 4);
+                sp += 4; di += 4;
+            } else {
+                di += (ULONG)(-(op + 2)) * 4U;
+                if (sp + 2 > dlta_sz) break;
+                UWORD cnt = wb_be16(dlta + sp); sp += 2;
+                for (UWORD k = 0; k < cnt && sp + 4 <= dlta_sz; k++) {
+                    if (di + 4 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 4);
+                    sp += 4; di += 4;
+                }
+            }
+        }
+    }
+}
+
+static void anim_apply_short_delta(UBYTE *planes, ULONG plane_sz, UBYTE nplanes,
+                                   const UBYTE *dlta, ULONG dlta_sz) {
+    if (dlta_sz < 32) return;
+    ULONG np = (nplanes < 8) ? nplanes : 8;
+    for (ULONG pl = 0; pl < np; pl++) {
+        ULONG off = wb_be32(dlta + pl * 4U);
+        if (off == 0 || off >= dlta_sz) continue;
+        UBYTE *dst = planes + pl * plane_sz;
+        ULONG sp = off, di = 0;
+        while (sp + 2 <= dlta_sz) {
+            int16_t op = (int16_t)wb_be16(dlta + sp); sp += 2;
+            if (op == -1) break;
+            if (op >= 0) {
+                di += (ULONG)op * 2U;
+                if (sp + 2 > dlta_sz) break;
+                if (di + 2 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 2);
+                sp += 2; di += 2;
+            } else {
+                di += (ULONG)(-(op + 2)) * 2U;
+                if (sp + 2 > dlta_sz) break;
+                UWORD cnt = wb_be16(dlta + sp); sp += 2;
+                for (UWORD k = 0; k < cnt && sp + 2 <= dlta_sz; k++) {
+                    if (di + 2 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 2);
+                    sp += 2; di += 2;
+                }
+            }
+        }
+    }
+}
+
+static void anim_apply_byte_vert(UBYTE *planes, ULONG row_bytes, UWORD h, UBYTE nplanes,
+                                 const UBYTE *dlta, ULONG dlta_sz) {
+    if (dlta_sz < 64) return;
+    ULONG plane_sz = row_bytes * (ULONG)h;
+    ULONG np = (nplanes < 8) ? nplanes : 8;
+    for (ULONG pl = 0; pl < np; pl++) {
+        ULONG off = wb_be32(dlta + pl * 4U);
+        if (off == 0 || off >= dlta_sz) continue;
+        UBYTE *pdst = planes + pl * plane_sz;
+        ULONG sp = off;
+        for (ULONG col = 0; col < row_bytes && sp < dlta_sz; col++) {
+            UBYTE op_cnt = dlta[sp++];
+            ULONG y = 0;
+            for (UBYTE k = 0; k < op_cnt && sp < dlta_sz; k++) {
+                UBYTE op = dlta[sp++];
+                if (op == 0) {
+                    if (sp + 2 > dlta_sz) break;
+                    UBYTE cnt = dlta[sp++], val = dlta[sp++];
+                    while (cnt-- && y < h) { pdst[y * row_bytes + col] = val; y++; }
+                } else if (op & 0x80U) {
+                    UBYTE cnt = op & 0x7FU;
+                    while (cnt-- && sp < dlta_sz && y < h) { pdst[y * row_bytes + col] = dlta[sp++]; y++; }
+                } else {
+                    y += op;
+                }
+            }
+        }
+    }
+}
+
+/* Convert contiguous plane-major buffer to interleaved row-major for ilbm_planar_to_argb */
+static ULONG *anim_planes_to_argb(const UBYTE *cplanes, UWORD w, UWORD h, UBYTE nplanes,
+                                  ULONG camg, const ULONG pal[256]) {
+    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
+    ULONG plane_sz = row_bytes * (ULONG)h;
+    UBYTE *ilv = (UBYTE *)wb_malloc(plane_sz * (ULONG)nplanes);
+    if (!ilv) return NULL;
+    for (UWORD y = 0; y < h; y++) {
+        for (ULONG pl = 0; pl < nplanes; pl++) {
+            wb_memcpy(ilv + ((ULONG)y * nplanes + pl) * row_bytes,
+                      cplanes + pl * plane_sz + (ULONG)y * row_bytes, row_bytes);
+        }
+    }
+    ULONG *px = ilbm_planar_to_argb(ilv, w, h, nplanes, mskNone, 0, camg, pal);
+    wb_free(ilv);
+    return px;
+}
+
 int dt_decode_anim(const UBYTE *d, ULONG len, dt_object_t *out) {
-    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != MAKE_ID('A','N','I','M')) return -1;
+    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != ID_ANIM) return -1;
     ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
-    ULONG used = 0;
+    ULONG used = 0, total_jiffies = 0, timed_frames = 0;
+    UWORD aw = 0, ah = 0; UBYTE nplanes = 0;
+    ULONG row_bytes = 0, plane_sz = 0, frame_sz = 0, camg = 0;
+    ULONG pal[256];
+    for (int i = 0; i < 256; i++) pal[i] = 0xFF000000U | ((ULONG)i << 16) | ((ULONG)i << 8) | (ULONG)i;
+    UBYTE *bufs[2] = { NULL, NULL };
+    int fidx = 0;
+
     while (p + 12 <= end && out->anim_count < DT_ANIM_MAX_FRAMES) {
         ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4);
-        if (cid == ID_FORM && wb_be32(d + p + 8) == MAKE_ID('I','L','B','M') && p + 8 + csz <= end) {
-            ULONG w = 0, h = 0, *px = NULL;
-            if (decode_ilbm_form(d + p + 12, csz - 4, &w, &h, &px) == 0) {
-                dt_push_video_frame(out, px, w, h, &used);
+        if (cid == ID_FORM && wb_be32(d + p + 8) == ID_ILBM && p + 8 + csz <= end && csz >= 4) {
+            const UBYTE *fd = d + p + 12;
+            ULONG flen = csz - 4;
+            const UBYTE *bmhd = NULL, *cmap = NULL, *body = NULL, *anhd = NULL, *dlta = NULL;
+            ULONG bmhd_sz = 0, cmap_sz = 0, body_sz = 0, anhd_sz = 0, dlta_sz = 0;
+            ULONG q = 0;
+            while (q + 8 <= flen) {
+                ULONG scid = wb_be32(fd + q), scsz = wb_be32(fd + q + 4); q += 8;
+                if (q + scsz > flen) break;
+                if (scid == ID_BMHD) { bmhd = fd + q; bmhd_sz = scsz; }
+                else if (scid == ID_CMAP) { cmap = fd + q; cmap_sz = scsz; }
+                else if (scid == ID_CAMG && scsz >= 4) { camg = wb_be32(fd + q); }
+                else if (scid == ID_BODY) { body = fd + q; body_sz = scsz; }
+                else if (scid == ID_ANHD) { anhd = fd + q; anhd_sz = scsz; }
+                else if (scid == ID_DLTA) { dlta = fd + q; dlta_sz = scsz; }
+                else iff_apply_meta(out, scid, fd + q, scsz);
+                q += scsz; if (scsz & 1) q++;
+            }
+            if (cmap) ilbm_build_palette(cmap, cmap_sz, camg, nplanes ? nplanes : 8, pal);
+
+            if (body && bmhd && bmhd_sz >= 16 && !bufs[0]) {
+                /* Initial keyframe FORM ILBM */
+                aw = wb_be16(bmhd + 0); ah = wb_be16(bmhd + 2);
+                nplanes = bmhd[8];
+                UBYTE masking = bmhd[9], comp = bmhd[10];
+                if (aw > 0 && ah > 0 && aw <= 1024 && ah <= 1024 && nplanes > 0 && nplanes <= 8) {
+                    ilbm_build_palette(cmap, cmap_sz, camg, nplanes, pal);
+                    row_bytes = (((ULONG)aw + 15U) / 16U) * 2U;
+                    plane_sz = row_bytes * (ULONG)ah;
+                    frame_sz = plane_sz * (ULONG)nplanes;
+                    ULONG stride_planes = (ULONG)nplanes + (masking == mskHasMask ? 1U : 0U);
+                    UBYTE *ilv = (UBYTE *)wb_zalloc(row_bytes * stride_planes * (ULONG)ah);
+                    bufs[0] = (UBYTE *)wb_zalloc(frame_sz);
+                    bufs[1] = (UBYTE *)wb_zalloc(frame_sz);
+                    if (ilv && bufs[0] && bufs[1]) {
+                        if (comp == cmpByteRun1) {
+                            ULONG sp = 0;
+                            for (UWORD y = 0; y < ah && sp < body_sz; y++) {
+                                for (ULONG pl = 0; pl < stride_planes && sp < body_sz; pl++) {
+                                    ULONG su = 0;
+                                    byterun1_decode_adv(body + sp, body_sz - sp,
+                                                        ilv + ((ULONG)y * stride_planes + pl) * row_bytes,
+                                                        row_bytes, &su);
+                                    sp += su;
+                                }
+                            }
+                        } else {
+                            ULONG cp = (body_sz < row_bytes * stride_planes * ah) ? body_sz : (row_bytes * stride_planes * ah);
+                            wb_memcpy(ilv, body, cp);
+                        }
+                        for (UWORD y = 0; y < ah; y++) {
+                            for (ULONG pl = 0; pl < nplanes; pl++) {
+                                wb_memcpy(bufs[0] + pl * plane_sz + (ULONG)y * row_bytes,
+                                          ilv + ((ULONG)y * stride_planes + pl) * row_bytes, row_bytes);
+                            }
+                        }
+                        wb_memcpy(bufs[1], bufs[0], frame_sz);
+                        ULONG *px = ilbm_planar_to_argb(ilv, aw, ah, nplanes, masking, wb_be16(bmhd + 12), camg, pal);
+                        if (px) dt_push_video_frame(out, px, aw, ah, &used);
+                        fidx = 1;
+                    }
+                    if (ilv) wb_free(ilv);
+                }
+            } else if (bufs[0] && bufs[1] && anhd && anhd_sz >= 20) {
+                /* Delta frame (ANHD + DLTA or BODY) */
+                UBYTE op = anhd[0];
+                ULONG reltime = wb_be32(anhd + 14);
+                UBYTE interleave = (anhd_sz >= 19) ? anhd[18] : 0;
+                if (reltime > 0 && reltime < 600) { total_jiffies += reltime; timed_frames++; }
+                UBYTE *dst = bufs[fidx & 1];
+                if (interleave == 1) wb_memcpy(dst, bufs[(fidx - 1) & 1], frame_sz);
+                if (op == 0 && body) {
+                    ULONG cp = (body_sz < frame_sz) ? body_sz : frame_sz;
+                    wb_memcpy(dst, body, cp);
+                } else if (op == 1 && (dlta || body)) {
+                    const UBYTE *xd = dlta ? dlta : body;
+                    ULONG xs = dlta ? dlta_sz : body_sz;
+                    ULONG cp = (xs < frame_sz) ? xs : frame_sz;
+                    for (ULONG i = 0; i < cp; i++) dst[i] ^= xd[i];
+                } else if (op == 2 && dlta) {
+                    anim_apply_long_delta(dst, plane_sz, nplanes, dlta, dlta_sz);
+                } else if (op == 3 && dlta) {
+                    anim_apply_short_delta(dst, plane_sz, nplanes, dlta, dlta_sz);
+                } else if (op == 5 && dlta) {
+                    anim_apply_byte_vert(dst, row_bytes, ah, nplanes, dlta, dlta_sz);
+                }
+                ULONG *px = anim_planes_to_argb(dst, aw, ah, nplanes, camg, pal);
+                if (px) dt_push_video_frame(out, px, aw, ah, &used);
+                fidx++;
+            } else if (body && bmhd) {
+                /* Full independent ILBM frame */
+                ULONG w = 0, h = 0, *px = NULL;
+                if (decode_ilbm_form(fd, flen, &w, &h, &px) == 0) {
+                    dt_push_video_frame(out, px, w, h, &used);
+                }
             }
         }
         p += 8 + csz + (csz & 1);
     }
+    if (bufs[0]) wb_free(bufs[0]);
+    if (bufs[1]) wb_free(bufs[1]);
     if (out->anim_count == 0) return -1;
     out->orig_w = out->pic_w; out->orig_h = out->pic_h;
-    out->anim_fps = 8;
+    if (timed_frames > 0 && total_jiffies > 0) {
+        ULONG avg_j = total_jiffies / timed_frames;
+        out->anim_fps = avg_j ? (60U / avg_j) : 12;
+        if (out->anim_fps < 1) out->anim_fps = 1;
+        if (out->anim_fps > 60) out->anim_fps = 60;
+        out->duration_ms = (total_jiffies * 1000U) / 60U;
+    } else {
+        out->anim_fps = 8;
+    }
     out->dt_GroupID = GID_ANIMATION;
+    wb_strcpy(out->video_codec, "ANIM");
     return 0;
+}
+
+/* ==================== 9b. EA IFF 85 LIST / CAT Container & FORM PREF ==================== */
+int dt_decode_pref(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len < 16 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != ID_PREF) return -1;
+    ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
+    char *txt = (char *)wb_malloc(1024);
+    if (!txt) return -1;
+    int off = wb_snprintf(txt, 1024, "Amiga IFF PREF Settings\n");
+    while (p + 8 <= end && off < 940) {
+        ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4); p += 8;
+        if (p + csz > end) break;
+        char cs[5]; cs[0] = (char)(cid >> 24); cs[1] = (char)(cid >> 16);
+        cs[2] = (char)(cid >> 8); cs[3] = (char)cid; cs[4] = '\0';
+        off += wb_snprintf(txt + off, (size_t)(1024 - off), "  Chunk '%s' (%u bytes)\n", cs, (unsigned)csz);
+        if (cid == MAKE_ID('P','R','H','D') && csz >= 2) {
+            off += wb_snprintf(txt + off, (size_t)(1024 - off), "    Version: %u  Flags: 0x%02X\n",
+                               (unsigned)d[p], (unsigned)d[p + 1]);
+        }
+        iff_apply_meta(out, cid, d + p, csz);
+        p += csz; if (csz & 1) p++;
+    }
+    out->text_buf = txt; out->text_len = (ULONG)wb_strlen(txt);
+    out->dt_GroupID = GID_DOCUMENT;
+    return 0;
+}
+
+static void collect_iff_prop(const UBYTE *pd, ULONG plen, iff_shared_props_t *sp) {
+    ULONG q = 0;
+    while (q + 8 <= plen) {
+        ULONG cid = wb_be32(pd + q), csz = wb_be32(pd + q + 4); q += 8;
+        if (q + csz > plen) break;
+        if (cid == ID_BMHD) { sp->bmhd = pd + q; sp->bmhd_sz = csz; }
+        else if (cid == ID_CMAP) { sp->cmap = pd + q; sp->cmap_sz = csz; }
+        else if (cid == ID_CAMG) { sp->camg = pd + q; sp->camg_sz = csz; }
+        else if (cid == ID_GRAB) { sp->grab = pd + q; sp->grab_sz = csz; }
+        else if (cid == ID_SPRT) { sp->sprt = pd + q; sp->sprt_sz = csz; }
+        else if (cid == ID_VHDR) { sp->vhdr = pd + q; sp->vhdr_sz = csz; }
+        else if (cid == ID_CHAN) { sp->chan = pd + q; sp->chan_sz = csz; }
+        else if (cid == ID_PAN)  { sp->pan  = pd + q; sp->pan_sz  = csz; }
+        else if (cid == ID_NAME) { sp->name = pd + q; sp->name_sz = csz; }
+        else if (cid == ID_AUTH) { sp->auth = pd + q; sp->auth_sz = csz; }
+        else if (cid == ID_COPY) { sp->copy = pd + q; sp->copy_sz = csz; }
+        else if (cid == ID_ANNO) { sp->anno = pd + q; sp->anno_sz = csz; }
+        else if (cid == ID_FVER) { sp->fver = pd + q; sp->fver_sz = csz; }
+        q += csz; if (csz & 1) q++;
+    }
+}
+
+int dt_decode_iff_container(const UBYTE *d, ULONG len, const char *name, dt_object_t *out) {
+    (void)name;
+    if (!d || !out || len < 12) return -1;
+    ULONG top_id = wb_be32(d);
+    if (top_id != ID_LIST && top_id != ID_CAT) return -1;
+    ULONG top_sz = wb_be32(d + 4);
+    if (top_sz < 4) return -1;
+    ULONG end = 8 + top_sz; if (end > len) end = len;
+    out->iff_is_container = (top_id == ID_LIST) ? 1 : 2;
+
+    iff_shared_props_t prop_ilbm, prop_8svx;
+    wb_memset(&prop_ilbm, 0, sizeof(prop_ilbm));
+    wb_memset(&prop_8svx, 0, sizeof(prop_8svx));
+
+    ULONG used = 0;
+    ULONG p = 12;
+    while (p + 8 <= end) {
+        ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4);
+        if (p + 8 + csz > end) break;
+        if (cid == ID_PROP && top_id == ID_LIST && csz >= 4) {
+            ULONG ptype = wb_be32(d + p + 8);
+            if (ptype == ID_ILBM || ptype == ID_ACBM) collect_iff_prop(d + p + 12, csz - 4, &prop_ilbm);
+            else if (ptype == ID_8SVX) collect_iff_prop(d + p + 12, csz - 4, &prop_8svx);
+        } else if (cid == ID_FORM && csz >= 4) {
+            ULONG ftype = wb_be32(d + p + 8);
+            if (ftype == ID_ILBM) {
+                ULONG w = 0, h = 0, *px = NULL;
+                if (decode_ilbm_form_ex(d + p + 12, csz - 4, &prop_ilbm, out, &w, &h, &px) == 0) {
+                    dt_push_video_frame(out, px, w, h, &used);
+                }
+            } else if (ftype == ID_8SVX && !out->pcm_samples) {
+                (void)dt_decode_8svx_ex(d + p, 8 + csz, &prop_8svx, out);
+            } else if (ftype == ID_ANIM && out->anim_count == 0) {
+                (void)dt_decode_anim(d + p, 8 + csz, out);
+            } else if (ftype == ID_FTXT && !out->text_buf) {
+                (void)dt_decode_ftxt(d + p, 8 + csz, out);
+            } else if (ftype == ID_SMUS && !out->text_buf) {
+                (void)dt_decode_smus_dr2d(d + p, 8 + csz, out);
+            } else if (ftype == ID_HEAD && !out->text_buf) {
+                (void)dt_decode_head(d + p, 8 + csz, out);
+            } else if (ftype == ID_WORD && !out->text_buf) {
+                (void)dt_decode_word(d + p, 8 + csz, out);
+            }
+        } else if ((cid == ID_LIST || cid == ID_CAT) && csz >= 4 && !out->pic_argb && !out->pcm_samples && !out->text_buf) {
+            (void)dt_decode_iff_container(d + p, 8 + csz, name, out);
+        }
+        p += 8 + csz + (csz & 1);
+    }
+
+    if (out->anim_count > 1) {
+        out->dt_GroupID = GID_ANIMATION;
+        out->anim_fps = out->anim_fps ? out->anim_fps : 4;
+        return 0;
+    }
+    if (out->anim_count == 1) {
+        out->dt_GroupID = GID_PICTURE;
+        return 0;
+    }
+    if (out->pcm_samples || out->text_buf || out->pic_argb) return 0;
+    return -1;
 }
 
 /* ==================== 10. PDF 1.4 Document / Graphics Decoder ==================== */
@@ -2602,6 +3141,14 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         }
         if ((fid == MAKE_ID('S','M','U','S') || fid == MAKE_ID('D','R','2','D')) && dt_decode_smus_dr2d(buf, len, o) == 0) {
             dt_finish(o, "smus", MAKE_ID('S','M','U','S')); return o;
+        }
+        if (fid == ID_HEAD && dt_decode_head(buf, len, o) == 0) { dt_finish(o, "head", ID_HEAD); return o; }
+        if (fid == ID_WORD && dt_decode_word(buf, len, o) == 0) { dt_finish(o, "word", ID_WORD); return o; }
+        if (fid == ID_PREF && dt_decode_pref(buf, len, o) == 0) { dt_finish(o, "pref", ID_PREF); return o; }
+    }
+    if (len >= 12 && (wb_be32(buf) == ID_LIST || wb_be32(buf) == ID_CAT)) {
+        if (dt_decode_iff_container(buf, len, name, o) == 0) {
+            dt_finish(o, "iff", wb_be32(buf)); return o;
         }
     }
     if (len >= 8 && buf[0] == 137 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G') {
@@ -3112,6 +3659,7 @@ ULONG GetDTAttrsA(dt_object_t *o, struct TagItem *attrs) {
     struct TagItem *p = attrs, *ti;
     while ((ti = NextTagItem(&p)) != NULL) {
         if (ti->ti_Tag == DTA_GroupID && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->dt_GroupID; n++; }
+        else if (ti->ti_Tag == PDTA_BitMapHeader && ti->ti_Data) { *(struct BitMapHeader **)(uintptr_t)ti->ti_Data = o->iff_has_bmhd ? &o->iff_bmhd : NULL; n++; }
         else if (ti->ti_Tag == PDTA_ARGB32 && ti->ti_Data) { *(ULONG **)(uintptr_t)ti->ti_Data = o->pic_argb; n++; }
         else if (ti->ti_Tag == PDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pic_w; n++; }
         else if (ti->ti_Tag == PDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pic_h; n++; }

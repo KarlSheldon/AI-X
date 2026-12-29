@@ -21,6 +21,16 @@ static void tb_host_menu_cb(struct Window *w, int menu_idx) {
 #include "utility/tagitem.h"
 #include "utility/date.h"
 #include "utility/hooks.h"
+static int g_iff_entry_hits = 0, g_iff_exit_hits = 0, g_iff_purge_hits = 0;
+static ULONG iff_test_entry_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg; g_iff_entry_hits++; return 0;
+}
+static ULONG iff_test_exit_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg; g_iff_exit_hits++; return 0;
+}
+static ULONG iff_test_purge_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg; g_iff_purge_hits++; return 0;
+}
 #include "libraries/iffparse.h"
 #include "libraries/gadtools.h"
 #include "workbench/workbench.h"
@@ -5489,6 +5499,319 @@ int main(int argc, char **argv) {
         FreeColorMap(cm_ham);
         FreeColorMap(cm_ehb);
         gfx_sprite_reset_all();
+    }
+
+    /* ===== EA IFF 85 (Aug 1, 1987) Full Compliance Suite ===== */
+    {
+        #define DT_W16BE(b,o,v) do { (b)[(o)]=(UBYTE)(((ULONG)(v)>>8)&0xFFU); (b)[(o)+1]=(UBYTE)((ULONG)(v)&0xFFU); } while(0)
+        #define DT_W32BE(b,o,v) do { (b)[(o)]=(UBYTE)(((ULONG)(v)>>24)&0xFFU); (b)[(o)+1]=(UBYTE)(((ULONG)(v)>>16)&0xFFU); (b)[(o)+2]=(UBYTE)(((ULONG)(v)>>8)&0xFFU); (b)[(o)+3]=(UBYTE)((ULONG)(v)&0xFFU); } while(0)
+        /* A. iffparse.library: LIST + PROP scoping, sibling FORM override/revert, StopOnExit, Entry/Exit/Purge hooks, odd pad, NULL filler */
+        UBYTE list_buf[1024];
+        struct IFFHandle *iw = AllocIFF();
+        InitIFFasBuf(iw, list_buf, sizeof(list_buf), TRUE);
+        CHECK(OpenIFF(iw, IFFF_WRITE) == 0, "EA-IFF85 write open");
+        /* Illegal top-level PROP must be rejected with IFFERR_SYNTAX */
+        CHECK(PushChunk(iw, ID_ILBM, ID_PROP, IFFSIZE_UNKNOWN) == IFFERR_SYNTAX, "EA-IFF85 reject PROP outside LIST");
+        CHECK(PushChunk(iw, ID_ILBM, ID_LIST, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push LIST");
+        CHECK(PushChunk(iw, ID_ILBM, ID_PROP, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push PROP inside LIST");
+        CHECK(PushChunk(iw, 0, ID_NAME, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "Base3", 5) == 5 && PopChunk(iw) == 0,
+              "EA-IFF85 write odd-len NAME in PROP");
+        CHECK(PopChunk(iw) == 0, "EA-IFF85 pop PROP");
+        /* Filler NULL chunk inside LIST */
+        CHECK(PushChunk(iw, 0, ID_NULL, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "PAD", 3) == 3 && PopChunk(iw) == 0,
+              "EA-IFF85 write ID_NULL filler");
+        /* Child FORM 1 overrides NAME */
+        CHECK(PushChunk(iw, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push FORM 1");
+        CHECK(PushChunk(iw, 0, ID_NAME, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "Over!", 5) == 5 && PopChunk(iw) == 0,
+              "EA-IFF85 write FORM 1 override NAME");
+        CHECK(PushChunk(iw, 0, ID_BODY, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "B1", 2) == 2 && PopChunk(iw) == 0,
+              "EA-IFF85 write FORM 1 BODY");
+        CHECK(PopChunk(iw) == 0, "EA-IFF85 pop FORM 1");
+        /* Child FORM 2 has NO NAME — must revert to PROP "Base3"! */
+        CHECK(PushChunk(iw, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push FORM 2");
+        CHECK(PushChunk(iw, 0, ID_BODY, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "B2", 2) == 2 && PopChunk(iw) == 0,
+              "EA-IFF85 write FORM 2 BODY");
+        CHECK(PopChunk(iw) == 0 && PopChunk(iw) == 0, "EA-IFF85 pop FORM 2 & LIST");
+        ULONG list_len = iw->iff_BufSize;
+        CloseIFF(iw);
+
+        /* Verify read-side scoping, hooks, FindPropContext, StopChunk, StopOnExit, and purge */
+        g_iff_entry_hits = g_iff_exit_hits = g_iff_purge_hits = 0;
+        struct Hook eh, xh, ph;
+        memset(&eh, 0, sizeof(eh)); memset(&xh, 0, sizeof(xh)); memset(&ph, 0, sizeof(ph));
+        eh.h_Entry = iff_test_entry_cb; xh.h_Entry = iff_test_exit_cb; ph.h_Entry = iff_test_purge_cb;
+        InitIFFasBuf(iw, list_buf, list_len, FALSE);
+        CHECK(OpenIFF(iw, IFFF_READ) == 0, "EA-IFF85 read open");
+        PropChunk(iw, ID_ILBM, ID_NAME);
+        StopChunk(iw, ID_ILBM, ID_BODY);
+        StopOnExit(iw, ID_ILBM, ID_FORM);
+        EntryHandler(iw, ID_ILBM, ID_BODY, IFFSLI_ROOT, &eh, NULL);
+        ExitHandler(iw, ID_ILBM, ID_BODY, IFFSLI_ROOT, &xh, NULL);
+        APTR uitem = AllocLocalItem(ID_ILBM, ID_NAME, MAKE_ID('u','s','e','r'), 8);
+        SetLocalItemPurge(uitem, &ph);
+        CHECK(StoreLocalItem(iw, uitem, IFFSLI_ROOT) == 0, "EA-IFF85 StoreLocalItem ROOT");
+        CHECK(FindLocalItem(iw, ID_ILBM, ID_NAME, MAKE_ID('u','s','e','r')) == uitem, "EA-IFF85 FindLocalItem");
+
+        /* Stop at FORM 1 BODY */
+        CHECK(ParseIFF(iw, IFFPARSE_SCAN) == 0, "EA-IFF85 stop at FORM 1 BODY");
+        CHECK(FindPropContext(iw) != NULL && FindPropContext(iw)->cn_ID == ID_LIST, "EA-IFF85 FindPropContext == LIST");
+        struct StoredProperty *sp1 = FindProp(iw, ID_ILBM, ID_NAME);
+        CHECK(sp1 && sp1->sp_Size == 5 && memcmp(sp1->sp_Data, "Over!", 5) == 0, "EA-IFF85 FORM 1 overrides PROP");
+        /* StopOnExit at FORM 1 */
+        CHECK(ParseIFF(iw, IFFPARSE_SCAN) == IFFERR_EOC, "EA-IFF85 StopOnExit FORM 1");
+        /* Stop at FORM 2 BODY — must inherit PROP "Base3"! */
+        CHECK(ParseIFF(iw, IFFPARSE_SCAN) == 0, "EA-IFF85 stop at FORM 2 BODY");
+        struct StoredProperty *sp2 = FindProp(iw, ID_ILBM, ID_NAME);
+        CHECK(sp2 && sp2->sp_Size == 5 && memcmp(sp2->sp_Data, "Base3", 5) == 0, "EA-IFF85 FORM 2 reverts to PROP");
+        CHECK(g_iff_entry_hits == 2 && g_iff_exit_hits == 1, "EA-IFF85 EntryHandler & ExitHandler invoked");
+        FreeIFF(iw);
+        CHECK(g_iff_purge_hits == 1, "EA-IFF85 LocalContextItem purge hook invoked on CloseIFF");
+
+        /* Overrun / truncated child chunk rejected with IFFERR_MANGLED */
+        UBYTE bad_iff[20];
+        memset(bad_iff, 0, sizeof(bad_iff));
+        DT_W32BE(bad_iff, 0, ID_FORM); DT_W32BE(bad_iff, 4, 12); DT_W32BE(bad_iff, 8, MAKE_ID('T','E','S','T'));
+        DT_W32BE(bad_iff, 12, ID_NAME); DT_W32BE(bad_iff, 16, 999);
+        struct IFFHandle *ib = AllocIFF();
+        InitIFFasBuf(ib, bad_iff, sizeof(bad_iff), FALSE);
+        OpenIFF(ib, IFFF_READ);
+        CHECK(ParseIFF(ib, IFFPARSE_SCAN) == IFFERR_MANGLED, "EA-IFF85 virtual-EOF overrun -> IFFERR_MANGLED");
+        FreeIFF(ib);
+
+        /* B. ILBM: OCS 4-bit CMAP scaling (0xF0->0xFF), GRAB, SPRT, CRNG, NAME, AUTH, (c) , ANNO, FVER, PDTA_BitMapHeader */
+        UBYTE ilbm_b[256];
+        struct IFFHandle *im = AllocIFF();
+        InitIFFasBuf(im, ilbm_b, sizeof(ilbm_b), TRUE);
+        OpenIFF(im, IFFF_WRITE);
+        PushChunk(im, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE bmhd[20]; memset(bmhd, 0, sizeof(bmhd));
+        DT_W16BE(bmhd, 0, 8); DT_W16BE(bmhd, 2, 2); bmhd[8] = 1; bmhd[9] = mskHasTransparentColor;
+        DT_W16BE(bmhd, 12, 0); bmhd[14] = 10; bmhd[15] = 11;
+        PushChunk(im, 0, ID_BMHD, IFFSIZE_UNKNOWN); WriteChunkBytes(im, bmhd, 20); PopChunk(im);
+        UBYTE cmap[6] = { 0x00,0x00,0x00, 0xF0,0x80,0x00 }; /* OCS 4-bit left-justified */
+        PushChunk(im, 0, ID_CMAP, IFFSIZE_UNKNOWN); WriteChunkBytes(im, cmap, 6); PopChunk(im);
+        UBYTE grab[4] = { 0,3, 0,1 };
+        PushChunk(im, 0, ID_GRAB, IFFSIZE_UNKNOWN); WriteChunkBytes(im, grab, 4); PopChunk(im);
+        UBYTE sprt[2] = { 0,2 };
+        PushChunk(im, 0, ID_SPRT, IFFSIZE_UNKNOWN); WriteChunkBytes(im, sprt, 2); PopChunk(im);
+        UBYTE crng[8] = { 0,0, 0x10,0x00, 0,1, 0,1 };
+        PushChunk(im, 0, ID_CRNG, IFFSIZE_UNKNOWN); WriteChunkBytes(im, crng, 8); PopChunk(im);
+        PushChunk(im, 0, ID_NAME, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "TestPic", 7); PopChunk(im);
+        PushChunk(im, 0, ID_AUTH, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "EA85", 4); PopChunk(im);
+        PushChunk(im, 0, ID_COPY, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "1987 EA", 7); PopChunk(im);
+        PushChunk(im, 0, ID_ANNO, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "Note", 4); PopChunk(im);
+        PushChunk(im, 0, ID_FVER, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "1.0", 3); PopChunk(im);
+        UBYTE ibody[4] = { 0xAA,0x00, 0x55,0x00 };
+        PushChunk(im, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(im, ibody, 4); PopChunk(im);
+        PopChunk(im);
+        ULONG ilbm_sz = im->iff_BufSize;
+        FreeIFF(im);
+        dt_object_t *do_ilbm = dt_open_memory("meta.ilbm", ilbm_b, ilbm_sz);
+        CHECK(do_ilbm && do_ilbm->dt_GroupID == GID_PICTURE && do_ilbm->iff_has_bmhd, "EA-IFF85 ILBM decode + BMHD");
+        CHECK(do_ilbm && (do_ilbm->pic_argb[0] >> 24) == 0xFF && (do_ilbm->pic_argb[1] >> 24) == 0x00,
+              "EA-IFF85 ILBM mskHasTransparentColor");
+        CHECK(do_ilbm && (do_ilbm->pic_argb[0] & 0x00FFFFFFU) == 0x00FF8800U, "EA-IFF85 ILBM OCS 4-bit CMAP scale 0xF0->0xFF");
+        CHECK(do_ilbm && do_ilbm->iff_grab_x == 3 && do_ilbm->iff_grab_y == 1 && do_ilbm->iff_sprt == 2 &&
+              do_ilbm->iff_crng_count == 1 && strcmp(do_ilbm->meta_title, "TestPic") == 0 &&
+              strcmp(do_ilbm->meta_artist, "EA85") == 0 && strcmp(do_ilbm->iff_copyright, "1987 EA") == 0,
+              "EA-IFF85 ILBM GRAB/SPRT/CRNG/NAME/AUTH/(c)");
+        struct BitMapHeader *pbmhd = NULL;
+        struct TagItem gtags[2] = { { PDTA_BitMapHeader, (IPTR)&pbmhd }, { TAG_DONE, 0 } };
+        CHECK(do_ilbm && GetDTAttrsA(do_ilbm, gtags) == 1 && pbmhd && pbmhd->w == 8 && pbmhd->xAspect == 10,
+              "EA-IFF85 GetDTAttrsA PDTA_BitMapHeader");
+        DisposeDTObject(do_ilbm);
+
+        /* C. 8SVX: Stereo CHAN=6 + VHDR + bounds safety on truncated fib-delta */
+        UBYTE svx[128];
+        struct IFFHandle *is = AllocIFF();
+        InitIFFasBuf(is, svx, sizeof(svx), TRUE);
+        OpenIFF(is, IFFF_WRITE);
+        PushChunk(is, ID_8SVX, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE vhdr[20]; memset(vhdr, 0, sizeof(vhdr));
+        DT_W32BE(vhdr, 0, 4); DT_W16BE(vhdr, 12, 11025); vhdr[14] = 1; vhdr[15] = 0; DT_W32BE(vhdr, 16, 0x00010000U);
+        PushChunk(is, 0, ID_VHDR, IFFSIZE_UNKNOWN); WriteChunkBytes(is, vhdr, 20); PopChunk(is);
+        UBYTE chan6[4] = { 0,0,0,6 };
+        PushChunk(is, 0, ID_CHAN, IFFSIZE_UNKNOWN); WriteChunkBytes(is, chan6, 4); PopChunk(is);
+        UBYTE pan0[4] = { 0,0,0x80,0 };
+        PushChunk(is, 0, ID_PAN, IFFSIZE_UNKNOWN); WriteChunkBytes(is, pan0, 4); PopChunk(is);
+        signed char sbody[8] = { 10, 20, 30, 40, -10, -20, -30, -40 };
+        PushChunk(is, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(is, sbody, 8); PopChunk(is);
+        PopChunk(is);
+        ULONG svx_sz = is->iff_BufSize;
+        FreeIFF(is);
+        dt_object_t *do_svx = dt_open_memory("stereo.8svx", svx, svx_sz);
+        CHECK(do_svx && do_svx->dt_GroupID == GID_SOUND && do_svx->pcm_ch == 2 && do_svx->pcm16 &&
+              do_svx->pcm16_ch == 2 && do_svx->pcm16_frames == 4 && do_svx->iff_chan == 6 && do_svx->iff_pan == 0x8000,
+              "EA-IFF85 8SVX stereo CHAN=6 & PAN");
+        DisposeDTObject(do_svx);
+
+        /* Truncated FibDelta (bsz=1) must NOT crash/underflow */
+        UBYTE bad_svx[64];
+        struct IFFHandle *is2 = AllocIFF();
+        InitIFFasBuf(is2, bad_svx, sizeof(bad_svx), TRUE);
+        OpenIFF(is2, IFFF_WRITE);
+        PushChunk(is2, ID_8SVX, ID_FORM, IFFSIZE_UNKNOWN);
+        vhdr[15] = 1; /* cmpFibDelta */
+        PushChunk(is2, 0, ID_VHDR, IFFSIZE_UNKNOWN); WriteChunkBytes(is2, vhdr, 20); PopChunk(is2);
+        UBYTE tiny[1] = { 0 };
+        PushChunk(is2, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(is2, tiny, 1); PopChunk(is2);
+        PopChunk(is2);
+        ULONG bsvx_sz = is2->iff_BufSize;
+        FreeIFF(is2);
+        dt_object_t *do_bsvx = dt_open_memory("bad.8svx", bad_svx, bsvx_sz);
+        CHECK(do_bsvx == NULL || do_bsvx->pcm_samples == NULL, "EA-IFF85 8SVX FibDelta bsz=1 safe reject");
+        if (do_bsvx) DisposeDTObject(do_bsvx);
+
+        /* D. FTXT: FONS FontSpecifier + CSI/ESC/CR stripping */
+        UBYTE ftxt_b[128];
+        struct IFFHandle *ift = AllocIFF();
+        InitIFFasBuf(ift, ftxt_b, sizeof(ftxt_b), TRUE);
+        OpenIFF(ift, IFFF_WRITE);
+        PushChunk(ift, ID_FTXT, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE fons[10] = { 1,0,1,1, 'T','o','p','a','z',0 };
+        PushChunk(ift, 0, ID_FONS, IFFSIZE_UNKNOWN); WriteChunkBytes(ift, fons, 10); PopChunk(ift);
+        const char *ftxt_raw = "\x1B[1mHi\x1B[0m\r\nOk\x9B" "31m!";
+        PushChunk(ift, 0, ID_CHRS, IFFSIZE_UNKNOWN); WriteChunkBytes(ift, ftxt_raw, (LONG)strlen(ftxt_raw)); PopChunk(ift);
+        PopChunk(ift);
+        ULONG ftxt_sz = ift->iff_BufSize;
+        FreeIFF(ift);
+        dt_object_t *do_ftxt = dt_open_memory("strip.ftxt", ftxt_b, ftxt_sz);
+        CHECK(do_ftxt && do_ftxt->text_buf && strstr(do_ftxt->text_buf, "Topaz") &&
+              strstr(do_ftxt->text_buf, "Hi\nOk!") && !strchr(do_ftxt->text_buf, '\r') && !strchr(do_ftxt->text_buf, '\x1B'),
+              "EA-IFF85 FTXT FONS + ANSI CSI/CR stripper");
+        DisposeDTObject(do_ftxt);
+
+        /* E. SMUS: SHDR + INS1 + TRAK SEvents incl. March 1987 SID_Clef (135) & SID_Tempo (136) */
+        UBYTE smus_b[128];
+        struct IFFHandle *ism = AllocIFF();
+        InitIFFasBuf(ism, smus_b, sizeof(smus_b), TRUE);
+        OpenIFF(ism, IFFF_WRITE);
+        PushChunk(ism, ID_SMUS, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE shdr[4] = { 0x3C, 0x00, 127, 1 }; /* 120 BPM */
+        PushChunk(ism, 0, ID_SHDR, IFFSIZE_UNKNOWN); WriteChunkBytes(ism, shdr, 4); PopChunk(ism);
+        UBYTE ins1[9] = { 0, 0, 0, 0, 'P','i','a','n','o' };
+        PushChunk(ism, 0, ID_INS1, IFFSIZE_UNKNOWN); WriteChunkBytes(ism, ins1, 9); PopChunk(ism);
+        UBYTE trak[8] = { SID_Clef, 0, SID_Tempo, 140, 60, 2, SID_Rest, 2 };
+        PushChunk(ism, 0, ID_TRAK, IFFSIZE_UNKNOWN); WriteChunkBytes(ism, trak, 8); PopChunk(ism);
+        PopChunk(ism);
+        ULONG smus_sz = ism->iff_BufSize;
+        FreeIFF(ism);
+        dt_object_t *do_smus = dt_open_memory("march87.smus", smus_b, smus_sz);
+        CHECK(do_smus && do_smus->text_buf && strstr(do_smus->text_buf, "Piano") &&
+              strstr(do_smus->text_buf, "clef=treble") && strstr(do_smus->text_buf, "tempo=140 BPM") &&
+              strstr(do_smus->text_buf, "1 notes, 1 rests"),
+              "EA-IFF85 SMUS SHDR/INS1/SID_Clef/SID_Tempo");
+        DisposeDTObject(do_smus);
+
+        /* F. ANIM: Keyframe + ANHD/DLTA Method 2 (LongDelta) + Method 3 (ShortDelta) + reltime */
+        UBYTE anim_b[512];
+        struct IFFHandle *ian = AllocIFF();
+        InitIFFasBuf(ian, anim_b, sizeof(anim_b), TRUE);
+        OpenIFF(ian, IFFF_WRITE);
+        PushChunk(ian, ID_ANIM, ID_FORM, IFFSIZE_UNKNOWN);
+        /* Frame 0: 32x1 1-plane all zeros, pal[0]=black, pal[1]=white */
+        PushChunk(ian, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE abmhd[20]; memset(abmhd, 0, sizeof(abmhd));
+        DT_W16BE(abmhd, 0, 32); DT_W16BE(abmhd, 2, 1); abmhd[8] = 1;
+        PushChunk(ian, 0, ID_BMHD, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, abmhd, 20); PopChunk(ian);
+        UBYTE acmap[6] = { 0,0,0, 255,255,255 };
+        PushChunk(ian, 0, ID_CMAP, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, acmap, 6); PopChunk(ian);
+        UBYTE abody[4] = { 0,0,0,0 };
+        PushChunk(ian, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, abody, 4); PopChunk(ian);
+        PopChunk(ian);
+        /* Frame 1: Method 2 LongDelta sets first 32-bit word to 0x80000000 (pixel 0 = white) */
+        PushChunk(ian, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE anhd[40]; memset(anhd, 0, sizeof(anhd));
+        anhd[0] = 2; DT_W32BE(anhd, 14, 5); /* 5 jiffies = 12 fps */
+        PushChunk(ian, 0, ID_ANHD, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, anhd, 40); PopChunk(ian);
+        UBYTE dlta2[40]; memset(dlta2, 0, sizeof(dlta2));
+        DT_W32BE(dlta2, 0, 32); /* plane 0 offset */
+        DT_W16BE(dlta2, 32, 0); /* skip 0 longs */
+        dlta2[34] = 0x80;       /* write 0x80000000 */
+        DT_W16BE(dlta2, 38, 0xFFFF);
+        PushChunk(ian, 0, ID_DLTA, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, dlta2, 40); PopChunk(ian);
+        PopChunk(ian);
+        /* Frame 2: Method 3 ShortDelta sets word 0 to 0x4000 (pixel 1 = white) */
+        PushChunk(ian, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        anhd[0] = 3;
+        PushChunk(ian, 0, ID_ANHD, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, anhd, 40); PopChunk(ian);
+        UBYTE dlta3[38]; memset(dlta3, 0, sizeof(dlta3));
+        DT_W32BE(dlta3, 0, 32);
+        DT_W16BE(dlta3, 32, 0);
+        DT_W16BE(dlta3, 34, 0x4000);
+        DT_W16BE(dlta3, 36, 0xFFFF);
+        PushChunk(ian, 0, ID_DLTA, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, dlta3, 38); PopChunk(ian);
+        PopChunk(ian);
+        PopChunk(ian);
+        ULONG anim_sz = ian->iff_BufSize;
+        FreeIFF(ian);
+        dt_object_t *do_anim = dt_open_memory("delta.anim", anim_b, anim_sz);
+        CHECK(do_anim && do_anim->dt_GroupID == GID_ANIMATION && do_anim->anim_count == 3 &&
+              do_anim->anim_fps == 12 &&
+              do_anim->anim_frames[0].argb[0] == 0xFF000000U &&
+              do_anim->anim_frames[1].argb[0] == 0xFFFFFFFFU &&
+              do_anim->anim_frames[2].argb[1] == 0xFFFFFFFFU,
+              "EA-IFF85 ANIM ANHD/DLTA methods 2+3 & reltime");
+        DisposeDTObject(do_anim);
+
+        /* G. FORM HEAD (Flow outline), FORM WORD (ProWrite), FORM PREF */
+        UBYTE doc_b[128];
+        struct IFFHandle *ih = AllocIFF();
+        InitIFFasBuf(ih, doc_b, sizeof(doc_b), TRUE);
+        OpenIFF(ih, IFFF_WRITE);
+        PushChunk(ih, ID_HEAD, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(ih, 0, ID_TEXT, IFFSIZE_UNKNOWN); WriteChunkBytes(ih, "Root", 4); PopChunk(ih);
+        UBYTE nest1[2] = { 0,1 };
+        PushChunk(ih, 0, ID_NEST, IFFSIZE_UNKNOWN); WriteChunkBytes(ih, nest1, 2); PopChunk(ih);
+        PushChunk(ih, 0, ID_TEXT, IFFSIZE_UNKNOWN); WriteChunkBytes(ih, "Child", 5); PopChunk(ih);
+        PopChunk(ih);
+        ULONG head_sz = ih->iff_BufSize; FreeIFF(ih);
+        dt_object_t *do_head = dt_open_memory("out.head", doc_b, head_sz);
+        CHECK(do_head && do_head->dt_GroupID == GID_DOCUMENT && strstr(do_head->text_buf, "  - Child"),
+              "EA-IFF85 FORM HEAD outline");
+        DisposeDTObject(do_head);
+
+        struct IFFHandle *iwd = AllocIFF();
+        InitIFFasBuf(iwd, doc_b, sizeof(doc_b), TRUE);
+        OpenIFF(iwd, IFFF_WRITE);
+        PushChunk(iwd, ID_WORD, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(iwd, 0, ID_TEXT, IFFSIZE_UNKNOWN); WriteChunkBytes(iwd, "Page \x80", 6); PopChunk(iwd);
+        PushChunk(iwd, 0, ID_PAGE, IFFSIZE_UNKNOWN); PopChunk(iwd);
+        PopChunk(iwd);
+        ULONG word_sz = iwd->iff_BufSize; FreeIFF(iwd);
+        dt_object_t *do_word = dt_open_memory("doc.word", doc_b, word_sz);
+        CHECK(do_word && do_word->dt_GroupID == GID_DOCUMENT && strstr(do_word->text_buf, "[PAGE#]") &&
+              strstr(do_word->text_buf, "Page Break"),
+              "EA-IFF85 FORM WORD document");
+        DisposeDTObject(do_word);
+
+        /* H. Top-level LIST ILBM with shared PROP ILBM inherited by 2 child FORMs */
+        UBYTE li_b[256];
+        struct IFFHandle *il = AllocIFF();
+        InitIFFasBuf(il, li_b, sizeof(li_b), TRUE);
+        OpenIFF(il, IFFF_WRITE);
+        PushChunk(il, ID_ILBM, ID_LIST, IFFSIZE_UNKNOWN);
+        PushChunk(il, ID_ILBM, ID_PROP, IFFSIZE_UNKNOWN);
+        UBYTE pbm[20]; memset(pbm, 0, sizeof(pbm)); DT_W16BE(pbm, 0, 8); DT_W16BE(pbm, 2, 1); pbm[8] = 1;
+        PushChunk(il, 0, ID_BMHD, IFFSIZE_UNKNOWN); WriteChunkBytes(il, pbm, 20); PopChunk(il);
+        UBYTE pcm[6] = { 0,0,0, 0,255,0 };
+        PushChunk(il, 0, ID_CMAP, IFFSIZE_UNKNOWN); WriteChunkBytes(il, pcm, 6); PopChunk(il);
+        PopChunk(il);
+        UBYTE fb1[2] = { 0x80, 0x00 }, fb2[2] = { 0x40, 0x00 };
+        PushChunk(il, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(il, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(il, fb1, 2); PopChunk(il);
+        PopChunk(il);
+        PushChunk(il, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(il, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(il, fb2, 2); PopChunk(il);
+        PopChunk(il);
+        PopChunk(il);
+        ULONG li_sz = il->iff_BufSize; FreeIFF(il);
+        dt_object_t *do_li = dt_open_memory("gallery.iff", li_b, li_sz);
+        CHECK(do_li && do_li->iff_is_container == 1 && do_li->anim_count == 2 &&
+              do_li->anim_frames[0].argb[0] == 0xFF00FF00U &&
+              do_li->anim_frames[1].argb[1] == 0xFF00FF00U,
+              "EA-IFF85 LIST ILBM with shared PROP inheritance");
+        DisposeDTObject(do_li);
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

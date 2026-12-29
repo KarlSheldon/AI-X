@@ -154,6 +154,25 @@ typedef struct dt_object {
     UWORD           midi_tracks;
     UWORD           midi_bpm;
     ULONG           midi_events;
+    /* EA IFF 85 Header & Metadata (ILBM/8SVX/FTXT/SMUS/ANIM/ACBM/HEAD/WORD) */
+    struct BitMapHeader iff_bmhd;
+    BOOL            iff_has_bmhd;
+    ULONG           iff_camg;
+    WORD            iff_grab_x, iff_grab_y;
+    UWORD           iff_sprt;
+    struct CRange   iff_crng[8];
+    int             iff_crng_count;
+    char            iff_copyright[64];
+    char            iff_anno[96];
+    char            iff_fver[64];
+    ULONG           iff_chan;    /* 8SVX CHAN: 2=L, 4=R, 6=Stereo */
+    LONG            iff_pan;     /* 8SVX PAN: Fixed 16.16 */
+    LONG            iff_volume;  /* 8SVX VHDR volume Fixed 16.16 */
+    ULONG           iff_oneshot;
+    ULONG           iff_repeat;
+    UBYTE           iff_octaves;
+    UBYTE           iff_is_container; /* 1=LIST, 2=CAT */
+    UWORD           iff_pad;
 } dt_object_t;
 
 void datatypes_init(void);
@@ -272,6 +291,10 @@ int dt_decode_xpk         (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_hunk        (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_amigafont   (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_smus_dr2d   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_head        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_word        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pref        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_iff_container(const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
 /* Atari (8) */
 int dt_decode_degas       (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_neo         (const UBYTE *data, ULONG len, dt_object_t *out);

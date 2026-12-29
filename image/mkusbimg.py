@@ -234,7 +234,7 @@ def main():
         with open(os.path.join(sys_dir, "Plugins", "hello_cmd.plugin"), "w") as f:
             f.write("AMPL\nNAME=HelloCmd\nVERSION=1.0\nKIND=DOS\nCMD=HelloPlug\nEXEC=Echo \"[Plugin HelloCmd] Dynamic AMPL DOS plugin active!\"\n")
         with open(os.path.join(sys_dir, "Plugins", "iff_meta.plugin"), "w") as f:
-            f.write("AMPL\nNAME=IFFMeta\nVERSION=1.0\nKIND=DATATYPE\nCMD=IFFInfo\nEXEC=Echo \"[Plugin IFFMeta] EA IFF-85 ILBM/8SVX DataType ready!\"\n")
+            f.write("AMPL\nNAME=IFFMeta\nVERSION=2.0\nKIND=DATATYPE\nCMD=IFFInfo\nEXEC=/usr/bin/iffinfo\n")
         with open(os.path.join(sys_dir, "Plugins", "rexx_math.plugin"), "w") as f:
             f.write("AMPL\nNAME=RexxMath\nVERSION=1.0\nKIND=AREXX\nCMD=RxSquare\nEXEC=SAY 'ARexx Plugin OK! 12*12=' || 12*12\n")
         with open(os.path.join(sys_dir, "Plugins", "web_accel.plugin"), "w") as f:
@@ -412,7 +412,7 @@ def main():
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
-                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus"):
+                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -478,6 +478,13 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("aixopus", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "iffcheck")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("IFFCheck", "IFFInfo", "iffinfo"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("iffcheck", sp)
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
             c_dir = os.path.join(sys_dir, "C")
             os.makedirs(c_dir, exist_ok=True)
