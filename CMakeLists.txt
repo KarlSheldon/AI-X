@@ -1908,6 +1908,42 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(aerion_m68k ALL DEPENDS ${AERION_BIN})
 
+        set(CLIPMAN_BIN ${CMAKE_BINARY_DIR}/clipman)
+        add_custom_command(
+            OUTPUT ${CLIPMAN_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/clipboard
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipman_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${CLIPMAN_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${CLIPMAN_BIN} ${CLIPMAN_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${CLIPMAN_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/clipboard/clip_shared.h
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipman_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(clipman_m68k ALL DEPENDS ${CLIPMAN_BIN})
+
+        set(CLIPPREFS_BIN ${CMAKE_BINARY_DIR}/clipprefs)
+        add_custom_command(
+            OUTPUT ${CLIPPREFS_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/clipboard
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipprefs_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${CLIPPREFS_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${CLIPPREFS_BIN} ${CLIPPREFS_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${CLIPPREFS_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/clipboard/clip_shared.h
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipprefs_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(clipprefs_m68k ALL DEPENDS ${CLIPPREFS_BIN})
+
         set(IFFCHECK_BIN ${CMAKE_BINARY_DIR}/iffcheck)
         add_custom_command(
             OUTPUT ${IFFCHECK_BIN}
@@ -1935,7 +1971,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${CLIPMAN_BIN} ${CLIPPREFS_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

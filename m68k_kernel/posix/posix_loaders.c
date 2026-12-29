@@ -10,6 +10,7 @@
 #include "libraries/scanner_vendors.h"
 #include "libraries/toolbar.h"
 #include "libraries/ribbon.h"
+#include "devices/amiga_devices.h"
 
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
 extern void            exec_delete_port(struct MsgPort *mp);
@@ -12679,6 +12680,125 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             } else if (d1 == 52) { /* AMIGA_LVO_AUD_STOP */
                 dt_stop_sound();
                 res = 0;
+            } else if (d1 == 53) { /* AMIGA_LVO_CLIP_CTL: d2=subop, d3..d5=args */
+                typedef struct {
+                    int32_t  unit;
+                    uint32_t offset;
+                    uint32_t len;
+                    uint32_t flags;
+                    uint32_t buf_va;
+                    uint32_t info_va;
+                    char     source_app[32];
+                } kclip_rw_t;
+                switch (d2) {
+                    case 0: { /* WRITE */
+                        kclip_rw_t rw;
+                        if (!d3 || u_copy_from(p, &rw, d3, sizeof(rw)) != 0) { res = -EFAULT; break; }
+                        rw.source_app[sizeof(rw.source_app) - 1] = '\0';
+                        if (rw.unit < 0 || rw.unit >= CLIP_MAX_UNITS || !rw.buf_va || rw.len == 0U) { res = 0; break; }
+                        if (rw.len > CLIP_HARD_MAX_BYTES) rw.len = CLIP_HARD_MAX_BYTES;
+                        uint8_t *kbuf = (uint8_t *)exec_alloc_vec(rw.len, MEMF_PUBLIC);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        if (u_copy_from(p, kbuf, rw.buf_va, rw.len) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        res = (long)sys_clip_write_ex(rw.unit, rw.offset, kbuf, rw.len, rw.flags, rw.source_app);
+                        exec_free_vec(kbuf);
+                        break;
+                    }
+                    case 1: { /* READ */
+                        kclip_rw_t rw;
+                        if (!d3 || u_copy_from(p, &rw, d3, sizeof(rw)) != 0) { res = -EFAULT; break; }
+                        if (rw.unit < 0 || rw.unit >= CLIP_MAX_UNITS) { res = -EINVAL; break; }
+                        struct SysClipInfo info;
+                        k68_memset(&info, 0, sizeof(info));
+                        if (!rw.buf_va || rw.len == 0U) {
+                            (void)sys_clip_get_info(rw.unit, &info);
+                            if (rw.info_va && u_copy_to(p, rw.info_va, &info, sizeof(info)) != 0) { res = -EFAULT; break; }
+                            res = 0;
+                            break;
+                        }
+                        ULONG cap = (rw.len > CLIP_HARD_MAX_BYTES) ? CLIP_HARD_MAX_BYTES : rw.len;
+                        uint8_t *kbuf = (uint8_t *)exec_alloc_vec(cap, MEMF_PUBLIC);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        ULONG got = sys_clip_read_ex(rw.unit, rw.offset, kbuf, cap, rw.flags, &info);
+                        if (got > 0U && u_copy_to(p, rw.buf_va, kbuf, got) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        exec_free_vec(kbuf);
+                        if (rw.info_va && u_copy_to(p, rw.info_va, &info, sizeof(info)) != 0) { res = -EFAULT; break; }
+                        res = (long)got;
+                        break;
+                    }
+                    case 2: /* CLEAR */
+                        sys_clip_clear((int)d3);
+                        res = 0;
+                        break;
+                    case 3: { /* GET_INFO */
+                        struct SysClipInfo info;
+                        if (sys_clip_get_info((int)d3, &info) != 0) { res = -EINVAL; break; }
+                        if (!d4 || u_copy_to(p, d4, &info, sizeof(info)) != 0) { res = -EFAULT; break; }
+                        res = 0;
+                        break;
+                    }
+                    case 4: /* HIST_COUNT */
+                        res = (long)sys_clip_hist_count();
+                        break;
+                    case 5: { /* HIST_GET_META */
+                        struct SysClipHistEntry ent;
+                        if (sys_clip_hist_get_meta((int)d3, &ent) != 0) { res = -ENOENT; break; }
+                        if (!d4 || u_copy_to(p, d4, &ent, sizeof(ent)) != 0) { res = -EFAULT; break; }
+                        res = 0;
+                        break;
+                    }
+                    case 6: { /* HIST_READ_DATA */
+                        if (!d4 || d5 == 0U) { res = 0; break; }
+                        ULONG cap = (d5 > CLIP_HARD_MAX_BYTES) ? CLIP_HARD_MAX_BYTES : d5;
+                        uint8_t *kbuf = (uint8_t *)exec_alloc_vec(cap, MEMF_PUBLIC);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        ULONG got = sys_clip_hist_read_data((uint32_t)d3, kbuf, cap);
+                        if (got > 0U && u_copy_to(p, d4, kbuf, got) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        exec_free_vec(kbuf);
+                        res = (long)got;
+                        break;
+                    }
+                    case 7: /* HIST_ACTIVATE */
+                        res = (long)sys_clip_hist_activate((uint32_t)d3, (int)d4);
+                        break;
+                    case 8: /* HIST_SET_PIN */
+                        res = (long)sys_clip_hist_set_pin((uint32_t)d3, d4 ? TRUE : FALSE);
+                        break;
+                    case 9: /* HIST_DELETE */
+                        res = (long)sys_clip_hist_delete((int32_t)d3);
+                        break;
+                    case 10: { /* GET_PREFS */
+                        struct SysClipPrefs pr;
+                        sys_clip_get_prefs(&pr);
+                        if (!d3 || u_copy_to(p, d3, &pr, sizeof(pr)) != 0) { res = -EFAULT; break; }
+                        res = 0;
+                        break;
+                    }
+                    case 11: { /* SET_PREFS */
+                        struct SysClipPrefs pr;
+                        if (!d3 || u_copy_from(p, &pr, d3, sizeof(pr)) != 0) { res = -EFAULT; break; }
+                        res = (long)sys_clip_set_prefs(&pr, d4 ? TRUE : FALSE);
+                        break;
+                    }
+                    case 12: { /* INJECT_TEXT */
+                        if (!d3 || d4 == 0U) { res = 0; break; }
+                        ULONG len = (d4 > 4095U) ? 4095U : d4;
+                        char *kbuf = (char *)exec_alloc_vec(len + 1U, MEMF_PUBLIC | MEMF_CLEAR);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        if (u_copy_from(p, kbuf, d3, len) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        kbuf[len] = '\0';
+                        wb_clip_inject_text(kbuf);
+                        exec_free_vec(kbuf);
+                        res = (long)len;
+                        break;
+                    }
+                    case 13: /* SYNC_DISK */
+                        res = (long)sys_clip_sync_disk(d3 ? TRUE : FALSE);
+                        break;
+                    default:
+                        res = -EINVAL;
+                        break;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));

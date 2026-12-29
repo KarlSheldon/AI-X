@@ -1774,6 +1774,8 @@ extern int cmd_github(const char *);
 extern int cmd_mesa3ddemo(const char *);
 extern int cmd_aixopus(const char *);
 extern int cmd_aerion(const char *);
+extern int cmd_clipman(const char *);
+extern int cmd_clipprefs(const char *);
 extern int cmd_aixpacker(const char *);
 extern int cmd_lha_cli(const char *);
 extern int cmd_lhz_cli(const char *);
@@ -1878,6 +1880,8 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "GITHUB", cmd_github }, { "AIXGITHUB", cmd_github }, { "AMIGITHUB", cmd_github },
     { "AIXOPUS", cmd_aixopus }, { "DOPUS", cmd_aixopus }, { "OPUS", cmd_aixopus }, { "FILEMANAGER", cmd_aixopus },
     { "AERION", cmd_aerion }, { "MAIL", cmd_aerion }, { "EMAIL", cmd_aerion },
+    { "CLIPMAN", cmd_clipman }, { "CLIPMANAGER", cmd_clipman }, { "CLIP", cmd_clipman },
+    { "CLIPPREFS", cmd_clipprefs }, { "CLIPBOARDPREFS", cmd_clipprefs }, { "CLIPBOARD", cmd_clipprefs },
     { "MESA3DDEMO", cmd_mesa3ddemo }, { "GLDEMO", cmd_mesa3ddemo },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }

@@ -205,16 +205,20 @@ LONG OpenIFF(struct IFFHandle *iff, LONG rwMode) {
     wb_memset(iff->iff_ChunkExitPending, 0, sizeof(iff->iff_ChunkExitPending));
 #ifdef PFS3_FREESTANDING
     if (iff->iff_Flags & IFFF_CLIP) {
+        extern ULONG sys_clip_size(int unit);
         extern ULONG sys_clip_read(int unit, ULONG offset, void *data, ULONG len);
         int unit = (int)iff->iff_ClipUnit;
         if ((rwMode & IFFF_WRITE) == 0) {
-            UBYTE *cb = (UBYTE *)wb_zalloc(16384U);
+            ULONG csz = sys_clip_size(unit);
+            if (csz == 0) return IFFERR_EOF;
+            if (csz > 4U * 1024U * 1024U) csz = 4U * 1024U * 1024U;
+            UBYTE *cb = (UBYTE *)wb_zalloc(csz);
             if (!cb) return IFFERR_NOMEM;
-            ULONG got = sys_clip_read(unit, 0, cb, 16384U);
+            ULONG got = sys_clip_read(unit, 0, cb, csz);
             if (got == 0) { wb_free(cb); return IFFERR_EOF; }
             iff->iff_Buf = cb;
             iff->iff_BufSize = got;
-            iff->iff_BufCap = 16384U;
+            iff->iff_BufCap = csz;
             iff->iff_OwnsBuf = TRUE;
         } else {
             iff->iff_Buf = NULL;

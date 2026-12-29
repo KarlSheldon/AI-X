@@ -6,6 +6,7 @@
 #include "k68_kernel.h"
 #include "utility/date.h"
 #include "devices/narrator_synth.h"
+#include "devices/amiga_devices.h"
 #include "k68_net.h"
 #include "../../m68k_kernel/dos/dos_aminet_handlers.h"
 
@@ -472,9 +473,48 @@ BPTR dos_Open(const char *name, LONG mode) {
         return MKBADDR(fh);
     }
     if (k68_strnicmp(name, "CLIP:", 5) == 0) {
-        fh->dev_kind = 3U;
         const char *up = name + 5;
-        fh->clip_unit = (up[0] >= '0' && up[0] <= '3') ? (uint8_t)(up[0] - '0') : 0U;
+        if (k68_stricmp(up, "STATUS") == 0) {
+            uint8_t *sb = (uint8_t *)exec_alloc_mem(1024U, MEMF_PUBLIC | MEMF_CLEAR);
+            if (sb) {
+                (void)sys_clip_format_status((char *)sb, 1024U);
+                fh->spool_buf = sb;
+                fh->spool_cap = 1024U;
+                fh->spool_len = (uint32_t)k68_strlen((const char *)sb);
+                fh->size = fh->spool_len;
+            }
+            fh->dev_kind = 6U;
+            goto ok_fs;
+        }
+        if (k68_strnicmp(up, "CLEAR", 5) == 0) {
+            const char *cp = up + 5;
+            int clr_unit = -1;
+            if (cp[0] >= '0' && cp[0] <= '9') {
+                clr_unit = (int)(cp[0] - '0');
+                if (cp[1] >= '0' && cp[1] <= '9') clr_unit = clr_unit * 10 + (int)(cp[1] - '0');
+                if (clr_unit >= CLIP_MAX_UNITS) clr_unit = 0;
+            }
+            sys_clip_clear(clr_unit);
+            uint8_t *sb = (uint8_t *)exec_alloc_mem(64U, MEMF_PUBLIC | MEMF_CLEAR);
+            if (sb) {
+                if (clr_unit < 0) k68_strcpy((char *)sb, "Cleared all clipboard units\n");
+                else k68_snprintf((char *)sb, 64U, "Cleared CLIP:%d\n", clr_unit);
+                fh->spool_buf = sb;
+                fh->spool_cap = 64U;
+                fh->spool_len = (uint32_t)k68_strlen((const char *)sb);
+                fh->size = fh->spool_len;
+            }
+            fh->dev_kind = 6U;
+            goto ok_fs;
+        }
+        fh->dev_kind = 3U;
+        int unit = 0;
+        if (up[0] >= '0' && up[0] <= '9') {
+            unit = (int)(up[0] - '0');
+            if (up[1] >= '0' && up[1] <= '9') unit = unit * 10 + (int)(up[1] - '0');
+            if (unit < 0 || unit >= CLIP_MAX_UNITS) unit = 0;
+        }
+        fh->clip_unit = (uint8_t)unit;
         goto ok_fs;
     }
     if (k68_strnicmp(name, "AUDIO:", 6) == 0 || k68_strnicmp(name, "AHI:", 4) == 0) {
@@ -769,7 +809,7 @@ BOOL dos_Close(BPTR fh_b) {
         exec_free_mem(fh->spool_buf, fh->spool_cap);
         fh->spool_buf = NULL; fh->spool_len = 0; fh->spool_cap = 0;
     } else if (fh->dev_kind == 3U && fh->spool_buf && fh->spool_len > 0) {
-        (void)sys_clip_write((int)fh->clip_unit, 0, fh->spool_buf, fh->spool_len);
+        (void)sys_clip_write_ex((int)fh->clip_unit, 0, fh->spool_buf, fh->spool_len, 0U, "CLIP:");
     } else if (fh->dev_kind == 4U && fh->spool_buf && fh->spool_len > 0) {
         ULONG cap_s = 16000U;
         ULONG n_s = 0U;

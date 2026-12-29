@@ -6,6 +6,7 @@
 #include "utility/date.h"
 #include "intuition/intuition.h"
 #include "graphics/displayinfo.h"
+#include "devices/amiga_devices.h"
 
 /* Clean-room Aminet-inspired Commodities Suite (v47.2):
  *   EdgeSnap    - window edge-drag snapping & quarter/half tiling (inspired by GoSnap/edgesnap)
@@ -15,8 +16,6 @@
  *   TitleClock  - configurable titlebar date/seconds/12h/mem formatter (inspired by DateVar/MCP)
  *   MouseAccel  - neutral-default mouse threshold, multiplier & button swap (inspired by Yak/MCP) */
 
-extern void  sys_clip_set_hook(void (*fn)(int unit, const void *data, ULONG len));
-extern ULONG sys_clip_write(int unit, ULONG offset, const void *data, ULONG len);
 extern ULONG exec_avail_mem(ULONG attrs);
 extern ULONG mmu68_free_frames(void);
 extern const char *gfx_active_monitor_name(void);
@@ -284,119 +283,39 @@ void wb_app_winswitcher(void) {
 }
 
 /* ==================== 3. ClipHistory ==================== */
-#define CLIP_SLOTS 16
-#define CLIP_SLOT_SZ 128
-static char g_clip_ring[CLIP_SLOTS][CLIP_SLOT_SZ];
-static int  g_clip_count = 0;
-static BOOL g_clip_seeded = FALSE;
-
-static void clip_push(const char *txt, ULONG len) {
-    if (!txt || len == 0) return;
-    if (len >= CLIP_SLOT_SZ) len = CLIP_SLOT_SZ - 1;
-    char tmp[CLIP_SLOT_SZ];
-    wb_memcpy(tmp, txt, len);
-    tmp[len] = '\0';
-    for (ULONG i = 0; i < len; i++) {
-        if ((UBYTE)tmp[i] < 0x20U || (UBYTE)tmp[i] == 0x7FU) tmp[i] = ' ';
-    }
-    if (g_clip_count > 0 && wb_strcmp(g_clip_ring[0], tmp) == 0) return;
-    int top = (g_clip_count < CLIP_SLOTS) ? g_clip_count : (CLIP_SLOTS - 1);
-    for (int i = top; i > 0; i--) {
-        wb_strcpy(g_clip_ring[i], g_clip_ring[i - 1]);
-    }
-    wb_strcpy(g_clip_ring[0], tmp);
-    if (g_clip_count < CLIP_SLOTS) g_clip_count++;
+void wb_clip_inject_text(const char *txt) {
+    if (txt && txt[0]) cxext_insert_text(txt);
 }
 
 static void clip_capture_hook(int unit, const void *data, ULONG len) {
-    if (unit != 0 || !data || len == 0) return;
-    if (!wb_cx_is_active("ClipHistory")) return;
-    clip_push((const char *)data, len);
-}
-
-static void clip_seed_defaults(void) {
-    if (g_clip_seeded) return;
-    g_clip_seeded = TRUE;
-    clip_push("WBRun Exchange", 14);
-    clip_push("SYS:Tools/Commodities/", 22);
-    clip_push("AmigaOS 3.2 Commodities v47.2", 29);
+    (void)unit; (void)data; (void)len;
+    /* Kernel clipboard engine now records full 64-entry history directly */
 }
 
 static void clip_pop_fn(struct CxObj *co, struct InputEvent *ie, BOOL *consumed) {
     (void)co; (void)ie;
-    wb_app_cliphistory();
+    wb_app_clipmanager("");
     *consumed = TRUE;
 }
+
 static void clip_cmd(LONG cmd) {
-    if (cmd == CXCMD_APPEAR) wb_app_cliphistory();
-}
-
-typedef struct ch_st {
-    const char *ptrs[CLIP_SLOTS + 1];
-    int sel;
-    struct Gadget *glist, *g_list;
-} ch_st_t;
-
-static void ch_refresh(ch_st_t *cs) {
-    for (int i = 0; i < g_clip_count && i < CLIP_SLOTS; i++) cs->ptrs[i] = g_clip_ring[i];
-    cs->ptrs[g_clip_count] = NULL;
-    if (cs->sel >= g_clip_count) cs->sel = (g_clip_count > 0) ? g_clip_count - 1 : 0;
-    gt_gadget_ext_t *lex = gt_ensure_ext(cs->g_list);
-    if (lex) {
-        lex->gt_ListData = cs->ptrs;
-        lex->gt_ListCount = g_clip_count;
-        lex->gt_Value = cs->sel;
+    if (cmd == CXCMD_APPEAR) {
+        wb_app_clipmanager("");
+    } else if (cmd == CXCMD_DISABLE) {
+        struct SysClipPrefs p;
+        sys_clip_get_prefs(&p);
+        p.paused = 1U;
+        (void)sys_clip_set_prefs(&p, FALSE);
+    } else if (cmd == CXCMD_ENABLE) {
+        struct SysClipPrefs p;
+        sys_clip_get_prefs(&p);
+        p.paused = 0U;
+        (void)sys_clip_set_prefs(&p, FALSE);
     }
 }
-static void ch_close(struct Window *w) {
-    ch_st_t *cs = (ch_st_t *)w->UserData; struct Gadget *gl = cs ? cs->glist : NULL;
-    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (cs) wb_free(cs);
-}
-static void ch_ev(struct Window *w, struct IntuiMessage *m) {
-    ch_st_t *cs = (ch_st_t *)w->UserData;
-    if (!cs) return;
-    if (m->Class == IDCMP_CLOSEWINDOW) { ch_close(w); return; }
-    if (m->Class == IDCMP_GADGETUP) {
-        struct Gadget *g = (struct Gadget *)m->IAddress;
-        if (!g) return;
-        if (g->GadgetID == 1) { cs->sel = (int)gt_get_val(g); }
-        else if (g->GadgetID == 2 && cs->sel >= 0 && cs->sel < g_clip_count) {
-            const char *txt = g_clip_ring[cs->sel];
-            sys_clip_write(0, 0, txt, (ULONG)wb_strlen(txt));
-        } else if (g->GadgetID == 3 && cs->sel >= 0 && cs->sel < g_clip_count) {
-            cxext_insert_text(g_clip_ring[cs->sel]);
-        } else if (g->GadgetID == 4) {
-            g_clip_count = 0;
-            ch_refresh(cs);
-        }
-        intuition_redraw_window(w);
-    }
-}
+
 void wb_app_cliphistory(void) {
-    clip_seed_defaults();
-    ch_st_t *cs = (ch_st_t *)wb_zalloc(sizeof(ch_st_t));
-    if (!cs) return;
-    struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget nl = { 14, 24, 344, 134, NULL, NULL, 1, 0, NULL, NULL };
-    g = cs->g_list = CreateGadgetA(LISTVIEW_KIND, g, &nl, NULL);
-    struct NewGadget b1 = { 14, 166, 118, 22, (STRPTR)"Copy to Clip0", NULL, 2, 0, NULL, NULL };
-    g = CreateGadgetA(BUTTON_KIND, g, &b1, NULL);
-    struct NewGadget b2 = { 140, 166, 118, 22, (STRPTR)"Type / Paste", NULL, 3, 0, NULL, NULL };
-    g = CreateGadgetA(BUTTON_KIND, g, &b2, NULL);
-    struct NewGadget b3 = { 266, 166, 92, 22, (STRPTR)"Clear", NULL, 4, 0, NULL, NULL };
-    CreateGadgetA(BUTTON_KIND, g, &b3, NULL);
-    cs->glist = glist;
-    ch_refresh(cs);
-    struct TagItem wt[] = {
-        { WA_Left, 48 }, { WA_Top, 286 }, { WA_Width, 382 }, { WA_Height, 214 },
-        { WA_Title, (IPTR)"ClipHistory (Ctrl+Alt+V)" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE },
-        { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)cs }, { TAG_DONE, 0 }
-    };
-    struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnEvent = ch_ev; w->OnClose = ch_close; }
-    else { FreeGadgets(glist); wb_free(cs); }
-    intuition_redraw_all();
+    wb_app_clipmanager("");
 }
 
 /* ==================== 4. ToolsMenu ==================== */
@@ -893,7 +812,6 @@ static void mailto_pop_fn(struct CxObj *o, struct InputEvent *ie, BOOL *sw) {
 }
 
 void wb_commodities_ext_register(void) {
-    clip_seed_defaults();
     tm_load();
     ma_apply();
     sys_clip_set_hook(clip_capture_hook);

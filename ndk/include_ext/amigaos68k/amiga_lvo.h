@@ -460,6 +460,121 @@ static inline int amiga_x11wl_set_auth(int auth, unsigned int caps) {
     return __amiga_mesa_trap(4, auth ? 1 : 0, (int)caps);
 }
 
+/* Enhanced System-Wide Clipboard Bridge (SYS_AMIGA_LVO op 53) */
+#define AMIGA_LVO_CLIP_CTL          53
+#define AMIGA_CLIP_MAX_UNITS        16
+#define AMIGA_CLIP_HIST_MAX         64
+#define AMIGA_CLIP_HARD_MAX_BYTES   (4U * 1024U * 1024U)
+
+#define AMIGA_CLIP_FMT_EMPTY        0U
+#define AMIGA_CLIP_FMT_TEXT         1U
+#define AMIGA_CLIP_FMT_FTXT         2U
+#define AMIGA_CLIP_FMT_HTML         3U
+#define AMIGA_CLIP_FMT_ILBM         4U
+#define AMIGA_CLIP_FMT_PNG          5U
+#define AMIGA_CLIP_FMT_JPEG         6U
+#define AMIGA_CLIP_FMT_AUDIO        7U
+#define AMIGA_CLIP_FMT_PDF          8U
+#define AMIGA_CLIP_FMT_FILES        9U
+#define AMIGA_CLIP_FMT_BINARY       10U
+
+#define AMIGA_CLIPF_PINNED          0x0001U
+#define AMIGA_CLIPF_SENSITIVE       0x0002U
+#define AMIGA_CLIPF_IFF             0x0004U
+#define AMIGA_CLIPF_UNWRAP_FTXT     0x0008U
+#define AMIGA_CLIPF_WRAP_FTXT       0x0010U
+#define AMIGA_CLIPF_NO_HISTORY      0x0020U
+
+#define AMIGA_CLIP_OP_WRITE         0
+#define AMIGA_CLIP_OP_READ          1
+#define AMIGA_CLIP_OP_CLEAR         2
+#define AMIGA_CLIP_OP_GET_INFO      3
+#define AMIGA_CLIP_OP_HIST_COUNT    4
+#define AMIGA_CLIP_OP_HIST_META     5
+#define AMIGA_CLIP_OP_HIST_READ     6
+#define AMIGA_CLIP_OP_HIST_ACTIVATE 7
+#define AMIGA_CLIP_OP_HIST_PIN      8
+#define AMIGA_CLIP_OP_HIST_DELETE   9
+#define AMIGA_CLIP_OP_GET_PREFS     10
+#define AMIGA_CLIP_OP_SET_PREFS     11
+#define AMIGA_CLIP_OP_INJECT_TEXT   12
+#define AMIGA_CLIP_OP_SYNC_DISK     13
+
+typedef struct amiga_clip_prefs {
+    uint32_t enabled;
+    uint32_t max_history;
+    uint32_t max_item_kb;
+    uint32_t default_unit;
+    uint32_t monitor_all_units;
+    uint32_t persist_history;
+    uint32_t dedupe;
+    uint32_t auto_ftxt_wrap;
+    uint32_t auto_ftxt_unwrap;
+    uint32_t strip_formatting;
+    uint32_t trim_whitespace;
+    uint32_t sync_posix_x11;
+    uint32_t paused;
+    uint32_t clear_sensitive_sec;
+    uint32_t theme;
+    char     hotkey[32];
+    char     ignored_apps[128];
+} amiga_clip_prefs_t;
+
+typedef struct amiga_clip_info {
+    uint32_t unit;
+    int32_t  clip_id;
+    uint32_t len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t hist_count;
+    uint32_t paused;
+    uint32_t total_mem_bytes;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+} amiga_clip_info_t;
+
+typedef struct amiga_clip_hist_entry {
+    uint32_t entry_id;
+    uint32_t unit;
+    uint32_t len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t expires_sec;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+} amiga_clip_hist_entry_t;
+
+typedef struct amiga_clip_rw {
+    int32_t  unit;
+    uint32_t offset;
+    uint32_t len;
+    uint32_t flags;
+    uint32_t buf_va;
+    uint32_t info_va;
+    char     source_app[32];
+} amiga_clip_rw_t;
+
+int  amiga_clip_write_ex(int unit, const void *data, unsigned long len, unsigned long flags, const char *source_app);
+int  amiga_clip_write(int unit, const void *data, unsigned long len);
+int  amiga_clip_read_ex(int unit, unsigned long offset, void *data, unsigned long len, unsigned long flags, amiga_clip_info_t *out_info);
+int  amiga_clip_read(int unit, void *data, unsigned long len);
+int  amiga_clip_clear(int unit);
+int  amiga_clip_get_info(int unit, amiga_clip_info_t *out);
+int  amiga_clip_hist_count(void);
+int  amiga_clip_hist_get_meta(int idx, amiga_clip_hist_entry_t *out);
+int  amiga_clip_hist_read_data(uint32_t entry_id, void *dst, unsigned long cap);
+int  amiga_clip_hist_activate(uint32_t entry_id, int target_unit);
+int  amiga_clip_hist_set_pin(uint32_t entry_id, int pinned);
+int  amiga_clip_hist_delete(int32_t entry_id);
+int  amiga_clip_get_prefs(amiga_clip_prefs_t *out);
+int  amiga_clip_set_prefs(const amiga_clip_prefs_t *in, int save_envarc);
+int  amiga_clip_inject_text(const char *txt, unsigned long len);
+int  amiga_clip_sync_disk(int save);
+
 #ifdef __cplusplus
 }
 #endif

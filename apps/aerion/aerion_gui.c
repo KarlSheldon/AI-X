@@ -259,6 +259,9 @@ static void attach_menus(aerion_app_t *app) {
     MI(0, 1, 0,   "");
     MI(0, 0, 'Q', "Quit");
     /* Edit (1) */
+    MI(1, 0, 'C', "Copy Message");
+    MI(1, 0, 'V', "Paste");
+    MI(1, 1, 0,   "");
     MI(1, 0, 'F', "Find in Mail");
     MI(1, 0, 'K', "Command Launcher");
     /* Message (2) */
@@ -689,6 +692,73 @@ static void exec_action(aerion_app_t *app, int id) {
     app->dirty = true;
 }
 
+static void aerion_clip_copy(aerion_app_t *app) {
+    if (app->view_mode == VIEW_COMPOSE) {
+        const char *src = app->comp.body;
+        if (app->comp.focus_field == 0) src = app->comp.to;
+        else if (app->comp.focus_field == 1) src = app->comp.cc;
+        else if (app->comp.focus_field == 2) src = app->comp.subject;
+        size_t len = strlen(src);
+        if (len > 0) {
+            (void)amiga_clip_write_ex(0, src, (unsigned long)len, 0UL, "Aerion");
+            snprintf(app->status, sizeof(app->status), "Copied %lu bytes to CLIP:0", (unsigned long)len);
+            app->dirty = true;
+        }
+        return;
+    }
+    if (app->sel_msg_idx >= 0 && app->sel_msg_idx < app->msg_count) {
+        const aerion_msg_t *m = &app->msgs[app->sel_msg_idx];
+        char tmp[4600];
+        int n = snprintf(tmp, sizeof(tmp), "From: %s\nSubject: %s\n\n%s",
+                         m->from_addr, m->subject, m->body_plain);
+        if (n > 0) {
+            size_t len = (size_t)n;
+            if (len >= sizeof(tmp)) len = sizeof(tmp) - 1;
+            (void)amiga_clip_write_ex(0, tmp, (unsigned long)len, 0UL, "Aerion");
+            snprintf(app->status, sizeof(app->status), "Copied message (%lu bytes) to CLIP:0", (unsigned long)len);
+            app->dirty = true;
+        }
+    }
+}
+
+static void aerion_clip_paste(aerion_app_t *app) {
+    char buf[2048];
+    int n = amiga_clip_read_ex(0, 0UL, buf, sizeof(buf) - 1, AMIGA_CLIPF_UNWRAP_FTXT, NULL);
+    if (n <= 0) {
+        snprintf(app->status, sizeof(app->status), "CLIP:0 is empty");
+        app->dirty = true;
+        return;
+    }
+    buf[n] = '\0';
+    if (app->search_focused) {
+        size_t cur = strlen(app->search_q);
+        for (int i = 0; i < n && cur + 1 < sizeof(app->search_q); i++) {
+            if (buf[i] == '\r' || buf[i] == '\n') break;
+            app->search_q[cur++] = buf[i];
+        }
+        app->search_q[cur] = '\0';
+        aerion_apply_filter(app);
+        snprintf(app->status, sizeof(app->status), "Pasted into search");
+    } else if (app->view_mode == VIEW_COMPOSE) {
+        char *dst = app->comp.body;
+        size_t cap = sizeof(app->comp.body);
+        if (app->comp.focus_field == 0) { dst = app->comp.to; cap = sizeof(app->comp.to); }
+        else if (app->comp.focus_field == 1) { dst = app->comp.cc; cap = sizeof(app->comp.cc); }
+        else if (app->comp.focus_field == 2) { dst = app->comp.subject; cap = sizeof(app->comp.subject); }
+        size_t cur = strlen(dst);
+        size_t room = (cur + 1 < cap) ? (cap - 1 - cur) : 0;
+        size_t cp = ((size_t)n < room) ? (size_t)n : room;
+        if (cp > 0) {
+            memcpy(dst + cur, buf, cp);
+            dst[cur + cp] = '\0';
+        }
+        snprintf(app->status, sizeof(app->status), "Pasted %lu bytes from CLIP:0", (unsigned long)cp);
+    } else {
+        snprintf(app->status, sizeof(app->status), "Open Compose or Search to paste");
+    }
+    app->dirty = true;
+}
+
 static void handle_menu_pick(aerion_app_t *app, uint32_t code) {
     int menu = (int)(code & 0x1FU);
     int item = (int)((code >> 5) & 0x3FU);
@@ -700,8 +770,10 @@ static void handle_menu_pick(aerion_app_t *app, uint32_t code) {
         else if (item == 5) exec_action(app, ID_PRINT);
         else if (item == 7) app->running = false;
     } else if (menu == 1) {
-        if (item == 0) exec_action(app, ID_SEARCH);
-        else if (item == 1) exec_action(app, ID_PALETTE);
+        if (item == 0) aerion_clip_copy(app);
+        else if (item == 1) aerion_clip_paste(app);
+        else if (item == 3) exec_action(app, ID_SEARCH);
+        else if (item == 4) exec_action(app, ID_PALETTE);
     } else if (menu == 2) {
         if (item == 0) exec_action(app, ID_REPLY);
         else if (item == 1) exec_action(app, ID_REPLY_ALL);
@@ -1359,6 +1431,8 @@ static void handle_key(aerion_app_t *app, uint32_t ch) {
         return;
     }
     if (ch == 0x0B) { exec_action(app, ID_PALETTE); return; } /* Ctrl+K */
+    if (ch == 0x03) { aerion_clip_copy(app); return; }        /* Ctrl+C */
+    if (ch == 0x16) { aerion_clip_paste(app); return; }       /* Ctrl+V */
 
     if (app->view_mode == VIEW_PALETTE) {
         if (ch == '\r' || ch == '\n') {

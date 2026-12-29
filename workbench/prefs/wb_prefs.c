@@ -4634,6 +4634,8 @@ void wb_app_github(const char *arg)        { wb_launch_aw_app("/usr/bin/amigithu
 void wb_app_mesa3ddemo(const char *arg)    { wb_launch_aw_app("/usr/bin/mesa3ddemo", arg); }
 void wb_app_aixopus(const char *arg)       { wb_launch_aw_app("/usr/bin/aixopus", arg); }
 void wb_app_aerion(const char *arg)        { wb_desktop_spawn_app("/usr/bin/aerion", (arg && arg[0]) ? arg : ""); }
+void wb_app_clipmanager(const char *arg)   { wb_desktop_spawn_app("/usr/bin/clipman", (arg && arg[0]) ? arg : ""); }
+void wb_app_clipprefs(const char *arg)     { wb_desktop_spawn_app("/usr/bin/clipprefs", (arg && arg[0]) ? arg : ""); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4658,6 +4660,8 @@ int cmd_github(const char *args)        { return exec_any_binary("/usr/bin/amigi
 int cmd_mesa3ddemo(const char *args)    { return exec_any_binary("/usr/bin/mesa3ddemo", (args && args[0]) ? args : ""); }
 int cmd_aixopus(const char *args)       { return exec_any_binary("/usr/bin/aixopus", (args && args[0]) ? args : ""); }
 int cmd_aerion(const char *args)        { return exec_any_binary("/usr/bin/aerion", (args && args[0]) ? args : ""); }
+int cmd_clipman(const char *args)       { return exec_any_binary("/usr/bin/clipman", (args && args[0]) ? args : ""); }
+int cmd_clipprefs(const char *args)     { return exec_any_binary("/usr/bin/clipprefs", (args && args[0]) ? args : ""); }
 int cmd_aixpacker(const char *args)     { return exec_any_binary("/usr/bin/AiXPacker", (args && args[0]) ? args : ""); }
 int cmd_lha_cli(const char *args)       { return exec_any_binary("/usr/bin/lha", (args && args[0]) ? args : ""); }
 int cmd_lhz_cli(const char *args)       { return exec_any_binary("/usr/bin/lhz", (args && args[0]) ? args : ""); }
@@ -4694,6 +4698,8 @@ void wb_app_github(const char *arg)        { (void)arg; }
 void wb_app_mesa3ddemo(const char *arg)    { (void)arg; }
 void wb_app_aixopus(const char *arg)       { (void)arg; }
 void wb_app_aerion(const char *arg)        { (void)arg; }
+void wb_app_clipmanager(const char *arg)   { (void)arg; }
+void wb_app_clipprefs(const char *arg)     { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */

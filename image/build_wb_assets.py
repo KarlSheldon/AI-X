@@ -3310,7 +3310,7 @@ def main():
             ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
             ("SysSpeed",(52,185,125)), ("KModCtl",(115,135,165)), ("AminetSearch",(45,155,205)), ("AiXDev",(45,95,195)), ("AiXAsm",(65,90,210)), ("AiXHelp",(55,145,195)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
-            ("Aerion",(66,133,244)),
+            ("Aerion",(66,133,244)), ("ClipManager",(55,165,225)),
         ],
         "Tools/Commodities": [
             ("Exchange",(150,70,170)), ("AutoPoint",(90,140,190)), ("ClickToFront",(90,140,190)),
@@ -3327,7 +3327,7 @@ def main():
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
             ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("GDrive",(55,145,225)), ("MUI",(105,75,180)), ("Memory",(60,150,155)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)), ("Themes",(95,125,210)), ("IconSets",(75,145,220)), ("WBMenuPrefs",(185,95,165)),
-            ("Mesa3D",(60,155,215)), ("X11Wayland",(70,130,195)), ("Internet",(40,145,230)),
+            ("Mesa3D",(60,155,215)), ("X11Wayland",(70,130,195)), ("Internet",(40,145,230)), ("Clipboard",(55,165,225)),
         ],
         "MUI": [
             ("MUI",(105,75,180)), ("PSI",(85,125,195)),
@@ -3360,6 +3360,7 @@ def main():
             if sub == "Prefs" and nm == "Scanner": wbapp = "ScannerPrefs"
             elif sub == "Prefs" and nm == "Downloads": wbapp = "DownloadsPrefs"
             elif sub == "Prefs" and nm == "GDrive": wbapp = "GDrivePrefs"
+            elif sub == "Prefs" and nm == "Clipboard": wbapp = "ClipboardPrefs"
             elif nm == "MUI": wbapp = "MUIPrefs"
             elif sub == "Prefs" and nm == "Memory": wbapp = "MemPrefs"
             else: wbapp = nm

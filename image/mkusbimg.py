@@ -489,7 +489,7 @@ def main():
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
-                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck", "aerion"):
+                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck", "aerion", "clipman", "clipprefs"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -584,6 +584,33 @@ def main():
                 "  ATTACH_PREVIEW 0; SAY 'DT_PREVIEW:' RESULT\n"
                 "END\n"
                 "ELSE SAY 'Aerion is not running (launch SYS:Tools/Aerion first).'\n"
+            )
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "clipman")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("ClipManager", "clip", "pbcopy"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("clipman", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "clipprefs")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("ClipboardPrefs", "ClipPrefs"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("clipprefs", sp)
+        with open(os.path.join(rexx_dir_ae, "clipboard_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
+            rf.write(
+                "/* Ai-X Enhanced Clipboard Manager ARexx Demo */\n"
+                "OPTIONS RESULTS\n"
+                "IF SHOW('P', 'CLIPMAN.1') THEN DO\n"
+                "  ADDRESS 'CLIPMAN.1'\n"
+                "  LIST; SAY 'LIST:' RESULT\n"
+                "  INFO; SAY 'INFO:' RESULT\n"
+                "  PUT 'Hello from ARexx CLIPMAN.1!'\n"
+                "  GET; SAY 'GET:' RESULT\n"
+                "END\n"
+                "ELSE SAY 'ClipManager is not running (launch SYS:Tools/ClipManager first).'\n"
             )
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
             c_dir = os.path.join(sys_dir, "C")
