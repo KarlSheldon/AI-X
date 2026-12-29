@@ -148,6 +148,10 @@ def main():
                 "Assign MUI: SYS:MUI\n"
                 "Assign LIBS: SYS:Classes ADD\n"
                 "Assign LIBS: MUI:Libs ADD\n"
+                "Assign AmiTCP: SYS:AmiTCP\n"
+                "Assign Miami: SYS:Miami\n"
+                "Assign AmiSSL: SYS:AmiSSL\n"
+                "Assign LIBS: SYS:Libs/AmiSSL ADD\n"
                 "Assign NDK: SYS:NDK\n"
                 "Assign INCLUDE: NDK:Include_H\n"
                 "Assign INCLUDE_I: NDK:Include_I\n"
@@ -377,20 +381,79 @@ def main():
                     os.chmod(dp, 0o644)
                     copied_al += 1
             print(f"[mkusbimg] Staged {copied_al} on-disk Aminet Hunk .library files in SYS:Libs/")
-        # Stage custom 68k Hunk redirection .device drivers (0 B ROM cost)
+        # Stage custom 68k Hunk redirection & SANA-II .device drivers (0 B ROM cost)
         rd_dir = os.path.join(build_dir, "redir_devs")
         if os.path.isdir(rd_dir):
-            os.makedirs(os.path.join(sys_dir, "Devs"), exist_ok=True)
+            os.makedirs(os.path.join(sys_dir, "Devs", "Networks"), exist_ok=True)
             copied_rd = 0
-            for fn in sorted(os.listdir(rd_dir)):
-                if not fn.endswith(".device"):
-                    continue
-                sp = os.path.join(rd_dir, fn)
-                dp = os.path.join(sys_dir, "Devs", fn)
-                shutil.copy2(sp, dp)
-                os.chmod(dp, 0o644)
-                copied_rd += 1
+            for root_r, _, files in os.walk(rd_dir):
+                for fn in sorted(files):
+                    if not fn.endswith(".device"):
+                        continue
+                    sp = os.path.join(root_r, fn)
+                    rel = os.path.relpath(sp, rd_dir)
+                    dp = os.path.join(sys_dir, "Devs", rel)
+                    os.makedirs(os.path.dirname(dp), exist_ok=True)
+                    shutil.copy2(sp, dp)
+                    os.chmod(dp, 0o644)
+                    copied_rd += 1
             print(f"[mkusbimg] Staged {copied_rd} on-disk 68k Hunk .device driver(s) in SYS:Devs/")
+        # Stage Roadshow / AmiTCP / Miami / AmiSSL directories, configs, CA bundle, and DOSDrivers
+        inet_dir = os.path.join(sys_dir, "Devs", "Internet")
+        ni_dir = os.path.join(sys_dir, "Devs", "NetInterfaces")
+        atcp_db = os.path.join(sys_dir, "AmiTCP", "db")
+        miami_dir = os.path.join(sys_dir, "Miami")
+        amissl_certs = os.path.join(sys_dir, "AmiSSL", "Certs")
+        dd_dir = os.path.join(sys_dir, "Devs", "DOSDrivers")
+        for d in (inet_dir, ni_dir, atcp_db, miami_dir, amissl_certs, dd_dir,
+                  os.path.join(sys_dir, "Libs", "AmiSSL"),
+                  os.path.join(sys_dir, "AmiSSL", "Libs")):
+            os.makedirs(d, exist_ok=True)
+        hosts_txt = "127.0.0.1 localhost\n10.0.2.15 amiga060 amiga060.localdomain\n10.0.2.2 gateway\n10.0.2.3 dns\n"
+        services_txt = (
+            "echo 7/tcp\necho 7/udp\nftp-data 20/tcp\nftp 21/tcp\nssh 22/tcp\n"
+            "telnet 23/tcp\nsmtp 25/tcp\ndomain 53/udp\ndomain 53/tcp\n"
+            "http 80/tcp www\npop3 110/tcp\nnntp 119/tcp\nntp 123/udp\n"
+            "imap 143/tcp\nhttps 443/tcp\nsmtps 465/tcp\nldaps 636/tcp\n"
+            "imaps 993/tcp\npop3s 995/tcp\nirc 6667/tcp\nircs 6697/tcp\n"
+        )
+        protos_txt = "ip 0 IP\nicmp 1 ICMP\nigmp 2 IGMP\ntcp 6 TCP\nudp 17 UDP\nipv6 41 IPv6\nraw 255 RAW\n"
+        nets_txt = "loopback 127\nlocalnet 10.0.2\n"
+        passwd_txt = "root:*:0:0:Superuser:SYS::SYS:C/Shell\namiga:*:1000:100:Amiga User:SYS::SYS:C/Shell\nnobody:*:65534:65534:Unprivileged:RAM::\n"
+        group_txt = "wheel:*:0:root\nusers:*:100:amiga\nnogroup:*:65534:nobody\n"
+        for base_d in (inet_dir, atcp_db):
+            with open(os.path.join(base_d, "hosts"), "w") as f: f.write(hosts_txt)
+            with open(os.path.join(base_d, "services"), "w") as f: f.write(services_txt)
+            with open(os.path.join(base_d, "protocols"), "w") as f: f.write(protos_txt)
+            with open(os.path.join(base_d, "networks"), "w") as f: f.write(nets_txt)
+        with open(os.path.join(inet_dir, "name_resolution"), "w") as f:
+            f.write("nameserver 10.0.2.3\nnameserver 8.8.8.8\ndomain localdomain\n")
+        with open(os.path.join(inet_dir, "routes"), "w") as f:
+            f.write("default 10.0.2.2\n")
+        with open(os.path.join(inet_dir, "servers"), "w") as f:
+            f.write("; Roadshow internet superserver table\n")
+        with open(os.path.join(inet_dir, "users"), "w") as f: f.write(passwd_txt)
+        with open(os.path.join(inet_dir, "groups"), "w") as f: f.write(group_txt)
+        with open(os.path.join(atcp_db, "passwd"), "w") as f: f.write(passwd_txt)
+        with open(os.path.join(atcp_db, "group"), "w") as f: f.write(group_txt)
+        with open(os.path.join(atcp_db, "resolv.conf"), "w") as f:
+            f.write("nameserver 10.0.2.3\nnameserver 8.8.8.8\n")
+        with open(os.path.join(atcp_db, "inet.access"), "w") as f:
+            f.write("* * allow\n")
+        with open(os.path.join(ni_dir, "eth0"), "w") as f:
+            f.write("device=Networks/e1000e.device\nunit=0\nconfigure=dhcp\n")
+        with open(os.path.join(miami_dir, "Miami.default"), "w") as f:
+            f.write("# MiamiDX default config (Ai-X compat)\nINTERFACE=eth0\nDEVICE=DEVS:Networks/e1000e.device\nUNIT=0\nIP=10.0.2.15\nNETMASK=255.255.255.0\nGATEWAY=10.0.2.2\nDNS=10.0.2.3\n")
+        ca_src = "/etc/ssl/certs/ca-certificates.crt"
+        if os.path.isfile(ca_src):
+            shutil.copy2(ca_src, os.path.join(amissl_certs, "ca-bundle.crt"))
+        else:
+            with open(os.path.join(amissl_certs, "ca-bundle.crt"), "w") as f:
+                f.write("")
+        for drv_name, drv_handler in [("TCP", "L:TCP-Handler"), ("INET", "L:Inet-Handler"),
+                                      ("SSL", "L:SSL-Handler"), ("TLS", "L:TLS-Handler")]:
+            with open(os.path.join(dd_dir, drv_name), "w") as f:
+                f.write(f"Handler = {drv_handler}\nStackSize = 16384\nPriority = 5\nGlobVec = -1\n")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so",
                    "test_libstdcxx", "test_libcxx", "test_compression",

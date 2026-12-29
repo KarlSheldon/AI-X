@@ -147,6 +147,7 @@ if(BUILD_HOST_TESTS)
 
     add_executable(test_tcpip_stack
         m68k_kernel/net/tcpip_stack.c
+        m68k_kernel/net/bsd_roadshow_ext.c
         tests/net/test_tcpip_stack.c
     )
     target_include_directories(test_tcpip_stack PRIVATE m68k_kernel/include)
@@ -351,6 +352,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/vfs/hmem_rad.c
         m68k_kernel/vfs/gdrive_vfs.c
         m68k_kernel/net/tcpip_stack.c
+        m68k_kernel/net/bsd_roadshow_ext.c
         m68k_kernel/posix/posix_loaders.c
         kickstart/libs/utility_lib.c
         kickstart/libs/keymap_locale_lib.c
@@ -581,6 +583,12 @@ if(BUILD_M68K_OS)
         "bgui.library:bgui_lib.c:"
         "amigaini.library:amigaini_lib.c:"
         "jpeg.library:jpeg_lib.c:"
+        "miami.library:miami_lib.c:"
+        "miamibpf.library:miamibpf_lib.c:"
+        "miamipanel.library:miamipanel_lib.c:"
+        "genesis.library:genesis_lib.c:"
+        "amisslmaster.library:amisslmaster_lib.c:"
+        "AmiSSL/amisslext.library:amisslext_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
@@ -617,6 +625,39 @@ if(BUILD_M68K_OS)
         endif()
         list(APPEND AMINET_LIB_DEPS "${_lib_out}")
     endforeach()
+    # Real AmiSSL v5.27 linked directly against non-PIC m68k Mbed TLS 3.6.2 (0 B ROM cost)
+    set(AMISSL_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+    set(AMISSL_DIR "${AMINET_LIBS_DIR}/AmiSSL")
+    set(AMISSL_V5_ELF "${AMINET_LIBS_DIR}/amissl_v5.elf")
+    set(AMISSL_V5_LIB "${AMISSL_DIR}/amissl_v5.library")
+    set(AMISSL_ALIASES
+        "${AMISSL_DIR}/amissl_v362.library"
+        "${AMISSL_DIR}/amissl_v4.library"
+        "${AMISSL_DIR}/amissl_v3.library"
+        "${AMISSL_DIR}/amissl_v111a.library"
+    )
+    if(EXISTS "${AMISSL_SYSROOT}/usr/lib/libmbedtls.a")
+        add_custom_command(
+            OUTPUT "${AMISSL_V5_LIB}" ${AMISSL_ALIASES}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${AMISSL_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/libs/aminet
+                    -I${AMISSL_SYSROOT}/usr/include
+                    ${CMAKE_SOURCE_DIR}/libs/aminet/amissl_v5_lib.c
+                    ${CMAKE_SOURCE_DIR}/libs/aminet/amissl_libc_shim.c
+                    -L${AMISSL_SYSROOT}/usr/lib -lmbedtls -lmbedx509 -lmbedcrypto -lgcc
+                    -o "${AMISSL_V5_ELF}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${AMISSL_V5_ELF}" "${AMISSL_V5_LIB}"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v362.library"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v4.library"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v3.library"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v111a.library"
+            DEPENDS libs/aminet/amissl_v5_lib.c libs/aminet/amissl_libc_shim.c
+                    libs/aminet/amissl_v5_lvos.inc ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND AMINET_LIB_DEPS "${AMISSL_V5_LIB}" ${AMISSL_ALIASES})
+    endif()
     set(AMINET_LIBS_TEST ${CMAKE_BINARY_DIR}/aminet_libs_test)
     add_custom_command(
         OUTPUT ${AMINET_LIBS_TEST}
@@ -658,6 +699,41 @@ if(BUILD_M68K_OS)
             DEPENDS devs/${_dsrc} ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
         )
         list(APPEND REDIR_DEV_DEPS "${_dout}")
+    endforeach()
+    # On-disk SANA-II Rev 2/3 network .device drivers staged into SYS:Devs/Networks/ (0 B ROM cost)
+    set(SANA2_DEV_SPECS
+        "Networks/e1000e.device:e1000e:1:1500:1000000000"
+        "Networks/sana2.device:sana2:1:1500:100000000"
+        "Networks/ppp.device:ppp:253:1500:115200"
+        "Networks/miamippp.device:miamippp:253:1500:115200"
+        "Networks/slip.device:slip:255:1006:115200"
+        "Networks/miamislip.device:miamislip:255:1006:115200"
+    )
+    foreach(_sspec ${SANA2_DEV_SPECS})
+        string(REPLACE ":" ";" _sparts "${_sspec}")
+        list(GET _sparts 0 _srel)
+        list(GET _sparts 1 _spfx)
+        list(GET _sparts 2 _shw)
+        list(GET _sparts 3 _smtu)
+        list(GET _sparts 4 _sbps)
+        set(_self "${REDIR_DEVS_DIR}/${_spfx}.elf")
+        set(_sout "${REDIR_DEVS_DIR}/${_srel}")
+        get_filename_component(_sdir "${_sout}" DIRECTORY)
+        add_custom_command(
+            OUTPUT "${_sout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_sdir}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSANA2_BASE_NAME=${_spfx}
+                    -DSANA2_HW_TYPE=${_shw}U
+                    -DSANA2_MTU=${_smtu}U
+                    -DSANA2_BPS=${_sbps}U
+                    ${CMAKE_SOURCE_DIR}/devs/sana2_net_dev.c -lgcc -o "${_self}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_self}" "${_sout}"
+            DEPENDS devs/sana2_net_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_sout}")
     endforeach()
     set(PORT_REDIR_TEST ${CMAKE_BINARY_DIR}/port_redir_test)
     add_custom_command(

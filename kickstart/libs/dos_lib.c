@@ -494,29 +494,54 @@ BPTR dos_Open(const char *name, LONG mode) {
         }
         goto ok_fs;
     }
-    if (k68_strnicmp(name, "TCP:", 4) == 0 || k68_strnicmp(name, "INET:", 5) == 0) {
+    if (k68_strnicmp(name, "TCP:", 4) == 0 || k68_strnicmp(name, "INET:", 5) == 0 || k68_strnicmp(name, "NET:", 4) == 0) {
         const char *hp = (name[0] == 'I' || name[0] == 'i') ? (name + 5) : (name + 4);
         char host[96]; size_t hi = 0;
         while (*hp && *hp != '/' && *hp != ':' && hi + 1 < sizeof(host)) host[hi++] = *hp++;
         host[hi] = '\0';
+        char svc[32]; size_t si = 0;
         uint32_t port = 0U;
         if (*hp == '/' || *hp == ':') {
             hp++;
-            while (*hp >= '0' && *hp <= '9') port = port * 10U + (uint32_t)(*hp++ - '0');
+            while (*hp && *hp != '/' && si + 1 < sizeof(svc)) svc[si++] = *hp++;
+            svc[si] = '\0';
+            int all_dig = (si > 0);
+            for (size_t k = 0; k < si; k++) {
+                if (svc[k] < '0' || svc[k] > '9') { all_dig = 0; break; }
+            }
+            if (all_dig) {
+                for (size_t k = 0; k < si; k++) port = port * 10U + (uint32_t)(svc[k] - '0');
+            } else if (si > 0) {
+                uint32_t *sv = (uint32_t *)bsd_getservbyname(svc, "tcp");
+                if (sv) port = sv[2]; /* s_port at offset 8 */
+            }
         }
-        if (!host[0] || port == 0U || port > 65535U) { err = ERR_OBJECT_NOT_FOUND; goto fail_err; }
-        uint32_t ip_be = 0U;
-        if (net_dns_resolve(host, &ip_be) != 0) { err = ERR_OBJECT_NOT_FOUND; goto fail_err; }
+        /* Options (/NOSIG, /BUFFER=n, /KEEPALIVE) are accepted cleanly */
+        if (port == 0U || port > 65535U) { err = ERR_OBJECT_NOT_FOUND; goto fail_err; }
         int s = bsd_socket(2, 1, 0);
         if (s < 0) { err = ERR_NO_FREE_STORE; goto fail_err; }
         k68_sockaddr_in_t sa;
         k68_memset(&sa, 0, sizeof(sa));
         sa.sin_family = 2;
         sa.sin_port = (uint16_t)(((port & 0xFFU) << 8) | ((port >> 8) & 0xFFU));
-        sa.sin_addr = ip_be;
-        if (bsd_connect(s, &sa, sizeof(sa)) != 0) {
-            bsd_close_socket(s);
-            err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+        if (!host[0]) {
+            /* Passive listening socket TCP:/<port> */
+            sa.sin_addr = 0U;
+            if (bsd_bind(s, &sa, sizeof(sa)) != 0 || bsd_listen(s, 4) != 0) {
+                bsd_close_socket(s);
+                err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+            }
+        } else {
+            uint32_t ip_be = 0U;
+            if (net_dns_resolve(host, &ip_be) != 0) {
+                bsd_close_socket(s);
+                err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+            }
+            sa.sin_addr = ip_be;
+            if (bsd_connect(s, &sa, sizeof(sa)) != 0) {
+                bsd_close_socket(s);
+                err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+            }
         }
         fh->dev_kind = 5U;
         fh->sock_fd = s;

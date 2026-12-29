@@ -155,7 +155,7 @@ int dos_ext_is_nonfs(const char *name) {
     static const char *const k_nonfs[] = {
         "KCON:", "KRAW:", "VNC:", "VCON:", "VRAW:", "NEWCON:",
         "APIPE:", "AWNPIPE:", "DEV:", "MEM:", "ID:", "NOP:",
-        "INET:", "HTTPS:", "URL:", "FTP:", "AHI:", "MIDI:",
+        "INET:", "HTTPS:", "URL:", "FTP:", "SSL:", "TLS:", "NET:", "AHI:", "MIDI:",
         "SPOOL:", "PS:", "PDF:", NULL
     };
     for (int i = 0; k_nonfs[i]; i++) {
@@ -174,7 +174,7 @@ int dos_ext_device_class(const char *dev) {
     }
     static const char *const k_fs[] = {
         "APIPE", "AWNPIPE", "DEV", "MEM", "ID",
-        "INET", "HTTPS", "URL", "FTP", "AHI", "MIDI",
+        "INET", "HTTPS", "URL", "FTP", "SSL", "TLS", "NET", "AHI", "MIDI",
         "SPOOL", "PS", "PDF", "ROOT", "FIFO", "ZERO", "RANDOM", "CLIP", "AUDIO", "TCP", "HTTP",
         NULL
     };
@@ -192,7 +192,7 @@ void dos_ext_push_doslist(void (*push_fn)(const char *name, LONG type, APTR task
         { "KCON", 2 }, { "KRAW", 2 }, { "VNC", 2 }, { "VCON", 2 }, { "VRAW", 2 }, { "NEWCON", 2 },
         { "NOP", 1 },
         { "APIPE", 3 }, { "AWNPIPE", 3 }, { "DEV", 3 }, { "MEM", 3 }, { "ID", 3 },
-        { "INET", 3 }, { "HTTPS", 3 }, { "URL", 3 }, { "FTP", 3 },
+        { "INET", 3 }, { "HTTPS", 3 }, { "URL", 3 }, { "FTP", 3 }, { "SSL", 3 }, { "TLS", 3 }, { "NET", 3 },
         { "AHI", 3 }, { "MIDI", 3 }, { "SPOOL", 3 }, { "PS", 3 }, { "PDF", 3 },
         { "ROOT", 3 }, { "FIFO", 3 }, { "ZERO", 3 }, { "RANDOM", 3 },
         { "CLIP", 3 }, { "AUDIO", 3 }, { "TCP", 3 }, { "HTTP", 3 },
@@ -652,8 +652,9 @@ int dos_ext_open(const char *name, LONG mode,
         return id;
     }
 
-    /* HTTPS: / URL: handler */
-    if (ext_starts_with(name, "HTTPS:") || ext_starts_with(name, "URL:")) {
+    /* HTTPS: / SSL: / TLS: / URL: handler */
+    if (ext_starts_with(name, "HTTPS:") || ext_starts_with(name, "SSL:") ||
+        ext_starts_with(name, "TLS:")   || ext_starts_with(name, "URL:")) {
         char url[224];
         if (ext_starts_with(name, "URL:")) {
             const char *u = name + 4;
@@ -663,7 +664,7 @@ int dos_ext_open(const char *name, LONG mode,
                 k68_snprintf(url, sizeof(url), "http://%s", u);
             }
         } else {
-            const char *hp = name + 6;
+            const char *hp = ext_starts_with(name, "HTTPS:") ? (name + 6) : (name + 4);
             if (hp[0] == '/' && hp[1] == '/') hp += 2;
             k68_snprintf(url, sizeof(url), "https://%s", hp);
         }

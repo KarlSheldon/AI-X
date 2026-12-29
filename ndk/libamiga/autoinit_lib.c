@@ -53,6 +53,10 @@ void *PowerPackerBase = NULL;
 void *OpenURLBase = NULL;
 void *IdentifyBase = NULL;
 void *GuiGfxBase = NULL;
+void *MiamiBase = NULL;
+void *GenesisBase = NULL;
+void *UserGroupBase = NULL;
+void *AmiSSLMasterBase = NULL;
 
 typedef struct auto_entry {
     void **base_ptr;
@@ -87,6 +91,10 @@ static const auto_entry_t g_auto_libs[] = {
     { &OpenURLBase,     "openurl.library",      1  },
     { &IdentifyBase,    "identify.library",     13 },
     { &GuiGfxBase,      "guigfx.library",       17 },
+    { &MiamiBase,       "miami.library",        1  },
+    { &GenesisBase,     "genesis.library",      1  },
+    { &UserGroupBase,   "usergroup.library",    1  },
+    { &AmiSSLMasterBase,"amisslmaster.library", 5  },
     { NULL, NULL, 0 }
 };
 

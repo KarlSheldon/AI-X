@@ -14470,25 +14470,36 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         uint32_t init_fn = ai[3];
         if (pos_sz < sizeof(struct Library)) pos_sz = sizeof(struct Library);
 
-        void *fns[512];
+        enum { HUNK_MAX_RESIDENT_LVOS = 6144 };
+        void **fns = (void **)k68_malloc(HUNK_MAX_RESIDENT_LVOS * sizeof(void *));
+        if (!fns) {
+            for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
+            goto out;
+        }
         uint32_t nfn = 0;
         if (ft_ptr) {
             uint16_t *wft = (uint16_t *)(uintptr_t)ft_ptr;
             if (wft[0] == 0xFFFFU) {
-                for (uint32_t k = 1; nfn < 512 && wft[k] != 0xFFFFU; k++) {
+                for (uint32_t k = 1; nfn < HUNK_MAX_RESIDENT_LVOS && wft[k] != 0xFFFFU; k++) {
                     fns[nfn++] = (void *)((uint8_t *)(uintptr_t)ft_ptr + (int16_t)wft[k]);
                 }
             } else {
                 uint32_t *lft = (uint32_t *)(uintptr_t)ft_ptr;
-                for (uint32_t k = 0; nfn < 512 && lft[k] != 0xFFFFFFFFU; k++) {
+                for (uint32_t k = 0; nfn < HUNK_MAX_RESIDENT_LVOS && lft[k] != 0xFFFFFFFFU; k++) {
                     fns[nfn++] = (void *)(uintptr_t)lft[k];
                 }
             }
         }
         uint32_t neg_sz = (nfn * 6U + 3U) & ~3U;
         if (neg_sz < 36U) neg_sz = 36U;
+        if (neg_sz > 65532U) {
+            k68_free(fns);
+            for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
+            goto out;
+        }
         uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz, MEMF_PUBLIC | MEMF_CLEAR);
         if (!raw) {
+            k68_free(fns);
             for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
             goto out;
         }
@@ -14498,6 +14509,7 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
             slot[0] = 0x4E; slot[1] = 0xF9; /* JMP abs.l */
             fs_wr32be(slot + 2, (uint32_t)(uintptr_t)fns[k]);
         }
+        k68_free(fns);
         if (st_init) {
             extern void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size);
             exec_init_struct((const uint8_t *)(uintptr_t)st_init, (uint8_t *)lib, 0);
