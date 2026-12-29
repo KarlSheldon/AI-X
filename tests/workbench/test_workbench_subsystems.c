@@ -4,6 +4,7 @@
 #include <assert.h>
 #include "wb_port.h"
 #include "libraries/toolbar.h"
+#include "libraries/ribbon.h"
 #include "iconset_engine.h"
 
 static ULONG g_tb_ev_cls;
@@ -5187,6 +5188,177 @@ int main(int argc, char **argv) {
         win_tb_dispose(s_rgt);
         win_chrome_on_window_close(&tw);
         CHECK(tw.BorderLeft == 4 && tw.BorderTop == 40, "TB dispose detached strips cleanly (menubar remains)");
+    }
+
+    /* ribbon.library v47.1 — MS Word-style Ribbons & Tabbed Icon/Text Toolbars */
+    {
+        struct Window rw;
+        memset(&rw, 0, sizeof(rw));
+        rw.LeftEdge = 20; rw.TopEdge = 30; rw.Width = 600; rw.Height = 320;
+        rw.BaseBorderLeft = 4; rw.BaseBorderTop = 20; rw.BaseBorderRight = 4; rw.BaseBorderBottom = 4;
+
+        /* Dummy menu bar (20px) to verify BorderTop <= 127 (20 + 20 + 86 = 126) */
+        struct MenuItem rm_it0;
+        memset(&rm_it0, 0, sizeof(rm_it0));
+        rm_it0.Flags = CHECKIT | MENUTOGGLE;
+        struct Menu rm_m0;
+        memset(&rm_m0, 0, sizeof(rm_m0));
+        rm_m0.MenuName = "File"; rm_m0.Flags = MENUENABLED; rm_m0.FirstItem = &rm_it0;
+        rw.MenuStrip = &rm_m0; rw.WinMenuEnabled = TRUE;
+
+        static ULONG rb_fb[640 * 360];
+        memset(rb_fb, 0, sizeof(rb_fb));
+        struct BitMap rb_bm;
+        memset(&rb_bm, 0, sizeof(rb_bm));
+        rb_bm.BytesPerRow = 640 * 4; rb_bm.Rows = 360; rb_bm.Depth = 32;
+        rb_bm.Flags = BMF_RTG_ARGB32;
+        rb_bm.bm_Width = 640; rb_bm.bm_Height = 360;
+        rb_bm.bm_ARGB = rb_fb; rb_bm.bm_Stride = 640;
+        struct RastPort rb_rp;
+        memset(&rb_rp, 0, sizeof(rb_rp));
+        InitRastPort(&rb_rp);
+        rb_rp.BitMap = &rb_bm;
+        rw.RPort = &rb_rp;
+
+        win_tb_set_host_event_sink(tb_host_ev_cb, tb_host_menu_cb);
+        g_tb_ev_cls = 0; g_tb_ev_code = 0; g_tb_ev_cnt = 0;
+
+        /* Create RBM_RIBBON (avoiding 32-bit ULONG return truncation on 64-bit host) */
+        struct TagItem ctags[] = {
+            { RBA_Mode, RBM_RIBBON }, { RBA_DockEdge, RB_DOCK_TOP },
+            { RBA_Collapsible, 1 }, { RBA_ShowTooltips, 1 },
+            { RBA_AccentColor, 0xFF2B579AU }, { TAG_DONE, 0 }
+        };
+        APTR rb = win_rb_create(ctags);
+        CHECK(rb != NULL, "RB create RBM_RIBBON");
+
+        /* Tabs: File (app), Home, Insert, Layout (disabled), Picture (contextual + notify) */
+        struct TagItem t_file[] = { { RBT_ID, 10 }, { RBT_Label, (IPTR)"File" }, { RBT_Flags, RBTF_APPBUTTON }, { TAG_DONE, 0 } };
+        struct TagItem t_home[] = { { RBT_ID, 20 }, { RBT_Label, (IPTR)"Home" }, { RBT_Tooltip, (IPTR)"Home commands" }, { TAG_DONE, 0 } };
+        struct TagItem t_ins[]  = { { RBT_ID, 30 }, { RBT_Label, (IPTR)"Insert" }, { TAG_DONE, 0 } };
+        struct TagItem t_dis[]  = { { RBT_ID, 40 }, { RBT_Label, (IPTR)"Locked" }, { RBT_Flags, RBTF_DISABLED }, { TAG_DONE, 0 } };
+        struct TagItem t_ctx[]  = { { RBT_ID, 50 }, { RBT_Label, (IPTR)"Picture" }, { RBT_Flags, RBTF_CONTEXTUAL | RBTF_NOTIFY }, { RBT_AccentColor, 0xFFC07020U }, { TAG_DONE, 0 } };
+        CHECK(win_rb_add_tab(rb, t_file) == 10, "RB add File app tab");
+        CHECK(win_rb_add_tab(rb, t_home) == 20, "RB add Home tab");
+        CHECK(win_rb_add_tab(rb, t_ins)  == 30, "RB add Insert tab");
+        CHECK(win_rb_add_tab(rb, t_dis)  == 40, "RB add disabled tab");
+        CHECK(win_rb_add_tab(rb, t_ctx)  == 50, "RB add contextual notify tab");
+        CHECK(win_rb_get_active_tab(rb) == 20, "RB auto-selected first normal tab (Home)");
+        CHECK(!win_rb_set_active_tab(rb, 40), "RB rejects activating disabled tab");
+
+        /* Groups & all 4 item layouts + separator + toggle + radio + disabled */
+        struct TagItem g_clip[] = { { RBG_ID, 1 }, { RBG_Label, (IPTR)"Clipboard" }, { TAG_DONE, 0 } };
+        struct TagItem g_font[] = { { RBG_ID, 2 }, { RBG_Label, (IPTR)"Font" }, { TAG_DONE, 0 } };
+        struct TagItem g_para[] = { { RBG_ID, 3 }, { RBG_Label, (IPTR)"Paragraph" }, { TAG_DONE, 0 } };
+        CHECK(win_rb_add_group(rb, 20, g_clip) == 1, "RB add Clipboard group");
+        CHECK(win_rb_add_group(rb, 20, g_font) == 2, "RB add Font group");
+        CHECK(win_rb_add_group(rb, 20, g_para) == 3, "RB add Paragraph group");
+
+        struct TagItem it_paste[] = {
+            { RBI_ID, 100 }, { RBI_Layout, RBL_LARGE }, { RBI_Flags, RBF_DROPDOWN | RBF_SHOWLABEL },
+            { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_PASTE }, { RBI_Label, (IPTR)"Paste" },
+            { RBI_Tooltip, (IPTR)"Paste clipboard" }, { TAG_DONE, 0 }
+        };
+        struct TagItem it_cut[] = { { RBI_ID, 101 }, { RBI_Layout, RBL_SMALL_STACK }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_CUT }, { RBI_Label, (IPTR)"Cut" }, { TAG_DONE, 0 } };
+        struct TagItem it_cpy[] = { { RBI_ID, 102 }, { RBI_Layout, RBL_SMALL_STACK }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_COPY }, { RBI_Label, (IPTR)"Copy" }, { TAG_DONE, 0 } };
+        struct TagItem it_und[] = { { RBI_ID, 103 }, { RBI_Layout, RBL_SMALL_STACK }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_UNDO }, { RBI_Label, (IPTR)"Undo" }, { TAG_DONE, 0 } };
+        UWORD rb_mc = FULLMENUNUM(0, 0, NOSUB);
+        struct TagItem it_bld[] = { { RBI_ID, 200 }, { RBI_MenuCode, rb_mc }, { RBI_Layout, RBL_SMALL_ICON }, { RBI_Flags, RBF_TOGGLE }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_BOLD }, { TAG_DONE, 0 } };
+        struct TagItem it_ita[] = { { RBI_ID, 201 }, { RBI_Layout, RBL_SMALL_ICON }, { RBI_Flags, RBF_TOGGLE | RBF_CHECKED }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_ITALIC }, { TAG_DONE, 0 } };
+        struct TagItem it_sep[] = { { RBI_ID, 202 }, { RBI_Flags, RBF_SEPARATOR }, { TAG_DONE, 0 } };
+        struct TagItem it_txt[] = { { RBI_ID, 203 }, { RBI_Layout, RBL_TEXT_ONLY }, { RBI_Label, (IPTR)"Clear" }, { RBI_Flags, RBF_DISABLED }, { TAG_DONE, 0 } };
+        struct RibbonItem st_al = { 300, MENUNULL, RBL_SMALL_ICON, RBF_CHECKED, 7, RBG_BUILTIN, (APTR)(uintptr_t)RBI_ALIGN_LEFT, 0, 0, 0, "L", "Align Left", 0 };
+        struct RibbonItem st_ac = { 301, MENUNULL, RBL_SMALL_ICON, 0,           7, RBG_BUILTIN, (APTR)(uintptr_t)RBI_ALIGN_CENTER, 0, 0, 0, "C", "Align Center", 0 };
+        struct RibbonItem st_ar = { 302, MENUNULL, RBL_SMALL_ICON, 0,           7, RBG_BUILTIN, (APTR)(uintptr_t)RBI_ALIGN_RIGHT, 0, 0, 0, "R", "Align Right", 0 };
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_paste), "RB add large Paste");
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_cut),   "RB add stack Cut");
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_cpy),   "RB add stack Copy");
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_und),   "RB add 3rd stack Undo");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_bld),   "RB add toggle Bold");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_ita),   "RB add checked Italic");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_sep),   "RB add separator");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_txt),   "RB add disabled text item");
+        CHECK(win_rb_add_item_struct(rb, 20, 3, &st_al), "RB add radio align left");
+        CHECK(win_rb_add_item_struct(rb, 20, 3, &st_ac), "RB add radio align center");
+        CHECK(win_rb_add_item_struct(rb, 20, 3, &st_ar), "RB add radio align right");
+
+        /* Attach to window and verify exact BorderTop math (20 base + 20 menu + 86 ribbon = 126 <= 127) */
+        CHECK(win_rb_attach(&rw, rb, RB_DOCK_TOP), "RB attach top");
+        CHECK(rw.BorderTop == 126, "RB BorderTop == 126 with menu+ribbon");
+        struct IBox rbx;
+        CHECK(win_rb_get_rect(&rw, RB_DOCK_TOP, &rbx) && rbx.Height == RB_RIBBON_TOTAL_H, "RB rect height 86");
+
+        /* Render onto host ARGB32 framebuffer */
+        win_chrome_draw(&rw, &rb_rp);
+        int rb_nonzero = 0;
+        for (int yy = rw.TopEdge + rbx.Top; yy < rw.TopEdge + rbx.Top + rbx.Height; yy++) {
+            for (int xx = rw.LeftEdge + rbx.Left; xx < rw.LeftEdge + rbx.Left + rbx.Width; xx++) {
+                if (rb_fb[yy * 640 + xx] != 0) rb_nonzero++;
+            }
+        }
+        CHECK(rb_nonzero > 20000, "RB rendered visible pixels onto host framebuffer");
+
+        /* Click collapse chevron -> BorderTop becomes 20 + 20 + 22 = 62 */
+        LONG ch_x = rw.LeftEdge + rbx.Left + rbx.Width - 10;
+        LONG ch_y = rw.TopEdge + rbx.Top + 10;
+        CHECK(win_chrome_handle_click(&rw, ch_x, ch_y, 0), "RB click collapse chevron");
+        CHECK(win_chrome_handle_release(ch_x, ch_y, 0), "RB release collapse chevron");
+        CHECK(win_rb_is_collapsed(rb) && rw.BorderTop == 62, "RB collapsed BorderTop == 62");
+        CHECK(win_rb_set_collapsed(rb, FALSE) && rw.BorderTop == 126, "RB expanded BorderTop == 126");
+
+        /* Toggle + Menu sync + IDCMP_MENUPICK */
+        g_tb_ev_cls = 0; g_tb_ev_code = 0;
+        CHECK(win_rb_trigger_item(&rw, RB_DOCK_TOP, 200), "RB trigger Bold toggle");
+        CHECK(g_tb_ev_cls == IDCMP_MENUPICK && g_tb_ev_code == rb_mc, "RB Bold dispatched IDCMP_MENUPICK");
+        CHECK((rm_it0.Flags & CHECKED) != 0, "RB Bold synced menu CHECKED flag");
+        ULONG chk_v = 0;
+        struct TagItem gi_chk[] = { { RBI_Checked, (IPTR)&chk_v }, { TAG_DONE, 0 } };
+        CHECK(win_rb_get_item_attrs(rb, 200, gi_chk) == 1 && chk_v == 1, "RB get_item_attrs Checked == 1");
+
+        /* Disabled item does not fire */
+        g_tb_ev_cnt = 0;
+        CHECK(!win_rb_trigger_item(&rw, RB_DOCK_TOP, 203) && g_tb_ev_cnt == 0, "RB disabled item ignored");
+
+        /* Radio mutual exclusion */
+        CHECK(win_rb_trigger_item(&rw, RB_DOCK_TOP, 301), "RB trigger Align Center radio");
+        CHECK(g_tb_ev_cls == IDCMP_GADGETUP && g_tb_ev_code == 301, "RB radio dispatched IDCMP_GADGETUP");
+        CHECK(win_rb_get_item_attrs(rb, 300, gi_chk) == 1 && chk_v == 0, "RB Align Left unchecked");
+        CHECK(win_rb_get_item_attrs(rb, 301, gi_chk) == 1 && chk_v == 1, "RB Align Center checked");
+
+        /* SetItemAttrsA */
+        struct TagItem si_lbl[] = { { RBI_Label, (IPTR)"Paste!" }, { RBI_Disabled, 0 }, { TAG_DONE, 0 } };
+        CHECK(win_rb_set_item_attrs(rb, 100, si_lbl) == 2, "RB SetItemAttrsA updated 2 tags");
+        IPTR lbl_p = 0;
+        struct TagItem gi_lbl[] = { { RBI_Label, (IPTR)&lbl_p }, { TAG_DONE, 0 } };
+        CHECK(win_rb_get_item_attrs(rb, 100, gi_lbl) == 1 && strcmp((const char *)(uintptr_t)lbl_p, "Paste!") == 0,
+              "RB GetItemAttrsA returned updated label");
+
+        /* Live switch to RBM_TABBED + RBS_ICON_TEXT_RIGHT (BorderTop = 20 + 20 + 56 = 96) */
+        struct TagItem sw_tab[] = { { RBA_Mode, RBM_TABBED }, { RBA_DisplayStyle, RBS_ICON_TEXT_RIGHT }, { TAG_DONE, 0 } };
+        CHECK(win_rb_set_attrs(rb, sw_tab) == 2 && rw.BorderTop == 96, "RB live switch to RBM_TABBED BorderTop == 96");
+        ULONG rd_mode = 99, rd_style = 99, rd_tcnt = 0;
+        struct TagItem ga_tags[] = {
+            { RBA_Mode, (IPTR)&rd_mode }, { RBA_DisplayStyle, (IPTR)&rd_style },
+            { RBA_TabCount, (IPTR)&rd_tcnt }, { TAG_DONE, 0 }
+        };
+        CHECK(win_rb_get_attrs(rb, ga_tags) == 3 && rd_mode == RBM_TABBED && rd_style == RBS_ICON_TEXT_RIGHT && rd_tcnt == 5,
+              "RB GetAttrsA round-trip OK");
+
+        /* Click Insert tab in tab bar */
+        LONG tab_ins_x = rw.LeftEdge + rbx.Left + 4 + 48 + 56 + 16;
+        LONG tab_ins_y = rw.TopEdge + rbx.Top + 10;
+        CHECK(win_chrome_handle_click(&rw, tab_ins_x, tab_ins_y, 0), "RB click Insert tab");
+        CHECK(win_rb_get_active_tab(rb) == 30, "RB active tab switched to Insert (30)");
+
+        /* RemoveTab via ictrl + Detach + Dispose */
+        struct TagItem ict_rm[] = {
+            { RB_ICTRL_OP, RB_OP_REMOVETAB }, { RB_ICTRL_ARG0, (IPTR)rb }, { RB_ICTRL_ARG1, 30 }, { TAG_DONE, 0 }
+        };
+        CHECK(win_rb_ictrl_dispatch(NULL, ict_rm) == 1, "RB RemoveTab via ictrl");
+        CHECK(win_rb_get_active_tab(rb) == 20, "RB active tab fell back to Home (20)");
+        CHECK(win_rb_detach(&rw, RB_DOCK_TOP) && rw.BorderTop == 40, "RB detach restored BorderTop == 40");
+        win_rb_dispose(rb);
+        win_chrome_on_window_close(&rw);
     }
 
     /* Full AmigaOS 3.1/3.2 BOBs/GELs/AnimOb + Blitter (ECS, Fill, Line, BLTZERO, BltBitMapMask, QBlit, BltPattern, BltClear) */

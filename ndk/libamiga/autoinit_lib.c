@@ -45,6 +45,7 @@ void *ClassActBase = NULL;
 void *CyberGfxBase = NULL;
 void *AHIBase = NULL;
 void *ToolbarBase = NULL;
+void *RibbonBase = NULL;
 void *SocketBase = NULL;
 void *ReqToolsBase = NULL;
 void *XPKBase = NULL;
@@ -78,6 +79,7 @@ static const auto_entry_t g_auto_libs[] = {
     { &CyberGfxBase,    "cybergraphics.library",41 },
     { &AHIBase,         "ahi.device",           4  },
     { &ToolbarBase,     "toolbar.library",      47 },
+    { &RibbonBase,      "ribbon.library",       47 },
     { &SocketBase,      "bsdsocket.library",    4  },
     { &ReqToolsBase,    "reqtools.library",     38 },
     { &XPKBase,         "xpkmaster.library",    4  },

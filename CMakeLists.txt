@@ -127,6 +127,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/os32_libs_ext.c
         kickstart/libs/narrator_synth.c
         m68k_kernel/gui/win_toolbar_core.c
+        m68k_kernel/gui/ribbon_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/gfx_screen_sprite_engine.c
         m68k_kernel/gui/classact_ext.c
@@ -363,6 +364,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/intuition_lib.c
         m68k_kernel/gui/win_toolbar_core.c
+        m68k_kernel/gui/ribbon_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/gfx_screen_sprite_engine.c
         m68k_kernel/gui/classact_ext.c
@@ -550,6 +552,7 @@ if(BUILD_M68K_OS)
         "amigasoundfx.library:amigasoundfx_lib.c:"
         "poseidon.library:poseidon_lib.c:"
         "toolbar.library:toolbar_lib.c:"
+        "ribbon.library:ribbon_lib.c:"
         "classact.library:classact_lib.c:"
         "wbstart.library:wbstart_lib.c:"
         "mpega.library:mpega_lib.c:"
