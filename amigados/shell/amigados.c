@@ -1776,6 +1776,12 @@ extern int cmd_aixopus(const char *);
 extern int cmd_aerion(const char *);
 extern int cmd_clipman(const char *);
 extern int cmd_clipprefs(const char *);
+extern int cmd_aiwriter(const char *);
+extern int cmd_amigabasic(const char *);
+extern int cmd_aisheet(const char *);
+extern int cmd_aipage(const char *);
+extern int cmd_abasic(const char *);
+extern int cmd_amigimp(const char *);
 extern int cmd_aixpacker(const char *);
 extern int cmd_lha_cli(const char *);
 extern int cmd_lhz_cli(const char *);
@@ -1882,6 +1888,12 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "AERION", cmd_aerion }, { "MAIL", cmd_aerion }, { "EMAIL", cmd_aerion },
     { "CLIPMAN", cmd_clipman }, { "CLIPMANAGER", cmd_clipman }, { "CLIP", cmd_clipman },
     { "CLIPPREFS", cmd_clipprefs }, { "CLIPBOARDPREFS", cmd_clipprefs }, { "CLIPBOARD", cmd_clipprefs },
+    { "AIWRITER", cmd_aiwriter }, { "AIWITER", cmd_aiwriter },
+    { "AMIGABASIC", cmd_amigabasic },
+    { "AISHEET", cmd_aisheet },
+    { "AIPAGE", cmd_aipage },
+    { "ABASIC", cmd_abasic }, { "AIBASIC", cmd_abasic },
+    { "AMIGIMP", cmd_amigimp },
     { "MESA3DDEMO", cmd_mesa3ddemo }, { "GLDEMO", cmd_mesa3ddemo },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }

@@ -3281,6 +3281,13 @@ def main():
         ("MUI/Libs/mui", (120,85,185)), ("MUI/Demos", (75,145,195)), ("MUI/Docs", (205,165,65)),
         ("Documentation", (45,110,175)), ("Documentation/PDF", (190,55,55)),
         ("Demos", (215,65,65)),
+        ("Apps", (55,130,210)),
+        ("Apps/AiWriter", (55,115,195)),
+        ("Apps/AmigaBasic", (60,155,115)),
+        ("Apps/AiSheet", (50,145,85)),
+        ("Apps/AiPage", (155,85,175)),
+        ("Apps/Ai-Basic", (45,140,165)),
+        ("Apps/AmiGimp", (205,120,55)),
     ]
     for d, col in drawer_defs:
         wt = 5 if d == "Trashcan" else 2

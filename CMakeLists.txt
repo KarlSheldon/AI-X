@@ -1956,7 +1956,134 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(iffcheck_m68k ALL DEPENDS ${IFFCHECK_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN} ${AIXPACKER_BIN} ${AIXOPUS_BIN} ${IFFCHECK_BIN})
+        # Incorporated KarlSheldon MC68060 Application Suite (apps/suite/)
+        set(SUITE_ROOT ${CMAKE_SOURCE_DIR}/apps/suite)
+        set(SUITE_BASE_FLAGS ${AW_C_FLAGS} -O3 -fno-strict-aliasing -DUSE_SYSTEM_ZLIB -Wno-unused-function)
+
+        set(SUITE_FW_DIR ${SUITE_ROOT}/AiWriter)
+        set(SUITE_FW_SRC
+            ${SUITE_FW_DIR}/src/doc.c ${SUITE_FW_DIR}/src/layout.c ${SUITE_FW_DIR}/src/outline_font.c
+            ${SUITE_FW_DIR}/src/zip_codec.c ${SUITE_FW_DIR}/src/ilbm.c ${SUITE_FW_DIR}/src/io_formats.c
+            ${SUITE_FW_DIR}/src/export_docs.c ${SUITE_FW_DIR}/src/doc_formats.c ${SUITE_FW_DIR}/src/datatypes_import.c
+            ${SUITE_FW_DIR}/src/clipboard.c ${SUITE_FW_DIR}/src/spell.c ${SUITE_FW_DIR}/src/arexx.c
+            ${SUITE_FW_DIR}/src/render.c ${SUITE_FW_DIR}/src/ui.c ${SUITE_FW_DIR}/src/aix_plat.c
+            ${SUITE_FW_DIR}/src/main.c)
+        set(AIWRITER_BIN ${CMAKE_BINARY_DIR}/suite_AiWriter)
+        add_custom_command(
+            OUTPUT ${AIWRITER_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_FW_DIR}/src
+                    ${SUITE_FW_SRC} ${NDK_LIBAMIGA_ELF} -lz -lm
+                    -o ${AIWRITER_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIWRITER_BIN} ${AIWRITER_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIWRITER_BIN}.unstripped
+            DEPENDS ${SUITE_FW_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aiwriter_m68k ALL DEPENDS ${AIWRITER_BIN})
+
+        set(SUITE_AMB_DIR ${SUITE_ROOT}/AmigaBasic)
+        set(SUITE_AMB_SRC
+            ${SUITE_AMB_DIR}/src/math68060.c ${SUITE_AMB_DIR}/src/audio.c ${SUITE_AMB_DIR}/src/github.c
+            ${SUITE_AMB_DIR}/src/help.c ${SUITE_AMB_DIR}/src/error.c ${SUITE_AMB_DIR}/src/lexer.c
+            ${SUITE_AMB_DIR}/src/program.c ${SUITE_AMB_DIR}/src/vars.c ${SUITE_AMB_DIR}/src/fileio.c
+            ${SUITE_AMB_DIR}/src/eval.c ${SUITE_AMB_DIR}/src/exec.c ${SUITE_AMB_DIR}/src/gfx_draw.c
+            ${SUITE_AMB_DIR}/src/ide.c ${SUITE_AMB_DIR}/src/aix_gfx.c ${SUITE_AMB_DIR}/src/main.c)
+        set(AMIGABASIC_BIN ${CMAKE_BINARY_DIR}/suite_AmigaBasic)
+        add_custom_command(
+            OUTPUT ${AMIGABASIC_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS}
+                    -fno-builtin-sin -fno-builtin-cos -fno-builtin-tan -fno-builtin-atan
+                    -fno-builtin-exp -fno-builtin-log -fno-builtin-log10 -fno-builtin-pow
+                    -I${SUITE_AMB_DIR}/src
+                    ${SUITE_AMB_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${AMIGABASIC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGABASIC_BIN} ${AMIGABASIC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGABASIC_BIN}.unstripped
+            DEPENDS ${SUITE_AMB_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigabasic_m68k ALL DEPENDS ${AMIGABASIC_BIN})
+
+        set(SUITE_AS_DIR ${SUITE_ROOT}/AiSheet)
+        set(SUITE_AS_SRC
+            ${SUITE_AS_DIR}/src/sheet.c ${SUITE_AS_DIR}/src/formula.c ${SUITE_AS_DIR}/src/font_engine.c
+            ${SUITE_AS_DIR}/src/ilbm.c ${SUITE_AS_DIR}/src/io_formats.c ${SUITE_AS_DIR}/src/export_pdf.c
+            ${SUITE_AS_DIR}/src/render.c ${SUITE_AS_DIR}/src/ui.c ${SUITE_AS_DIR}/src/aix_plat.c
+            ${SUITE_AS_DIR}/src/main.c)
+        set(AISHEET_BIN ${CMAKE_BINARY_DIR}/suite_AiSheet)
+        add_custom_command(
+            OUTPUT ${AISHEET_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AS_DIR}/src
+                    ${SUITE_AS_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${AISHEET_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AISHEET_BIN} ${AISHEET_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AISHEET_BIN}.unstripped
+            DEPENDS ${SUITE_AS_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aisheet_m68k ALL DEPENDS ${AISHEET_BIN})
+
+        set(SUITE_AP_DIR ${SUITE_ROOT}/AiPage)
+        set(SUITE_AP_SRC
+            ${SUITE_AP_DIR}/src/doc.c ${SUITE_AP_DIR}/src/outline_font.c ${SUITE_AP_DIR}/src/zip_codec.c
+            ${SUITE_AP_DIR}/src/ilbm.c ${SUITE_AP_DIR}/src/io_aipg.c ${SUITE_AP_DIR}/src/export_pdf.c
+            ${SUITE_AP_DIR}/src/export_word.c ${SUITE_AP_DIR}/src/datatypes_io.c ${SUITE_AP_DIR}/src/clipboard.c
+            ${SUITE_AP_DIR}/src/spell.c ${SUITE_AP_DIR}/src/arexx.c ${SUITE_AP_DIR}/src/render.c
+            ${SUITE_AP_DIR}/src/ui.c ${SUITE_AP_DIR}/src/aix_plat.c ${SUITE_AP_DIR}/src/main.c)
+        set(AIPAGE_BIN ${CMAKE_BINARY_DIR}/suite_AiPage)
+        add_custom_command(
+            OUTPUT ${AIPAGE_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AP_DIR}/src
+                    ${SUITE_AP_SRC} ${NDK_LIBAMIGA_ELF} -lz -lm
+                    -o ${AIPAGE_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIPAGE_BIN} ${AIPAGE_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIPAGE_BIN}.unstripped
+            DEPENDS ${SUITE_AP_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aipage_m68k ALL DEPENDS ${AIPAGE_BIN})
+
+        set(SUITE_AIB_DIR ${SUITE_ROOT}/Ai-Basic)
+        set(SUITE_AIB_SRC
+            ${SUITE_AIB_DIR}/src/error.c ${SUITE_AIB_DIR}/src/lexer.c ${SUITE_AIB_DIR}/src/program.c
+            ${SUITE_AIB_DIR}/src/vars.c ${SUITE_AIB_DIR}/src/eval.c ${SUITE_AIB_DIR}/src/fileio.c
+            ${SUITE_AIB_DIR}/src/exec.c ${SUITE_AIB_DIR}/src/gfx_draw.c ${SUITE_AIB_DIR}/src/github.c
+            ${SUITE_AIB_DIR}/src/help.c ${SUITE_AIB_DIR}/src/ide.c ${SUITE_AIB_DIR}/src/aix_gfx.c
+            ${SUITE_AIB_DIR}/src/main.c)
+        set(ABASIC_BIN ${CMAKE_BINARY_DIR}/suite_ABasiC)
+        add_custom_command(
+            OUTPUT ${ABASIC_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AIB_DIR}/src
+                    ${SUITE_AIB_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${ABASIC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${ABASIC_BIN} ${ABASIC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${ABASIC_BIN}.unstripped
+            DEPENDS ${SUITE_AIB_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(abasic_m68k ALL DEPENDS ${ABASIC_BIN})
+
+        set(SUITE_AG_DIR ${SUITE_ROOT}/AmiGimp)
+        set(SUITE_AG_SRC
+            ${SUITE_AG_DIR}/src/image.c ${SUITE_AG_DIR}/src/paint.c ${SUITE_AG_DIR}/src/ilbm.c
+            ${SUITE_AG_DIR}/src/io_formats.c ${SUITE_AG_DIR}/src/clipboard.c ${SUITE_AG_DIR}/src/datatypes_io.c
+            ${SUITE_AG_DIR}/src/arexx.c ${SUITE_AG_DIR}/src/render.c ${SUITE_AG_DIR}/src/ui.c
+            ${SUITE_AG_DIR}/src/aix_plat.c ${SUITE_AG_DIR}/src/main.c)
+        set(AMIGIMP_BIN ${CMAKE_BINARY_DIR}/suite_AmiGimp)
+        add_custom_command(
+            OUTPUT ${AMIGIMP_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AG_DIR}/src
+                    ${SUITE_AG_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${AMIGIMP_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGIMP_BIN} ${AMIGIMP_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGIMP_BIN}.unstripped
+            DEPENDS ${SUITE_AG_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigimp_m68k ALL DEPENDS ${AMIGIMP_BIN})
+
+        set(SUITE_APP_BINS ${AIWRITER_BIN} ${AMIGABASIC_BIN} ${AISHEET_BIN} ${AIPAGE_BIN} ${ABASIC_BIN} ${AMIGIMP_BIN})
+        add_custom_target(suite_apps_m68k ALL DEPENDS ${SUITE_APP_BINS})
+        add_custom_target(suite_check_updates
+            COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/scripts/sync_karlsheldon_apps.py --check
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        )
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN} ${AIXPACKER_BIN} ${AIXOPUS_BIN} ${IFFCHECK_BIN} ${SUITE_APP_BINS})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

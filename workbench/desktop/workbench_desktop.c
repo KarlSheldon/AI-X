@@ -1609,6 +1609,12 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "Aerion") == 0 || wb_stricmp(app_name, "Email") == 0 || wb_stricmp(app_name, "Mail") == 0) { wb_app_aerion(arg); return; }
     if (wb_stricmp(app_name, "ClipManager") == 0 || wb_stricmp(app_name, "ClipboardManager") == 0 || wb_stricmp(app_name, "ClipMan") == 0) { wb_app_clipmanager(arg); return; }
     if (wb_stricmp(app_name, "Clipboard") == 0 || wb_stricmp(app_name, "ClipboardPrefs") == 0 || wb_stricmp(app_name, "ClipPrefs") == 0) { wb_app_clipprefs(arg); return; }
+    if (wb_stricmp(app_name, "AiWriter") == 0 || wb_stricmp(app_name, "AiWiter") == 0) { wb_app_aiwriter(arg); return; }
+    if (wb_stricmp(app_name, "AmigaBasic") == 0) { wb_app_amigabasic(arg); return; }
+    if (wb_stricmp(app_name, "AiSheet") == 0) { wb_app_aisheet(arg); return; }
+    if (wb_stricmp(app_name, "AiPage") == 0) { wb_app_aipage(arg); return; }
+    if (wb_stricmp(app_name, "ABasiC") == 0 || wb_stricmp(app_name, "Ai-Basic") == 0 || wb_stricmp(app_name, "AiBasic") == 0) { wb_app_abasic(arg); return; }
+    if (wb_stricmp(app_name, "AmiGimp") == 0) { wb_app_amigimp(arg); return; }
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }

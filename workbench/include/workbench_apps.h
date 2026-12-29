@@ -167,6 +167,12 @@ void wb_app_aerion(const char *arg);
 void wb_app_clipmanager(const char *arg);
 void wb_app_clipprefs(const char *arg);
 void wb_clip_inject_text(const char *txt);
+void wb_app_aiwriter(const char *arg);
+void wb_app_amigabasic(const char *arg);
+void wb_app_aisheet(const char *arg);
+void wb_app_aipage(const char *arg);
+void wb_app_abasic(const char *arg);
+void wb_app_amigimp(const char *arg);
 
 /* Dynamic Workbench Menu Engine (ENV:Sys/wbmenus.cfg & ENVARC:Sys/wbmenus.cfg) */
 int  wb_desktop_reload_menus(void);

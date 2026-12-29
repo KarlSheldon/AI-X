@@ -632,6 +632,108 @@ def main():
             dst_ex = os.path.join(sys_dir, "Examples", "Asm")
             copy_tree_symlinks(asm_ex_src, dst_ex)
             print("[mkusbimg] Staged 68060 assembly examples -> SYS:Examples/Asm/")
+        # Stage KarlSheldon MC68060 Application Suite in dedicated SYS:Apps/<Repo>/ folders
+        _suite_specs = [
+            ("AiWriter", "AiWriter", "suite_AiWriter", (55, 115, 195),
+             ["aiwriter", "AiWriter", "aiwiter"]),
+            ("AmigaBasic", "AmigaBasic", "suite_AmigaBasic", (60, 155, 115),
+             ["amigabasic", "AmigaBasic"]),
+            ("AiSheet", "AiSheet", "suite_AiSheet", (50, 145, 85),
+             ["aisheet", "AiSheet"]),
+            ("AiPage", "AiPage", "suite_AiPage", (155, 85, 175),
+             ["aipage", "AiPage"]),
+            ("Ai-Basic", "ABasiC", "suite_ABasiC", (45, 140, 165),
+             ["abasic", "ABasiC", "ai-basic", "aibasic"]),
+            ("AmiGimp", "AmiGimp", "suite_AmiGimp", (205, 120, 55),
+             ["amigimp", "AmiGimp"]),
+        ]
+        _img_dir = os.path.dirname(os.path.abspath(__file__))
+        if _img_dir not in sys.path:
+            sys.path.insert(0, _img_dir)
+        from build_wb_assets import build_info_bytes as _build_info_bytes
+        _suite_root = os.path.join(_repo_root_asm, "apps", "suite")
+        _ub_dir = os.path.join(sys_dir, "usr", "bin")
+        os.makedirs(_ub_dir, exist_ok=True)
+        _apps_root = os.path.join(sys_dir, "Apps")
+        os.makedirs(_apps_root, exist_ok=True)
+        if not os.path.isfile(os.path.join(sys_dir, "Apps.info")):
+            with open(os.path.join(sys_dir, "Apps.info"), "wb") as _f:
+                _f.write(_build_info_bytes(2, (55, 130, 210), drawer_pos=(90, 60, 560, 340)))
+        _staged_apps = 0
+        _staged_docs = 0
+        for _repo, _bin_name, _build_name, _col, _syms in _suite_specs:
+            _src_repo = os.path.join(_suite_root, _repo)
+            _src_bin = os.path.join(build_dir, _build_name)
+            if not os.path.isdir(_src_repo) or not os.path.isfile(_src_bin):
+                continue
+            _dst_app = os.path.join(_apps_root, _repo)
+            os.makedirs(_dst_app, exist_ok=True)
+            with open(os.path.join(_apps_root, f"{_repo}.info"), "wb") as _f:
+                _f.write(_build_info_bytes(2, _col, drawer_pos=(110, 75, 560, 340)))
+            _dst_bin = os.path.join(_dst_app, _bin_name)
+            shutil.copy2(_src_bin, _dst_bin)
+            os.chmod(_dst_bin, 0o755)
+            with open(f"{_dst_bin}.info", "wb") as _f:
+                _f.write(_build_info_bytes(3, _col))
+            for _top_doc in ("README.md", "LICENSE"):
+                _sd = os.path.join(_src_repo, _top_doc)
+                if os.path.isfile(_sd):
+                    _dd = os.path.join(_dst_app, _top_doc)
+                    shutil.copy2(_sd, _dd)
+                    with open(f"{_dd}.info", "wb") as _f:
+                        _f.write(_build_info_bytes(4, (195, 165, 85), default_tool="MultiView"))
+                    _staged_docs += 1
+            for _sub, _sub_col in (("docs", (210, 165, 55)), ("examples", (75, 155, 120)), ("support", (110, 130, 185))):
+                _sd = os.path.join(_src_repo, _sub)
+                if not os.path.isdir(_sd):
+                    continue
+                _dd = os.path.join(_dst_app, _sub)
+                copy_tree_symlinks(_sd, _dd)
+                with open(f"{_dd}.info", "wb") as _f:
+                    _f.write(_build_info_bytes(2, _sub_col, drawer_pos=(130, 90, 520, 320)))
+                if _sub == "docs":
+                    for _dr, _, _dfs in os.walk(_dd):
+                        for _fn in _dfs:
+                            if _fn.endswith(".info"):
+                                continue
+                            _fp = os.path.join(_dr, _fn)
+                            _dt = "AmigaGuide" if _fn.lower().endswith(".guide") else "MultiView"
+                            _dc = (210, 160, 50) if _dt == "AmigaGuide" else (180, 150, 85)
+                            with open(f"{_fp}.info", "wb") as _f:
+                                _f.write(_build_info_bytes(4, _dc, default_tool=_dt))
+                            _staged_docs += 1
+                elif _sub == "examples":
+                    for _fn in os.listdir(_dd):
+                        _fp = os.path.join(_dd, _fn)
+                        if os.path.isfile(_fp) and not _fn.endswith(".info"):
+                            with open(f"{_fp}.info", "wb") as _f:
+                                _f.write(_build_info_bytes(4, (85, 170, 120), default_tool="MultiView"))
+                            _staged_docs += 1
+                elif _sub == "support":
+                    for _sn in os.listdir(_dd):
+                        _sp = os.path.join(_dd, _sn)
+                        if os.path.isdir(_sp):
+                            with open(f"{_sp}.info", "wb") as _f:
+                                _f.write(_build_info_bytes(2, (125, 140, 195), drawer_pos=(140, 95, 500, 300)))
+                            if _sn.lower() == "docs":
+                                for _fn in os.listdir(_sp):
+                                    _fp = os.path.join(_sp, _fn)
+                                    if os.path.isfile(_fp) and not _fn.endswith(".info"):
+                                        _dt = "AmigaGuide" if _fn.lower().endswith(".guide") else "MultiView"
+                                        with open(f"{_fp}.info", "wb") as _f:
+                                            _f.write(_build_info_bytes(4, (200, 160, 60), default_tool=_dt))
+                                        _staged_docs += 1
+            for _sym in _syms:
+                _sp = os.path.join(_ub_dir, _sym)
+                if os.path.lexists(_sp):
+                    os.unlink(_sp)
+                os.symlink(f"/sys/Apps/{_repo}/{_bin_name}", _sp)
+            _staged_apps += 1
+        _up_json = os.path.join(_suite_root, "UPSTREAM_APPS.json")
+        if os.path.isfile(_up_json):
+            shutil.copy2(_up_json, os.path.join(_apps_root, "UPSTREAM_APPS.json"))
+        if _staged_apps:
+            print(f"[mkusbimg] Staged {_staged_apps} KarlSheldon apps -> SYS:Apps/ ({_staged_docs} docs/manuals/examples with icons)")
         rexx_dir = os.path.join(sys_dir, "REXX")
         os.makedirs(rexx_dir, exist_ok=True)
         with open(os.path.join(rexx_dir, "aixasm_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
