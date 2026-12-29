@@ -917,7 +917,7 @@ LVO4 lvo2_gfx_getrgb32,  GetRGB32,           %a0, %d0, %d1, %a1
 LVO2 lvo2_gfx_loadrgb32, LoadRGB32,          %a0, %a1
 LVO7 lvo2_gfx_wrchunky,  WriteChunkyPixels,  %a0, %d0, %d1, %d2, %d3, %a2, %d4
 
-/* ==================== cybergraphics.library v41.20 (22 LVOs) ==================== */
+/* ==================== cybergraphics.library v52.0 (29 LVOs) ==================== */
 LVO1  lvo2_cgx_iscyber,   CGX_IsCyberModeID,        %d0
 LVO1  lvo2_cgx_bestid,    CGX_BestCModeIDTagList,   %a0
 LVO2  lvo2_cgx_modereq,   CGX_CModeRequestTagList,  %a0, %a1
@@ -940,6 +940,13 @@ LVO1  lvo2_cgx_unlockbm,  CGX_UnLockBitMap,         %a0
 LVO2  lvo2_cgx_unlockbmt, CGX_UnLockBitMapTagList,  %a0, %a1
 LVO7  lvo2_cgx_extract,   CGX_ExtractColor,         %a0, %a1, %d0, %d1, %d2, %d3, %d4
 LVO11 lvo2_cgx_writelut,  CGX_WriteLUTPixelArray,   %a0, %d0, %d1, %d2, %a1, %a2, %d3, %d4, %d5, %d6, %d7
+LVO10 lvo2_cgx_writepaa,  CGX_WritePixelArrayAlpha, %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO8  lvo2_cgx_blttmpla,  CGX_BltTemplateAlpha,     %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO8  lvo2_cgx_procpa,    CGX_ProcessPixelArray,    %a1, %d0, %d1, %d2, %d3, %d4, %d5, %a2
+LVO9  lvo2_cgx_bltbma,    CGX_BltBitMapAlpha,       %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %a2
+LVO9  lvo2_cgx_bltbmrpa,  CGX_BltBitMapRastPortAlpha,%a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %a2
+LVO10 lvo2_cgx_scalepaa,  CGX_ScalePixelArrayAlpha, %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO11 lvo2_cgx_scalemrpa, CGX_ScaleMapRastPortAlpha,%a0, %d0, %d1, %d2, %d3, %a1, %d4, %d5, %d6, %d7, %a2
 
 /* ==================== Picasso96API.library v2.40 (28 LVOs) ==================== */
 LVO6 lvo2_p96_allocbm,    P96_AllocBitMap,          %d0, %d1, %d2, %d3, %a0, %d7

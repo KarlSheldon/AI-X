@@ -1559,7 +1559,19 @@ int main(int argc, char **argv) {
         CHECK(CGX_WriteLUTPixelArray(src_lut, 0, 0, 16, &rp, ctab, 32, 16, 16, 16, CTABFMT_XRGB8) == 256, "CGX WriteLUTPixelArray");
         CHECK((CGX_ReadRGBPixel(&rp, 37, 16) & 0x00FFFFFFUL) == 0x00050505UL, "CGX WriteLUTPixelArray pixel");
 
-        CHECK(CGX_ExtractColor(&rp, bm, 0xFF050505UL, 32, 16, 16, 16) == 1, "CGX ExtractColor");
+        /* ExtractColor writes a 1-plane MSB-first mask matching target RGB */
+        UBYTE mask_plane[16 * 2];
+        memset(mask_plane, 0xAA, sizeof(mask_plane));
+        struct BitMap mask_bm;
+        memset(&mask_bm, 0, sizeof(mask_bm));
+        mask_bm.BytesPerRow = 2;
+        mask_bm.Rows = 16;
+        mask_bm.Depth = 1;
+        mask_bm.Planes[0] = mask_plane;
+        CHECK(CGX_ExtractColor(&rp, &mask_bm, 0xFF050505UL, 32, 16, 16, 16) == 1, "CGX ExtractColor returns TRUE");
+        CHECK((mask_plane[0] & (0x80U >> 5)) != 0, "CGX ExtractColor sets matching pixel bit");
+        CHECK((mask_plane[0] & 0x80U) == 0, "CGX ExtractColor clears non-matching pixel bit");
+        CHECK(CGX_ExtractColor(&rp, NULL, 0xFF050505UL, 0, 0, 16, 16) == 0, "CGX ExtractColor NULL returns FALSE");
 
         g_cdraw_calls = 0;
         struct Hook hk;
@@ -1567,8 +1579,24 @@ int main(int argc, char **argv) {
         hk.h_Entry = test_cdraw_cb;
         CGX_DoCDrawMethodTagList(&hk, &rp, NULL);
         CHECK(g_cdraw_calls == 1, "CGX DoCDrawMethodTagList hook called");
-        CGX_CVideoCtrlTagList(NULL, NULL);
 
+        /* DPMS per-ViewPort and global tracking */
+        struct ViewPort dummy_vp;
+        memset(&dummy_vp, 0, sizeof(dummy_vp));
+        CGX_CVideoCtrlTagList(&dummy_vp, (const struct TagItem[]){
+            { SETVC_DPMSLevel, DPMS_STANDBY }, { TAG_DONE, 0 }
+        });
+        CHECK(CGX_GetDPMSLevel(&dummy_vp) == DPMS_STANDBY, "CGX CVideoCtrlTagList DPMS_STANDBY");
+        CGX_CVideoCtrlTagList(&dummy_vp, (const struct TagItem[]){
+            { SETVC_DPMSLevel, DPMS_OFF }, { TAG_DONE, 0 }
+        });
+        CHECK(CGX_GetDPMSLevel(&dummy_vp) == DPMS_OFF, "CGX CVideoCtrlTagList DPMS_OFF");
+        CGX_CVideoCtrlTagList(NULL, (const struct TagItem[]){
+            { SETVC_DPMSLevel, DPMS_ON }, { TAG_DONE, 0 }
+        });
+        CHECK(CGX_GetDPMSLevel(NULL) == DPMS_ON, "CGX CVideoCtrlTagList global DPMS_ON");
+
+        /* LockBitMap / UnLockBitMapTagList with UBMI_REALLYUNLOCK and UBMI_UPDATERECTS */
         APTR baddr = NULL;
         ULONG bpr = 0;
         APTR lh = CGX_LockBitMapTagList(bm, (const struct TagItem[]){
@@ -1577,8 +1605,164 @@ int main(int argc, char **argv) {
             { TAG_DONE, 0 }
         });
         CHECK(lh != NULL && baddr != NULL && bpr == 256, "CGX LockBitMapTagList");
-        CGX_UnLockBitMapTagList(lh, NULL);
+        CGX_UnLockBitMapTagList(lh, (const struct TagItem[]){
+            { UBMI_REALLYUNLOCK, FALSE }, { TAG_DONE, 0 }
+        });
+        /* Handle remains valid when UBMI_REALLYUNLOCK == FALSE */
+        struct RectList rl;
+        memset(&rl, 0, sizeof(rl));
+        rl.rl_num = 1;
+        rl.rect[0].MinX = 0; rl.rect[0].MinY = 0; rl.rect[0].MaxX = 7; rl.rect[0].MaxY = 7;
+        CGX_UnLockBitMapTagList(lh, (const struct TagItem[]){
+            { UBMI_UPDATERECTS, (IPTR)&rl },
+            { UBMI_REALLYUNLOCK, TRUE },
+            { TAG_DONE, 0 }
+        });
         CGX_UnLockBitMap(lh);
+
+        /* Unknown attributes must return (ULONG)-1L, planar must report ISCYBERGFX=0 */
+        CHECK(CGX_GetCyberMapAttr(bm, 0x8000FFFFUL) == (ULONG)-1L, "CGX GetCyberMapAttr unknown returns -1");
+        CHECK(CGX_GetCyberMapAttr(NULL, CYBRMATTR_WIDTH) == (ULONG)-1L, "CGX GetCyberMapAttr NULL returns -1");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_COLORMAP) != 0, "CGX GetCyberMapAttr COLORMAP");
+        CHECK(CGX_GetCyberIDAttr(0x8000FFFFUL, mid) == (ULONG)-1L, "CGX GetCyberIDAttr unknown returns -1");
+        CHECK(CGX_GetCyberIDAttr(CYBRIDATTR_WIDTH, 0xDEAD0001UL) == (ULONG)-1L, "CGX GetCyberIDAttr invalid ID returns -1");
+        CHECK(CGX_GetCyberMapAttr(&mask_bm, CYBRMATTR_ISCYBERGFX) == 0UL, "CGX planar ISCYBERGFX == 0");
+        CHECK(CGX_GetCyberMapAttr(&mask_bm, CYBRMATTR_ISLINEARMEM) == 0UL, "CGX planar ISLINEARMEM == 0");
+
+        /* WriteRGBPixel out of bounds returns -1 */
+        CHECK(CGX_WriteRGBPixel(&rp, 999, 999, 0xFF0000FFUL) == -1, "CGX WriteRGBPixel OOB returns -1");
+
+        /* WriteLUTPixelArray rejects unsupported ctFormat */
+        CHECK(CGX_WriteLUTPixelArray(src_lut, 0, 0, 16, &rp, ctab, 0, 0, 4, 4, 99) == 0, "CGX WriteLUTPixelArray invalid ctFormat");
+
+        /* AllocCModeListTagList & CModeRequestTagList filtering */
+        UWORD cmodels16[] = { (UWORD)PIXFMT_RGB16PC, (UWORD)0xFFFFU };
+        struct List *fl = CGX_AllocCModeListTagList((const struct TagItem[]){
+            { CYBRMREQ_MinWidth, 800 }, { CYBRMREQ_MaxWidth, 1024 },
+            { CYBRMREQ_MinDepth, 16 },  { CYBRMREQ_MaxDepth, 16 },
+            { CYBRMREQ_CModelArray, (IPTR)cmodels16 },
+            { TAG_DONE, 0 }
+        });
+        CHECK(fl != NULL && fl->lh_Head != (struct Node *)&fl->lh_Tail, "CGX AllocCModeList filtered 16bit");
+        if (fl) {
+            struct CyberModeNode *fn = (struct CyberModeNode *)fl->lh_Head;
+            CHECK(fn->Depth == 16 && fn->Width >= 800 && fn->Width <= 1024, "CGX AllocCModeList node matches filter");
+            CGX_FreeCModeList(fl);
+        }
+        struct List *empty_l = CGX_AllocCModeListTagList((const struct TagItem[]){
+            { CYBRMREQ_MinDepth, 64 }, { CYBRMREQ_MaxDepth, 64 }, { TAG_DONE, 0 }
+        });
+        CHECK(empty_l == NULL, "CGX AllocCModeList empty returns NULL");
+        CHECK(CGX_CModeRequestTagList(NULL, (const struct TagItem[]){
+            { CYBRMREQ_MinDepth, 64 }, { CYBRMREQ_MaxDepth, 64 }, { TAG_DONE, 0 }
+        }) == INVALID_ID, "CGX CModeRequestTagList empty returns INVALID_ID");
+        CHECK(CGX_BestCModeIDTagList((const struct TagItem[]){
+            { CYBRBIDTG_BoardName, (IPTR)"NonExistentBoard" }, { TAG_DONE, 0 }
+        }) == INVALID_ID, "CGX BestCModeID strict BoardName returns INVALID_ID");
+        ULONG mid15 = CGX_BestCModeIDTagList((const struct TagItem[]){
+            { CYBRBIDTG_Depth, 15 }, { CYBRBIDTG_NominalWidth, 640 }, { CYBRBIDTG_NominalHeight, 480 }, { TAG_DONE, 0 }
+        });
+        CHECK(mid15 != INVALID_ID && CGX_GetCyberIDAttr(CYBRIDATTR_DEPTH, mid15) == 15, "CGX BestCModeID 15-bit");
+
+        /* RECTFMT_RAW round-trip on 16-bit & BGR15/BGR16 fidelity */
+        struct BitMap *bm16 = AllocBitMap(32, 16, 16, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_RGB16), NULL);
+        CHECK(bm16 != NULL && CGX_GetCyberMapAttr(bm16, CYBRMATTR_PIXFMT) == PIXFMT_RGB16, "CGX AllocBitMap RGB16");
+        if (bm16) {
+            struct RastPort rp16;
+            memset(&rp16, 0, sizeof(rp16));
+            InitRastPort(&rp16);
+            rp16.BitMap = bm16;
+            UBYTE raw_in[2] = { 0xF8, 0x00 }, raw_out[2] = { 0, 0 }; /* pure red RGB16 BE */
+            CHECK(CGX_WritePixelArray(raw_in, 0, 0, 2, &rp16, 0, 0, 1, 1, RECTFMT_RAW) == 1, "CGX WritePixelArray RECTFMT_RAW");
+            CHECK(CGX_ReadPixelArray(raw_out, 0, 0, 2, &rp16, 0, 0, 1, 1, RECTFMT_RAW) == 1, "CGX ReadPixelArray RECTFMT_RAW");
+            CHECK(raw_out[0] == 0xF8 && raw_out[1] == 0x00, "CGX RECTFMT_RAW RGB16 round-trip");
+            /* Verify DoCDrawMethodTagList pre-hook sync on 16-bit bitmap */
+            CGX_WriteRGBPixel(&rp16, 1, 0, 0xFF00FF00UL);
+            g_cdraw_calls = 0;
+            CGX_DoCDrawMethodTagList(&hk, &rp16, NULL);
+            CHECK(g_cdraw_calls == 1, "CGX DoCDrawMethodTagList 16bit hook");
+            FreeBitMap(bm16);
+        }
+        struct BitMap *bgr15 = AllocBitMap(16, 16, 15, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_BGR15), NULL);
+        struct BitMap *bgr16 = AllocBitMap(16, 16, 16, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_BGR16), NULL);
+        CHECK(bgr15 != NULL && CGX_GetCyberMapAttr(bgr15, CYBRMATTR_PIXFMT) == PIXFMT_BGR15, "CGX PIXFMT_BGR15 preserved");
+        CHECK(bgr16 != NULL && CGX_GetCyberMapAttr(bgr16, CYBRMATTR_PIXFMT) == PIXFMT_BGR16, "CGX PIXFMT_BGR16 preserved");
+        if (bgr15) FreeBitMap(bgr15);
+        if (bgr16) FreeBitMap(bgr16);
+
+        /* Verify FreeBitMap releases RTG metadata (>128 alloc/free cycles) */
+        int leak_ok = 1;
+        for (int i = 0; i < 160; i++) {
+            struct BitMap *tmp = AllocBitMap(8, 8, 16, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_RGB16), NULL);
+            if (!tmp || CGX_GetCyberMapAttr(tmp, CYBRMATTR_PIXFMT) != PIXFMT_RGB16) { leak_ok = 0; if (tmp) FreeBitMap(tmp); break; }
+            FreeBitMap(tmp);
+        }
+        CHECK(leak_ok == 1, "CGX FreeBitMap releases RTG meta slots (160 cycles)");
+
+        /* V43-V52 Extended APIs */
+        CGX_FillPixelArray(&rp, 0, 0, 64, 48, 0xFF0000FFUL); /* blue bg */
+        UBYTE a_src[8 * 8 * 4];
+        for (int i = 0; i < 64; i++) {
+            a_src[i * 4 + 0] = 0x80; a_src[i * 4 + 1] = 0xFF; a_src[i * 4 + 2] = 0x00; a_src[i * 4 + 3] = 0x00;
+        }
+        CHECK(CGX_WritePixelArrayAlpha(a_src, 0, 0, 32, &rp, 0, 0, 8, 8, 0xFFFFFFFFUL) == 64, "CGX WritePixelArrayAlpha");
+        ULONG bp = CGX_ReadRGBPixel(&rp, 2, 2);
+        CHECK(((bp >> 16) & 0xFFU) > 100 && (bp & 0xFFU) > 100, "CGX WritePixelArrayAlpha blends red+blue");
+
+        UBYTE tmpl[4 * 4];
+        memset(tmpl, 0xFF, sizeof(tmpl));
+        rp.FgPen = 1;
+        CGX_BltTemplateAlpha(tmpl, 0, 4, &rp, 10, 0, 4, 4);
+
+        /* ProcessPixelArray: all 11 POP_* operations */
+        CGX_FillPixelArray(&rp, 0, 0, 16, 16, 0xFF804020UL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_BRIGHTEN, 16, NULL);
+        CHECK(((CGX_ReadRGBPixel(&rp, 1, 1) >> 16) & 0xFFU) == 0x90U, "CGX POP_BRIGHTEN");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_DARKEN, 16, NULL);
+        CHECK(((CGX_ReadRGBPixel(&rp, 1, 1) >> 16) & 0xFFU) == 0x80U, "CGX POP_DARKEN");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_SETALPHA, 0x44, NULL);
+        CHECK(((bm->bm_ARGB[1 * bm->bm_Stride + 1] >> 24) & 0xFFU) == 0x44U, "CGX POP_SETALPHA");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_TINT, 0x0000FF00L, NULL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_BLUR, 0, NULL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_COLOR2GREY, 0, NULL);
+        ULONG gp = CGX_ReadRGBPixel(&rp, 2, 2);
+        CHECK(((gp >> 16) & 0xFFU) == ((gp >> 8) & 0xFFU) && ((gp >> 8) & 0xFFU) == (gp & 0xFFU), "CGX POP_COLOR2GREY");
+        ULONG before_neg = CGX_ReadRGBPixel(&rp, 2, 2);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_NEGATIVE, 0, NULL);
+        CHECK(CGX_ReadRGBPixel(&rp, 2, 2) == ((~before_neg) & 0x00FFFFFFUL), "CGX POP_NEGATIVE");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_NEGFADE, 128, NULL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_TINTFADE, 0x00FF0000L, (const struct TagItem[]){
+            { PPAOPTAG_FADEFULLSCALE, 255 }, { PPAOPTAG_FADEOFFSET, 128 }, { TAG_DONE, 0 }
+        });
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_GRADIENT, 0, (const struct TagItem[]){
+            { PPAOPTAG_GRADIENTTYPE, GRADTYPE_HORIZONTAL },
+            { PPAOPTAG_GRADCOLOR1, 0xFF000000UL },
+            { PPAOPTAG_GRADCOLOR2, 0xFFFFFFFFUL },
+            { TAG_DONE, 0 }
+        });
+        CHECK((CGX_ReadRGBPixel(&rp, 0, 0) & 0x00FFFFFFUL) == 0x00000000UL &&
+              (CGX_ReadRGBPixel(&rp, 15, 0) & 0x00FFFFFFUL) == 0x00FFFFFFUL, "CGX POP_GRADIENT horiz");
+        CGX_FillPixelArray(&rp, 0, 0, 4, 4, 0xFF112233UL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 4, 4, POP_SHIFTRGB, (LONG)RGBSHIFT_BGR, NULL);
+        CHECK((CGX_ReadRGBPixel(&rp, 1, 1) & 0x00FFFFFFUL) == 0x00332211UL, "CGX POP_SHIFTRGB BGR");
+
+        /* BltBitMapAlpha / BltBitMapRastPortAlpha / ScalePixelArrayAlpha / ScaleMapRastPortAlpha */
+        struct BitMap *sbm = P96_AllocBitMap(16, 16, 32, BMF_CLEAR, NULL, RGBFB_A8R8G8B8);
+        CHECK(sbm != NULL, "CGX alloc src alpha bm");
+        if (sbm) {
+            for (ULONG i = 0; i < 256; i++) sbm->bm_ARGB[i] = 0x80FF0000UL;
+            CGX_FillPixelArray(&rp, 0, 0, 32, 32, 0xFF0000FFUL);
+            CHECK(CGX_BltBitMapAlpha(sbm, 0, 0, bm, 0, 0, 8, 8, (const struct TagItem[]){
+                { BLTBMA_MIXLEVEL, 0xFFFFFFFFUL },
+                { BLTBMA_DESTALPHAVALUE, DESTALPHAVALUE_ONE },
+                { TAG_DONE, 0 }
+            }) == 64, "CGX BltBitMapAlpha");
+            CHECK(((bm->bm_ARGB[0] >> 24) & 0xFFU) == 0xFFU, "CGX BltBitMapAlpha DESTALPHAVALUE_ONE");
+            CHECK(CGX_BltBitMapRastPortAlpha(sbm, 0, 0, &rp, 16, 0, 8, 8, NULL) == 64, "CGX BltBitMapRastPortAlpha");
+            CHECK(CGX_ScalePixelArrayAlpha(a_src, 8, 8, 32, &rp, 0, 16, 16, 16, 0xFFFFFFFFUL) == 0, "CGX ScalePixelArrayAlpha");
+            CHECK(CGX_ScaleMapRastPortAlpha(sbm, 0, 0, 16, 16, &rp, 16, 16, 24, 24, NULL) == 0, "CGX ScaleMapRastPortAlpha");
+            P96_FreeBitMap(sbm);
+        }
         P96_FreeBitMap(bm);
     }
 

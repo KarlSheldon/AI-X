@@ -1670,7 +1670,7 @@ def main():
         ("nonvolatile.library", "47.1"), ("realtime.library", "47.1"),
         ("translator.library", "47.1"), ("reqtools.library", "38.1436"),
         ("openurl.library", "7.11"), ("bsdsocket.library", "4.307"),
-        ("cybergraphics.library", "41.20"), ("Picasso96API.library", "2.40"),
+        ("cybergraphics.library", "52.0"), ("Picasso96API.library", "2.40"),
         ("rtg.library", "40.3994"), ("screennotify.library", "1.0"), ("camd.library", "40.1"),
     ]
     for libf, lver in lib_versions:

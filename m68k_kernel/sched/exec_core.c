@@ -171,6 +171,8 @@ extern void lvo2_cgx_scale(void), lvo2_cgx_mapattr(void), lvo2_cgx_idattr(void),
 extern void lvo2_cgx_readpa(void), lvo2_cgx_writepa(void), lvo2_cgx_movepa(void), lvo2_cgx_invertpa(void), lvo2_cgx_fillpa(void);
 extern void lvo2_cgx_cdraw(void), lvo2_cgx_vidctrl(void), lvo2_cgx_lockbm(void), lvo2_cgx_unlockbm(void), lvo2_cgx_unlockbmt(void);
 extern void lvo2_cgx_extract(void), lvo2_cgx_writelut(void);
+extern void lvo2_cgx_writepaa(void), lvo2_cgx_blttmpla(void), lvo2_cgx_procpa(void), lvo2_cgx_bltbma(void);
+extern void lvo2_cgx_bltbmrpa(void), lvo2_cgx_scalepaa(void), lvo2_cgx_scalemrpa(void);
 extern void lvo2_p96_allocbm(void), lvo2_p96_freebm(void), lvo2_p96_getbmattr(void), lvo2_p96_lockbm(void), lvo2_p96_unlockbm(void);
 extern void lvo2_p96_bestid(void), lvo2_p96_reqid(void), lvo2_p96_alloclist(void), lvo2_p96_freelist(void), lvo2_p96_idattr(void);
 extern void lvo2_p96_openscr(void), lvo2_p96_closescr(void), lvo2_p96_writepa(void), lvo2_p96_readpa(void), lvo2_p96_writepx(void);
@@ -2638,7 +2640,11 @@ static const lvo_ent_t g_cgx_lvos[] = {
     { 150, (APTR)lvo2_cgx_fillpa },    { 156, (APTR)lvo2_cgx_cdraw },
     { 162, (APTR)lvo2_cgx_vidctrl },   { 168, (APTR)lvo2_cgx_lockbm },
     { 174, (APTR)lvo2_cgx_unlockbm },  { 180, (APTR)lvo2_cgx_unlockbmt },
-    { 186, (APTR)lvo2_cgx_extract },   { 192, (APTR)lvo2_cgx_writelut },
+    { 186, (APTR)lvo2_cgx_extract },   { 198, (APTR)lvo2_cgx_writelut },
+    { 216, (APTR)lvo2_cgx_writepaa },  { 222, (APTR)lvo2_cgx_blttmpla },
+    { 228, (APTR)lvo2_cgx_procpa },    { 234, (APTR)lvo2_cgx_bltbma },
+    { 240, (APTR)lvo2_cgx_bltbmrpa },  { 252, (APTR)lvo2_cgx_scalepaa },
+    { 258, (APTR)lvo2_cgx_scalemrpa },
 };
 
 static const lvo_ent_t g_p96_lvos[] = {
@@ -3468,7 +3474,7 @@ void kickstart_register_all_modules(void) {
     exec_register_library("bullet.library",            47, 1,  "bullet 47.1 (OS3.2 Intellifont)", NULL, 120);
     exec_register_library("colorwheel.library",        47, 1,  "colorwheel 47.1 (OS3.2)",NULL, 60);
     exec_register_library("bsdsocket.library",         4,  307,"bsdsocket 4.307 (TCP/IP)",NULL, 420);
-    exec_register_library("cybergraphics.library",     41, 20, "cybergraphics 41.20 (RTG)", NULL, 210);
+    exec_register_library("cybergraphics.library",     52, 0,  "cybergraphics 52.0 (RTG)", NULL, 264);
     exec_register_library("Picasso96API.library",      2,  40, "Picasso96API 2.40 (RTG)",   NULL, 210);
     exec_register_library("rtg.library",               40, 3994,"rtg 40.3994 (Picasso96)",  NULL, 210);
     exec_register_library("Picasso96/rtg.library",     40, 3994,"rtg 40.3994 (Picasso96)",  NULL, 210);
