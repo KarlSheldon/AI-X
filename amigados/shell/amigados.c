@@ -1771,6 +1771,7 @@ extern int cmd_psi(const char *);
 extern int cmd_memprefs(const char *);
 extern int cmd_wbmenuprefs(const char *);
 extern int cmd_github(const char *);
+extern int cmd_mesa3ddemo(const char *);
 extern int wb_prefs_cli(const char *, const char *);
 
 static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] = {
@@ -1856,6 +1857,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "WAITFORPORT", rx_cli_waitforport },
     { "WBMENUPREFS", cmd_wbmenuprefs }, { "MENUEDITOR", cmd_wbmenuprefs }, { "WBMENUEDIT", cmd_wbmenuprefs },
     { "GITHUB", cmd_github }, { "AIXGITHUB", cmd_github }, { "AMIGITHUB", cmd_github },
+    { "MESA3DDEMO", cmd_mesa3ddemo }, { "GLDEMO", cmd_mesa3ddemo },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }
 };
@@ -1866,7 +1868,8 @@ static const char g_prefs_cmds[] =
     "MENU MENUPREFS MAGICMENU USB USBPREFS NETWORK NETPREFS "
     "WIFI WIFIPREFS TASKMANAGER TASKMAN BLUETOOTH BTPREFS "
     "JOYPAD CONTROLLER JOYPADPREFS SHARES SHAREPREFS NETANNOUNCE "
-    "DEVICESETUP SETUPDEVICES X86APPS X64APPS";
+    "DEVICESETUP SETUPDEVICES X86APPS X64APPS "
+    "MESA3D MESA3DPREFS OPENGL VULKAN WARP3D";
 
 static const char g_wb_apps[] =
     "MULTIVIEW CLOCK CALCULATOR FONTVIEWER EXCHANGE KEYSHOW "

@@ -2,12 +2,13 @@
 #include "m68060.h"
 #include "pv_hmem.h"
 #include "gpu_hw.h"
+#include "mesa_bridge.h"
 #include "amiga_chipset_hle.h"
 
 /* Paravirtualized MC68060 -> x86_64 Microkernel Bridge ($FF000000 - $FFFFFFFF)
  * Allocates 68060 guest RAM + Kickstart 3.1 ROMs, wires all PV_* MMIO registers
  * (PV_SYS, PV_SER, PV_FB, PV_HID, PV_BLK, PV_AUDIO, PV_PRN, PV_RTC, PV_TIMER,
- * PV_CHIPSET), and routes Amiga OCS/ECS/AGA custom chips, dual CIA-8520, and
+ * PV_CHIPSET, PV_MESA), and routes Amiga OCS/ECS/AGA custom chips, dual CIA-8520, and
  * BattClock RTC through the host HLE chipset engine! */
 
 #define GUEST_RAM_SIZE (64U * 1024U * 1024U) /* 64 MiB guest physical RAM */
@@ -53,6 +54,9 @@ typedef struct {
     uint32_t scan_arg0, scan_buf_pa, scan_len, scan_res;
     uint32_t x64_arg0, x64_arg1, x64_buf_pa, x64_len, x64_res;
     uint32_t usbser_unit, usbser_baud, usbser_line, usbser_buf_pa, usbser_len, usbser_arg0, usbser_res;
+    uint32_t mesa_buf_pa, mesa_zbuf_pa, mesa_pkt_pa, mesa_pkt_len;
+    uint32_t mesa_arg0, mesa_arg1, mesa_arg2, mesa_arg3, mesa_arg4, mesa_arg5;
+    uint32_t mesa_res;
 
     uint32_t tmr_period_ms;
     uint64_t tmr_last_ms;
@@ -312,6 +316,40 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_USBSER_UNIT:     return u;
             default: return 0U;
         }
+    } else if (page == PV_MESA_BASE) {
+        const mesa_bridge_state_t *ms = mesa_bridge_get_state();
+        switch (off) {
+            case PV_MESA_MAGIC:         return PV_MESA_MAGIC_VAL;
+            case PV_MESA_VERSION:       return PV_MESA_ABI_VERSION;
+            case PV_MESA_CAPS:          return ms->caps;
+            case PV_MESA_GPU_VID_PID:   return (ms->gpu_vid << 16) | (ms->gpu_did & 0xFFFFU);
+            case PV_MESA_ACTIVE_DRV:    return ms->active_drv;
+            case PV_MESA_MODE:          return ms->mode;
+            case PV_MESA_PREF_DRV:      return ms->pref_drv;
+            case PV_MESA_FLAGS:         return ms->flags;
+            case PV_MESA_RES:           return s->mesa_res;
+            case PV_MESA_BUF_PA:        return s->mesa_buf_pa;
+            case PV_MESA_ZBUF_PA:       return s->mesa_zbuf_pa;
+            case PV_MESA_PKT_PA:        return s->mesa_pkt_pa;
+            case PV_MESA_PKT_LEN:       return s->mesa_pkt_len;
+            case PV_MESA_ARG0:          return s->mesa_arg0;
+            case PV_MESA_ARG1:          return s->mesa_arg1;
+            case PV_MESA_ARG2:          return s->mesa_arg2;
+            case PV_MESA_ARG3:          return s->mesa_arg3;
+            case PV_MESA_ARG4:          return s->mesa_arg4;
+            case PV_MESA_ARG5:          return s->mesa_arg5;
+            case PV_MESA_AUTH_STATE:    return ms->authorized ? 1U : 0U;
+            case PV_MESA_FRAMES:        return (uint32_t)ms->frames;
+            case PV_MESA_TRIS:          return (uint32_t)ms->tris;
+            case PV_MESA_HW_OPS:        return (uint32_t)ms->hw_ops;
+            case PV_MESA_SW_OPS:        return (uint32_t)ms->sw_ops;
+            case PV_MESA_WB_OPS:        return (uint32_t)ms->wb_ops;
+            case PV_MESA_W3D_OPS:       return (uint32_t)ms->w3d_ops;
+            case PV_MESA_VK_OPS:        return (uint32_t)ms->vk_ops;
+            case PV_MESA_LAST_BENCH_US: return ms->last_bench_us;
+            case PV_MESA_LAST_TRIS_S:   return ms->last_tris_s;
+            default: return 0U;
+        }
     }
     return 0;
 }
@@ -461,6 +499,10 @@ static void pv_fb_accel_fill(pv_state_t *s) {
     uint32_t w = s->fb_w, h = s->fb_h;
     if (w == 0U || h == 0U) return;
     if (s->fb_dst_pa == 0U) {
+        if (mesa_bridge_wb_should_route() && mesa_bridge_fb_fill(s->fb_x, s->fb_y, w, h, s->fb_fg) == 0) {
+            gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, true);
+            return;
+        }
         fb_fill_rect(s->fb_x, s->fb_y, w, h, s->fb_fg);
         gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, false);
         return;
@@ -592,6 +634,53 @@ static void pv_fb_accel_mask_blit(pv_state_t *s) {
     }
     pv_fb_jit_invalidate(s->fb_dst_pa, (uint32_t)dspan);
     gpu_hw_record_op(3U, (uint64_t)w * (uint64_t)h, true);
+}
+
+/* Non-faulting MC68060 3-level page-table walk for PV_MESA DMA copies.
+ * Unlike m68060_translate(), never raises an access fault on miss, and lets
+ * syscall-dispatched commands walk URP even while the CPU is in supervisor mode. */
+static bool mesa_walk_va(uint32_t va, bool is_write, bool is_super,
+                         uint32_t *out_pa, uint8_t **out_hp) {
+    uint32_t page_va = va & 0xFFFFF000U;
+    uint32_t off = va & 0xFFFU;
+    if (!(g_cpu.tc & 0x8000U)) {
+        bool ro = false;
+        uint8_t *hp = g_cpu.host.phys_to_host
+            ? g_cpu.host.phys_to_host(g_cpu.host.ctx, page_va, 4096U, &ro) : NULL;
+        if (!hp || (is_write && ro)) return false;
+        *out_pa = va;
+        *out_hp = hp + off;
+        return true;
+    }
+    uint32_t page_8k = (g_cpu.tc & 0x4000U) != 0U;
+    uint32_t root_base = (is_super ? g_cpu.srp : g_cpu.urp) & 0xFFFFFE00U;
+    if (!root_base) return false;
+    uint32_t ri  = (va >> 25) & 0x7FU;
+    uint32_t pi  = (va >> 18) & 0x7FU;
+    uint32_t pgi = page_8k ? ((va >> 13) & 0x1FU) : ((va >> 12) & 0x3FU);
+    uint32_t rd  = m68k_phys_read32(&g_cpu, root_base + ri * 4U);
+    if ((rd & 3U) < 2U) return false;
+    bool wp = (rd & 0x04U) != 0U;
+    uint32_t pd  = m68k_phys_read32(&g_cpu, (rd & 0xFFFFFE00U) + pi * 4U);
+    if ((pd & 3U) < 2U) return false;
+    if (pd & 0x04U) wp = true;
+    uint32_t pg_base = pd & (page_8k ? 0xFFFFFF80U : 0xFFFFFF00U);
+    uint32_t pte_addr = pg_base + pgi * 4U;
+    uint32_t pte = m68k_phys_read32(&g_cpu, pte_addr);
+    uint32_t udt = pte & 3U;
+    if (udt == 0U || udt == 2U) return false;
+    if (((pte & (1U << 7)) != 0U) && !is_super) return false;
+    if (is_write && (wp || ((pte & (1U << 2)) != 0U))) return false;
+    uint32_t new_pte = pte | (1U << 3) | (is_write ? (1U << 4) : 0U);
+    if (new_pte != pte) m68k_phys_write32(&g_cpu, pte_addr, new_pte);
+    uint32_t pa_page = pte & 0xFFFFF000U;
+    bool ro = false;
+    uint8_t *hp = g_cpu.host.phys_to_host
+        ? g_cpu.host.phys_to_host(g_cpu.host.ctx, pa_page, 4096U, &ro) : NULL;
+    if (!hp || (is_write && ro)) return false;
+    *out_pa = pa_page | off;
+    *out_hp = hp + off;
+    return true;
 }
 
 static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
@@ -1201,6 +1290,206 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 } else {
                     s->usbser_res = 0xFFFFFFFFU;
                 }
+                break;
+            }
+            default: break;
+        }
+    } else if (page == PV_MESA_BASE) {
+        static uint8_t s_mesa_col[512U * 512U * 4U];
+        static uint8_t s_mesa_z[512U * 512U * 4U];
+        static uint8_t s_mesa_pkt[256U * 1024U];
+        const mesa_bridge_state_t *ms = mesa_bridge_get_state();
+        bool sup = (g_cpu.sr & 0x2000U) != 0U;
+        switch (off) {
+            case PV_MESA_MODE:
+                mesa_bridge_set_config(val, ms->pref_drv, ms->flags);
+                break;
+            case PV_MESA_PREF_DRV:
+                mesa_bridge_set_config(ms->mode, val, ms->flags);
+                break;
+            case PV_MESA_FLAGS:
+                mesa_bridge_set_config(ms->mode, ms->pref_drv, val);
+                break;
+            case PV_MESA_BUF_PA:  s->mesa_buf_pa  = val; break;
+            case PV_MESA_ZBUF_PA: s->mesa_zbuf_pa = val; break;
+            case PV_MESA_PKT_PA:  s->mesa_pkt_pa  = val; break;
+            case PV_MESA_PKT_LEN: s->mesa_pkt_len = val; break;
+            case PV_MESA_ARG0:    s->mesa_arg0    = val; break;
+            case PV_MESA_ARG1:    s->mesa_arg1    = val; break;
+            case PV_MESA_ARG2:    s->mesa_arg2    = val; break;
+            case PV_MESA_ARG3:    s->mesa_arg3    = val; break;
+            case PV_MESA_ARG4:    s->mesa_arg4    = val; break;
+            case PV_MESA_ARG5:    s->mesa_arg5    = val; break;
+            case PV_MESA_CMD: {
+                int rc = -1;
+                bool dma_sup = (val & 0x80000000U) ? false : sup;
+                val &= 0x7FFFFFFFU;
+                /* Non-faulting guest <-> host copy via URP (user syscall) or SRP (kernel) */
+                #define MESA_CP_FROM(dst_buf, gva, nbytes, ok_var) do { \
+                    uint32_t _d = 0U; (ok_var) = 1; \
+                    while (_d < (nbytes)) { \
+                        uint32_t _po = ((gva) + _d) & 0xFFFU; \
+                        uint32_t _sg = (nbytes) - _d; \
+                        if (_sg > 4096U - _po) _sg = 4096U - _po; \
+                        uint32_t _pa = 0U; uint8_t *_hp = NULL; \
+                        if (mesa_walk_va((gva) + _d, false, dma_sup, &_pa, &_hp) && _hp) { \
+                            kmemcpy((dst_buf) + _d, _hp, _sg); \
+                        } else if (dma_sup && (uint64_t)((gva) + _d) + _sg <= s->ram_size) { \
+                            kmemcpy((dst_buf) + _d, s->ram + (gva) + _d, _sg); \
+                        } else { (ok_var) = 0; break; } \
+                        _d += _sg; \
+                    } \
+                } while (0)
+                #define MESA_CP_TO(gva, src_buf, nbytes, ok_var) do { \
+                    uint32_t _d = 0U; (ok_var) = 1; \
+                    while (_d < (nbytes)) { \
+                        uint32_t _po = ((gva) + _d) & 0xFFFU; \
+                        uint32_t _sg = (nbytes) - _d; \
+                        if (_sg > 4096U - _po) _sg = 4096U - _po; \
+                        uint32_t _pa = 0U; uint8_t *_hp = NULL; \
+                        if (mesa_walk_va((gva) + _d, true, dma_sup, &_pa, &_hp) && _hp) { \
+                            kmemcpy(_hp, (src_buf) + _d, _sg); \
+                            if (g_cpu.jit && m68060_jit_page_has_code(&g_cpu, _pa & ~0xFFFU)) { \
+                                m68060_jit_on_write(&g_cpu, _pa & ~0xFFFU, 4096U); \
+                            } \
+                        } else if (dma_sup && (uint64_t)((gva) + _d) + _sg <= s->ram_size) { \
+                            kmemcpy(s->ram + (gva) + _d, (src_buf) + _d, _sg); \
+                        } else { (ok_var) = 0; break; } \
+                        _d += _sg; \
+                    } \
+                } while (0)
+
+                if (val == MESA_CMD_QUERY_INFO || val == MESA_CMD_GET_STATS) {
+                    uint32_t cap = s->mesa_pkt_len;
+                    if (cap > 1024U) cap = 1024U;
+                    if (cap >= 32U && s->mesa_pkt_pa) {
+                        rc = (val == MESA_CMD_QUERY_INFO)
+                             ? mesa_bridge_query_info((char *)s_mesa_pkt, cap)
+                             : mesa_bridge_get_stats((char *)s_mesa_pkt, cap);
+                        if (rc > 0) {
+                            int ok = 0;
+                            MESA_CP_TO(s->mesa_pkt_pa, s_mesa_pkt, (uint32_t)rc, ok);
+                            if (!ok) rc = -1;
+                        }
+                    }
+                } else if (val == MESA_CMD_BENCH) {
+                    if (!ms->authorized && !(ms->flags & MESA_FLAG_SW_FALLBACK)) {
+                        rc = -2;
+                    } else {
+                        uint32_t us = 0, ts = 0;
+                        rc = mesa_bridge_run_bench(&us, &ts);
+                    }
+                } else if (val == MESA_CMD_FILL_RECT && s->mesa_buf_pa == 0U) {
+                    if (!ms->authorized) { rc = -2; }
+                    else { rc = mesa_bridge_fb_fill(s->mesa_arg0, s->mesa_arg1, s->mesa_arg2, s->mesa_arg3, s->mesa_arg5); }
+                } else if (val == MESA_CMD_COPY_RECT) {
+                    if (!ms->authorized) { rc = -2; }
+                    else { rc = mesa_bridge_fb_copy(s->mesa_arg0, s->mesa_arg1, s->mesa_arg2, s->mesa_arg3, s->mesa_arg4, s->mesa_arg5); }
+                } else if (val == MESA_CMD_CLEAR || val == MESA_CMD_VK_CLEAR ||
+                           val == MESA_CMD_DRAW_TRIS || val == MESA_CMD_VK_DRAW_TRIS ||
+                           val == MESA_CMD_DRAW_LINES || val == MESA_CMD_PRESENT_FB ||
+                           val == MESA_CMD_FILL_RECT) {
+                    if (!ms->authorized) {
+                        rc = -2;
+                    } else if (val == MESA_CMD_CLEAR || val == MESA_CMD_VK_CLEAR) {
+                        uint32_t w = s->mesa_arg0, h = s->mesa_arg1;
+                        uint32_t stride = s->mesa_arg2 ? s->mesa_arg2 : w;
+                        uint32_t bytes = stride * h * 4U;
+                        if (w && h && bytes <= sizeof(s_mesa_col) && s->mesa_buf_pa) {
+                            int ok = 0;
+                            rc = mesa_bridge_clear_argb_be(s_mesa_col, s->mesa_zbuf_pa ? s_mesa_z : NULL,
+                                                           w, h, stride, s->mesa_arg5, s->mesa_arg4,
+                                                           (val == MESA_CMD_VK_CLEAR));
+                            if (rc == 0) {
+                                MESA_CP_TO(s->mesa_buf_pa, s_mesa_col, bytes, ok);
+                                if (ok && s->mesa_zbuf_pa && bytes <= sizeof(s_mesa_z)) {
+                                    MESA_CP_TO(s->mesa_zbuf_pa, s_mesa_z, bytes, ok);
+                                }
+                                if (!ok) rc = -1;
+                            }
+                        }
+                    } else if (val == MESA_CMD_FILL_RECT) {
+                        uint32_t bw = s->mesa_arg4, bh = s->mesa_pkt_len;
+                        uint32_t bytes = bw * bh * 4U;
+                        if (bw && bh && bytes <= sizeof(s_mesa_col) && s->mesa_buf_pa) {
+                            int ok = 0;
+                            MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, bytes, ok);
+                            if (ok) {
+                                rc = mesa_bridge_fill_rect_be(s_mesa_col, bw, bh,
+                                                              (int32_t)s->mesa_arg0, (int32_t)s->mesa_arg1,
+                                                              s->mesa_arg2, s->mesa_arg3, s->mesa_arg5);
+                                if (rc == 0) {
+                                    MESA_CP_TO(s->mesa_buf_pa, s_mesa_col, bytes, ok);
+                                    if (!ok) rc = -1;
+                                }
+                            }
+                        }
+                    } else if (val == MESA_CMD_DRAW_TRIS || val == MESA_CMD_VK_DRAW_TRIS) {
+                        uint32_t w = s->mesa_arg0, h = s->mesa_arg1;
+                        uint32_t st = s->mesa_arg2;
+                        uint32_t n_tris = s->mesa_pkt_len;
+                        uint32_t stride = s->mesa_arg3 ? s->mesa_arg3 : w;
+                        uint32_t cbytes = stride * h * 4U;
+                        uint32_t pbytes = n_tris * (uint32_t)sizeof(mesa_tri_pkt_t);
+                        if (w && h && n_tris && cbytes <= sizeof(s_mesa_col) &&
+                            pbytes <= sizeof(s_mesa_pkt) && s->mesa_buf_pa && s->mesa_pkt_pa) {
+                            int ok = 0, ok_p = 0, ok_z = 1;
+                            MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, cbytes, ok);
+                            MESA_CP_FROM(s_mesa_pkt, s->mesa_pkt_pa, pbytes, ok_p);
+                            if (s->mesa_zbuf_pa && cbytes <= sizeof(s_mesa_z)) {
+                                MESA_CP_FROM(s_mesa_z, s->mesa_zbuf_pa, cbytes, ok_z);
+                            }
+                            if (ok && ok_p && ok_z) {
+                                rc = mesa_bridge_draw_tris_be(s_mesa_col,
+                                                              s->mesa_zbuf_pa ? s_mesa_z : NULL,
+                                                              w, h, stride, s_mesa_pkt, n_tris, st,
+                                                              (val == MESA_CMD_VK_DRAW_TRIS),
+                                                              ((s->mesa_arg4 & 1U) != 0U));
+                                if (rc >= 0) {
+                                    MESA_CP_TO(s->mesa_buf_pa, s_mesa_col, cbytes, ok);
+                                    if (ok && s->mesa_zbuf_pa && cbytes <= sizeof(s_mesa_z)) {
+                                        MESA_CP_TO(s->mesa_zbuf_pa, s_mesa_z, cbytes, ok);
+                                    }
+                                    if (!ok) rc = -1;
+                                }
+                            }
+                        }
+                    } else if (val == MESA_CMD_DRAW_LINES) {
+                        uint32_t w = s->mesa_arg0, h = s->mesa_arg1;
+                        uint32_t stride = s->mesa_arg3 ? s->mesa_arg3 : w;
+                        uint32_t n_lines = s->mesa_pkt_len;
+                        uint32_t cbytes = stride * h * 4U;
+                        uint32_t pbytes = n_lines * (uint32_t)sizeof(mesa_line_pkt_t);
+                        if (w && h && n_lines && cbytes <= sizeof(s_mesa_col) &&
+                            pbytes <= sizeof(s_mesa_pkt) && s->mesa_buf_pa && s->mesa_pkt_pa) {
+                            int ok = 0, ok_p = 0;
+                            MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, cbytes, ok);
+                            MESA_CP_FROM(s_mesa_pkt, s->mesa_pkt_pa, pbytes, ok_p);
+                            if (ok && ok_p) {
+                                rc = mesa_bridge_draw_lines_be(s_mesa_col, w, h, stride, s_mesa_pkt, n_lines);
+                                if (rc >= 0) {
+                                    MESA_CP_TO(s->mesa_buf_pa, s_mesa_col, cbytes, ok);
+                                    if (!ok) rc = -1;
+                                }
+                            }
+                        }
+                    } else if (val == MESA_CMD_PRESENT_FB) {
+                        uint32_t sw = s->mesa_arg0, sh = s->mesa_arg1;
+                        uint32_t stride = s->mesa_arg4 ? s->mesa_arg4 : sw;
+                        uint32_t cbytes = stride * sh * 4U;
+                        if (sw && sh && cbytes <= sizeof(s_mesa_col) && s->mesa_buf_pa) {
+                            int ok = 0;
+                            MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, cbytes, ok);
+                            if (ok) {
+                                rc = mesa_bridge_present_be(s_mesa_col, sw, sh, stride,
+                                                            (int32_t)s->mesa_arg2, (int32_t)s->mesa_arg3);
+                            }
+                        }
+                    }
+                }
+                #undef MESA_CP_FROM
+                #undef MESA_CP_TO
+                s->mesa_res = (uint32_t)rc;
                 break;
             }
             default: break;

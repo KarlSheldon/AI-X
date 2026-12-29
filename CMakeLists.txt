@@ -293,6 +293,7 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/drivers/wpa2.c
         host_ukernel/drivers/wifi_drivers.c
         host_ukernel/x64_app_host.c
+        host_ukernel/drivers/mesa_x64_bridge.c
         host_ukernel/ukernel_main.c
         cpu_m68060/core/cpu_060.c
         cpu_m68060/fpu/fpu_soft80.c
@@ -409,6 +410,7 @@ if(BUILD_M68K_OS)
         workbench/prefs/wb_prefs_iff.c
         workbench/prefs/wb_prefs.c
         workbench/prefs/wb_prefs_devices.c
+        workbench/prefs/wb_prefs_mesa.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
@@ -782,9 +784,19 @@ if(BUILD_M68K_OS)
                     -o ${SL_NCURSES}
             DEPENDS ${SL_NCURSES_SRC}
         )
+        set(SL_MESA3D_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_mesa3d.c)
+        set(SL_MESA3D ${CMAKE_BINARY_DIR}/test_mesa3d)
+        add_custom_command(
+            OUTPUT ${SL_MESA3D}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    ${SL_MESA3D_SRC}
+                    -lEGL -lGL -lvulkan -lm
+                    -o ${SL_MESA3D}
+            DEPENDS ${SL_MESA3D_SRC}
+        )
         list(APPEND GUEST_TEST_DEPS
             ${SL_LIBSTDCXX} ${SL_LIBCXX} ${SL_COMP}
-            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES})
+            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES} ${SL_MESA3D})
     endif()
     add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
 
@@ -923,7 +935,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
                     -lbrotlidec -lbrotlicommon
                     -llexbor_static -lqjs -lm3 -llua
-                    -lfreetype -lpng16 -ljpeg -lwebpdecoder -lz
+                    -lfreetype -lpng16 -ljpeg -lwebpdecoder -lz -lGLESv2
                     -Wl,--end-group
                     -lm -lpthread -latomic -ldl
                     -o ${AMIGAWEB_BIN}.unstripped
@@ -1484,7 +1496,22 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(amigithub_m68k ALL DEPENDS ${AMIGITHUB_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN})
+        set(MESA3DDEMO_BIN ${CMAKE_BINARY_DIR}/mesa3ddemo)
+        add_custom_command(
+            OUTPUT ${MESA3DDEMO_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/mesa3d/mesa3ddemo.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -lEGL -lGL -lvulkan -lm -lpthread -ldl
+                    -o ${MESA3DDEMO_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${MESA3DDEMO_BIN} ${MESA3DDEMO_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${MESA3DDEMO_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/mesa3d/mesa3ddemo.c
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(mesa3ddemo_m68k ALL DEPENDS ${MESA3DDEMO_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

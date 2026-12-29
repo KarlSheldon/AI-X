@@ -4631,6 +4631,7 @@ void wb_app_pascalsprites(const char *arg) { wb_launch_aw_app("/usr/bin/pascalsp
 void wb_app_memacs(const char *arg)        { wb_launch_aw_app("/usr/bin/memacs", arg); }
 void wb_app_wbmenuprefs(const char *arg)   { wb_launch_aw_app("/usr/bin/wbmenuedit", arg); }
 void wb_app_github(const char *arg)        { wb_launch_aw_app("/usr/bin/amigithub", arg); }
+void wb_app_mesa3ddemo(const char *arg)    { wb_launch_aw_app("/usr/bin/mesa3ddemo", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4652,6 +4653,7 @@ int cmd_pascalsprites(const char *args) { return exec_any_binary("/usr/bin/pasca
 int cmd_memacs(const char *args)        { return exec_any_binary("/usr/bin/memacs", (args && args[0]) ? args : ""); }
 int cmd_wbmenuprefs(const char *args)   { return exec_any_binary("/usr/bin/wbmenuedit", (args && args[0]) ? args : ""); }
 int cmd_github(const char *args)        { return exec_any_binary("/usr/bin/amigithub", (args && args[0]) ? args : ""); }
+int cmd_mesa3ddemo(const char *args)    { return exec_any_binary("/usr/bin/mesa3ddemo", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4673,6 +4675,7 @@ void wb_app_pascalsprites(const char *arg) { (void)arg; }
 void wb_app_memacs(const char *arg)        { (void)arg; }
 void wb_app_wbmenuprefs(const char *arg)   { (void)arg; }
 void wb_app_github(const char *arg)        { (void)arg; }
+void wb_app_mesa3ddemo(const char *arg)    { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */
@@ -5264,6 +5267,10 @@ static const pref_cli_desc_t g_pref_cli_table[] = {
     { "devicesetup", "devicesetup.prefs",NULL,                    NULL,                    wb_app_prefs_devicesetup },
     { "x86apps",     "x86apps.prefs",    NULL,                    NULL,                    wb_app_prefs_x86apps },
     { "x64apps",     "x86apps.prefs",    NULL,                    NULL,                    wb_app_prefs_x86apps },
+    { "mesa3d",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "opengl",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "vulkan",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "warp3d",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
     { "palette",    "palette.prefs",    wb_pref_load_palette,    wb_pref_save_palette,    wb_app_prefs_palette },
     { "wbpattern",  "wbpattern.prefs",  wb_pref_load_wbpattern,  wb_pref_save_wbpattern,  wb_app_prefs_wbpattern },
     { "screenmode", "screenmode.prefs", wb_pref_load_screenmode, wb_pref_save_screenmode, wb_app_prefs_screenmode },

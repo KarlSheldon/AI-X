@@ -346,4 +346,54 @@ int   amiga_wb_menu_ctl(int subop, int a, int b, int c);
 }
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define AMIGA_LVO_MESA_CTL          42
+typedef struct amiga_mesa_req {
+    unsigned int buf_va;
+    unsigned int zbuf_va;
+    unsigned int pkt_va;
+    unsigned int pkt_len;
+    unsigned int a0, a1, a2, a3, a4, a5;
+    unsigned int cmd;
+} amiga_mesa_req_t;
+
+#ifdef __m68k__
+static inline int __amiga_mesa_trap(int subop, int a, int b) {
+    register int d0 __asm__("d0") = 499;
+    register int d1 __asm__("d1") = AMIGA_LVO_MESA_CTL;
+    register int d2 __asm__("d2") = subop;
+    register int d3 __asm__("d3") = a;
+    register int d4 __asm__("d4") = b;
+    __asm__ __volatile__("trap #0"
+                         : "+d"(d0)
+                         : "d"(d1), "d"(d2), "d"(d3), "d"(d4)
+                         : "memory");
+    return d0;
+}
+#else
+static inline int __amiga_mesa_trap(int subop, int a, int b) {
+    (void)subop; (void)a; (void)b; return -1;
+}
+#endif
+
+static inline unsigned int amiga_mesa_rd(unsigned int off) {
+    return (unsigned int)__amiga_mesa_trap(0, (int)off, 0);
+}
+static inline int amiga_mesa_wr(unsigned int off, unsigned int val) {
+    return __amiga_mesa_trap(1, (int)off, (int)val);
+}
+static inline int amiga_mesa_submit(const amiga_mesa_req_t *req) {
+    return __amiga_mesa_trap(2, (int)(unsigned long)req, 0);
+}
+static inline int amiga_mesa_set_auth(int auth, unsigned int caps) {
+    return __amiga_mesa_trap(3, auth ? 1 : 0, (int)caps);
+}
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* AMIGAOS68K_AMIGA_LVO_H */

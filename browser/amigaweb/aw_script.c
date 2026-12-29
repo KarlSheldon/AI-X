@@ -12,6 +12,8 @@
 #include <lua.h>
 #include <lualib.h>
 #include <lauxlib.h>
+#include <GLES2/gl2.h>
+#include <mesa/mesa_pv.h>
 #include "aw_fast_ascii.h"
 
 #define AW_MAX_SCRIPT_BYTES (256U * 1024U)
@@ -258,6 +260,125 @@ static JSValue js_cl_toggle(JSContext *ctx, JSValueConst this_val, int argc, JSV
     return JS_NewBool(ctx, want);
 }
 
+/* ==================== WebGL 1.0/2.0 (Mesa 3D / GLES2) ==================== */
+static void *g_aw_webgl_ctx = NULL;
+
+static JSValue js_wgl_clear_color(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    double r = 0, g = 0, b = 0, a = 1;
+    if (argc >= 1) JS_ToFloat64(ctx, &r, argv[0]);
+    if (argc >= 2) JS_ToFloat64(ctx, &g, argv[1]);
+    if (argc >= 3) JS_ToFloat64(ctx, &b, argv[2]);
+    if (argc >= 4) JS_ToFloat64(ctx, &a, argv[3]);
+    glClearColor((GLfloat)r, (GLfloat)g, (GLfloat)b, (GLfloat)a);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_clear(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    uint32_t m = GL_COLOR_BUFFER_BIT;
+    if (argc >= 1) JS_ToUint32(ctx, &m, argv[0]);
+    glClear(m);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_viewport(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int32_t x = 0, y = 0, w = 320, h = 240;
+    if (argc >= 4) {
+        JS_ToInt32(ctx, &x, argv[0]); JS_ToInt32(ctx, &y, argv[1]);
+        JS_ToInt32(ctx, &w, argv[2]); JS_ToInt32(ctx, &h, argv[3]);
+    }
+    glViewport(x, y, w, h);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_enable(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t c = 0; if (argc >= 1) JS_ToUint32(ctx, &c, argv[0]); glEnable(c); return JS_UNDEFINED;
+}
+static JSValue js_wgl_disable(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t c = 0; if (argc >= 1) JS_ToUint32(ctx, &c, argv[0]); glDisable(c); return JS_UNDEFINED;
+}
+static JSValue js_wgl_get_param(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    uint32_t p = 0;
+    if (argc >= 1) JS_ToUint32(ctx, &p, argv[0]);
+    if (p == GL_VENDOR || p == GL_RENDERER || p == GL_VERSION || p == GL_SHADING_LANGUAGE_VERSION) {
+        return JS_NewString(ctx, (const char *)glGetString(p));
+    }
+    return JS_NULL;
+}
+static JSValue js_wgl_create_shader(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t t = GL_VERTEX_SHADER; if (argc >= 1) JS_ToUint32(ctx, &t, argv[0]);
+    return JS_NewUint32(ctx, glCreateShader(t));
+}
+static JSValue js_wgl_compile_shader(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t s = 0; if (argc >= 1) JS_ToUint32(ctx, &s, argv[0]); glCompileShader(s); return JS_UNDEFINED;
+}
+static JSValue js_wgl_create_prog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)ctx; (void)this_val; (void)argc; (void)argv; return JS_NewUint32(ctx, glCreateProgram());
+}
+static JSValue js_wgl_link_prog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t p = 0; if (argc >= 1) JS_ToUint32(ctx, &p, argv[0]); glLinkProgram(p); return JS_UNDEFINED;
+}
+static JSValue js_wgl_use_prog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t p = 0; if (argc >= 1) JS_ToUint32(ctx, &p, argv[0]); glUseProgram(p); return JS_UNDEFINED;
+}
+static JSValue js_wgl_draw_arrays(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t mode = GL_TRIANGLES; int32_t f = 0, cnt = 0;
+    if (argc >= 3) { JS_ToUint32(ctx, &mode, argv[0]); JS_ToInt32(ctx, &f, argv[1]); JS_ToInt32(ctx, &cnt, argv[2]); }
+    glDrawArrays(mode, f, cnt);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_flush(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)ctx; (void)this_val; (void)argc; (void)argv; glFlush(); return JS_UNDEFINED;
+}
+
+static JSValue js_el_get_context(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc < 1) return JS_NULL;
+    const char *kind = JS_ToCString(ctx, argv[0]);
+    if (!kind) return JS_NULL;
+    int is_gl = (strcasecmp(kind, "webgl") == 0 ||
+                 strcasecmp(kind, "webgl2") == 0 ||
+                 strcasecmp(kind, "experimental-webgl") == 0);
+    JS_FreeCString(ctx, kind);
+    if (!is_gl) return JS_NULL;
+    if (mesa_pv_available() && !(mesa_pv_read(PV_MESA_FLAGS) & MESA_FLAG_WEBGL_ENABLE)) {
+        return JS_NULL;
+    }
+    if (!g_aw_webgl_ctx) g_aw_webgl_ctx = aiXGLCreateContext(320, 240, NULL);
+    if (!g_aw_webgl_ctx) return JS_NULL;
+    aiXGLMakeCurrent(g_aw_webgl_ctx);
+
+    JSValue gl = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, gl, "COLOR_BUFFER_BIT", JS_NewUint32(ctx, GL_COLOR_BUFFER_BIT));
+    JS_SetPropertyStr(ctx, gl, "DEPTH_BUFFER_BIT", JS_NewUint32(ctx, GL_DEPTH_BUFFER_BIT));
+    JS_SetPropertyStr(ctx, gl, "TRIANGLES",        JS_NewUint32(ctx, GL_TRIANGLES));
+    JS_SetPropertyStr(ctx, gl, "DEPTH_TEST",       JS_NewUint32(ctx, GL_DEPTH_TEST));
+    JS_SetPropertyStr(ctx, gl, "BLEND",            JS_NewUint32(ctx, GL_BLEND));
+    JS_SetPropertyStr(ctx, gl, "VENDOR",           JS_NewUint32(ctx, GL_VENDOR));
+    JS_SetPropertyStr(ctx, gl, "RENDERER",         JS_NewUint32(ctx, GL_RENDERER));
+    JS_SetPropertyStr(ctx, gl, "VERSION",          JS_NewUint32(ctx, GL_VERSION));
+    JS_SetPropertyStr(ctx, gl, "SHADING_LANGUAGE_VERSION", JS_NewUint32(ctx, GL_SHADING_LANGUAGE_VERSION));
+    JS_SetPropertyStr(ctx, gl, "VERTEX_SHADER",    JS_NewUint32(ctx, GL_VERTEX_SHADER));
+    JS_SetPropertyStr(ctx, gl, "FRAGMENT_SHADER",  JS_NewUint32(ctx, GL_FRAGMENT_SHADER));
+    JS_SetPropertyStr(ctx, gl, "clearColor",       JS_NewCFunction(ctx, js_wgl_clear_color, "clearColor", 4));
+    JS_SetPropertyStr(ctx, gl, "clear",            JS_NewCFunction(ctx, js_wgl_clear, "clear", 1));
+    JS_SetPropertyStr(ctx, gl, "viewport",         JS_NewCFunction(ctx, js_wgl_viewport, "viewport", 4));
+    JS_SetPropertyStr(ctx, gl, "enable",           JS_NewCFunction(ctx, js_wgl_enable, "enable", 1));
+    JS_SetPropertyStr(ctx, gl, "disable",          JS_NewCFunction(ctx, js_wgl_disable, "disable", 1));
+    JS_SetPropertyStr(ctx, gl, "getParameter",     JS_NewCFunction(ctx, js_wgl_get_param, "getParameter", 1));
+    JS_SetPropertyStr(ctx, gl, "createShader",     JS_NewCFunction(ctx, js_wgl_create_shader, "createShader", 1));
+    JS_SetPropertyStr(ctx, gl, "shaderSource",     JS_NewCFunction(ctx, js_noop, "shaderSource", 2));
+    JS_SetPropertyStr(ctx, gl, "compileShader",    JS_NewCFunction(ctx, js_wgl_compile_shader, "compileShader", 1));
+    JS_SetPropertyStr(ctx, gl, "createProgram",    JS_NewCFunction(ctx, js_wgl_create_prog, "createProgram", 0));
+    JS_SetPropertyStr(ctx, gl, "attachShader",     JS_NewCFunction(ctx, js_noop, "attachShader", 2));
+    JS_SetPropertyStr(ctx, gl, "linkProgram",      JS_NewCFunction(ctx, js_wgl_link_prog, "linkProgram", 1));
+    JS_SetPropertyStr(ctx, gl, "useProgram",       JS_NewCFunction(ctx, js_wgl_use_prog, "useProgram", 1));
+    JS_SetPropertyStr(ctx, gl, "drawArrays",       JS_NewCFunction(ctx, js_wgl_draw_arrays, "drawArrays", 3));
+    JS_SetPropertyStr(ctx, gl, "flush",            JS_NewCFunction(ctx, js_wgl_flush, "flush", 0));
+    JS_SetPropertyStr(ctx, gl, "finish",           JS_NewCFunction(ctx, js_wgl_flush, "finish", 0));
+    return gl;
+}
+
 static JSValue js_doc_query(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_doc_query_all(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 
@@ -312,6 +433,7 @@ static JSValue js_make_element_d(JSContext *ctx, int node_idx, int depth) {
     JS_SetPropertyStr(ctx, el, "addEventListener", JS_NewCFunction(ctx, js_noop, "addEventListener", 2));
     JS_SetPropertyStr(ctx, el, "getAttribute", JS_NewCFunction(ctx, js_el_get_attr, "getAttribute", 1));
     JS_SetPropertyStr(ctx, el, "setAttribute", JS_NewCFunction(ctx, js_el_set_attr, "setAttribute", 2));
+    JS_SetPropertyStr(ctx, el, "getContext",   JS_NewCFunction(ctx, js_el_get_context, "getContext", 1));
     return el;
 }
 

@@ -99,6 +99,8 @@ void ukernel_main(BootInfo *bi) {
                     gi->active_driver, gi->chip_name, gi->vram_mb, gi->caps,
                     (gi->caps & GPU_CAP_WC_VRAM) ? "ON" : "OFF");
         }
+        extern void mesa_bridge_init(void);
+        mesa_bridge_init();
     }
 
     char line[128];

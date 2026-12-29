@@ -12159,6 +12159,98 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 else if (subop == 3) res = wb_desktop_trigger_menu((int)(int32_t)d3, (int)(int32_t)d4, (int)(int32_t)d5);
                 else if (subop == 4) res = wb_desktop_show_menu((int)(int32_t)d3);
                 else res = -EINVAL;
+            } else if (d1 == 42) { /* AMIGA_LVO_MESA_CTL */
+                int32_t subop = (int32_t)d2;
+                const uint32_t MBASE = 0xFF011000U;
+                const uint32_t XBASE = 0xFF00E000U;
+                if (subop == 0) {
+                    uint32_t off = (uint32_t)d3 & 0xFCU;
+                    res = (int32_t)*(volatile uint32_t *)(MBASE + off);
+                } else if (subop == 1) {
+                    uint32_t off = (uint32_t)d3 & 0xFCU;
+                    if (off == 0x14U || off == 0x18U || off == 0x1CU ||
+                        (off >= 0x28U && off <= 0x4CU) || off == 0x20U) {
+                        *(volatile uint32_t *)(MBASE + off) = (uint32_t)d4;
+                        res = (off == 0x20U) ? (int32_t)*(volatile uint32_t *)(MBASE + 0x24U) : 0;
+                    } else {
+                        res = -EPERM;
+                    }
+                } else if (subop == 2) {
+                    uint32_t req[11];
+                    if (!d3 || u_copy_from(p, req, d3, sizeof(req)) != 0) { res = -EFAULT; }
+                    else {
+                        uint32_t cmd = req[10] & 0x7FFFFFFFU;
+                        uint32_t buf_sz = 0U, zbuf_sz = 0U, pkt_sz = 0U;
+                        int buf_wr = 0, zbuf_wr = 0, pkt_wr = 0, bad = 0;
+                        if (cmd == 1U || cmd == 9U) { /* QUERY_INFO / GET_STATS */
+                            pkt_sz = (req[3] > 1024U) ? 1024U : req[3];
+                            pkt_wr = 1;
+                        } else if (cmd == 2U || cmd == 10U) { /* CLEAR / VK_CLEAR */
+                            uint32_t st = req[6] ? req[6] : req[4];
+                            buf_sz = st * req[5] * 4U; buf_wr = 1;
+                            if (req[1]) { zbuf_sz = buf_sz; zbuf_wr = 1; }
+                        } else if (cmd == 3U && req[0]) { /* FILL_RECT */
+                            buf_sz = req[8] * req[3] * 4U; buf_wr = 1;
+                        } else if (cmd == 5U || cmd == 11U) { /* DRAW_TRIS / VK_DRAW_TRIS */
+                            uint32_t st = req[7] ? req[7] : req[4];
+                            buf_sz = st * req[5] * 4U; buf_wr = 1;
+                            if (req[1]) { zbuf_sz = buf_sz; zbuf_wr = 1; }
+                            pkt_sz = req[3] * 72U; pkt_wr = 0;
+                        } else if (cmd == 6U) { /* DRAW_LINES */
+                            uint32_t st = req[7] ? req[7] : req[4];
+                            buf_sz = st * req[5] * 4U; buf_wr = 1;
+                            pkt_sz = req[3] * 24U; pkt_wr = 0;
+                        } else if (cmd == 7U) { /* PRESENT_FB */
+                            uint32_t st = req[8] ? req[8] : req[4];
+                            buf_sz = st * req[5] * 4U; buf_wr = 0;
+                        }
+                        #define MESA_ENSURE(uva, sz, wr) do { \
+                            if ((uva) && (sz)) { \
+                                uint32_t _end = (uva) + (sz); \
+                                if (_end < (uva)) { bad = 1; } \
+                                else for (uint32_t _pg = PAGE_ALIGN_DOWN(uva); _pg < _end; _pg += PAGE_SZ) { \
+                                    uint32_t _pa = 0U; \
+                                    if (mmu68_translate_user(p->urp, _pg, (wr) != 0, &_pa) != 0) { \
+                                        if (proc_demand_page(p, _pg, (wr) != 0) != 0) { bad = 1; break; } \
+                                    } \
+                                    if (_pg >= 0xFFFFF000U) break; \
+                                } \
+                            } \
+                        } while (0)
+                        MESA_ENSURE(req[0], buf_sz, buf_wr);
+                        if (!bad) MESA_ENSURE(req[1], zbuf_sz, zbuf_wr);
+                        if (!bad) MESA_ENSURE(req[2], pkt_sz, pkt_wr);
+                        #undef MESA_ENSURE
+                        if (bad) {
+                            res = -EFAULT;
+                        } else {
+                            *(volatile uint32_t *)(MBASE + 0x28U) = req[0];
+                            *(volatile uint32_t *)(MBASE + 0x2CU) = req[1];
+                            *(volatile uint32_t *)(MBASE + 0x30U) = req[2];
+                            *(volatile uint32_t *)(MBASE + 0x34U) = req[3];
+                            *(volatile uint32_t *)(MBASE + 0x38U) = req[4];
+                            *(volatile uint32_t *)(MBASE + 0x3CU) = req[5];
+                            *(volatile uint32_t *)(MBASE + 0x40U) = req[6];
+                            *(volatile uint32_t *)(MBASE + 0x44U) = req[7];
+                            *(volatile uint32_t *)(MBASE + 0x48U) = req[8];
+                            *(volatile uint32_t *)(MBASE + 0x4CU) = req[9];
+                            *(volatile uint32_t *)(MBASE + 0x20U) = cmd | 0x80000000U;
+                            res = (int32_t)*(volatile uint32_t *)(MBASE + 0x24U);
+                        }
+                    }
+                } else if (subop == 3) { /* authorize/revoke mesa3d.x64 (idx=4) */
+                    *(volatile uint32_t *)(XBASE + 0x0CU) = 4U;
+                    *(volatile uint32_t *)(XBASE + 0x10U) = d3 ? 1U : 0U;
+                    *(volatile uint32_t *)(XBASE + 0x08U) = 2U; /* AUTH */
+                    if (d3 && d4) {
+                        *(volatile uint32_t *)(XBASE + 0x0CU) = 4U;
+                        *(volatile uint32_t *)(XBASE + 0x10U) = (uint32_t)d4;
+                        *(volatile uint32_t *)(XBASE + 0x08U) = 3U; /* CAPS */
+                    }
+                    res = (int32_t)*(volatile uint32_t *)(XBASE + 0x1CU);
+                } else {
+                    res = -EINVAL;
+                }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
                 k68_memset(&req, 0, sizeof(req));
