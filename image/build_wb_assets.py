@@ -1667,9 +1667,20 @@ def main():
         "AHI-Handler", "MIDI-Handler", "Spool-Handler", "root-handler",
         "fat95", "SmartFileSystem", "NTFileSystem3G", "smb2-handler",
         "nfs-handler", "HappyENV-Handler",
+        "Debug-Handler", "Syslog-Handler", "Empty-Handler", "Tee-Handler",
+        "Crypt-Handler", "XFH-Handler", "XPK-Handler", "GZip-Handler",
+        "ARC-Handler", "TAR-Handler", "LHA-Handler", "ZIP-Handler", "XAD-Handler",
+        "Tape-Handler", "BTNtape-Handler", "MWTape-Handler",
+        "Plot-Handler", "PsPrt-Handler", "Play-Handler",
+        "TTY-Handler", "UDP-Handler", "WebDAV-Handler",
+        "Proc-Handler", "Hash-Handler", "Base64-Handler", "Sort-Handler",
+        "Time-Handler", "StdIO-Handler", "BLA-Handler", "CMD-Handler",
+        "RawDisk-Handler", "RCON-Handler", "AppCon-Handler", "Sphinx-Handler",
+        "DropBox-Handler", "Cloud-Handler", "NPAR-Handler", "AuxSupport-Handler",
+        "CacheCDFS", "AmiCDFS", "AsimCDFS",
     ]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
-            f.write(f"$VER: {lf} 47.1 (25.12.2026) AmigaOS68k Handler\n")
+            f.write(f"$VER: {lf} 47.2 (29.12.2026) AmigaOS68k Handler\n")
     for xlat in ["INTL.crossdos", "MAC.crossdos"]:
         with open(os.path.join(sys_dir, "L", "FileSystem_Trans", xlat), "w") as f:
             f.write(f"$VER: {xlat} 47.1 (25.12.2026) CrossDOS Translation Table\n")

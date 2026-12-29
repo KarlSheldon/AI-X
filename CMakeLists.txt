@@ -400,6 +400,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/workbench_lib.c
         kickstart/libs/dos_lib.c
         m68k_kernel/dos/dos_aminet_handlers.c
+        kickstart/libs/dos_aminet_handlers_ext.c
         kickstart/libs/math_libs.c
         kickstart/libs/ext_compat_libs.c
         kickstart/libs/reaction_classes.c
@@ -683,6 +684,7 @@ if(BUILD_M68K_OS)
         "usbparallel.device:usbparallel_dev.c"
         "usbserial.device:usbserial_dev.c"
         "netserial.device:netserial_dev.c"
+        "i2c.device:i2c_dev.c"
     )
     set(REDIR_DEV_DEPS "")
     foreach(_rspec ${REDIR_DEV_SPECS})
@@ -712,6 +714,24 @@ if(BUILD_M68K_OS)
         "Networks/miamippp.device:miamippp:253:1500:115200"
         "Networks/slip.device:slip:255:1006:115200"
         "Networks/miamislip.device:miamislip:255:1006:115200"
+        "Networks/a2065.device:a2065:1:1500:10000000"
+        "Networks/ariadne.device:ariadne:1:1500:10000000"
+        "Networks/ariadne_ii.device:ariadne_ii:1:1500:10000000"
+        "Networks/cnet.device:cnet:1:1500:10000000"
+        "Networks/3c589.device:3c589:1:1500:10000000"
+        "Networks/xircomce2.device:xircomce2:1:1500:10000000"
+        "Networks/hydra.device:hydra:1:1500:10000000"
+        "Networks/prism2.device:prism2:1:1500:11000000"
+        "Networks/atheros5000.device:atheros5000:1:1500:54000000"
+        "Networks/plip.device:plip:254:1500:1000000"
+        "Networks/plipbox.device:plipbox:1:1500:10000000"
+        "Networks/cslip.device:cslip:255:1006:115200"
+        "Networks/rtl8029.device:rtl8029:1:1500:10000000"
+        "Networks/rtl8150eth.device:rtl8150eth:1:1500:100000000"
+        "Networks/daynaport.device:daynaport:1:1500:10000000"
+        "Networks/parnet.device:parnet:1:1500:500000"
+        "Networks/usbrndis.device:usbrndis:1:1500:480000000"
+        "Networks/enc28j60.device:enc28j60:1:1500:10000000"
     )
     foreach(_sspec ${SANA2_DEV_SPECS})
         string(REPLACE ":" ";" _sparts "${_sspec}")
@@ -739,6 +759,166 @@ if(BUILD_M68K_OS)
         )
         list(APPEND REDIR_DEV_DEPS "${_sout}")
     endforeach()
+    # Virtual/recoverable block devices (diskimage, fmsdisk, adf, statram, vdisk)
+    set(DISKIMAGE_DEV_SPECS
+        "diskimage:0"
+        "fmsdisk:0"
+        "adf:0"
+        "statram:1"
+        "vdisk:1"
+    )
+    foreach(_dispec ${DISKIMAGE_DEV_SPECS})
+        string(REPLACE ":" ";" _diparts "${_dispec}")
+        list(GET _diparts 0 _dipfx)
+        list(GET _diparts 1 _diram)
+        set(_dielf "${REDIR_DEVS_DIR}/${_dipfx}.elf")
+        set(_diout "${REDIR_DEVS_DIR}/${_dipfx}.device")
+        add_custom_command(
+            OUTPUT "${_diout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DDI_BASE_NAME=${_dipfx}
+                    -DDI_IS_RAMDISK=${_diram}
+                    ${CMAKE_SOURCE_DIR}/devs/diskimage_dev.c -lgcc -o "${_dielf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_dielf}" "${_diout}"
+            DEPENDS devs/diskimage_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_diout}")
+    endforeach()
+    # SCSI/IDE/ATAPI/CF/Floppy proxy devices
+    set(SCSI_COMPAT_DEV_SPECS
+        "atapi:cd.device"
+        "ide:scsi.device"
+        "cybppc:scsi.device"
+        "cyberscsi:scsi.device"
+        "blizzppc:scsi.device"
+        "z3scsi:scsi.device"
+        "omniscsi:scsi.device"
+        "oktagon:scsi.device"
+        "cfd:scsi.device"
+        "compactflash:scsi.device"
+        "uaehf:scsi.device"
+        "uaescsi:scsi.device"
+        "aic78xx:scsi.device"
+        "pcisata:ahci.device"
+        "hackdisk:trackdisk.device"
+        "catweasel:trackdisk.device"
+    )
+    foreach(_scspec ${SCSI_COMPAT_DEV_SPECS})
+        string(REPLACE ":" ";" _scparts "${_scspec}")
+        list(GET _scparts 0 _scpfx)
+        list(GET _scparts 1 _scback)
+        set(_scelf "${REDIR_DEVS_DIR}/${_scpfx}.elf")
+        set(_scout "${REDIR_DEVS_DIR}/${_scpfx}.device")
+        add_custom_command(
+            OUTPUT "${_scout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSCSI_BASE_NAME=${_scpfx}
+                    -DSCSI_BACKEND=${_scback}
+                    -DSCSI_NSD_TYPE=5U
+                    ${CMAKE_SOURCE_DIR}/devs/scsi_compat_dev.c -lgcc -o "${_scelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_scelf}" "${_scout}"
+            DEPENDS devs/scsi_compat_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_scout}")
+    endforeach()
+    # Serial & Hayes modem compatibility devices
+    set(SERIAL_COMPAT_DEV_SPECS
+        "8n1:serial.device:1"
+        "artser:serial.device:1"
+        "baudbandit:serial.device:1"
+        "v34ser:serial.device:1"
+        "duart:serial.device:1"
+        "gvpser:serial.device:1"
+        "pciserial:serial.device:1"
+        "modem0:telser.device:0"
+        "dialer:telser.device:0"
+    )
+    foreach(_srspec ${SERIAL_COMPAT_DEV_SPECS})
+        string(REPLACE ":" ";" _srparts "${_srspec}")
+        list(GET _srparts 0 _srpfx)
+        list(GET _srparts 1 _srback)
+        list(GET _srparts 2 _srring)
+        set(_srelf "${REDIR_DEVS_DIR}/${_srpfx}.elf")
+        set(_srout "${REDIR_DEVS_DIR}/${_srpfx}.device")
+        add_custom_command(
+            OUTPUT "${_srout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSER_BASE_NAME=${_srpfx}
+                    -DSER_BACKEND=${_srback}
+                    -DSER_USE_RING=${_srring}
+                    ${CMAKE_SOURCE_DIR}/devs/serial_compat_dev.c -lgcc -o "${_srelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_srelf}" "${_srout}"
+            DEPENDS devs/serial_compat_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_srout}")
+    endforeach()
+    # Parallel & network printer compatibility devices
+    set(PARALLEL_COMPAT_DEV_SPECS
+        "pciparallel:parallel.device:12"
+        "pit:parallel.device:12"
+        "fastpar:parallel.device:12"
+        "netprinter:lpr.device:10"
+    )
+    foreach(_prspec ${PARALLEL_COMPAT_DEV_SPECS})
+        string(REPLACE ":" ";" _prparts "${_prspec}")
+        list(GET _prparts 0 _prpfx)
+        list(GET _prparts 1 _prback)
+        list(GET _prparts 2 _prnsd)
+        set(_prelf "${REDIR_DEVS_DIR}/${_prpfx}.elf")
+        set(_prout "${REDIR_DEVS_DIR}/${_prpfx}.device")
+        add_custom_command(
+            OUTPUT "${_prout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DPAR_BASE_NAME=${_prpfx}
+                    -DPAR_BACKEND=${_prback}
+                    -DPAR_NSD_TYPE=${_prnsd}U
+                    ${CMAKE_SOURCE_DIR}/devs/parallel_compat_dev.c -lgcc -o "${_prelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_prelf}" "${_prout}"
+            DEPENDS devs/parallel_compat_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_prout}")
+    endforeach()
+    # Specialized Aminet devices (eaudio, mpeg, tape, newmouse, ipc, poseidon)
+    set(SPECIAL_DEV_SPECS
+        "eaudio:1"
+        "mpeg:2"
+        "tape:3"
+        "newmouse:4"
+        "ipc:5"
+        "poseidon:6"
+    )
+    foreach(_spspec ${SPECIAL_DEV_SPECS})
+        string(REPLACE ":" ";" _spparts "${_spspec}")
+        list(GET _spparts 0 _sppfx)
+        list(GET _spparts 1 _spkind)
+        set(_spelf "${REDIR_DEVS_DIR}/${_sppfx}.elf")
+        set(_spout "${REDIR_DEVS_DIR}/${_sppfx}.device")
+        add_custom_command(
+            OUTPUT "${_spout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSPEC_BASE_NAME=${_sppfx}
+                    -DSPEC_KIND=${_spkind}
+                    ${CMAKE_SOURCE_DIR}/devs/special_dev.c -lgcc -o "${_spelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_spelf}" "${_spout}"
+            DEPENDS devs/special_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_spout}")
+    endforeach()
     set(PORT_REDIR_TEST ${CMAKE_BINARY_DIR}/port_redir_test)
     add_custom_command(
         OUTPUT ${PORT_REDIR_TEST}
@@ -746,7 +926,14 @@ if(BUILD_M68K_OS)
                 ${PORT_REDIR_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
         DEPENDS tests/amigados_arexx/mk_port_redir_test.py ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
     )
-    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF})
+    set(AMINET_DEV_HANDLER_TEST ${CMAKE_BINARY_DIR}/aminet_dev_handler_test)
+    add_custom_command(
+        OUTPUT ${AMINET_DEV_HANDLER_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_dev_handler_test.py
+                ${AMINET_DEV_HANDLER_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
+        DEPENDS tests/amigados_arexx/mk_aminet_dev_handler_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+    )
+    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF})
     set(GLIBC_TEST_DEPS "")
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
         set(GLT_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glibc_compliance_test.c)
@@ -1675,7 +1862,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

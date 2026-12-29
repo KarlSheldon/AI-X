@@ -360,7 +360,7 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test", "port_redir_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test", "port_redir_test", "aminet_dev_handler_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
@@ -451,7 +451,21 @@ def main():
             with open(os.path.join(amissl_certs, "ca-bundle.crt"), "w") as f:
                 f.write("")
         for drv_name, drv_handler in [("TCP", "L:TCP-Handler"), ("INET", "L:Inet-Handler"),
-                                      ("SSL", "L:SSL-Handler"), ("TLS", "L:TLS-Handler")]:
+                                      ("SSL", "L:SSL-Handler"), ("TLS", "L:TLS-Handler"),
+                                      ("UDP", "L:UDP-Handler"), ("PROC", "L:Proc-Handler"),
+                                      ("SYSLOG", "L:Syslog-Handler"), ("DBG", "L:Debug-Handler"),
+                                      ("HASH", "L:Hash-Handler"), ("B64", "L:Base64-Handler"),
+                                      ("SORT", "L:Sort-Handler"), ("CRYPT", "L:Crypt-Handler"),
+                                      ("XFH", "L:XFH-Handler"), ("GZ", "L:GZip-Handler"),
+                                      ("ARC", "L:ARC-Handler"), ("TAR", "L:TAR-Handler"),
+                                      ("TAPE", "L:Tape-Handler"), ("TEE", "L:Tee-Handler"),
+                                      ("BLA", "L:BLA-Handler"), ("CMD", "L:CMD-Handler"),
+                                      ("TIME", "L:Time-Handler"), ("EMPTY", "L:Empty-Handler"),
+                                      ("NULL", "L:Null-Handler"), ("NPAR", "L:NPAR-Handler"),
+                                      ("WEBDAV", "L:WebDAV-Handler"), ("PLAY", "L:Play-Handler"),
+                                      ("PLOT", "L:Plot-Handler"), ("PSPRT", "L:PsPrt-Handler"),
+                                      ("TTY", "L:TTY-Handler"), ("STDIO", "L:StdIO-Handler"),
+                                      ("RAWDISK", "L:RawDisk-Handler"), ("DBOX", "L:DropBox-Handler")]:
             with open(os.path.join(dd_dir, drv_name), "w") as f:
                 f.write(f"Handler = {drv_handler}\nStackSize = 16384\nPriority = 5\nGlobVec = -1\n")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))

@@ -262,6 +262,10 @@ static void resolve_dos_path(const char *in, char *out, size_t sz) {
     vfs_translate_path(in, g_cwd, out, sz);
 }
 
+void dos_resolve_path(const char *in, char *out, size_t sz) {
+    resolve_dos_path(in, out, sz);
+}
+
 static void dos_posix_to_amiga(const char *px, char *out, size_t sz) {
     if (!out || sz == 0) return;
     if (!px || !px[0]) { k68_strncpy(out, "SYS:", sz - 1); out[sz - 1] = '\0'; return; }
@@ -1149,14 +1153,15 @@ static BPTR dos_volume_bptr_for_path(const char *px);
 
 BPTR dos_Lock(const char *name, LONG mode) {
     if (!g_locks) dos_lib_init();
-    int is_root = dos_ext_is_root_path(name);
+    int vdir_kind = dos_ext_is_vdir_path(name);
     char px[192];
     fs_stat_t st;
-    if (is_root) {
-        k68_strcpy(px, "ROOT:");
+    if (vdir_kind) {
+        k68_strncpy(px, (vdir_kind == 1) ? "ROOT:" : ((vdir_kind == 2) ? "PROC:" : name), sizeof(px) - 1);
+        px[sizeof(px) - 1] = '\0';
         k68_memset(&st, 0, sizeof(st));
         st.mode = FS_MODE_IFDIR | 0555U;
-        st.ino = 0x726F6F74U;
+        st.ino = (vdir_kind == 1) ? 0x726F6F74U : ((vdir_kind == 2) ? 0x70726F63U : 0x61726368U);
     } else {
         const char *target = name;
         char rvol[192];
@@ -1187,13 +1192,13 @@ BPTR dos_Lock(const char *name, LONG mode) {
             k68_memset(lk, 0, sizeof(*lk));
             lk->magic = 0x444C4B31U;
             lk->in_use = 1;
-            lk->is_root = is_root;
+            lk->is_root = vdir_kind;
             lk->mode = mode;
             extern APTR dos_GetFileSysTask(void);
             lk->fl_Key = (LONG)(st.ino ? st.ino : (uint32_t)(i + 1));
             lk->fl_Access = mode;
             lk->fl_Task = (struct MsgPort *)dos_GetFileSysTask();
-            lk->fl_Volume = is_root ? 0 : dos_volume_bptr_for_path(px);
+            lk->fl_Volume = vdir_kind ? 0 : dos_volume_bptr_for_path(px);
             k68_strncpy(lk->path, px, sizeof(lk->path) - 1);
             dos_set_ioerr(0);
             return MKBADDR(lk);
@@ -1277,15 +1282,17 @@ BOOL dos_Examine(BPTR lock_b, APTR fib_p) {
     if (!lk || !fib_p) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
     fs_stat_t st;
     if (lk->is_root) {
+        const char *vn = (lk->is_root == 1) ? "ROOT" : ((lk->is_root == 2) ? "PROC" : "ARC");
+        uint32_t vino = (lk->is_root == 1) ? 0x726F6F74U : ((lk->is_root == 2) ? 0x70726F63U : 0x61726368U);
         k68_memset(&st, 0, sizeof(st));
         st.mode = FS_MODE_IFDIR | 0555U;
-        st.ino = 0x726F6F74U;
-        fill_fib_from_stat((uint8_t *)fib_p, "ROOT", &st, 0x726F6F74U);
+        st.ino = vino;
+        fill_fib_from_stat((uint8_t *)fib_p, vn, &st, vino);
         if (lk->entries) { k68_free(lk->entries); lk->entries = NULL; }
         lk->ent_count = 0; lk->ent_idx = 0;
         fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
         if (ents) {
-            int n = dos_ext_root_fill_entries(ents, 512);
+            int n = dos_ext_vdir_fill_entries(lk->path, ents, 512);
             if (n > 0) { lk->entries = ents; lk->ent_count = n; }
             else k68_free(ents);
         }
@@ -1321,7 +1328,8 @@ BOOL dos_ExNext(BPTR lock_b, APTR fib_p) {
     fs_stat_t st;
     k68_memset(&st, 0, sizeof(st));
     if (lk->is_root) {
-        st.mode = FS_MODE_IFDIR | 0555U;
+        st.mode = e->is_dir ? (FS_MODE_IFDIR | 0555U) : (FS_MODE_IFREG | 0444U);
+        st.size = e->size;
         st.ino = e->ino;
         fill_fib_from_stat((uint8_t *)fib_p, e->name, &st, e->ino);
         dos_set_ioerr(0);

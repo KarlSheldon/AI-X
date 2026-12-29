@@ -226,6 +226,8 @@ static int out_str_to_file_or_con(const char *to_path, const char *buf, uint32_t
 
 /* ==================== Dir ==================== */
 extern int dos_ext_is_root_path(const char *name);
+extern int dos_ext_is_vdir_path(const char *name);
+extern int dos_ext_vdir_fill_entries(const char *path, fs_dirent_t *ents, int max_ents);
 #ifndef ACCESS_READ
 #define ACCESS_READ (-2L)
 #endif
@@ -894,6 +896,22 @@ int dcmd_list(const char *args) {
                 o.pat_buf = pbuf;
                 list_walk(d, &o, 0);
                 o.pat_buf = saved;
+            } else if (dos_ext_is_vdir_path(spec)) {
+                fs_dirent_t *vents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 256);
+                if (vents) {
+                    int vn = dos_ext_vdir_fill_entries(spec, vents, 256);
+                    if (!o.nohead && !o.lfmt && !o.quick) kcon_printf("Directory \"%s\"\n", spec);
+                    for (int vi = 0; vi < vn; vi++) {
+                        list_ent_t le;
+                        k68_memset(&le, 0, sizeof(le));
+                        le.d = vents[vi];
+                        le.st.mode = vents[vi].is_dir ? (FS_MODE_IFDIR | 0555U) : (FS_MODE_IFREG | 0444U);
+                        le.st.size = vents[vi].size;
+                        le.st.ino  = vents[vi].ino;
+                        list_print_one(spec, &le, &o);
+                    }
+                    k68_free(vents);
+                }
             } else {
                 char r[256]; dos_resolve_rel(spec, r, sizeof(r));
                 fs_stat_t st;
