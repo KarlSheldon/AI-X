@@ -2388,7 +2388,7 @@ static uint32_t ofile_poll_events(ofile_t *of) {
             return (uint32_t)usock_poll_events(of->sock_id);
         case OF_TTY: {
             uint32_t ev = 0x0004U; /* POLLOUT */
-            if (g_tty_lpos < g_tty_llen || kcon_has_key()) ev |= 0x0001U;
+            if ((of->aux_idx == 0 && kcon_input_active()) || g_tty_lpos < g_tty_llen || kcon_has_key()) ev |= 0x0001U;
             return ev;
         }
         case OF_PTY_MASTER: {
@@ -5443,17 +5443,19 @@ static int32_t do_write_ofile(proc_t *p, ofile_t *of, uint32_t buf_uva, uint32_t
     if (of->kind == OF_DEV_FULL) return -ENOSPC;
     if (of->kind == OF_DEV_NULL || of->kind == OF_DEV_ZERO || of->kind == OF_DEV_URANDOM) return (int32_t)len;
     if (of->kind == OF_TTY) {
+        bool is_stderr = (of->aux_idx == 2);
         char io[256];
         uint32_t done = 0;
         while (done < len) {
             uint32_t ch = (len - done) < 256U ? (len - done) : 256U;
             if (u_copy_from(p, io, buf_uva + done, ch) != 0) return -EFAULT;
             for (uint32_t i = 0; i < ch; i++) {
-                if ((g_tty_oflag & L_OPOST) && (g_tty_oflag & L_ONLCR) && io[i] == '\n') {
-                    kcon_putc('\n');
-                } else {
-                    kcon_putc(io[i]);
+                char outc = io[i];
+                if ((g_tty_oflag & L_OPOST) && (g_tty_oflag & L_ONLCR) && outc == '\n') {
+                    outc = '\n';
                 }
+                if (is_stderr) kcon_putc_direct(outc);
+                else kcon_putc(outc);
             }
             done += ch;
         }
@@ -8112,6 +8114,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 break;
             }
             if (of->kind != OF_TTY) { res = -ENOTTY; break; }
+            if (((d1 == 0 || of->aux_idx == 0) && kcon_input_active()) ||
+                ((d1 == 1 || of->aux_idx == 1) && kcon_capture_active())) {
+                res = -ENOTTY;
+                break;
+            }
             if (d2 == L_TCGETS) {
                 uint8_t tio[36]; k68_memset(tio, 0, sizeof(tio));
                 wr_be32(tio + 0,  g_tty_iflag);
@@ -13364,7 +13371,11 @@ static int elf32_m68k_spawn_slot(const char *path, int argc, char **argv) {
     fd_table_t *ft = proc_fdtbl(p);
     for (int fd = 0; fd < 3; fd++) {
         int o = ofile_alloc(OF_TTY);
-        if (o >= 0) { g_ofiles[o].flags = L_O_RDWR; ft->fds[fd] = (int16_t)o; }
+        if (o >= 0) {
+            g_ofiles[o].flags = L_O_RDWR;
+            g_ofiles[o].aux_idx = fd;
+            ft->fds[fd] = (int16_t)o;
+        }
     }
 
     char *def_argv[1] = { px };

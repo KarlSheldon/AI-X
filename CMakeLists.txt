@@ -699,6 +699,83 @@ if(BUILD_M68K_OS)
         set(GLIBC_TEST_DEPS ${GLT_STATIC} ${GLT_DYN} ${GLT_PLUGIN_SO})
         list(APPEND GUEST_TEST_DEPS ${GLIBC_TEST_DEPS})
     endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libxml2.so.2")
+        find_program(M68K_SYSLIB_CXX m68k-linux-gnu-g++ REQUIRED)
+        set(SL_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+        set(SL_CPP_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_cpp_stdlib.cpp)
+        set(SL_COMP_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_compression.c)
+        set(SL_TLS_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_tls_crypto.c)
+        set(SL_XML_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_libxml2.c)
+
+        set(SL_LIBSTDCXX ${CMAKE_BINARY_DIR}/test_libstdcxx)
+        set(SL_LIBCXX ${CMAKE_BINARY_DIR}/test_libcxx)
+        set(SL_COMP ${CMAKE_BINARY_DIR}/test_compression)
+        set(SL_OSSL ${CMAKE_BINARY_DIR}/test_openssl)
+        set(SL_LRSSL ${CMAKE_BINARY_DIR}/test_libressl)
+        set(SL_GNUTLS ${CMAKE_BINARY_DIR}/test_gnutls)
+        set(SL_XML2 ${CMAKE_BINARY_DIR}/test_libxml2)
+
+        set(SL_COMMON_FLAGS -m68060 -O2 --sysroot=${SL_SYSROOT}
+            -B${SL_SYSROOT}/usr/lib -L${SL_SYSROOT}/usr/lib -L${SL_SYSROOT}/lib
+            -Wl,-rpath-link,${SL_SYSROOT}/lib -Wl,-rpath-link,${SL_SYSROOT}/usr/lib)
+
+        add_custom_command(
+            OUTPUT ${SL_LIBSTDCXX}
+            COMMAND ${M68K_SYSLIB_CXX} -std=c++23 ${SL_COMMON_FLAGS}
+                    ${SL_CPP_SRC} -lpthread -latomic -o ${SL_LIBSTDCXX}
+            DEPENDS ${SL_CPP_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${SL_LIBCXX}
+            COMMAND ${M68K_SYSLIB_CXX} -std=c++20 ${SL_COMMON_FLAGS}
+                    -nostdinc++ -isystem ${SL_SYSROOT}/usr/include/c++/v1
+                    ${SL_CPP_SRC}
+                    -nodefaultlibs -lc++ -lc++abi -lpthread -latomic -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc
+                    -o ${SL_LIBCXX}
+            DEPENDS ${SL_CPP_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${SL_COMP}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    ${SL_COMP_SRC} -lz -lzstd -llzma -lpthread -o ${SL_COMP}
+            DEPENDS ${SL_COMP_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${SL_OSSL}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    -DTEST_OPENSSL ${SL_TLS_SRC}
+                    -lssl -lcrypto -lz -lpthread -latomic -o ${SL_OSSL}
+            DEPENDS ${SL_TLS_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${SL_LRSSL}
+            COMMAND ${M68K_GCC} -m68060 -O2 --sysroot=${SL_SYSROOT}
+                    -B${SL_SYSROOT}/usr/lib
+                    -I${SL_SYSROOT}/usr/libressl/include
+                    -L${SL_SYSROOT}/usr/libressl/lib -L${SL_SYSROOT}/lib
+                    -Wl,-rpath-link,${SL_SYSROOT}/lib
+                    -DTEST_LIBRESSL ${SL_TLS_SRC}
+                    -ltls -lssl -lcrypto -lpthread -o ${SL_LRSSL}
+            DEPENDS ${SL_TLS_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${SL_GNUTLS}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    -DTEST_GNUTLS ${SL_TLS_SRC}
+                    -lgnutls -lgnutls-openssl -lpthread -o ${SL_GNUTLS}
+            DEPENDS ${SL_TLS_SRC}
+        )
+        add_custom_command(
+            OUTPUT ${SL_XML2}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    -I${SL_SYSROOT}/usr/include/libxml2
+                    ${SL_XML_SRC} -lxml2 -lz -llzma -lm -lpthread -o ${SL_XML2}
+            DEPENDS ${SL_XML_SRC}
+        )
+        list(APPEND GUEST_TEST_DEPS
+            ${SL_LIBSTDCXX} ${SL_LIBCXX} ${SL_COMP}
+            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2})
+    endif()
     add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
 
     # Clean-room NDK runtime libraries (Hunk & POSIX-hybrid) + m68k FlexCat/elf2hunk + SYS:NDK stage

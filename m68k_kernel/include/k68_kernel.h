@@ -194,8 +194,10 @@ void kcon_capture_push(char *buf, size_t cap, size_t *out_len, int discard_only)
 void kcon_capture_pop(void);
 void kcon_input_push(const char *buf, size_t len);
 void kcon_input_pop(void);
+int  kcon_capture_active(void);
 int  kcon_input_active(void);
 int  kcon_input_read_all(char *out, size_t cap, size_t *out_len);
+void kcon_putc_direct(char c);
 
 /* Exec Core Lists, Ports, Messages, Libraries, Devices */
 void exec_init(void);

@@ -2086,7 +2086,7 @@ static int dos_wants_gnu_binary(const char *cmd, const char *args) {
         return 0;
     }
     if (kcon_input_active()) {
-        static const char k_filters[] = "cat grep sort join md5sum diff cmp ed more";
+        static const char k_filters[] = "cat grep sort join md5sum diff cmp ed more xz unxz xzcat zstd unzstd zstdcat gzip gunzip zcat bzip2 bunzip2 bzcat";
         if (in_word_list(k_filters, cmd)) return 1;
     }
     return 0;

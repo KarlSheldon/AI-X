@@ -392,7 +392,9 @@ def main():
                 copied_rd += 1
             print(f"[mkusbimg] Staged {copied_rd} on-disk 68k Hunk .device driver(s) in SYS:Devs/")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
-        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so"]:
+        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so",
+                   "test_libstdcxx", "test_libcxx", "test_compression",
+                   "test_openssl", "test_libressl", "test_gnutls", "test_libxml2"]:
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
