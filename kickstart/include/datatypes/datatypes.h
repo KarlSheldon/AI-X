@@ -354,4 +354,63 @@ int dt_decode_linux_doc   (const UBYTE *data, ULONG len, const char *name, dt_ob
 /* PC/UNIX archive extraction hook */
 int dt_pcunix_arc_extract (const UBYTE *d, ULONG len, const char *name_hint, const char *dest_dir, int *out_files);
 
+/* Clean-room Aminet util/dtype DataTypes v47.5 (kickstart/libs/dt_aminet_gfx.c) - 32 decoders */
+int dt_decode_faxx        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_deep        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rgfx        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rgbx        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_yuvn        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_nail        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_iffpbm      (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_reko        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_psd         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dds         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_sunraster   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_sgi         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_qrt         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_msp         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wbmp        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_zxscr       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_riscossprite(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ql          (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_palmimg     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pcd         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_jp2         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_avif        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_heic        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_jxl         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cr2         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wpg         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_bescreen    (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dxf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_xfig        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_amf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_postscript  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_vtx         (const UBYTE *data, ULONG len, dt_object_t *out);
+
+/* Clean-room Aminet util/dtype DataTypes v47.5 (kickstart/libs/dt_aminet_media.c) - 22 decoders */
+int dt_decode_qoa         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wavpack     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_amr         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_aac         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_bonk        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_aud         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_smp         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_tx16w       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_hsn         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_macsnd      (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rsnd        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cdxl        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_film        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mng         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dfa         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_binary      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_directory   (const char *path, dt_object_t *out);
+int dt_decode_docdt       (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_lzx         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_catalog     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ttf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_script      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_lzx_extract        (const UBYTE *d, ULONG len, const char *dest_dir, int *out_files);
+
 #endif

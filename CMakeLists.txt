@@ -99,6 +99,8 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/datatypes_web.c
         kickstart/libs/dt_retro_platforms.c
         kickstart/libs/dt_pc_unix_platforms.c
+        kickstart/libs/dt_aminet_gfx.c
+        kickstart/libs/dt_aminet_media.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c
@@ -388,6 +390,8 @@ if(BUILD_M68K_OS)
         kickstart/libs/datatypes_web.c
         kickstart/libs/dt_retro_platforms.c
         kickstart/libs/dt_pc_unix_platforms.c
+        kickstart/libs/dt_aminet_gfx.c
+        kickstart/libs/dt_aminet_media.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c

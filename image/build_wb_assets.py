@@ -845,7 +845,7 @@ def main():
             f.write(f"#!AMIGACMD {rn}\n$VER: {rn} 36.23 (25.12.2026) AmigaOS68k Clean-Room\n")
         os.chmod(rp, 0o755)
 
-    # 5. DataType descriptors in SYS:Devs/DataTypes/ (v47.4: 113 registered DataTypes)
+    # 5. DataType descriptors in SYS:Devs/DataTypes/ (v47.5: 171+ registered DataTypes)
     _dt_v474 = {
         "ACBM", "AmigaIcon", "FTXT", "MOD", "16SV", "DMS", "XPK", "Hunk", "AmigaFont", "SMUS",
         "DEGAS", "NEO", "GEMIMG", "YM", "AtariST", "ATR", "TOS", "AtariARC",
@@ -855,16 +855,26 @@ def main():
         "TIFF", "CUR", "WMF", "PE", "OLE2", "WinMeta", "VHD",
         "XPM", "ELF", "DEB", "RPM", "CPIO", "ZSTD", "LinuxDoc",
     }
+    _dt_v475 = {
+        "MAUD", "HEAD", "WORD", "PREF", "IFF",
+        "FAXX", "DEEP", "RGFX", "RGBX", "YUVN", "NAIL", "IFFPBM", "REKO",
+        "PSD", "DDS", "SunRaster", "SGI", "QRT", "MSP", "WBMP", "ZXSCR",
+        "RISCOSSprite", "QL", "PalmIMG", "PCD", "JP2", "AVIF", "HEIC", "JXL",
+        "CR2", "WPG", "BeScreen", "DXF", "XFig", "AMF", "PostScript", "VTX",
+        "QOA", "WavPack", "AMR", "AAC", "Bonk", "AUD", "SMP", "TX16W",
+        "HSN", "MacSND", "RSND", "CDXL", "FILM", "MNG", "DFA",
+        "Binary", "Directory", "DocDT", "LZX", "Catalog", "TTF", "Script",
+    }
     for dt in ["ILBM", "PNG", "BMP", "JPEG", "GIF", "WEBP", "TGA", "PNM", "QOI", "ICO",
                "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU", "MIDI",
                "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
                "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG",
                "HTML", "CSS", "JavaScript", "JSON", "XML", "SVG", "WOFF", "WOFF2", "Ogg",
                "WebM", "Brotli", "WASM", "MHTML",
-               "Markdown", "Office", "SQLite", "CSV", "YAML"] + sorted(_dt_v474):
+               "Markdown", "Office", "SQLite", "CSV", "YAML"] + sorted(_dt_v474) + sorted(_dt_v475):
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
-            ver = "47.4" if dt in _dt_v474 else ("47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2")
-            f.write(f"DATATYPE={dt}\nVERSION={ver}\n$VER: {dt} {ver} (25.12.2026)\n")
+            ver = "47.5" if dt in _dt_v475 else ("47.4" if dt in _dt_v474 else ("47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2"))
+            f.write(f"DATATYPE={dt}\nVERSION={ver}\n$VER: {dt} {ver} (29.12.2026)\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
 
@@ -1596,7 +1606,7 @@ def main():
         with open(os.path.join(help_dir, f"{hcmd}.help"), "w") as f:
             f.write(f"NAME\n  {hcmd}\n\nFORMAT\n  {hcmd} {fmt}\n\nDESCRIPTION\n  {desc}\n\nEXAMPLE\n  {ex}\n")
 
-    # 5e. Classes (all 120 DataTypes incl. cross-platform + all 39/39 ReAction/BOOPSI classes)
+    # 5e. Classes (all DataTypes incl. cross-platform + Aminet util/dtype v47.5 + all 39/39 ReAction/BOOPSI classes)
     _dt_cls_v474 = {
         "acbm", "amigaicon", "ftxt", "mod", "16sv", "dms", "xpk", "hunk", "amigafont", "smus",
         "degas", "neo", "gemimg", "ym", "atarist", "atr", "tos", "atariarc",
@@ -1606,6 +1616,16 @@ def main():
         "tiff", "cur", "wmf", "pe", "ole2", "winmeta", "vhd",
         "xpm", "elf", "deb", "rpm", "cpio", "zstd", "linuxdoc",
     }
+    _dt_cls_v475 = {
+        "maud", "head", "word", "pref", "iff",
+        "faxx", "deep", "rgfx", "rgbx", "yuvn", "nail", "iffpbm", "reko",
+        "psd", "dds", "sunraster", "sgi", "qrt", "msp", "wbmp", "zxscr",
+        "riscossprite", "ql", "palmimg", "pcd", "jp2", "avif", "heic", "jxl",
+        "cr2", "wpg", "bescreen", "dxf", "xfig", "amf", "postscript", "vtx",
+        "qoa", "wavpack", "amr", "aac", "bonk", "aud", "smp", "tx16w",
+        "hsn", "macsnd", "rsnd", "cdxl", "film", "mng", "dfa",
+        "binary", "directory", "docdt", "lzx", "catalog", "ttf", "script",
+    }
     for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "webp", "tga", "pnm", "qoi", "ico",
                  "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au", "midi",
                  "anim", "animation", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
@@ -1613,10 +1633,10 @@ def main():
                  "html", "css", "js", "json", "xml", "svg", "woff", "woff2", "ogg",
                  "webm", "brotli", "wasm", "mhtml",
                  "markdown", "office", "sqlite", "csv", "yaml",
-                 "picture", "sound", "text", "movie", "archive", "diskimage"] + sorted(_dt_cls_v474):
+                 "picture", "sound", "text", "movie", "archive", "diskimage"] + sorted(_dt_cls_v474) + sorted(_dt_cls_v475):
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
-            ver = "47.4" if dt_c in _dt_cls_v474 else ("47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2")
-            f.write(f"$VER: {dt_c}.datatype {ver} (25.12.2026) ROM-resident\n")
+            ver = "47.5" if dt_c in _dt_cls_v475 else ("47.4" if dt_c in _dt_cls_v474 else ("47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2"))
+            f.write(f"$VER: {dt_c}.datatype {ver} (29.12.2026) ROM-resident\n")
     for gc in [
         "button", "checkbox", "chooser", "clicktab", "colorwheel", "datebrowser",
         "fuelgauge", "getcolor", "getfile", "getfont", "getscreenmode", "gradientslider",
@@ -1659,7 +1679,7 @@ def main():
         ("mmu.library", "46.15"), ("version.library", "47.3"), ("workbench.library", "47.10"),
         ("expansion.library", "47.1"), ("dtclass.library", "47.3"), ("resource.library", "47.1"),
         ("icon.library", "47.4"), ("diskfont.library", "47.3"), ("bullet.library", "47.1"),
-        ("datatypes.library", "47.3"), ("asl.library", "47.2"), ("gadtools.library", "47.2"),
+        ("datatypes.library", "47.5"), ("asl.library", "47.2"), ("gadtools.library", "47.2"),
         ("commodities.library", "47.2"), ("amigaguide.library", "47.1"), ("locale.library", "47.2"),
         ("keymap.library", "47.1"), ("iffparse.library", "47.1"), ("rexxsyslib.library", "47.1"),
         ("rexxsupport.library", "34.2"), ("rexxmathlib.library", "1.31"),
@@ -2860,6 +2880,130 @@ def main():
                 "image_cache_mb: 4\n"
                 "js_runtime: quickjs-bounded\n"
                 "schemes: [http, https, ftp, irc, telnet, github, gdrive, about]\n")
+    # Aminet util/dtype v47.5 realistic sample files in SYS:Samples/AminetDT/
+    adt_dir = os.path.join(sys_dir, "Samples", "AminetDT")
+    os.makedirs(adt_dir, exist_ok=True)
+    # 1. spectrum.scr (6912B ZX Spectrum 256x192 colorful checkerboard + attributes)
+    _scr = bytearray(6912)
+    for _y in range(192):
+        _row_addr = ((_y & 0xC0) << 5) | ((_y & 0x07) << 8) | ((_y & 0x38) << 2)
+        for _cx in range(32):
+            _scr[_row_addr + _cx] = 0xAA if ((_y // 8 + _cx) & 1) else 0x55
+    for _cy in range(24):
+        for _cx in range(32):
+            _ink = ((_cx + _cy) % 6) + 1
+            _scr[6144 + _cy * 32 + _cx] = 0x40 | _ink
+    with open(os.path.join(adt_dir, "spectrum.scr"), "wb") as f:
+        f.write(_scr)
+    # 2. drawing.dxf (AutoCAD DXF schematic)
+    with open(os.path.join(adt_dir, "drawing.dxf"), "w") as f:
+        f.write("0\nSECTION\n2\nENTITIES\n"
+                "0\nLINE\n62\n4\n10\n20\n20\n20\n11\n300\n21\n20\n"
+                "0\nLINE\n62\n4\n10\n300\n20\n20\n11\n300\n21\n220\n"
+                "0\nLINE\n62\n4\n10\n300\n20\n220\n11\n20\n21\n220\n"
+                "0\nLINE\n62\n4\n10\n20\n20\n220\n11\n20\n21\n20\n"
+                "0\nCIRCLE\n62\n2\n10\n160\n20\n120\n40\n65\n"
+                "0\nLINE\n62\n1\n10\n60\n20\n60\n11\n260\n21\n180\n"
+                "0\nENDSEC\n0\nEOF\n")
+    # 3. teletext.vtx (40x24 Viewdata / Teletext page with mosaic & color codes)
+    _vtx = bytearray(b" " * (40 * 24))
+    def _vrow(_r, _s):
+        _b = _s.encode("latin1")[:40]
+        _vtx[_r * 40:_r * 40 + len(_b)] = _b
+    _vrow(0, "\x03 P100  AMIGAOS68K TELETEXT  29 DEC 2026")
+    _vrow(2, "\x06\x1D\x04 AMINET DATATYPES v47.5 - 171 TYPES! ")
+    _vrow(4, "\x13" + "\x7F" * 38)
+    _vrow(6, "\x07 ALL 273 AMINET UTIL/DTYPE FORMATS")
+    _vrow(8, "\x02 + IFF: FAXX DEEP RGFX RGB8 YUVN PBM")
+    _vrow(10, "\x05 + GFX: PSD DDS SGI SUN QRT WBMP SCR")
+    _vrow(12, "\x06 + SND: QOA WV AMR AAC AUD SMP TX16W")
+    _vrow(14, "\x03 + ANM: CDXL FILM MNG/JNG DFA")
+    _vrow(16, "\x01 + SYS: BINARY DIR LZX CTLG TTF DXF")
+    _vrow(18, "\x14" + "\x7F" * 38)
+    _vrow(21, "\x02 FAST  \x03 INDEX  \x06 NEXT  \x01 HELP")
+    with open(os.path.join(adt_dir, "teletext.vtx"), "wb") as f:
+        f.write(_vtx)
+    # 4. deep_art.deep (IFF DEEP 64x48 RGB gradient)
+    _dw, _dh = 64, 48
+    _dbod = bytearray()
+    for _y in range(_dh):
+        for _x in range(_dw):
+            _dbod.extend([_x * 4, _y * 5, 255 - _x * 3])
+    _dgbl = struct.pack(">HHHH", _dw, _dh, 0, 1)
+    _dpel = struct.pack(">I", 3)
+    _deep_sz = 4 + (8 + len(_dgbl)) + (8 + len(_dpel)) + (8 + len(_dbod))
+    with open(os.path.join(adt_dir, "deep_art.deep"), "wb") as f:
+        f.write(b"FORM" + struct.pack(">I", _deep_sz) + b"DEEP" +
+                b"DGBL" + struct.pack(">I", len(_dgbl)) + _dgbl +
+                b"DPEL" + struct.pack(">I", len(_dpel)) + _dpel +
+                b"DBOD" + struct.pack(">I", len(_dbod)) + _dbod)
+    # 5. photo.psd (8BPS 64x48 RGB)
+    _pr, _pg, _pb = bytearray(), bytearray(), bytearray()
+    for _y in range(48):
+        for _x in range(64):
+            _pr.append((_x * 4) & 255)
+            _pg.append((_y * 5) & 255)
+            _pb.append(180)
+    with open(os.path.join(adt_dir, "photo.psd"), "wb") as f:
+        f.write(b"8BPS" + struct.pack(">H6sHIIHH", 1, b"\x00" * 6, 3, 48, 64, 8, 3) +
+                struct.pack(">IIIH", 0, 0, 0, 0) + _pr + _pg + _pb)
+    # 6. texture.dds (DXT1 16x16 compressed texture)
+    _dds_hdr = bytearray(128)
+    _dds_hdr[0:4] = b"DDS "
+    struct.pack_into("<III", _dds_hdr, 4, 124, 0x1007, 16)
+    struct.pack_into("<I", _dds_hdr, 16, 16)
+    struct.pack_into("<II", _dds_hdr, 76, 32, 0x04)
+    _dds_hdr[84:88] = b"DXT1"
+    _dxt_blocks = bytearray()
+    for _by in range(4):
+        for _bx in range(4):
+            _c0 = 0xF800 if ((_bx + _by) & 1) else 0x07E0
+            _c1 = 0x001F
+            _dxt_blocks += struct.pack("<HHI", _c0, _c1, 0x55AA55AA)
+    with open(os.path.join(adt_dir, "texture.dds"), "wb") as f:
+        f.write(_dds_hdr + _dxt_blocks)
+    # 7. tone.qoa (spec-valid QOA audio file, 1 ch 11025Hz 40 samples)
+    _qoa_hdr = b"qoaf" + struct.pack(">I", 40)
+    _qoa_fh = struct.pack(">BBBBHH", 1, 0, 0x2B, 0x11, 40, 8 + 16 + 16)
+    _qoa_lms = struct.pack(">8h", 0, 0, 0, 0, 0, 0, -8192, 16384)
+    _qoa_sl = struct.pack(">Q", (6 << 60) | 0x0123456789ABCDE) * 2
+    with open(os.path.join(adt_dir, "tone.qoa"), "wb") as f:
+        f.write(_qoa_hdr + _qoa_fh + _qoa_lms + _qoa_sl)
+    # 8. clip.cdxl (2-frame Commodore CDXL video + 8-bit PCM audio)
+    _cdxl = bytearray()
+    for _fr in range(2):
+        _cw, _ch, _cp = 32, 24, 2
+        _bpr = ((_cw + 15) >> 4) << 1
+        _cm = struct.pack(">HHHH", 0x000, 0xF44, 0x4F4, 0x44F)
+        _vid = bytes([0xAA if _fr == 0 else 0x55]) * (_bpr * _ch * _cp)
+        _au = bytes([(i * 11) & 255 for i in range(64)])
+        _csz = 32 + len(_cm) + len(_vid) + len(_au)
+        _pan = struct.pack(">BBIII", 0, 0, _csz, 0, _fr) + struct.pack(">HHHHH", _cw, _ch, _cp, len(_cm), len(_au)) + b"\x00" * 8
+        _cdxl += _pan + _cm + _vid + _au
+    with open(os.path.join(adt_dir, "clip.cdxl"), "wb") as f:
+        f.write(_cdxl)
+    # 9. pack.lzx (Amiga LZX archive with 1 stored member)
+    _lzx_pay = b"Hello from Amiga LZX Archive v47.5!\n"
+    _lzx_nm = b"readme.txt"
+    _lzx_eh = bytearray(31)
+    struct.pack_into("<II", _lzx_eh, 2, len(_lzx_pay), len(_lzx_pay))
+    _lzx_eh[11] = 0
+    _lzx_eh[14] = len(_lzx_nm)
+    with open(os.path.join(adt_dir, "pack.lzx"), "wb") as f:
+        f.write(b"LZX\x00" + b"\x00" * 6 + _lzx_eh + _lzx_nm + _lzx_pay)
+    # 10. app.catalog (IFF CTLG locale catalog)
+    _lang = b"english\x00"
+    _s1 = b"Welcome to AmigaOS68k"
+    _s1_pad = _s1 + b"\x00" * ((4 - (len(_s1) & 3)) & 3)
+    _strs = struct.pack(">II", 1, len(_s1)) + _s1_pad
+    _ctlg_sz = 4 + 8 + len(_lang) + 8 + len(_strs)
+    with open(os.path.join(adt_dir, "app.catalog"), "wb") as f:
+        f.write(b"FORM" + struct.pack(">I", _ctlg_sz) + b"CTLG" +
+                b"LANG" + struct.pack(">I", len(_lang)) + _lang +
+                b"STRS" + struct.pack(">I", len(_strs)) + _strs)
+    # 11. dump.rom (Binary hex viewer sample)
+    with open(os.path.join(adt_dir, "dump.rom"), "wb") as f:
+        f.write(b"\x00\x2F\x00\x00\x00\xF8\x00\x40AMIGA68060-ROM\x00\xDE\xAD\xBE\xEF" * 4)
     _pdf_stream = b"BT /F1 12 Tf 72 720 Td (AmigaOS68k AmigaPDF clean-room sample!) Tj ET\n"
     _pdf_objs = [
         b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",

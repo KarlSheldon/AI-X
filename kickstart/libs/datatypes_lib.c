@@ -4,13 +4,10 @@
 #include "libraries/printer_pdf.h"
 #include "devices/midi_api.h"
 
-/* Clean-room AmigaOS datatypes.library v47.4: 113 registered DataTypes
- *   Core/Modern/Web (58): ILBM/PNG/BMP/JPEG/GIF/WebP/TGA/PNM/QOI/ICO/PDF/8SVX/WAV/MP3/MP2/FLAC/AIFF/AU/
- *                         ANIM/AVI/MPG/MP4/ZIP/7Z/GZIP/TAR/LHA/RAR/BZIP2/XZ/LHZ/ADF/ADZ/HDF/ISO/BIN/IMG/
- *                         MIDI/HTML/CSS/JS/JSON/XML/SVG/WOFF/WOFF2/OGG/WebM/Brotli/WASM/MHTML/MD/Office/SQLite/CSV/YAML
- *   Amiga (10), Atari (8), Apple Mac (9), Commodore (7), MS-DOS (7), MS Windows (7), Linux/UNIX (7) */
+/* Clean-room AmigaOS datatypes.library v47.5: 171 registered DataTypes
+ *   Core/Modern/Web (58) + Retro/PC/UNIX (55) + EA IFF-85 (4) + Aminet util/dtype (54) */
 
-#define MAX_DT_TYPES 128
+#define MAX_DT_TYPES 256
 static struct DataType g_dts[MAX_DT_TYPES];
 static int g_dt_cnt = 0;
 
@@ -153,6 +150,61 @@ void datatypes_init(void) {
     reg_dt("IFF WORD Document", "word",       "*.word|*.pw",            GID_DOCUMENT,  MAKE_ID('W','O','R','D')); /* 114 */
     reg_dt("IFF PREF Settings", "pref",       "*.prefs|*.pref",         GID_DOCUMENT,  MAKE_ID('P','R','E','F')); /* 115 */
     reg_dt("IFF LIST/CAT",      "iff",        "*.iff|*.scrap",          GID_DOCUMENT,  MAKE_ID('L','I','S','T')); /* 116 */
+    /* Aminet util/dtype Expansion v47.5 (54 types: 117..170) */
+    reg_dt("IFF FAXX Fax",      "faxx",       "*.fax|*.faxx",           GID_PICTURE,   MAKE_ID('F','A','X','X')); /* 117 */
+    reg_dt("IFF DEEP Image",    "deep",       "*.deep|*.tvpp",          GID_PICTURE,   MAKE_ID('D','E','E','P')); /* 118 */
+    reg_dt("IFF RGFX RTG",      "rgfx",       "*.rgfx",                 GID_PICTURE,   MAKE_ID('R','G','F','X')); /* 119 */
+    reg_dt("IFF RGBN/RGB8",     "rgbx",       "*.rgbn|*.rgb8",          GID_PICTURE,   MAKE_ID('R','G','B','8')); /* 120 */
+    reg_dt("IFF YUVN VLab",     "yuvn",       "*.yuvn|*.yuv",           GID_PICTURE,   MAKE_ID('Y','U','V','N')); /* 121 */
+    reg_dt("IFF NAIL Thumb",    "nail",       "*.nail",                 GID_PICTURE,   MAKE_ID('N','A','I','L')); /* 122 */
+    reg_dt("IFF PBM Chunky",    "iffpbm",     "*.lbm|*.iffpbm",         GID_PICTURE,   MAKE_ID('P','B','M',' ')); /* 123 */
+    reg_dt("REKO Cardset",      "reko",       "*.reko|*.rkp",           GID_PICTURE,   MAKE_ID('R','E','K','O')); /* 124 */
+    reg_dt("Adobe Photoshop",   "psd",        "*.psd",                  GID_PICTURE,   MAKE_ID('P','S','D',' ')); /* 125 */
+    reg_dt("DirectDraw DDS",    "dds",        "*.dds",                  GID_PICTURE,   MAKE_ID('D','D','S',' ')); /* 126 */
+    reg_dt("Sun Raster Image",  "sunraster",  "*.ras|*.sun|*.im8",      GID_PICTURE,   MAKE_ID('S','U','N','R')); /* 127 */
+    reg_dt("SGI Iris RGB",      "sgi",        "*.sgi|*.rgb|*.bw",       GID_PICTURE,   MAKE_ID('S','G','I',' ')); /* 128 */
+    reg_dt("QRT/POV-Ray Image", "qrt",        "*.qrt|*.dis",            GID_PICTURE,   MAKE_ID('Q','R','T',' ')); /* 129 */
+    reg_dt("MS Paint MSP",      "msp",        "*.msp",                  GID_PICTURE,   MAKE_ID('M','S','P',' ')); /* 130 */
+    reg_dt("WAP WBMP Bitmap",   "wbmp",       "*.wbmp",                 GID_PICTURE,   MAKE_ID('W','B','M','P')); /* 131 */
+    reg_dt("ZX Spectrum SCR",   "zxscr",      "*.scr",                  GID_PICTURE,   MAKE_ID('Z','X','S','C')); /* 132 */
+    reg_dt("RISC OS Sprite",    "riscossprite","*.spr|*.ff9",           GID_PICTURE,   MAKE_ID('R','O','S','P')); /* 133 */
+    reg_dt("Sinclair QL Pic",   "ql",         "*.ql|*.pic4|*.pic8",     GID_PICTURE,   MAKE_ID('Q','L','P','C')); /* 134 */
+    reg_dt("PalmPilot IMGV",    "palmimg",    "*.imgv",                 GID_PICTURE,   MAKE_ID('P','L','M','I')); /* 135 */
+    reg_dt("Kodak PhotoCD",     "pcd",        "*.pcd",                  GID_PICTURE,   MAKE_ID('P','C','D',' ')); /* 136 */
+    reg_dt("JPEG 2000 Image",   "jp2",        "*.jp2|*.j2k|*.jpc",      GID_PICTURE,   MAKE_ID('J','P','2',' ')); /* 137 */
+    reg_dt("AVIF AV1 Image",    "avif",       "*.avif|*.avis",          GID_PICTURE,   MAKE_ID('A','V','I','F')); /* 138 */
+    reg_dt("HEIC/HEIF Image",   "heic",       "*.heic|*.heif",          GID_PICTURE,   MAKE_ID('H','E','I','C')); /* 139 */
+    reg_dt("JPEG XL Image",     "jxl",        "*.jxl",                  GID_PICTURE,   MAKE_ID('J','X','L',' ')); /* 140 */
+    reg_dt("Canon CR2 RAW",     "cr2",        "*.cr2",                  GID_PICTURE,   MAKE_ID('C','R','2',' ')); /* 141 */
+    reg_dt("WordPerfect WPG",   "wpg",        "*.wpg",                  GID_PICTURE,   MAKE_ID('W','P','G',' ')); /* 142 */
+    reg_dt("BeBox Screen Dump", "bescreen",   "*.bescr|*.be",           GID_PICTURE,   MAKE_ID('B','E','S','C')); /* 143 */
+    reg_dt("AutoCAD DXF",       "dxf",        "*.dxf",                  GID_PICTURE,   MAKE_ID('D','X','F',' ')); /* 144 */
+    reg_dt("XFig Vector",       "xfig",       "*.fig",                  GID_PICTURE,   MAKE_ID('X','F','I','G')); /* 145 */
+    reg_dt("AMF/CGM Metafile",  "amf",        "*.amf|*.cgm",            GID_PICTURE,   MAKE_ID('A','M','F',' ')); /* 146 */
+    reg_dt("PostScript/EPS",    "postscript", "*.ps|*.eps",             GID_PICTURE,   MAKE_ID('P','S',' ',' ')); /* 147 */
+    reg_dt("Viewdata/Teletext", "vtx",        "*.vtx|*.ep1|*.tti",      GID_PICTURE,   MAKE_ID('V','T','X',' ')); /* 148 */
+    reg_dt("QOA Audio",         "qoa",        "*.qoa",                  GID_SOUND,     MAKE_ID('Q','O','A',' ')); /* 149 */
+    reg_dt("WavPack Audio",     "wavpack",    "*.wv",                   GID_SOUND,     MAKE_ID('W','V','P','K')); /* 150 */
+    reg_dt("3GPP AMR Audio",    "amr",        "*.amr|*.awb",            GID_SOUND,     MAKE_ID('A','M','R',' ')); /* 151 */
+    reg_dt("AAC ADTS Audio",    "aac",        "*.aac",                  GID_SOUND,     MAKE_ID('A','A','C',' ')); /* 152 */
+    reg_dt("Bonk Audio",        "bonk",       "*.bonk",                 GID_SOUND,     MAKE_ID('B','O','N','K')); /* 153 */
+    reg_dt("Westwood AUD",      "aud",        "*.aud",                  GID_SOUND,     MAKE_ID('A','U','D',' ')); /* 154 */
+    reg_dt("SampleVision SMP",  "smp",        "*.smp",                  GID_SOUND,     MAKE_ID('S','M','P',' ')); /* 155 */
+    reg_dt("Yamaha TX16W",      "tx16w",      "*.w01|*.txw",            GID_SOUND,     MAKE_ID('T','X','1','6')); /* 156 */
+    reg_dt("MaxonMagic HSN",    "hsn",        "*.hsn",                  GID_SOUND,     MAKE_ID('H','S','N','D')); /* 157 */
+    reg_dt("Apple Mac snd",     "macsnd",     "*.sndr|*.msnd",          GID_SOUND,     MAKE_ID('M','S','N','D')); /* 158 */
+    reg_dt("IFF RSND Sound",    "rsnd",       "*.rsnd",                 GID_SOUND,     MAKE_ID('R','S','N','D')); /* 159 */
+    reg_dt("CDXL Video+Audio",  "cdxl",       "*.cdxl|*.xl",            GID_ANIMATION, MAKE_ID('C','D','X','L')); /* 160 */
+    reg_dt("IFF FILM Anim",     "film",       "*.film",                 GID_ANIMATION, MAKE_ID('F','I','L','M')); /* 161 */
+    reg_dt("MNG/JNG Anim",      "mng",        "*.mng|*.jng",            GID_ANIMATION, MAKE_ID('M','N','G',' ')); /* 162 */
+    reg_dt("DFA Animation",     "dfa",        "*.dfa",                  GID_ANIMATION, MAKE_ID('D','F','A',' ')); /* 163 */
+    reg_dt("Binary Hex View",   "binary",     "*.dat|*.rom|*.rawbin",   GID_SYSTEM,    MAKE_ID('B','I','N',' ')); /* 164 */
+    reg_dt("Directory Listing", "directory",  "*",                      GID_DOCUMENT,  MAKE_ID('D','I','R',' ')); /* 165 */
+    reg_dt("DocDataTypes Doc",  "docdt",      "*.pdb|*.ws|*.sam|*.psi|*.mcw", GID_DOCUMENT, MAKE_ID('D','O','C','D')); /* 166 */
+    reg_dt("Amiga LZX Archive", "lzx",        "*.lzx",                  GID_ARCHIVE,   MAKE_ID('L','Z','X',' ')); /* 167 */
+    reg_dt("IFF CTLG Catalog",  "catalog",    "*.catalog|*.ctlg",       GID_DOCUMENT,  MAKE_ID('C','T','L','G')); /* 168 */
+    reg_dt("TrueType/OTF Font", "ttf",        "*.ttf|*.otf",            GID_PICTURE,   MAKE_ID('T','T','F',' ')); /* 169 */
+    reg_dt("Script Listing",    "script",     "*.rexx|*.rx|*.dos",      GID_TEXT,      MAKE_ID('S','C','R','P')); /* 170 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -3009,6 +3061,64 @@ struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *
     if (ext_is(nm, ".cpio")) return &g_dts[110];
     if (ext_is(nm, ".zst") || ext_is(nm, ".zstd") || ext_is(nm, ".lz4") || ext_is(nm, ".lzma")) return &g_dts[111];
     if (ext_is(nm, ".desktop") || ext_is(nm, ".service") || ext_is(nm, ".diff") || ext_is(nm, ".patch") || ext_is(nm, ".sh") || ext_is(nm, ".1")) return &g_dts[112];
+    /* EA IFF-85 Addenda (113..115) */
+    if (ext_is(nm, ".head")) return &g_dts[113];
+    if (ext_is(nm, ".word") || ext_is(nm, ".pw")) return &g_dts[114];
+    if (ext_is(nm, ".prefs") || ext_is(nm, ".pref")) return &g_dts[115];
+    /* Aminet util/dtype Expansion v47.5 (117..170) */
+    if (ext_is(nm, ".fax") || ext_is(nm, ".faxx")) return &g_dts[117];
+    if (ext_is(nm, ".deep") || ext_is(nm, ".tvpp")) return &g_dts[118];
+    if (ext_is(nm, ".rgfx")) return &g_dts[119];
+    if (ext_is(nm, ".rgbn") || ext_is(nm, ".rgb8")) return &g_dts[120];
+    if (ext_is(nm, ".yuvn") || ext_is(nm, ".yuv")) return &g_dts[121];
+    if (ext_is(nm, ".nail")) return &g_dts[122];
+    if (ext_is(nm, ".lbm") || ext_is(nm, ".iffpbm")) return &g_dts[123];
+    if (ext_is(nm, ".reko") || ext_is(nm, ".rkp")) return &g_dts[124];
+    if (ext_is(nm, ".psd")) return &g_dts[125];
+    if (ext_is(nm, ".dds")) return &g_dts[126];
+    if (ext_is(nm, ".ras") || ext_is(nm, ".sun") || ext_is(nm, ".im8")) return &g_dts[127];
+    if (ext_is(nm, ".sgi") || ext_is(nm, ".rgb") || ext_is(nm, ".bw")) return &g_dts[128];
+    if (ext_is(nm, ".qrt") || ext_is(nm, ".dis")) return &g_dts[129];
+    if (ext_is(nm, ".msp")) return &g_dts[130];
+    if (ext_is(nm, ".wbmp")) return &g_dts[131];
+    if (ext_is(nm, ".scr")) return &g_dts[132];
+    if (ext_is(nm, ".spr") || ext_is(nm, ".ff9")) return &g_dts[133];
+    if (ext_is(nm, ".ql") || ext_is(nm, ".pic4") || ext_is(nm, ".pic8")) return &g_dts[134];
+    if (ext_is(nm, ".imgv")) return &g_dts[135];
+    if (ext_is(nm, ".pcd")) return &g_dts[136];
+    if (ext_is(nm, ".jp2") || ext_is(nm, ".j2k") || ext_is(nm, ".jpc")) return &g_dts[137];
+    if (ext_is(nm, ".avif") || ext_is(nm, ".avis")) return &g_dts[138];
+    if (ext_is(nm, ".heic") || ext_is(nm, ".heif")) return &g_dts[139];
+    if (ext_is(nm, ".jxl")) return &g_dts[140];
+    if (ext_is(nm, ".cr2")) return &g_dts[141];
+    if (ext_is(nm, ".wpg")) return &g_dts[142];
+    if (ext_is(nm, ".bescr") || ext_is(nm, ".be")) return &g_dts[143];
+    if (ext_is(nm, ".dxf")) return &g_dts[144];
+    if (ext_is(nm, ".fig")) return &g_dts[145];
+    if (ext_is(nm, ".amf") || ext_is(nm, ".cgm")) return &g_dts[146];
+    if (ext_is(nm, ".ps") || ext_is(nm, ".eps")) return &g_dts[147];
+    if (ext_is(nm, ".vtx") || ext_is(nm, ".ep1") || ext_is(nm, ".tti")) return &g_dts[148];
+    if (ext_is(nm, ".qoa")) return &g_dts[149];
+    if (ext_is(nm, ".wv")) return &g_dts[150];
+    if (ext_is(nm, ".amr") || ext_is(nm, ".awb")) return &g_dts[151];
+    if (ext_is(nm, ".aac")) return &g_dts[152];
+    if (ext_is(nm, ".bonk")) return &g_dts[153];
+    if (ext_is(nm, ".aud")) return &g_dts[154];
+    if (ext_is(nm, ".smp")) return &g_dts[155];
+    if (ext_is(nm, ".w01") || ext_is(nm, ".txw")) return &g_dts[156];
+    if (ext_is(nm, ".hsn")) return &g_dts[157];
+    if (ext_is(nm, ".sndr") || ext_is(nm, ".msnd")) return &g_dts[158];
+    if (ext_is(nm, ".rsnd")) return &g_dts[159];
+    if (ext_is(nm, ".cdxl") || ext_is(nm, ".xl")) return &g_dts[160];
+    if (ext_is(nm, ".film")) return &g_dts[161];
+    if (ext_is(nm, ".mng") || ext_is(nm, ".jng")) return &g_dts[162];
+    if (ext_is(nm, ".dfa")) return &g_dts[163];
+    if (ext_is(nm, ".dat") || ext_is(nm, ".rom") || ext_is(nm, ".rawbin")) return &g_dts[164];
+    if (ext_is(nm, ".pdb") || ext_is(nm, ".ws") || ext_is(nm, ".sam") || ext_is(nm, ".psi") || ext_is(nm, ".mcw")) return &g_dts[166];
+    if (ext_is(nm, ".lzx")) return &g_dts[167];
+    if (ext_is(nm, ".catalog") || ext_is(nm, ".ctlg")) return &g_dts[168];
+    if (ext_is(nm, ".ttf") || ext_is(nm, ".otf")) return &g_dts[169];
+    if (ext_is(nm, ".rexx") || ext_is(nm, ".rx") || ext_is(nm, ".dos")) return &g_dts[170];
     return &g_dts[4];
 }
 void ReleaseDataType(struct DataType *dt) { (void)dt; }
@@ -3145,6 +3255,16 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         if (fid == ID_HEAD && dt_decode_head(buf, len, o) == 0) { dt_finish(o, "head", ID_HEAD); return o; }
         if (fid == ID_WORD && dt_decode_word(buf, len, o) == 0) { dt_finish(o, "word", ID_WORD); return o; }
         if (fid == ID_PREF && dt_decode_pref(buf, len, o) == 0) { dt_finish(o, "pref", ID_PREF); return o; }
+        if (fid == MAKE_ID('F','A','X','X') && dt_decode_faxx(buf, len, o) == 0) { dt_finish(o, "faxx", fid); return o; }
+        if (fid == MAKE_ID('D','E','E','P') && dt_decode_deep(buf, len, o) == 0) { dt_finish(o, "deep", fid); return o; }
+        if (fid == MAKE_ID('R','G','F','X') && dt_decode_rgfx(buf, len, o) == 0) { dt_finish(o, "rgfx", fid); return o; }
+        if ((fid == MAKE_ID('R','G','B','N') || fid == MAKE_ID('R','G','B','8')) && dt_decode_rgbx(buf, len, o) == 0) { dt_finish(o, "rgbx", MAKE_ID('R','G','B','8')); return o; }
+        if (fid == MAKE_ID('Y','U','V','N') && dt_decode_yuvn(buf, len, o) == 0) { dt_finish(o, "yuvn", fid); return o; }
+        if (fid == MAKE_ID('N','A','I','L') && dt_decode_nail(buf, len, o) == 0) { dt_finish(o, "nail", fid); return o; }
+        if (fid == MAKE_ID('P','B','M',' ') && dt_decode_iffpbm(buf, len, o) == 0) { dt_finish(o, "iffpbm", fid); return o; }
+        if (fid == MAKE_ID('R','S','N','D') && dt_decode_rsnd(buf, len, o) == 0) { dt_finish(o, "rsnd", fid); return o; }
+        if (fid == MAKE_ID('F','I','L','M') && dt_decode_film(buf, len, o) == 0) { dt_finish(o, "film", fid); return o; }
+        if (fid == MAKE_ID('C','T','L','G') && dt_decode_catalog(buf, len, o) == 0) { dt_finish(o, "catalog", fid); return o; }
     }
     if (len >= 12 && (wb_be32(buf) == ID_LIST || wb_be32(buf) == ID_CAT)) {
         if (dt_decode_iff_container(buf, len, name, o) == 0) {
@@ -3186,6 +3306,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         if (dt_decode_au(buf, len, o) == 0) { dt_finish(o, "au", MAKE_ID('A','U',' ',' ')); return o; }
     }
     if (len >= 12 && (wb_memcmp(buf + 4, "ftyp", 4) == 0 || wb_memcmp(buf + 4, "moov", 4) == 0)) {
+        if (len >= 16 && wb_memcmp(buf + 4, "ftyp", 4) == 0) {
+            if (dt_decode_avif(buf, len, o) == 0) { dt_finish(o, "avif", MAKE_ID('A','V','I','F')); return o; }
+            if (dt_decode_heic(buf, len, o) == 0) { dt_finish(o, "heic", MAKE_ID('H','E','I','C')); return o; }
+        }
         if (dt_decode_mp4(buf, len, o) == 0) { dt_finish(o, "mp4", MAKE_ID('M','P','4',' ')); return o; }
     }
     if (len >= 4 && buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x01 && (buf[3] == 0xBA || buf[3] == 0xB3)) {
@@ -3374,6 +3498,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         dt_decode_voc(buf, len, o) == 0) {
         dt_finish(o, "voc", MAKE_ID('V','O','C',' ')); return o;
     }
+    if (len >= 16 && buf[0] == 0xFF && buf[1] == 'W' && buf[2] == 'P' && buf[3] == 'C' && buf[9] == 0x16U &&
+        dt_decode_wpg(buf, len, o) == 0) {
+        dt_finish(o, "wpg", MAKE_ID('W','P','G',' ')); return o;
+    }
     if (len >= 16 && ((buf[0] == 0xFF && buf[1] == 'W' && buf[2] == 'P' && buf[3] == 'C') || ext_is(name, ".dbf") || ext_is(name, ".wpd") || ext_is(name, ".wp")) &&
         dt_decode_dbf(buf, len, o) == 0) {
         dt_finish(o, "dbf", MAKE_ID('D','B','F',' ')); return o;
@@ -3382,6 +3510,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
                       wb_memcmp(buf, "IWAD", 4) == 0 || wb_memcmp(buf, "PWAD", 4) == 0) &&
         dt_decode_dos_arc(buf, len, o) == 0) {
         dt_finish(o, "dosarc", MAKE_ID('C','A','B',' ')); return o;
+    }
+    if (len >= 16 && buf[0] == 'I' && buf[1] == 'I' && buf[2] == 0x2A && buf[3] == 0x00 &&
+        wb_memcmp(buf + 8, "CR\x02\x00", 4) == 0 && dt_decode_cr2(buf, len, o) == 0) {
+        dt_finish(o, "cr2", MAKE_ID('C','R','2',' ')); return o;
     }
     if (len >= 8 && ((buf[0] == 'I' && buf[1] == 'I' && buf[2] == 0x2A && buf[3] == 0x00) ||
                      (buf[0] == 'M' && buf[1] == 'M' && buf[2] == 0x00 && buf[3] == 0x2A)) &&
@@ -3572,8 +3704,113 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (ext_is(name, ".pet") || ext_is(name, ".seq") || ext_is(name, ".petscii")) {
         if (dt_decode_petscii(buf, len, o) == 0) { dt_finish(o, "petscii", MAKE_ID('P','E','T','S')); return o; }
     }
+
+    /* Aminet util/dtype v47.5 strong binary magics & extension-assisted decoders */
+    if (len >= 26 && (wb_memcmp(buf, "REKO", 4) == 0 || wb_memcmp(buf, "PCREKO", 6) == 0) &&
+        dt_decode_reko(buf, len, o) == 0) { dt_finish(o, "reko", MAKE_ID('R','E','K','O')); return o; }
+    if (len >= 26 && wb_memcmp(buf, "8BPS", 4) == 0 &&
+        dt_decode_psd(buf, len, o) == 0) { dt_finish(o, "psd", MAKE_ID('P','S','D',' ')); return o; }
+    if (len >= 128 && wb_memcmp(buf, "DDS ", 4) == 0 &&
+        dt_decode_dds(buf, len, o) == 0) { dt_finish(o, "dds", MAKE_ID('D','D','S',' ')); return o; }
+    if (len >= 32 && wb_be32(buf) == 0x59A66A95U &&
+        dt_decode_sunraster(buf, len, o) == 0) { dt_finish(o, "sunraster", MAKE_ID('S','U','N','R')); return o; }
+    if (len >= 512 && wb_be16(buf) == 0x01DAU &&
+        dt_decode_sgi(buf, len, o) == 0) { dt_finish(o, "sgi", MAKE_ID('S','G','I',' ')); return o; }
+    if (len >= 32 && (wb_memcmp(buf, "DanM", 4) == 0 || wb_memcmp(buf, "LinS", 4) == 0) &&
+        dt_decode_msp(buf, len, o) == 0) { dt_finish(o, "msp", MAKE_ID('M','S','P',' ')); return o; }
+    if (len >= 16 && ((len >= 12 && wb_memcmp(buf, "\x00\x00\x00\x0CjP  ", 8) == 0) ||
+                      (buf[0] == 0xFF && buf[1] == 0x4F && buf[2] == 0xFF && buf[3] == 0x51)) &&
+        dt_decode_jp2(buf, len, o) == 0) { dt_finish(o, "jp2", MAKE_ID('J','P','2',' ')); return o; }
+    if (len >= 8 && ((buf[0] == 0xFF && buf[1] == 0x0A && ext_is(name, ".jxl")) ||
+                     (len >= 12 && wb_memcmp(buf, "\x00\x00\x00\x0CJXL ", 8) == 0)) &&
+        dt_decode_jxl(buf, len, o) == 0) { dt_finish(o, "jxl", MAKE_ID('J','X','L',' ')); return o; }
+    if (len >= 16 && wb_memcmp(buf, "BeSc", 4) == 0 &&
+        dt_decode_bescreen(buf, len, o) == 0) { dt_finish(o, "bescreen", MAKE_ID('B','E','S','C')); return o; }
+    if (len >= 16 && wb_memcmp(buf, "qoaf", 4) == 0 &&
+        dt_decode_qoa(buf, len, o) == 0) { dt_finish(o, "qoa", MAKE_ID('Q','O','A',' ')); return o; }
+    if (len >= 32 && wb_memcmp(buf, "wvpk", 4) == 0 &&
+        dt_decode_wavpack(buf, len, o) == 0) { dt_finish(o, "wavpack", MAKE_ID('W','V','P','K')); return o; }
+    if (len >= 8 && (wb_memcmp(buf, "#!AMR\n", 6) == 0 || (len >= 9 && wb_memcmp(buf, "#!AMR-WB\n", 9) == 0)) &&
+        dt_decode_amr(buf, len, o) == 0) { dt_finish(o, "amr", MAKE_ID('A','M','R',' ')); return o; }
+    if (len >= 22 && buf[0] == 0 && wb_memcmp(buf + 1, "BONK", 4) == 0 &&
+        dt_decode_bonk(buf, len, o) == 0) { dt_finish(o, "bonk", MAKE_ID('B','O','N','K')); return o; }
+    if (len >= 116 && wb_memcmp(buf, "SOUND SAMPLE DATA ", 18) == 0 &&
+        dt_decode_smp(buf, len, o) == 0) { dt_finish(o, "smp", MAKE_ID('S','M','P',' ')); return o; }
+    if (len >= 35 && wb_memcmp(buf, "LM8953", 6) == 0 &&
+        dt_decode_tx16w(buf, len, o) == 0) { dt_finish(o, "tx16w", MAKE_ID('T','X','1','6')); return o; }
+    if (len >= 20 && wb_memcmp(buf, "HSND", 4) == 0 &&
+        dt_decode_hsn(buf, len, o) == 0) { dt_finish(o, "hsn", MAKE_ID('H','S','N','D')); return o; }
+    if (len >= 16 && (wb_memcmp(buf, "\x8AMNG\r\n\x1A\n", 8) == 0 || wb_memcmp(buf, "\x8BJNG\r\n\x1A\n", 8) == 0) &&
+        dt_decode_mng(buf, len, o) == 0) { dt_finish(o, "mng", MAKE_ID('M','N','G',' ')); return o; }
+    if (len >= 16 && wb_memcmp(buf, "DFIA", 4) == 0 &&
+        dt_decode_dfa(buf, len, o) == 0) { dt_finish(o, "dfa", MAKE_ID('D','F','A',' ')); return o; }
+    if (len >= 10 && wb_memcmp(buf, "LZX\0", 4) == 0 &&
+        dt_decode_lzx(buf, len, o) == 0) { dt_finish(o, "lzx", MAKE_ID('L','Z','X',' ')); return o; }
+    if (len >= 16 && (wb_memcmp(buf, "AMF ", 4) == 0 || wb_memcmp(buf, "BEGMF", 5) == 0) &&
+        dt_decode_amf(buf, len, o) == 0) { dt_finish(o, "amf", MAKE_ID('A','M','F',' ')); return o; }
+    if (len >= 10 && wb_memcmp(buf, "#FIG ", 5) == 0 &&
+        dt_decode_xfig(buf, len, o) == 0) { dt_finish(o, "xfig", MAKE_ID('X','F','I','G')); return o; }
+    if (len >= 10 && wb_memcmp(buf, "%!PS", 4) == 0 &&
+        dt_decode_postscript(buf, len, o) == 0) { dt_finish(o, "postscript", MAKE_ID('P','S',' ',' ')); return o; }
+    if (len >= 16 && (wb_be32(buf) == 0x00010000U || wb_be32(buf) == MAKE_ID('O','T','T','O') || wb_be32(buf) == MAKE_ID('t','r','u','e')) &&
+        (ext_is(name, ".ttf") || ext_is(name, ".otf") || (wb_be16(buf + 4) >= 4 && wb_be16(buf + 4) <= 64)) &&
+        dt_decode_ttf(buf, len, o) == 0) { dt_finish(o, "ttf", MAKE_ID('T','T','F',' ')); return o; }
+    if (ext_is(name, ".qrt") || ext_is(name, ".dis")) {
+        if (dt_decode_qrt(buf, len, o) == 0) { dt_finish(o, "qrt", MAKE_ID('Q','R','T',' ')); return o; }
+    }
+    if (ext_is(name, ".wbmp") && dt_decode_wbmp(buf, len, o) == 0) { dt_finish(o, "wbmp", MAKE_ID('W','B','M','P')); return o; }
+    if (ext_is(name, ".scr") && dt_decode_zxscr(buf, len, o) == 0) { dt_finish(o, "zxscr", MAKE_ID('Z','X','S','C')); return o; }
+    if ((ext_is(name, ".spr") || ext_is(name, ".ff9")) && dt_decode_riscossprite(buf, len, o) == 0) {
+        dt_finish(o, "riscossprite", MAKE_ID('R','O','S','P')); return o;
+    }
+    if ((ext_is(name, ".ql") || ext_is(name, ".pic4") || ext_is(name, ".pic8")) && dt_decode_ql(buf, len, name, o) == 0) {
+        dt_finish(o, "ql", MAKE_ID('Q','L','P','C')); return o;
+    }
+    if (len >= 96 && (wb_memcmp(buf + 60, "TEXtREAd", 8) == 0)) {
+        if (dt_decode_docdt(buf, len, name, o) == 0) { dt_finish(o, "docdt", MAKE_ID('D','O','C','D')); return o; }
+    }
+    if (ext_is(name, ".imgv") || (len >= 96 && (wb_memcmp(buf + 60, "View", 4) == 0 || wb_memcmp(buf + 60, "imgv", 4) == 0))) {
+        if (dt_decode_palmimg(buf, len, o) == 0) { dt_finish(o, "palmimg", MAKE_ID('P','L','M','I')); return o; }
+    }
+    if ((ext_is(name, ".pcd") || (len >= 2056 && wb_memcmp(buf + 2048, "PCD_IPI", 7) == 0)) &&
+        dt_decode_pcd(buf, len, o) == 0) { dt_finish(o, "pcd", MAKE_ID('P','C','D',' ')); return o; }
+    if (ext_is(name, ".dxf") && dt_decode_dxf(buf, len, o) == 0) { dt_finish(o, "dxf", MAKE_ID('D','X','F',' ')); return o; }
+    if ((ext_is(name, ".vtx") || ext_is(name, ".ep1") || ext_is(name, ".tti")) && dt_decode_vtx(buf, len, o) == 0) {
+        dt_finish(o, "vtx", MAKE_ID('V','T','X',' ')); return o;
+    }
+    if ((ext_is(name, ".aac") || (len >= 7 && buf[0] == 0xFF && (buf[1] & 0xF6U) == 0xF0U)) &&
+        dt_decode_aac(buf, len, o) == 0) { dt_finish(o, "aac", MAKE_ID('A','A','C',' ')); return o; }
+    if (ext_is(name, ".aud") && dt_decode_aud(buf, len, o) == 0) { dt_finish(o, "aud", MAKE_ID('A','U','D',' ')); return o; }
+    if ((ext_is(name, ".sndr") || ext_is(name, ".msnd")) && dt_decode_macsnd(buf, len, o) == 0) {
+        dt_finish(o, "macsnd", MAKE_ID('M','S','N','D')); return o;
+    }
+    if ((ext_is(name, ".cdxl") || ext_is(name, ".xl")) && dt_decode_cdxl(buf, len, o) == 0) {
+        dt_finish(o, "cdxl", MAKE_ID('C','D','X','L')); return o;
+    }
+    if ((ext_is(name, ".ws") || ext_is(name, ".sam") || ext_is(name, ".psi") || ext_is(name, ".mcw")) &&
+        dt_decode_docdt(buf, len, name, o) == 0) { dt_finish(o, "docdt", MAKE_ID('D','O','C','D')); return o; }
+    if ((ext_is(name, ".rexx") || ext_is(name, ".rx") || ext_is(name, ".dos")) &&
+        dt_decode_script(buf, len, name, o) == 0) { dt_finish(o, "script", MAKE_ID('S','C','R','P')); return o; }
     if (dt_decode_linux_doc(buf, len, name, o) == 0) {
         dt_finish(o, "linuxdoc", MAKE_ID('L','D','O','C')); return o;
+    }
+    if (ext_is(name, ".dat") || ext_is(name, ".rom") || ext_is(name, ".rawbin")) {
+        if (dt_decode_binary(buf, len, name, o) == 0) { dt_finish(o, "binary", MAKE_ID('B','I','N',' ')); return o; }
+    }
+    {
+        /* Detect non-ASCII binary payloads for ABinaryDT fallback */
+        ULONG scan = (len < 512U) ? len : 512U;
+        ULONG ctrl = 0;
+        BOOL has_nul = FALSE;
+        for (ULONG i = 0; i < scan; i++) {
+            UBYTE b = buf[i];
+            if (b == 0) { has_nul = TRUE; break; }
+            if (b < 32 && b != '\t' && b != '\r' && b != '\n' && b != 0x0C && b != 0x1B) ctrl++;
+        }
+        if ((has_nul || (scan > 0 && ctrl * 100U > scan * 15U)) && !ext_is(name, ".txt") && !ext_is(name, ".guide") &&
+            dt_decode_binary(buf, len, name, o) == 0) {
+            dt_finish(o, "binary", MAKE_ID('B','I','N',' ')); return o;
+        }
     }
 
     /* Fallback: Text / AmigaGuide */
@@ -3608,7 +3845,18 @@ dt_object_t *NewDTObjectA(const char *name, const struct TagItem *attrs) {
     }
     if (!name) return NULL;
     UBYTE *buf = NULL; ULONG len = 0;
-    if (wb_file_read_all(name, &buf, &len) != 0) return NULL;
+    if (wb_file_read_all(name, &buf, &len) != 0) {
+        dt_object_t *dobj = (dt_object_t *)wb_zalloc(sizeof(dt_object_t));
+        if (dobj) {
+            wb_strncpy(dobj->dt_Name, name, sizeof(dobj->dt_Name) - 1);
+            if (dt_decode_directory(name, dobj) == 0) {
+                dt_finish(dobj, "directory", MAKE_ID('D','I','R',' '));
+                return dobj;
+            }
+            wb_free(dobj);
+        }
+        return NULL;
+    }
     if (ext_is(name, ".cue")) {
         char bin_rel[128];
         if (dt_parse_cue_bin_name((const char *)buf, len, bin_rel, sizeof(bin_rel)) == 0) {

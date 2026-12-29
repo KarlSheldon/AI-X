@@ -6170,6 +6170,242 @@ int main(int argc, char **argv) {
         DisposeDTObject(do_li);
     }
 
+    /* ==================== DataTypes v47.5: 54 Aminet util/dtype Decoders ==================== */
+    {
+        CHECK(datatypes_count() >= 171, "datatypes_count() >= 171 (v47.5 Aminet)");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.faxx", NULL)->dtn_Header.dth_BaseName, "faxx") == 0, "DT obtain faxx");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.deep", NULL)->dtn_Header.dth_BaseName, "deep") == 0, "DT obtain deep");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.psd",  NULL)->dtn_Header.dth_BaseName, "psd") == 0,  "DT obtain psd");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.dds",  NULL)->dtn_Header.dth_BaseName, "dds") == 0,  "DT obtain dds");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.scr",  NULL)->dtn_Header.dth_BaseName, "zxscr") == 0,"DT obtain zxscr");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.qoa",  NULL)->dtn_Header.dth_BaseName, "qoa") == 0,  "DT obtain qoa");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.cdxl", NULL)->dtn_Header.dth_BaseName, "cdxl") == 0, "DT obtain cdxl");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.lzx",  NULL)->dtn_Header.dth_BaseName, "lzx") == 0,  "DT obtain lzx");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.catalog", NULL)->dtn_Header.dth_BaseName, "catalog") == 0, "DT obtain catalog");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.dxf",  NULL)->dtn_Header.dth_BaseName, "dxf") == 0,  "DT obtain dxf");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.vtx",  NULL)->dtn_Header.dth_BaseName, "vtx") == 0,  "DT obtain vtx");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.ttf",  NULL)->dtn_Header.dth_BaseName, "ttf") == 0,  "DT obtain ttf");
+
+        #define AM_W16BE(b,o,v) do { (b)[(o)]=(UBYTE)((v)>>8); (b)[(o)+1]=(UBYTE)(v); } while(0)
+        #define AM_W32BE(b,o,v) do { (b)[(o)]=(UBYTE)((v)>>24); (b)[(o)+1]=(UBYTE)((v)>>16); (b)[(o)+2]=(UBYTE)((v)>>8); (b)[(o)+3]=(UBYTE)(v); } while(0)
+        #define AM_W16LE(b,o,v) do { (b)[(o)]=(UBYTE)(v); (b)[(o)+1]=(UBYTE)((v)>>8); } while(0)
+        #define AM_W32LE(b,o,v) do { (b)[(o)]=(UBYTE)(v); (b)[(o)+1]=(UBYTE)((v)>>8); (b)[(o)+2]=(UBYTE)((v)>>16); (b)[(o)+3]=(UBYTE)((v)>>24); } while(0)
+        #define AM_PIC(nm, buf, len, base) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == GID_PICTURE && _o->pic_argb != NULL && _o->pic_w > 0, \
+                  "DT v47.5 pic " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+        #define AM_SND(nm, buf, len, base) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == GID_SOUND && (_o->pcm16 != NULL || _o->pcm_samples != NULL) && _o->pcm_rate > 0, \
+                  "DT v47.5 snd " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+        #define AM_ANM(nm, buf, len, base) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == GID_ANIMATION && _o->anim_count >= 1, \
+                  "DT v47.5 anim " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+
+        /* 1. FAXX */
+        { UBYTE b[48] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,40); memcpy(b+8,"FAXX",4);
+          memcpy(b+12,"FXHD",4); AM_W32BE(b,16,10); AM_W16BE(b,20,8); AM_W16BE(b,22,4); b[29]=0;
+          memcpy(b+30,"PAGE",4); AM_W32BE(b,34,4); b[38]=0xAA; b[39]=0x55; AM_PIC("t.faxx",b,42,"faxx"); }
+        /* 2. DEEP */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"DEEP",4);
+          memcpy(b+12,"DGBL",4); AM_W32BE(b,16,8); AM_W16BE(b,20,2); AM_W16BE(b,22,2);
+          memcpy(b+28,"DPEL",4); AM_W32BE(b,32,4); AM_W32BE(b,36,3);
+          memcpy(b+40,"DBOD",4); AM_W32BE(b,44,12); b[48]=255; AM_PIC("t.deep",b,60,"deep"); }
+        /* 3. RGFX */
+        { UBYTE b[80] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,72); memcpy(b+8,"RGFX",4);
+          memcpy(b+12,"RGHD",4); AM_W32BE(b,16,32); AM_W32BE(b,28,2); AM_W32BE(b,32,2); AM_W32BE(b,44,24);
+          memcpy(b+52,"RBOD",4); AM_W32BE(b,56,12); b[60]=200; AM_PIC("t.rgfx",b,72,"rgfx"); }
+        /* 4. RGB8 */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"RGB8",4);
+          memcpy(b+12,"BMHD",4); AM_W32BE(b,16,20); AM_W16BE(b,20,2); AM_W16BE(b,22,2);
+          memcpy(b+40,"BODY",4); AM_W32BE(b,44,8); b[48]=255; b[51]=4; AM_PIC("t.rgb8",b,56,"rgbx"); }
+        /* 5. YUVN */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"YUVN",4);
+          memcpy(b+12,"YCHD",4); AM_W32BE(b,16,10); AM_W16BE(b,20,2); AM_W16BE(b,22,2); b[29]=3;
+          memcpy(b+30,"DATY",4); AM_W32BE(b,34,4); memset(b+38,180,4);
+          memcpy(b+42,"DATU",4); AM_W32BE(b,46,4); memset(b+50,128,4); AM_PIC("t.yuvn",b,54,"yuvn"); }
+        /* 6. NAIL */
+        { UBYTE b[40] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,32); memcpy(b+8,"NAIL",4);
+          memcpy(b+12,"NAIL",4); AM_W32BE(b,16,12); AM_W16BE(b,20,2); AM_W16BE(b,22,2); AM_W16BE(b,24,8);
+          AM_PIC("t.nail",b,32,"nail"); }
+        /* 7. IFF-PBM */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"PBM ",4);
+          memcpy(b+12,"BMHD",4); AM_W32BE(b,16,20); AM_W16BE(b,20,4); AM_W16BE(b,22,2);
+          memcpy(b+40,"BODY",4); AM_W32BE(b,44,8); memset(b+48,100,8); AM_PIC("t.lbm",b,56,"iffpbm"); }
+        /* 8. REKO */
+        { UBYTE b[64] = {0}; memcpy(b,"REKO",4); AM_W16BE(b,12,8); AM_W16BE(b,14,8); b[20]=24; b[21]=1;
+          AM_PIC("cards.reko",b,256 > sizeof(b) ? sizeof(b) : 64,"reko"); }
+        /* 9. PSD */
+        { UBYTE b[64] = {0}; memcpy(b,"8BPS",4); AM_W16BE(b,4,1); AM_W16BE(b,12,3);
+          AM_W32BE(b,14,2); AM_W32BE(b,18,2); AM_W16BE(b,22,8); AM_W16BE(b,24,3);
+          memset(b+40,200,12); AM_PIC("t.psd",b,52,"psd"); }
+        /* 10. DDS (DXT1) */
+        { UBYTE b[128+8] = {0}; memcpy(b,"DDS ",4); AM_W32LE(b,4,124); AM_W32LE(b,12,4); AM_W32LE(b,16,4);
+          AM_W32LE(b,80,4); memcpy(b+84,"DXT1",4); AM_W16LE(b,128,0xF800); AM_W16LE(b,130,0x001F);
+          AM_PIC("t.dds",b,sizeof(b),"dds"); }
+        /* 11. Sun Raster */
+        { UBYTE b[48] = {0}; AM_W32BE(b,0,0x59A66A95U); AM_W32BE(b,4,2); AM_W32BE(b,8,2); AM_W32BE(b,12,24);
+          AM_W32BE(b,20,1); AM_PIC("t.ras",b,44,"sunraster"); }
+        /* 12. SGI RGB */
+        { static UBYTE b[528]; memset(b,0,sizeof(b)); AM_W16BE(b,0,0x01DA); b[2]=0; b[3]=1;
+          AM_W16BE(b,6,2); AM_W16BE(b,8,2); AM_W16BE(b,10,3); AM_PIC("t.sgi",b,sizeof(b),"sgi"); }
+        /* 13. QRT */
+        { UBYTE b[4+16] = {0}; AM_W16LE(b,0,2); AM_W16LE(b,2,2); memset(b+4,120,16); AM_PIC("t.qrt",b,sizeof(b),"qrt"); }
+        /* 14. MSP */
+        { UBYTE b[40] = {0}; memcpy(b,"DanM",4); AM_W16LE(b,4,8); AM_W16LE(b,6,4); AM_PIC("t.msp",b,36,"msp"); }
+        /* 15. WBMP */
+        { UBYTE b[10] = {0,0,8,4,0xAA,0x55,0xAA,0x55}; AM_PIC("t.wbmp",b,8,"wbmp"); }
+        /* 16. ZX Spectrum SCR */
+        { static UBYTE b[6912]; memset(b,0xAA,6144); memset(b+6144,0x42,768); AM_PIC("t.scr",b,sizeof(b),"zxscr"); }
+        /* 17. RISC OS Sprite */
+        { UBYTE b[80] = {0}; AM_W32LE(b,0,1); AM_W32LE(b,4,16); AM_W32LE(b,28,0); AM_W32LE(b,32,1);
+          AM_W32LE(b,40,31); AM_W32LE(b,44,44); AM_W32LE(b,52,21); AM_PIC("t.spr",b,64,"riscossprite"); }
+        /* 18. Sinclair QL */
+        { static UBYTE b[32768]; memset(b,0xF0,sizeof(b)); AM_PIC("t.ql",b,sizeof(b),"ql"); }
+        /* 19. Palm IMGV */
+        { UBYTE b[32] = {0}; AM_W16BE(b,0,8); AM_W16BE(b,2,4); AM_W16BE(b,4,1); b[8]=1; AM_PIC("t.imgv",b,20,"palmimg"); }
+        /* 20. Kodak PhotoCD */
+        { static UBYTE b[2100]; memset(b,0,sizeof(b)); memcpy(b+2048,"PCD_IPI",7); AM_PIC("t.pcd",b,sizeof(b),"pcd"); }
+        /* 21. JPEG 2000 */
+        { UBYTE b[32] = {0,0,0,0x0C,'j','P',' ',' '}; memcpy(b+12,"ihdr",4); AM_W32BE(b,16,64); AM_W32BE(b,20,96);
+          AM_W16BE(b,24,3); AM_PIC("t.jp2",b,sizeof(b),"jp2"); }
+        /* 22. AVIF */
+        { UBYTE b[36] = {0,0,0,16,'f','t','y','p','a','v','i','f'}; memcpy(b+16,"ispe",4);
+          AM_W32BE(b,24,128); AM_W32BE(b,28,96); AM_PIC("t.avif",b,sizeof(b),"avif"); }
+        /* 23. HEIC */
+        { UBYTE b[36] = {0,0,0,16,'f','t','y','p','h','e','i','c'}; memcpy(b+16,"ispe",4);
+          AM_W32BE(b,24,128); AM_W32BE(b,28,96); AM_PIC("t.heic",b,sizeof(b),"heic"); }
+        /* 24. JXL */
+        { UBYTE b[16] = {0,0,0,0x0C,'J','X','L',' '}; AM_PIC("t.jxl",b,sizeof(b),"jxl"); }
+        /* 25. Canon CR2 */
+        { UBYTE b[32] = {'I','I',0x2A,0x00,16,0,0,0,'C','R',2,0}; AM_PIC("t.cr2",b,sizeof(b),"cr2"); }
+        /* 26. WPG */
+        { UBYTE b[32] = {0xFF,'W','P','C',16,0,0,0,1,0x16}; b[16]=0x04; b[17]=8; AM_W16LE(b,18,10); AM_W16LE(b,20,10);
+          AM_W16LE(b,22,40); AM_W16LE(b,24,40); AM_PIC("t.wpg",b,sizeof(b),"wpg"); }
+        /* 27. BeBox Screen */
+        { UBYTE b[32] = {'B','e','S','c'}; AM_W32BE(b,4,2); AM_W32BE(b,8,2); AM_W32BE(b,12,32); AM_PIC("t.be",b,sizeof(b),"bescreen"); }
+        /* 28. DXF */
+        { const char *s = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n100\n21\n100\n0\nENDSEC\n";
+          AM_PIC("t.dxf",(const UBYTE*)s,(ULONG)strlen(s),"dxf"); }
+        /* 29. XFig */
+        { const char *s = "#FIG 3.2\nLandscape\n1 3 0 1 0 7 50 -1 -1 0.0 1 0.0 1000 1000 400 400 0 0 0 0\n";
+          AM_PIC("t.fig",(const UBYTE*)s,(ULONG)strlen(s),"xfig"); }
+        /* 30. AMF */
+        { UBYTE b[32] = {'A','M','F',' '}; AM_W16BE(b,12,2); AM_W16BE(b,14,4); AM_PIC("t.amf",b,sizeof(b),"amf"); }
+        /* 31. PostScript */
+        { const char *s = "%!PS-Adobe-3.0\n10 10 moveto 100 100 lineto stroke\n";
+          AM_PIC("t.ps",(const UBYTE*)s,(ULONG)strlen(s),"postscript"); }
+        /* 32. Teletext VTX */
+        { UBYTE b[960]; memset(b,' ',sizeof(b)); b[0]=0x03; memcpy(b+1,"AMIGA TELETEXT",14); AM_PIC("t.vtx",b,sizeof(b),"vtx"); }
+
+        /* 33. QOA (verify exact non-zero LMS decode) */
+        { UBYTE b[8+8+16+8] = {0}; memcpy(b,"qoaf",4); AM_W32BE(b,4,20);
+          b[8]=1; b[9]=0; b[10]=0x2B; b[11]=0x11; AM_W16BE(b,12,20); AM_W16BE(b,14,32);
+          AM_W16BE(b,28,(UWORD)-8192); AM_W16BE(b,30,16384); b[32]=0x60; b[33]=0x12;
+          dt_object_t *qo = dt_open_memory("t.qoa", b, sizeof(b));
+          CHECK(qo && qo->dt_GroupID == GID_SOUND && strcmp(qo->dt_Type.dtn_Header.dth_BaseName, "qoa") == 0 && qo->pcm16 && qo->pcm16_frames == 20 && qo->pcm_rate == 11025 && qo->pcm16[0] != 0,
+                "DT v47.5 QOA exact LMS decode");
+          if (qo) DisposeDTObject(qo); }
+        /* 34. WavPack */
+        { UBYTE b[32] = {0}; memcpy(b,"wvpk",4); AM_W32LE(b,12,256); AM_W32LE(b,24,4 | (9U << 23)); AM_SND("t.wv",b,sizeof(b),"wavpack"); }
+        /* 35. AMR */
+        { UBYTE b[20] = "#!AMR\n\x04\x11\x22\x33\x44\x55\x66\x77\x88\x99\xAA\xBB\xCC"; AM_SND("t.amr",b,sizeof(b),"amr"); }
+        /* 36. AAC ADTS */
+        { UBYTE b[16] = {0xFF,0xF1,0x50,0x40,0x02,0x00,0xFC}; AM_SND("t.aac",b,sizeof(b),"aac"); }
+        /* 37. Bonk */
+        { UBYTE b[24] = {0,'\x42','O','N','K',0}; AM_W32LE(b,6,256); AM_W32LE(b,10,44100); b[14]=1; AM_SND("t.bonk",b,sizeof(b),"bonk"); }
+        /* 38. Westwood AUD */
+        { UBYTE b[28] = {0}; AM_W16LE(b,0,22050); AM_W32LE(b,6,16); b[10]=0; b[11]=99;
+          AM_W16LE(b,12,8); AM_W32LE(b,16,0x0000DEAFU); memset(b+20,0x35,8); AM_SND("t.aud",b,sizeof(b),"aud"); }
+        /* 39. SampleVision SMP */
+        { UBYTE b[132] = {0}; memcpy(b,"SOUND SAMPLE DATA ",18); AM_W32LE(b,112,8); AM_SND("t.smp",b,sizeof(b),"smp"); }
+        /* 40. Yamaha TX16W */
+        { UBYTE b[44] = {0}; memcpy(b,"LM8953",6); b[23]=0x06; b[32]=0x10; b[33]=0x23; b[34]=0x45; AM_SND("t.w01",b,sizeof(b),"tx16w"); }
+        /* 41. MaxonMagic HSN */
+        { UBYTE b[32] = {0}; memcpy(b,"HSND",4); AM_W32BE(b,8,22050); AM_W32BE(b,12,16); AM_SND("t.hsn",b,sizeof(b),"hsn"); }
+        /* 42. Mac snd */
+        { UBYTE b[64] = {0}; AM_W16BE(b,0,1); AM_W16BE(b,2,1); AM_W16BE(b,10,1); AM_W16BE(b,12,0x8051);
+          AM_W32BE(b,16,20); AM_W32BE(b,24,16); AM_W32BE(b,28,22050U<<16); AM_SND("t.sndr",b,sizeof(b),"macsnd"); }
+        /* 43. IFF RSND */
+        { UBYTE b[48] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,40); memcpy(b+8,"RSND",4);
+          memcpy(b+12,"RSHD",4); AM_W32BE(b,16,8); AM_W32BE(b,20,22050); b[24]=1; b[25]=8;
+          memcpy(b+28,"RBOD",4); AM_W32BE(b,32,8); AM_SND("t.rsnd",b,44,"rsnd"); }
+        /* 44. CDXL */
+        { UBYTE b[128] = {0}; AM_W32BE(b,2,96); AM_W16BE(b,14,16); AM_W16BE(b,16,8); AM_W16BE(b,18,1);
+          AM_W16BE(b,20,4); AM_W16BE(b,22,16); AM_W16BE(b,34,0x0F00); AM_ANM("t.cdxl",b,96,"cdxl"); }
+        /* 45. IFF FILM */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"FILM",4);
+          memcpy(b+12,"BMHD",4); AM_W32BE(b,16,4); AM_W16BE(b,20,4); AM_W16BE(b,22,4);
+          memcpy(b+24,"CELL",4); AM_W32BE(b,28,16); AM_ANM("t.film",b,48,"film"); }
+        /* 46. MNG (wrap 1x1 PNG frame) */
+        { static const UBYTE png1[] = {
+            0,0,0,13,'I','H','D','R', 0,0,0,1, 0,0,0,1, 8,2,0,0,0, 0x90,0x77,0x53,0xDE,
+            0,0,0,12,'I','D','A','T', 0x78,0x9C,0x63,0xF8,0xCF,0xC0,0x00,0x00,0x03,0x01,0x01,0x00, 0x18,0xDD,0x8D,0xB0,
+            0,0,0,0,'I','E','N','D', 0xAE,0x42,0x60,0x82
+          };
+          UBYTE b[8 + 20 + sizeof(png1)];
+          memcpy(b,"\x8AMNG\r\n\x1A\n",8); AM_W32BE(b,8,8); memcpy(b+12,"MHDR",4); memset(b+16,0,12);
+          memcpy(b+28,png1,sizeof(png1)); AM_ANM("t.mng",b,sizeof(b),"mng"); }
+        /* 47. DFA */
+        { UBYTE b[32] = {'D','F','I','A'}; AM_W16BE(b,4,4); AM_W16BE(b,6,4); AM_W16BE(b,8,1); AM_W16BE(b,10,10);
+          AM_W32BE(b,12,16); AM_ANM("t.dfa",b,sizeof(b),"dfa"); }
+        /* 48. Binary Hex View */
+        { UBYTE b[32] = {0,1,2,3,'A','B','C',0xDE,0xAD,0xBE,0xEF};
+          dt_object_t *bo = dt_open_memory("rom.dat", b, sizeof(b));
+          CHECK(bo && strcmp(bo->dt_Type.dtn_Header.dth_BaseName, "binary") == 0 && bo->text_buf && strstr(bo->text_buf, "000000:") && strstr(bo->text_buf, "DE AD BE EF"),
+                "DT v47.5 binary hex dump");
+          if (bo) DisposeDTObject(bo); }
+        /* 49. Directory */
+        { dt_object_t *diro = NewDTObjectA(".", NULL);
+          CHECK(diro && strcmp(diro->dt_Type.dtn_Header.dth_BaseName, "directory") == 0 && diro->text_buf && strstr(diro->text_buf, "Directory"),
+                "DT v47.5 directory listing");
+          if (diro) DisposeDTObject(diro); }
+        /* 50. DocDT (PalmDOC TEXtREAd) */
+        { UBYTE b[128] = {0}; memcpy(b+60,"TEXtREAd",8); AM_W16BE(b,76,2);
+          AM_W32BE(b,78,96); AM_W32BE(b,86,104); AM_W16BE(b,96,1); memcpy(b+104,"Hello PalmDOC!",14);
+          dt_object_t *po = dt_open_memory("doc.pdb", b, 118);
+          CHECK(po && strcmp(po->dt_Type.dtn_Header.dth_BaseName, "docdt") == 0 && po->text_buf && strstr(po->text_buf, "Hello PalmDOC!"),
+                "DT v47.5 docdt PalmDOC");
+          if (po) DisposeDTObject(po); }
+        /* 51. LZX (+ Store extract) */
+        { UBYTE b[64] = {'L','Z','X',0}; const char *fn = "hi.txt", *pl = "LZXDATA";
+          AM_W32LE(b,12,7); AM_W32LE(b,16,7); b[21]=0; b[24]=6;
+          memcpy(b+41,fn,6); memcpy(b+47,pl,7);
+          dt_object_t *lo = dt_open_memory("a.lzx", b, 54);
+          CHECK(lo && strcmp(lo->dt_Type.dtn_Header.dth_BaseName, "lzx") == 0 && lo->arc_count == 1 && strcmp(lo->arc_entries[0].name, "hi.txt") == 0,
+                "DT v47.5 lzx archive");
+          int ex_n = 0;
+          CHECK(dt_lzx_extract(b, 54, "/tmp/test_lzx_ext", &ex_n) == 0 && ex_n == 1, "DT v47.5 lzx store extract");
+          if (lo) DisposeDTObject(lo); }
+        /* 52. IFF CTLG Catalog */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,52); memcpy(b+8,"CTLG",4);
+          memcpy(b+12,"LANG",4); AM_W32BE(b,16,8); memcpy(b+20,"english",7);
+          memcpy(b+28,"STRS",4); AM_W32BE(b,32,20); AM_W32BE(b,36,42); AM_W32BE(b,40,8); memcpy(b+44,"Greeting",8);
+          dt_object_t *co = dt_open_memory("app.catalog", b, 56);
+          CHECK(co && strcmp(co->dt_Type.dtn_Header.dth_BaseName, "catalog") == 0 && co->text_buf && strstr(co->text_buf, "[42] Greeting"),
+                "DT v47.5 IFF CTLG catalog");
+          if (co) DisposeDTObject(co); }
+        /* 53. TTF Specimen */
+        { UBYTE b[128] = {0}; AM_W32BE(b,0,0x00010000U); AM_W16BE(b,4,2);
+          memcpy(b+12,"maxp",4); AM_W32BE(b,20,48); AM_W32BE(b,24,6); AM_W16BE(b,52,256);
+          memcpy(b+28,"name",4); AM_W32BE(b,36,64); AM_W32BE(b,40,32);
+          AM_W16BE(b,66,1); AM_W16BE(b,68,18); AM_W16BE(b,70,1); AM_W16BE(b,76,1); AM_W16BE(b,78,5);
+          memcpy(b+82,"Topaz",5); AM_PIC("topaz.ttf",b,sizeof(b),"ttf"); }
+        /* 54. Script */
+        { const char *s = "/* Demo ARexx */\nSAY 'Hello'\n";
+          dt_object_t *so = dt_open_memory("go.rexx", (const UBYTE*)s, (ULONG)strlen(s));
+          CHECK(so && strcmp(so->dt_Type.dtn_Header.dth_BaseName, "script") == 0 && so->text_buf && strstr(so->text_buf, "  1: /* Demo ARexx */"),
+                "DT v47.5 script listing");
+          if (so) DisposeDTObject(so); }
+    }
+
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);
     return 0;
 }
