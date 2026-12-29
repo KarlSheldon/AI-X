@@ -554,6 +554,12 @@ if(BUILD_M68K_OS)
         "Compressors/xpkNONE.library:xpk_sublibs.c:-DXPK_SUB_NONE"
         "Compressors/xpkSQSH.library:xpk_sublibs.c:-DXPK_SUB_SQSH"
         "Compressors/xpkNUKE.library:xpk_sublibs.c:-DXPK_SUB_NUKE"
+        "Compressors/xpkRDCN.library:xpk_sublibs.c:-DXPK_SUB_RDCN"
+        "Compressors/xpkBLZW.library:xpk_sublibs.c:-DXPK_SUB_BLZW"
+        "Compressors/xpkGZIP.library:xpk_sublibs.c:-DXPK_SUB_GZIP"
+        "Compressors/xpkLZ4 .library:xpk_sublibs.c:-DXPK_SUB_LZ4"
+        "Compressors/xpkIDEA.library:xpk_sublibs.c:-DXPK_SUB_IDEA"
+        "Compressors/xpkBLFH.library:xpk_sublibs.c:-DXPK_SUB_BLFH"
         "amigavector.library:amigavector_lib.c:"
         "warp3d.library:warp3d_lib.c:"
         "amigasoundfx.library:amigasoundfx_lib.c:"
@@ -594,6 +600,40 @@ if(BUILD_M68K_OS)
         "genesis.library:genesis_lib.c:"
         "amisslmaster.library:amisslmaster_lib.c:"
         "AmiSSL/amisslext.library:amisslext_lib.c:"
+        "arp.library:arp_lib.c:"
+        "req.library:req_lib.c:"
+        "wizard.library:wizard_lib.c:"
+        "chunky.library:chunky_lib.c:"
+        "amf.library:amf_lib.c:"
+        "png.library:png_lib.c:"
+        "pngalpha.library:pngalpha_lib.c:"
+        "freetype2.library:freetype2_lib.c:"
+        "cairo.library:cairo_lib.c:"
+        "medplayer.library:medplayer_lib.c:-DMED_4CH"
+        "octaplayer.library:medplayer_lib.c:-DMED_8CH"
+        "6581sid.library:sid6581_lib.c:"
+        "dbplayer.library:dbplayer_lib.c:"
+        "mhi.library:mhi_lib.c:"
+        "vorbisfile.library:audio_codecs_libs.c:-DCODEC_VORBISFILE"
+        "a52.library:audio_codecs_libs.c:-DCODEC_A52"
+        "wavpack.library:audio_codecs_libs.c:-DCODEC_WAVPACK"
+        "cddb.library:audio_codecs_libs.c:-DCODEC_CDDB"
+        "lz4.library:lz4_lib.c:"
+        "lzma.library:comp_extra_libs.c:-DCOMP_LZMA"
+        "bz2.library:comp_extra_libs.c:-DCOMP_BZ2"
+        "zstd.library:comp_extra_libs.c:-DCOMP_ZSTD"
+        "brotli.library:comp_extra_libs.c:-DCOMP_BROTLI"
+        "zip.library:comp_extra_libs.c:-DCOMP_ZIP"
+        "expat.library:expat_lib.c:"
+        "sqlite3.library:sqlite3_lib.c:"
+        "crc.library:crc_lib.c:"
+        "bignum.library:bignum_lib.c:"
+        "openpci.library:openpci_lib.c:-DPCI_OPENPCI"
+        "prometheus.library:openpci_lib.c:-DPCI_PROMETHEUS"
+        "muitoolkit.library:util_extra_libs.c:-DUTIL_MUITOOLKIT"
+        "configio.library:util_extra_libs.c:-DUTIL_CONFIGIO"
+        "containers.library:util_extra_libs.c:-DUTIL_CONTAINERS"
+        "minigl.library:util_extra_libs.c:-DUTIL_MINIGL"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
@@ -669,6 +709,13 @@ if(BUILD_M68K_OS)
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_libs_test.py
                 ${AMINET_LIBS_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
         DEPENDS tests/amigados_arexx/mk_aminet_libs_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+    )
+    set(AMINET_LIBS_WAVE3_TEST ${CMAKE_BINARY_DIR}/aminet_libs_wave3_test)
+    add_custom_command(
+        OUTPUT ${AMINET_LIBS_WAVE3_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_libs_wave3_test.py
+                ${AMINET_LIBS_WAVE3_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
+        DEPENDS tests/amigados_arexx/mk_aminet_libs_wave3_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
     )
     set(WAVE3_DEV_TEST ${CMAKE_BINARY_DIR}/wave3_dev_test)
     add_custom_command(
@@ -1862,7 +1909,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 
