@@ -68,6 +68,7 @@ Clean-room dual-kernel **MC68060 + x86_64 UEFI** operating system combining an A
 | **`AmI x64 Dev 1.0`** | `/usr/bin/aixdev` | Unified asynchronous GUI IDE (GNU + Pascal) with non-blocking compile dialog, 10-language syntax highlighting & ARexx. |
 | **`amigaconv`** | `/usr/bin/amigaconv` | Source/project converter for 7 legacy Amiga C/C++ toolchains (Lattice, SAS/C, HiSoft, StormC, VBCC, Maxon, old GCC). |
 | **`AmI x64 Asm 1.0`** | `/usr/bin/aixasm` | Full MC68060 assembly IDE: editor, assembler, disassembler, debugger, profiler, monitor, hunk/hex/ASCII viewers, 98 `.i` includes, ARexx & Gemini AI search. |
+| **`AmI x64 PyIDE 1.0` & Python 3.12** | `/usr/bin/aipyide`, `/usr/bin/python3`, `/usr/bin/pip3` | Cross-compiled **CPython 3.12.16** (`OpenSSL 3`, `sqlite3` FTS5/JSON1, `ctypes`/`libffi`, `expat`, `zlib`, `bz2`, `lzma`, `curses`, `readline`), native **`arexx`** bridge, popular pure-Python wheelhouse (`/usr/share/python-wheels`), and full GUI IDE with syntax highlighting, REPL, built-in Help/`pydoc`, Pip manager, GitHub/Git integration & ARexx `PYIDE.1`. Built reproducibly via `posix_gnu/recipes/build_python3.sh`. |
 | **Borland Pascal 7 / FPC** | `bpc`, `tpc`, `fpc`, `bp` (`BP7IDE`) | Dual-target Pascal compiler & IDE with 45 SDK units, 14 includes, 2D/3D/sprite/sound/net/ARexx/print/scan/USB support. |
 | **OS Libraries, Devices & DataTypes** | `SYS:Libs/`, `SYS:Devs/`, `SYS:Classes/` | **85** FD modules / **1,201** LVOs, **103** on-disk Aminet Hunk `.library` files, **68** `.device` drivers, **39/39** ReAction classes, MUI (**17** MCCs), **EA IFF 85** full compliance, **171 DataTypes (`v47.5`)**, **18+** DOS handlers & **NDK 3.2R4**. |
 
@@ -92,6 +93,9 @@ sudo apt-get update && sudo apt-get install -y \
 
 # Optional (recommended): install Microsoft TrueType Core Fonts (EULA) + Google Web Fonts Pack on build host
 bash scripts/install_web_fonts.sh
+
+# Build Python 3.12.16 + dependencies (bzip2-so, libffi, expat, sqlite3, readline) + pure-Python wheelhouse + arexx bridge
+bash posix_gnu/recipes/build_python3.sh all
 ```
 
 ### 2. Configure & Build Full OS + Images

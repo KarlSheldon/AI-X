@@ -330,7 +330,7 @@ APTR exec_alloc_mem(ULONG size, ULONG flags) {
     size = (size + 7U) & ~7U;
     APTR p = NULL;
     bool fast_ok = fast_allowed(flags);
-    if (fast_ok && (size >= EXEC_FAST_MIN || (flags & MEMF_FAST))) {
+    if (fast_ok && (flags & MEMF_FAST)) {
         p = pool_alloc(g_fh, EXEC_FAST_MAGIC, size, &g_fast_free);
     }
     if (!p) p = pool_alloc(g_eh, 0x45584543U, size, &g_exec_free);
