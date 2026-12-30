@@ -97,57 +97,59 @@ static void aw_ensure_face(int idx) {
     switch (idx) {
         case AW_FACE_SANS_REG:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-Regular.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSans.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf");
             break;
         case AW_FACE_SANS_BOLD:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial_Bold.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-Bold.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSans-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf");
             break;
         case AW_FACE_SANS_ITAL:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial_Italic.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-Italic.ttf",
                 "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
-                NULL, NULL);
+                NULL);
             break;
         case AW_FACE_SANS_BI:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial_Bold_Italic.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-BoldItalic.ttf",
                 "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
-                NULL, NULL);
+                NULL);
             break;
         case AW_FACE_SERIF_REG:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Times_New_Roman.ttf",
                 "/sys/Fonts/_TrueType/LiberationSerif-Regular.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSerif.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf");
             break;
         case AW_FACE_SERIF_BLD:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Times_New_Roman_Bold.ttf",
                 "/sys/Fonts/_TrueType/LiberationSerif-Bold.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSerif-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf");
             break;
         case AW_FACE_MONO_REG:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Courier_New.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSansMono.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-                NULL);
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf");
             break;
         case AW_FACE_MONO_BOLD:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Courier_New_Bold.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSansMono-Bold.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-                NULL);
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf");
             break;
         default: break;
     }

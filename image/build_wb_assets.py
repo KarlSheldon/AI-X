@@ -760,6 +760,138 @@ def main():
         with open(os.path.join(sys_dir, "Fonts", "LomaWOFF.otag"), "wb") as f:
             f.write(build_otag("opentype", "LomaWOFF", "SYS:Fonts/_OpenType/Loma.woff", space_w=278, is_fixed=False))
 
+    # 1b. Microsoft TrueType Core Fonts for the Web (host-installed via ttf-mscorefonts-installer)
+    ms_dir = "/usr/share/fonts/truetype/msttcorefonts"
+    ms_fixed = {"Andale_Mono", "Courier_New", "Courier_New_Bold", "Courier_New_Italic", "Courier_New_Bold_Italic"}
+    ms_staged = []
+    if os.path.isdir(ms_dir):
+        for fn in sorted(os.listdir(ms_dir)):
+            src = os.path.join(ms_dir, fn)
+            if os.path.islink(src) or not os.path.isfile(src) or not fn.lower().endswith(".ttf"):
+                continue
+            stem = os.path.splitext(fn)[0]
+            shutil.copy2(src, os.path.join(sys_dir, "Fonts", "_TrueType", fn))
+            is_fix = stem in ms_fixed
+            with open(os.path.join(sys_dir, "Fonts", f"{stem}.otag"), "wb") as f:
+                f.write(build_otag("truetype", stem, f"SYS:Fonts/_TrueType/{fn}",
+                                   space_w=600 if is_fix else 278, is_fixed=is_fix))
+            ms_staged.append(fn)
+    if ms_staged:
+        with open(os.path.join(sys_dir, "Fonts", "Microsoft_Web_Fonts.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("Microsoft TrueType Core Fonts for the Web\n")
+            f.write("=========================================\n")
+            f.write("Families: Andale Mono, Arial, Arial Black, Comic Sans MS, Courier New,\n")
+            f.write("Georgia, Impact, Times New Roman, Trebuchet MS, Verdana, Webdings.\n\n")
+            f.write(f"Installed files ({len(ms_staged)}) in SYS:Fonts/_TrueType/ with .otag descriptors:\n")
+            for fn in ms_staged:
+                f.write(f"  {fn}\n")
+            f.write("\nNote: Installed on the build host via ttf-mscorefonts-installer (MS EULA).\n")
+
+    # 1c. Google Web Fonts Pack (OFL / Apache 2.0)
+    gf_candidates = [
+        # Metric-compatible Office replacements (Google Crosextra)
+        ("/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Carlito-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Carlito-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-BoldItalic.ttf", False),
+        # Roboto & Roboto Condensed
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-BoldItalic.ttf", False),
+        # Open Sans, Lato, Montserrat
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-BoldItalic.ttf", False),
+        # Ubuntu & Ubuntu Mono
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-BI.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf", True),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-B.ttf", True),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-RI.ttf", True),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-BI.ttf", True),
+        # Developer & Noto Mono
+        ("/usr/share/fonts/truetype/firacode/FiraCode-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/firacode/FiraCode-Bold.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Bold.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Italic.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-BoldItalic.ttf", True),
+        ("/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf", True),
+        # OpenType Google Web Fonts
+        ("/usr/share/fonts/opentype/inter/Inter-Regular.otf", False),
+        ("/usr/share/fonts/opentype/inter/Inter-Bold.otf", False),
+        ("/usr/share/fonts/opentype/inter/Inter-Italic.otf", False),
+        ("/usr/share/fonts/opentype/inter/Inter-BoldItalic.otf", False),
+        ("/usr/share/fonts/opentype/ebgaramond/EBGaramond12-Regular.otf", False),
+        ("/usr/share/fonts/opentype/ebgaramond/EBGaramond12-Bold.otf", False),
+        ("/usr/share/fonts/opentype/ebgaramond/EBGaramond12-Italic.otf", False),
+        ("/usr/share/fonts/truetype/inconsolata/Inconsolata.otf", True),
+    ]
+    # Add PT Sans / PT Serif if installed (fonts-paratype)
+    pt_dir = "/usr/share/fonts/truetype/paratype"
+    if os.path.isdir(pt_dir):
+        for fn in sorted(os.listdir(pt_dir)):
+            if fn.lower().endswith(".ttf") and fn.startswith(("PTS", "PTN")):
+                gf_candidates.append((os.path.join(pt_dir, fn), False))
+    # Add downloaded Google Fonts pack (/usr/local/share/fonts/google-web-fonts/)
+    gf_dl_dir = "/usr/local/share/fonts/google-web-fonts"
+    if os.path.isdir(gf_dl_dir):
+        for fn in sorted(os.listdir(gf_dl_dir)):
+            if fn.lower().endswith((".ttf", ".otf")):
+                gf_candidates.append((os.path.join(gf_dl_dir, fn), False))
+    gf_staged = []
+    seen_gf = set()
+    for src, is_fix in gf_candidates:
+        if not os.path.isfile(src):
+            continue
+        bn = os.path.basename(src)
+        if bn in seen_gf:
+            continue
+        seen_gf.add(bn)
+        ext = os.path.splitext(bn)[1].lower()
+        stem = os.path.splitext(bn)[0]
+        if ext == ".otf":
+            sub = "_OpenType"
+            eng = "opentype"
+        else:
+            sub = "_TrueType"
+            eng = "truetype"
+        shutil.copy2(src, os.path.join(sys_dir, "Fonts", sub, bn))
+        with open(os.path.join(sys_dir, "Fonts", f"{stem}.otag"), "wb") as f:
+            f.write(build_otag(eng, stem, f"SYS:Fonts/{sub}/{bn}",
+                               space_w=600 if is_fix else 278, is_fixed=is_fix))
+        gf_staged.append((bn, sub))
+    if gf_staged:
+        with open(os.path.join(sys_dir, "Fonts", "Google_Web_Fonts.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("Google Web Fonts Pack (OFL / Apache 2.0)\n")
+            f.write("========================================\n")
+            f.write(f"Installed files ({len(gf_staged)}) in SYS:Fonts/_TrueType/ and _OpenType/ with .otag descriptors:\n")
+            for bn, sub in gf_staged:
+                f.write(f"  {sub}/{bn}\n")
+    print(f"[build_wb_assets] Web fonts staged: MS Core={len(ms_staged)}, Google={len(gf_staged)}")
+
     # 2. ISO-8859-1 Clean-room Amiga Bitmap .font + AMBF size files (10/10 standard families + xen)
     bmp_specs = [
         ("topaz",     [8, 9, 11, 16],          "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),

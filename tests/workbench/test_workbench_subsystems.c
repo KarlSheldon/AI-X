@@ -661,7 +661,7 @@ int main(int argc, char **argv) {
         LONG def = AvailFonts(af_small, 20, AFF_DISK);
         CHECK(def > 0, "AvailFonts returns positive byte deficit when buffer too small");
         free(af_small);
-        LONG af_cap = 4096;
+        LONG af_cap = 32768;
         struct AvailFontsHeader *afh = (struct AvailFontsHeader *)calloc(1, (size_t)af_cap);
         CHECK(AvailFonts(afh, af_cap, AFF_DISK | AFF_TYPE) == 0 && afh->afh_NumEntries >= 15, "AvailFonts dynamic scan >= 15 entries");
         {
@@ -679,7 +679,7 @@ int main(int argc, char **argv) {
         }
         free(afh);
         {
-            LONG taf_cap = 4096;
+            LONG taf_cap = 32768;
             struct TAvailFontsHeader *tafh = (struct TAvailFontsHeader *)calloc(1, (size_t)taf_cap);
             CHECK(AvailFonts(tafh, taf_cap, AFF_DISK | AFF_TYPE | AFF_TAGGED) == 0 && tafh->tafh_NumEntries >= 15,
                   "AvailFonts AFF_TAGGED returns valid TAvailFonts entries");
