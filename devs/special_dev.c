@@ -19,7 +19,7 @@
 #endif
 
 #define SP_DEV_NAME SP_STR(SPEC_BASE_NAME) ".device"
-#define SP_DEV_ID   SP_STR(SPEC_BASE_NAME) " 45.1 (Ai-X Aminet Compat)"
+#define SP_DEV_ID   SP_STR(SPEC_BASE_NAME) " 45.1 (AmI x64 Aminet Compat)"
 
 #if SPEC_KIND == 1
 /* ==================== eaudio.device (Enhanced audio.device proxy) ==================== */

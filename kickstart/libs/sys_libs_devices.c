@@ -361,9 +361,9 @@ static void clip_hist_push_internal(int unit, const uint8_t *data, ULONG len, ui
 }
 
 static void clip_seed_defaults(void) {
-    static const char *const s_txt1 = "Welcome to Ai-X OS Enhanced System Clipboard (16 units, up to 4 MiB, IFF FTXT + DataTypes)";
+    static const char *const s_txt1 = "Welcome to AmI x64 OS Enhanced System Clipboard (16 units, up to 4 MiB, IFF FTXT + DataTypes)";
     static const char *const s_txt2 = "SYS:Tools/ClipManager  |  SYS:Prefs/Clipboard  |  CLIP:0..15";
-    static const char *const s_html = "<div class=\"badge\"><b>Ai-X Clipboard</b> supports <i>HTML</i>, FTXT, PNG &amp; WAV!</div>";
+    static const char *const s_html = "<div class=\"badge\"><b>AmI x64 Clipboard</b> supports <i>HTML</i>, FTXT, PNG &amp; WAV!</div>";
     static const char *const s_ftxt_body = "EA IFF-85 FTXT Clipboard Chunk (CHRS) shared with 68k apps!";
 
     ULONG blen = (ULONG)k68_strlen(s_ftxt_body);
@@ -375,7 +375,7 @@ static void clip_seed_defaults(void) {
     }
     clip_hist_push_internal(0, (const uint8_t *)s_html, (ULONG)k68_strlen(s_html), CLIP_FMT_HTML, "text/html", 0U, "AmigaWeb", FALSE);
     clip_hist_push_internal(0, (const uint8_t *)s_txt2, (ULONG)k68_strlen(s_txt2), CLIP_FMT_FILES, "text/uri-list", CLIPF_PINNED, "Workbench", FALSE);
-    (void)sys_clip_write_ex(0, 0, s_txt1, (ULONG)k68_strlen(s_txt1), 0U, "Ai-X OS");
+    (void)sys_clip_write_ex(0, 0, s_txt1, (ULONG)k68_strlen(s_txt1), 0U, "AmI x64 OS");
 }
 
 static void clip_load_prefs_disk(void) {
@@ -781,7 +781,7 @@ int sys_clip_format_status(char *out, size_t cap) {
     }
     for (int i = 0; i < g_clip_hist_cnt; i++) mem += g_clip_hist[i].len;
     k68_snprintf(out, cap,
-                 "Clipboard:   Ai-X Enhanced System Clipboard v47.2\n"
+                 "Clipboard:   AmI x64 Enhanced System Clipboard v47.2\n"
                  "Units:       %d/%d active (max %lu KiB/item)\n"
                  "History:     %d/%lu entries (%s)\n"
                  "MemoryUsed:  %lu bytes\n"
@@ -1323,7 +1323,7 @@ void sys_dev_init_base(const char *devName, struct Device *dev) {
             seg->ps_runAlert = 0x70004E75U; /* MOVEQ #0,D0 ; RTS */
             seg->ps_Version = 47U;
             seg->ps_Revision = 2U;
-            seg->ps_PED.ped_PrinterName = (char *)"AiX PDF/PostScript";
+            seg->ps_PED.ped_PrinterName = (char *)"AmI x64 PDF/PostScript";
             seg->ps_PED.ped_PrinterClass = (UBYTE)(PPC_COLORGFX | PPCF_EXTENDED);
             seg->ps_PED.ped_ColorClass = (UBYTE)PCC_YMCB;
             seg->ps_PED.ped_MaxColumns = 80U;
@@ -3583,7 +3583,7 @@ struct FileSysResource *sys_get_filesysres(void) {
     if (!g_fsr.fsr_Creator) {
         g_fsr.fsr_Node.ln_Type = NT_RESOURCE;
         g_fsr.fsr_Node.ln_Name = "FileSystem.resource";
-        g_fsr.fsr_Creator = "Ai X Rom v.07 (KS 40.68 compat)";
+        g_fsr.fsr_Creator = "AmI x64 Rom v.07 (KS 40.68 compat)";
         exec_new_list(&g_fsr.fsr_FileSysEntries, NT_RESOURCE);
     }
     return &g_fsr;

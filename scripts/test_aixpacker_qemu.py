@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live QEMU verification for AiXPacker (MC68060 POSIX ELF + AmigaDOS aliases):
+"""Live QEMU verification for AmI x64 Packer (MC68060 POSIX ELF + AmigaDOS aliases):
 - Tests AiXPacker --version and --formats in AmigaDOS Shell
 - Tests personality aliases: lha, lhz, zip, unzip, 7zip, rar, unrar, dms, powerpacker, xpk
 - Round-trips lha (-m5), lhz, zip, 7zip (LZMA2), rar5, tar.gz, tar.xz, dms (-m1), pp20 (-6)
@@ -23,7 +23,7 @@ def main():
             return 1
 
         tests = [
-            ("AiXPacker --version", ("AiXPacker 1.0", "dms/pp20/xpk"), 30),
+            ("AiXPacker --version", ("AmI x64 Packer 1.0", "dms/pp20/xpk"), 30),
             ("AiXPacker --formats", ("zip", "7z / 7zip", "lha / lzh", "dms", "pp20"), 30),
             # Real sample archives in SYS:Samples/ (AmigaDOS path mapping + extraction)
             ("lha l SYS:Samples/pack_demo.lha", ("hello.txt", "notes.txt"), 30),
@@ -59,13 +59,13 @@ def main():
             ("AiXPacker t RAM:t.tar.gz", ("tested 1 item(s) OK",), 30),
             ("/bin/bash -c 'cmp /ram/apx_src.txt /ram/apx_out/a.adf && cmp /ram/apx_src.txt /ram/apx_out/a.pp.out && cmp /ram/apx_src.txt /ram/apx_out/apx_src.txt && printf \"CMP_%s\\n\" OK'", ("CMP_OK",), 30),
             # AmigaDOS uppercase aliases check
-            ("LHA --version", ("AiXPacker 1.0",), 20),
-            ("LHZ --version", ("AiXPacker 1.0",), 20),
-            ("ZIP --version", ("AiXPacker 1.0",), 20),
-            ("7ZIP --version", ("AiXPacker 1.0",), 20),
-            ("RAR --version", ("AiXPacker 1.0",), 20),
-            ("DMS --version", ("AiXPacker 1.0",), 20),
-            ("POWERPACKER --version", ("AiXPacker 1.0",), 20),
+            ("LHA --version", ("AmI x64 Packer 1.0",), 20),
+            ("LHZ --version", ("AmI x64 Packer 1.0",), 20),
+            ("ZIP --version", ("AmI x64 Packer 1.0",), 20),
+            ("7ZIP --version", ("AmI x64 Packer 1.0",), 20),
+            ("RAR --version", ("AmI x64 Packer 1.0",), 20),
+            ("DMS --version", ("AmI x64 Packer 1.0",), 20),
+            ("POWERPACKER --version", ("AmI x64 Packer 1.0",), 20),
         ]
 
         for cmd, exps, to in tests:

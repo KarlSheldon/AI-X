@@ -1,8 +1,8 @@
-# Ai XBench 64 v0.7 (Ai X Rom v.07 / Ai X Shell)
+# AmI x64 v0.7 (AmI x64 Rom v.07 / AmI x64 Shell)
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with **Workbench 3.1/3.2**, **Kickstart 3.1/3.2**, and **AmigaDOS**; all system components and queried version numbers report as Kickstart `40.68` / Workbench `40.42` for full native software compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with **Workbench 3.1/3.2**, **Kickstart 3.1/3.2**, and **AmigaDOS**; all system components and queried version numbers report as Kickstart `40.68` / Workbench `40.42` for full native software compatibility.
 
-> **Source-Only GitHub Repository:** This GitHub repository contains **source code, headers, build scripts, tests, and documentation only**. Prebuilt bootable images (USB, ISO, VDI, OVA, VBoxVM, VMware, QCOW2), the bundled **Windows QEMU test ZIP (`AmigaOS68k-Workbench32-Windows-QEMU.zip`)**, and source archives are published on Google Drive (**Ai X** release folder).
+> **Source-Only GitHub Repository:** This GitHub repository contains **source code, headers, build scripts, tests, and documentation only**. Prebuilt bootable images (USB, ISO, VDI, OVA, VBoxVM, VMware, QCOW2), the bundled **Windows QEMU test ZIP (`AmigaOS68k-Workbench32-Windows-QEMU.zip`)**, and source archives are published on Google Drive (**AmI x64** release folder).
 
 Clean-room dual-kernel **MC68060 + x86_64 UEFI** operating system combining an AmigaOS 3.1/3.2-compatible Exec/Kickstart/Intuition/AmigaDOS environment with a native MC68060 POSIX `glibc 2.39` runtime (**128/128** dynamic, **127/127** static compliance tests passing).
 
@@ -21,14 +21,14 @@ Clean-room dual-kernel **MC68060 + x86_64 UEFI** operating system combining an A
 
 ## Included Applications & Subsystems
 
-### Core OS & Kernel (`Ai X Rom v.07`)
+### Core OS & Kernel (`AmI x64 Rom v.07`)
 - **MC68060 CPU/FPU/MMU + x86_64 JIT Recompiler:** Clean-room 68060 core with soft 80-bit FPU, F-line emulation, paged MMU, and dynamic x86_64 JIT arena.
 - **`SetCPU` Profiles:** Switch CPU/cache/FPU/MMU behavior for `68000`–`68060` legacy software compatibility.
 - **Memory & Storage:** Extended PC RAM (`PV_HMEM`) with 2032 MiB bank switching, `RAD0:`–`RAD3:` high-mem RAM drives, PFS3/OFS/FFS/FAT/exFAT/NTFS/ext/HFS+/ISO9660 support, xHCI/AHCI/NVMe block caching with 256 KiB adaptive read-ahead.
 - **Drivers & Security (`.kmod`):** 7 dynamically loaded ELF64 kernel modules (`sample_drv`, `gfx_rtg` ShadowFB+`movntiq` PAT-WC, `gpu_intel`, `gpu_amd`, `gpu_nvidia`, `audio_ac97`, `printer_spool`).
 - **Wireless, Bluetooth & Host Bridge:** Clean-room IEEE 802.11i **WPA/WPA2** crypto engine (SHA-1/PBKDF2/PRF-512/AES-128-CCMP/4-Way handshake), **Bluetooth L2CAP + HIDP**, and supervised **`x86Apps`** cross-CPU host bridge (`webhelper.x64` etc., unauthorized by default until approved).
 
-### Desktop & Shell (`Ai XBench 64 v0.7` / `Ai X Shell`)
+### Desktop & Shell (`AmI x64 v0.7` / `AmI x64 Shell`)
 - **13-Theme Live Engine:** `wb13`, `wb20`, `wb31`, `wb4`, `mac7`, `aqua`, `macos`, `win95`, `winxp`, `win11`, `beos`, `next`, `gem` (ARexx-switchable live via `REXX:theme_switch.rexx`).
 - **9 Clean-Room Icon Sets:** Switchable via `SYS:Prefs/IconSets` and `ICONSET` CLI (`OS1.3`, `OS2.0`, `OS3.2`, `OS4`, `Mac`, `Windows`, `BeOS`, `NeXT`, etc.).
 - **Desktop Suite:** `AmiDock`, `MagicMenu` popup menus, `TaskManager` (titlebar CPU indicator + live process control), **16 Commodities**, **29+ Prefs editors** (incl. `DownloadsPrefs`, `DeviceSetup`, `Network`, `Bluetooth`, `Joypad`, `Shares`, `ScreenMode` 5s timeout test, `Font` AA/shadow toggles, `GDrivePrefs`), and `toolbar.library` v47.1 (window-attached menus & 4-edge icon toolbars).
@@ -38,7 +38,7 @@ Clean-room dual-kernel **MC68060 + x86_64 UEFI** operating system combining an A
 | Application | Binary / Path | Description |
 |---|---|---|
 | **`AmigaWeb 2.0`** | `/usr/bin/amigaweb` | Tabbed HTTPS browser (`https://www.google.com/` default). Powered by 13 upstream C libs (`mbedTLS 3.6.2`, `Brotli`, `nghttp2`, `libcurl 8.11.1`, `Lexbor 2.4.0`, `libpng`, `libjpeg-turbo`, `libwebp`, `FreeType 2`, `QuickJS-NG`, `Wasm3`, `Lua 5.4.7`, `NanoSVG`). Features CSS2.1/3 engine (`@media`, `@supports`, `@layer`, scoped `:root`/`html`/`body` `var()`), >2-class & multi-attr selector guards, IFC/Flexbox/CSS Grid/Float/2-pass Table layout, lazy 8-face FreeType + 256 KiB glyph cache, in-memory GIF/BMP/ICO/`data:image/` decoders, zero-syscall `aw_fast_ascii.h` (22.4× faster DOM walk), HTTP/1.1 keep-alive + cross-origin prefetch, and DevTools (Console/Network/Memory + `RAD:` cache). |
-| **`AminetSearch 1.0`** | `/usr/bin/aminetsearch` | GUI package search across all 17 Aminet sections; view readmes, download, unpack, and export sources straight into `AiXDev` via ARexx. |
+| **`AminetSearch 1.0`** | `/usr/bin/aminetsearch` | GUI package search across all 17 Aminet sections; view readmes, download, unpack, and export sources straight into `AmI x64 Dev` via ARexx. |
 | **`AmiWork`** | `/usr/bin/amiwork` | Productivity suite launcher & GitHub helper hub (`AMIWORK.1`). |
 | **`AmigaFTP60`** | `/usr/bin/amigaftp60` | Dual-pane `768×512` GUI FTP client (`SYS:`/`RAM:`/`GDRIVE:`/`DL:`, PASV, BIN/ASC). |
 | **`AmiTelnet`** | `/usr/bin/amitelnet` | Native GUI + CLI Telnet client (`AMITELNET.1`). |
@@ -48,15 +48,15 @@ Clean-room dual-kernel **MC68060 + x86_64 UEFI** operating system combining an A
 | **`AmigaJSON`** | `/usr/bin/amigajson` | Syntax-colored JSON viewer & strict CLI validator/formatter (`AMIGAJSON.1`). |
 | **`GDRIVE:`** | `/usr/sbin/gdrived` | Native Google Drive volume mount (`GDRIVE:`, `GD0:`) + `GDrivePrefs`. |
 | **`AmigaPDF 2.0`** | `/usr/bin/amigapdf` | Modern GUI + CLI PDF 1.4 viewer with `toolbar.library` menus, TrueType/AFM proportional typography, 4-way rotation (`0°/90°/180°/270°`), 25–400% zoom, 1-Up/2-Up spread, Light/Sepia/Night modes, bookmarks, clickable `/Link` annotations, search highlighting, and print preview. |
-| **`AiXHelp 1.0`** | `/usr/bin/aixhelp` | Unified searchable PDF Help Center indexing all 10 manuals in `SYS:Documentation/PDF/`. |
+| **`AmI x64 Help 1.0`** | `/usr/bin/aixhelp` | Unified searchable PDF Help Center indexing all 10 manuals in `SYS:Documentation/PDF/`. |
 
 ### Development Suites & Compatibility Libraries
 | Tool / Suite | Binary / Location | Description |
 |---|---|---|
 | **GNU 13.3.0** | `/usr/bin/gcc`, `g++`, `gfortran` | Native MC68060 C, C++, Fortran, Objective-C, Objective-C++ (`libobjc`), binutils, GDB, `glibc 2.39` (**128/128** dynamic, **127/127** static compliance tests). |
-| **`AiXDev 1.0`** | `/usr/bin/aixdev` | Unified asynchronous GUI IDE (GNU + Pascal) with pop-up non-blocking compile dialog, project support, 10-language syntax highlighting, `toolbar.library` menus, and ARexx automation. |
+| **`AmI x64 Dev 1.0`** | `/usr/bin/aixdev` | Unified asynchronous GUI IDE (GNU + Pascal) with pop-up non-blocking compile dialog, project support, 10-language syntax highlighting, `toolbar.library` menus, and ARexx automation. |
 | **`amigaconv`** | `/usr/bin/amigaconv` | Source/project converter for 7 legacy Amiga C/C++ toolchains: Lattice C, SAS/C & C++, HiSoft C/C++, StormC, VBCC, Maxon C/C++, and older GCC. |
-| **`AiXAsm 1.0`** | `/usr/bin/aixasm` | Full MC68060 assembly IDE: GUI editor, assembler, disassembler, debugger, profiler, monitor, hunk/hex/ASCII viewers, macros, 98 `.i` includes, 6 `.asm` examples, ARexx, and Google Gemini AI reference search. |
+| **`AmI x64 Asm 1.0`** | `/usr/bin/aixasm` | Full MC68060 assembly IDE: GUI editor, assembler, disassembler, debugger, profiler, monitor, hunk/hex/ASCII viewers, macros, 98 `.i` includes, 6 `.asm` examples, ARexx, and Google Gemini AI reference search. |
 | **Borland Pascal 7 / FPC** | `bpc`, `tpc`, `fpc`, `bp` (`BP7IDE`) | Dual-target Pascal compiler & IDE with 45 SDK units, 14 includes, 2D/3D/sprite/sound/net/ARexx/print/scan/USB support. |
 | **OS Libraries & Classes** | `SYS:Libs/`, `SYS:Classes/` | **85** FD modules / **1,201** LVOs, **43** standard `SYS:Libs/` files, **39/39** ReAction/BOOPSI classes, ClassAct 2.0/3.3, clean-room MUI 3.8/5 (**17** built-in MCCs incl. `Listtree.mcc`), **25** on-disk Aminet Hunk `.library` ports (incl. `wbstart`, `mpega`, StormMesa `agl`/`aglu`/`aglut`, `toolbar`, `classact`, `warp3d`, `amigavector`, `amigasoundfx`, `poseidon`, `ptreplay`, `powerpacker`, `xpkmaster`), **30/30** Exec devices, **18/18** DOS mount handlers, and **NDK 3.2R4**. |
 
@@ -128,7 +128,7 @@ qemu-system-x86_64 -machine q35 -m 2048M -smp 4 \
 ## Windows Testing & Building
 
 ### Quick Testing on Windows (Bundled QEMU ZIP — No Install Required)
-Download `AmigaOS68k-Workbench32-Windows-QEMU.zip` from the Google Drive **Ai X** folder alongside the X64 images, extract it, and double-click **`run.bat`**.
+Download `AmigaOS68k-Workbench32-Windows-QEMU.zip` from the Google Drive **AmI x64** folder alongside the X64 images, extract it, and double-click **`run.bat`**.
 - Optional flags: `run.bat --snapshot` (discard disk writes on exit), `run.bat --serial` (show serial console), `run.bat --mem 4096M`, `run.bat --whpx` (enable Windows Hypervisor acceleration with TCG fallback).
 
 ### Building with Visual Studio 2022 / 2026
@@ -138,12 +138,12 @@ See [`docs/BUILD_WINDOWS_VS.md`](docs/BUILD_WINDOWS_VS.md) for `vs2022-msvc-host
 
 ## PDF User Guides & Technical Reference Manuals (`docs/pdf/` & `SYS:Documentation/PDF/`)
 
-1. [`01_AiX_ROM_and_Shell_Guide.pdf`](docs/pdf/01_AiX_ROM_and_Shell_Guide.pdf) — Ai X Rom v.07, Boot, MC68060, `SetCPU`, High-Mem/`RAD:`, Dual-ABI & Ai X Shell (107 AmigaDOS commands)
-2. [`02_AiXBench_Desktop_and_Themes_Guide.pdf`](docs/pdf/02_AiXBench_Desktop_and_Themes_Guide.pdf) — Ai XBench 64 v0.7 Desktop, 13-Theme Engine, AmiDock, 16 Commodities, 29+ Prefs & Toolbars
+1. [`01_AiX_ROM_and_Shell_Guide.pdf`](docs/pdf/01_AiX_ROM_and_Shell_Guide.pdf) — AmI x64 Rom v.07, Boot, MC68060, `SetCPU`, High-Mem/`RAD:`, Dual-ABI & AmI x64 Shell (107 AmigaDOS commands)
+2. [`02_AiXBench_Desktop_and_Themes_Guide.pdf`](docs/pdf/02_AiXBench_Desktop_and_Themes_Guide.pdf) — AmI x64 v0.7 Desktop, 13-Theme Engine, AmiDock, 16 Commodities, 29+ Prefs & Toolbars
 3. [`03_GNU_Compilers_and_NDK_Guide.pdf`](docs/pdf/03_GNU_Compilers_and_NDK_Guide.pdf) — GNU 13.3.0 (C/C++/Fortran/Obj-C/Obj-C++), Host Cross (M2/Ada), Binutils/GDB & NDK 3.2R4
 4. [`04_Pascal_and_Editors_Guide.pdf`](docs/pdf/04_Pascal_and_Editors_Guide.pdf) — Borland Pascal 7 / Free Pascal, `BP7IDE`, 45 Units & All Text/Code Editors
-5. [`05_AiXDev_IDE_and_Converter_Guide.pdf`](docs/pdf/05_AiXDev_IDE_and_Converter_Guide.pdf) — `AiXDev 1.0` Unified IDE & `amigaconv` (7 Legacy Amiga C/C++ Toolchains)
-6. [`06_Internet_Web_and_AmigaWork_Guide.pdf`](docs/pdf/06_Internet_Web_and_AmigaWork_Guide.pdf) — `AmigaWeb 2.0`, `AminetSearch`, `AmiWork`, `AmigaPDF 2.0`, `AiXHelp 1.0`, `GDRIVE:` & Roadmap
+5. [`05_AiXDev_IDE_and_Converter_Guide.pdf`](docs/pdf/05_AiXDev_IDE_and_Converter_Guide.pdf) — `AmI x64 Dev 1.0` Unified IDE & `amigaconv` (7 Legacy Amiga C/C++ Toolchains)
+6. [`06_Internet_Web_and_AmigaWork_Guide.pdf`](docs/pdf/06_Internet_Web_and_AmigaWork_Guide.pdf) — `AmigaWeb 2.0`, `AminetSearch`, `AmiWork`, `AmigaPDF 2.0`, `AmI x64 Help 1.0`, `GDRIVE:` & Roadmap
 7. [`07_System_Tools_Utilities_and_Media_Guide.pdf`](docs/pdf/07_System_Tools_Utilities_and_Media_Guide.pdf) — System Tools, Utilities, `Say` (Klatt-80 5-formant), `MultiView` & 120 DataTypes
 8. [`08_Hardware_Graphics_Audio_Print_Scan_Guide.pdf`](docs/pdf/08_Hardware_Graphics_Audio_Print_Scan_Guide.pdf) — RTG, BOBs/Blitter, GPU Accel, AHI, USB-MIDI, Print/Scan, Install & VM Formats
 9. [`09_Standard_Libraries_and_Devices_Reference.pdf`](docs/pdf/09_Standard_Libraries_and_Devices_Reference.pdf) — Standard AmigaOS 3.1/3.2 Libraries (85 FD / 1,201 LVOs), 39 ReAction Classes, MUI (17 MCCs) & 30 Devices

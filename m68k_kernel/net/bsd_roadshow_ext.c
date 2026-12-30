@@ -751,7 +751,7 @@ int bsd_ext_socket_base_tag_list(void *tags) {
                 } else outval = (uint32_t)(uintptr_t)g_h_errno_ptr;
                 break;
             case RS_SBTC_RELEASESTRPTR:
-                if (!is_set) outval = (uint32_t)(uintptr_t)"Roadshow 4.307 (Ai-X AmiTCP/Miami compat)";
+                if (!is_set) outval = (uint32_t)(uintptr_t)"Roadshow 4.307 (AmI x64 AmiTCP/Miami compat)";
                 break;
             case RS_SBTC_NUM_PF_CHANNELS:
                 if (!is_set) outval = RS_MAX_BPF;

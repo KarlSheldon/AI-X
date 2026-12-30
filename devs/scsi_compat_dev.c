@@ -20,7 +20,7 @@
 
 #define SCSI_BACKEND_STR SC_STR(SCSI_BACKEND)
 #define SC_DEV_NAME SC_STR(SCSI_BASE_NAME) ".device"
-#define SC_DEV_ID   SC_STR(SCSI_BASE_NAME) " 45.1 (Ai-X " SCSI_BACKEND_STR " Compat)"
+#define SC_DEV_ID   SC_STR(SCSI_BASE_NAME) " 45.1 (AmI x64 " SCSI_BACKEND_STR " Compat)"
 #define SC_UNITS    8U
 
 typedef struct {

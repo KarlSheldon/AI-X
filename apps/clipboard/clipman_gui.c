@@ -1,4 +1,4 @@
-/* Ai-X Enhanced System-Wide Clipboard Manager v47.2 (/usr/bin/clipman)
+/* AmI x64 Enhanced System-Wide Clipboard Manager v47.2 (/usr/bin/clipman)
  * Features:
  *   - 64-entry history ring across 16 units (CLIP:0..15), search & category filters
  *   - Native Workbench window-attached menus + ribbon.library tabbed toolbar
@@ -559,7 +559,7 @@ static void exec_action(clipman_app_t *a, int id) {
             clipman_status(a, a->theme == 0 ? "Theme: Dark" : (a->theme == 1 ? "Theme: Light" : "Theme: AmigaOS 3.2"));
             break;
         case ID_ABOUT:
-            clipman_status(a, "Ai-X ClipManager v47.2 | 16 Units | 64 History | IFF FTXT + DataTypes | ARexx CLIPMAN.1");
+            clipman_status(a, "AmI x64 ClipManager v47.2 | 16 Units | 64 History | IFF FTXT + DataTypes | ARexx CLIPMAN.1");
             break;
         default: break;
     }
@@ -1090,7 +1090,7 @@ int main(int argc, char **argv) {
     a->theme = (int)(a->prefs.theme <= 2U ? a->prefs.theme : 0U);
     if (init_theme >= 0 && init_theme <= 2) a->theme = init_theme;
 
-    a->wb_win = amiga_wb_win_open_at("Ai-X Clipboard Manager v47.2", 40, 32,
+    a->wb_win = amiga_wb_win_open_at("AmI x64 Clipboard Manager v47.2", 40, 32,
                                        (unsigned long)a->win_w, (unsigned long)a->win_h,
                                        AMIGA_WB_WIN_MENU);
     if (a->wb_win < 0) {

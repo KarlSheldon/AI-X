@@ -223,7 +223,7 @@ static void idea_crypt(const UWORD k[52], const UBYTE in[8], UBYTE out[8]) {
     am_wr16be(out + 4, (UWORD)(x2 + k[p++]));
     am_wr16be(out + 6, idea_mul(x4, k[p++]));
 }
-static const UBYTE g_idea_key[16] = "AiX-XPK-IDEA-Key";
+static const UBYTE g_idea_key[16] = "AmI x64-XPK-IDEA-Key";
 #endif
 
 #if defined(XPK_SUB_BLFH)
@@ -237,7 +237,7 @@ static ULONG bf_f(ULONG x, const ULONG sk[18]) {
     return r;
 }
 static void bf_init(ULONG p[18]) {
-    static const char key[] = "AiX-XPK-BLFH-Key";
+    static const char key[] = "AmI x64-XPK-BLFH-Key";
     ULONG h = 0x243F6A88UL;
     for (int i = 0; i < 18; i++) {
         h ^= (ULONG)(unsigned char)key[i & 15] << ((i & 3) * 8);

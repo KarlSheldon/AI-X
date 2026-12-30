@@ -20,7 +20,7 @@
 
 #define PAR_BACKEND_STR PR_STR(PAR_BACKEND)
 #define PR_DEV_NAME PR_STR(PAR_BASE_NAME) ".device"
-#define PR_DEV_ID   PR_STR(PAR_BASE_NAME) " 45.1 (Ai-X " PAR_BACKEND_STR " Compat)"
+#define PR_DEV_ID   PR_STR(PAR_BASE_NAME) " 45.1 (AmI x64 " PAR_BACKEND_STR " Compat)"
 #define PR_UNITS    4U
 
 typedef struct {

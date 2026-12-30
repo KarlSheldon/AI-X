@@ -282,7 +282,7 @@ def generate_assets(tmpdir):
 
     run_ff([
         "-f", "lavfi", "-i", "sine=frequency=440:duration=1.2",
-        "-metadata", "title=Ai-X Synth", "-metadata", "artist=AmigaWeb",
+        "-metadata", "title=AmI x64 Synth", "-metadata", "artist=AmigaWeb",
         "-ar", "22050", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "64k",
         os.path.join(tmpdir, "tone.mp3"),
     ])
@@ -344,7 +344,7 @@ def build_html(wasm_bytes_list):
 </head>
 <body>
   <div class="hero">
-    <h1>Ai-X DataTypes &amp; Modern Web Media Suite</h1>
+    <h1>AmI x64 DataTypes &amp; Modern Web Media Suite</h1>
     <p>GIF89a anim | SVG/SVGZ | Multi-strip TIFF | ICO (BMP+PNG) | WebP | WebM (VP8) | MP4 | MP3/FLAC/OGG | Wasm3</p>
   </div>
 

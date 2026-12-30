@@ -138,7 +138,7 @@ def main():
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(
-                "; Ai XBench 64 v0.7 / Ai X Rom v.07 Startup-Sequence (Kickstart/Workbench 3.1/3.2 + AmigaDOS compatible)\n"
+                "; AmI x64 v0.7 / AmI x64 Rom v.07 Startup-Sequence (Kickstart/Workbench 3.1/3.2 + AmigaDOS compatible)\n"
                 "SetPatch QUIET\n"
                 "If NOT EXISTS RAM:T\n  MakeDir RAM:T\nEndIf\n"
                 "If NOT EXISTS RAM:Clipboards\n  MakeDir RAM:Clipboards\nEndIf\n"
@@ -172,7 +172,7 @@ def main():
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
             f.write("; User-Startup\n")
         with open(os.path.join(sys_dir, "S", "Shell-Startup"), "w") as f:
-            f.write("; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
+            f.write("; AmI x64 Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
             f.write("; AmigaOS68k Ed Startup\n")
         for sname, sbody in [
@@ -443,7 +443,7 @@ def main():
         with open(os.path.join(ni_dir, "eth0"), "w") as f:
             f.write("device=Networks/e1000e.device\nunit=0\nconfigure=dhcp\n")
         with open(os.path.join(miami_dir, "Miami.default"), "w") as f:
-            f.write("# MiamiDX default config (Ai-X compat)\nINTERFACE=eth0\nDEVICE=DEVS:Networks/e1000e.device\nUNIT=0\nIP=10.0.2.15\nNETMASK=255.255.255.0\nGATEWAY=10.0.2.2\nDNS=10.0.2.3\n")
+            f.write("# MiamiDX default config (AmI x64 compat)\nINTERFACE=eth0\nDEVICE=DEVS:Networks/e1000e.device\nUNIT=0\nIP=10.0.2.15\nNETMASK=255.255.255.0\nGATEWAY=10.0.2.2\nDNS=10.0.2.3\n")
         ca_src = "/etc/ssl/certs/ca-certificates.crt"
         if os.path.isfile(ca_src):
             shutil.copy2(ca_src, os.path.join(amissl_certs, "ca-bundle.crt"))
@@ -601,7 +601,7 @@ def main():
                 os.symlink("clipprefs", sp)
         with open(os.path.join(rexx_dir_ae, "clipboard_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
             rf.write(
-                "/* Ai-X Enhanced Clipboard Manager ARexx Demo */\n"
+                "/* AmI x64 Enhanced Clipboard Manager ARexx Demo */\n"
                 "OPTIONS RESULTS\n"
                 "IF SHOW('P', 'CLIPMAN.1') THEN DO\n"
                 "  ADDRESS 'CLIPMAN.1'\n"
@@ -738,25 +738,25 @@ def main():
         os.makedirs(rexx_dir, exist_ok=True)
         with open(os.path.join(rexx_dir, "aixasm_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
             rf.write(
-                "/* AiXAsm 1.0 ARexx Automation Demo */\n"
+                "/* AmI x64 Asm 1.0 ARexx Automation Demo */\n"
                 "OPTIONS RESULTS\n"
                 "IF SHOW('P', 'AIXASM.1') THEN DO\n"
                 "  ADDRESS 'AIXASM.1'\n"
-                "  'STATUS'; SAY 'AiXAsm status:' RESULT\n"
+                "  'STATUS'; SAY 'AmI x64 Asm status:' RESULT\n"
                 "  'ASSEMBLE'; SAY 'Assemble:' RESULT\n"
                 "  'PROFILE'; SAY 'Profile:' RESULT\n"
                 "  'AISEARCH 68060 pOEP pairing'; SAY 'AI:' RESULT\n"
                 "END\n"
                 "ELSE DO\n"
                 "  ADDRESS COMMAND\n"
-                "  '/usr/bin/aixasm --rexx-cmd \"STATUS\"'; SAY 'AiXAsm status:' RESULT\n"
+                "  '/usr/bin/aixasm --rexx-cmd \"STATUS\"'; SAY 'AmI x64 Asm status:' RESULT\n"
                 "  '/usr/bin/aixasm --rexx-cmd \"ASSEMBLE\"'; SAY 'Assemble:' RESULT\n"
                 "  '/usr/bin/aixasm --rexx-cmd \"PROFILE\"'; SAY 'Profile:' RESULT\n"
                 "  '/usr/bin/aixasm --rexx-cmd \"AISEARCH 68060 pOEP pairing\"'; SAY 'AI:' RESULT\n"
                 "END\n"
                 "EXIT 0\n"
             )
-        # Stage all 10 PDF manuals + catalog.txt for AiXHelp & AmigaPDF
+        # Stage all 10 PDF manuals + catalog.txt for AmI x64 Help & AmigaPDF
         _repo_root_pdf = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         pdf_src_dir = os.path.join(_repo_root_pdf, "docs", "pdf")
         if os.path.isdir(pdf_src_dir):

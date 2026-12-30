@@ -3,7 +3,7 @@
 
 /*
 ** $VER: cybergraphics.h 52.0 (29.12.2026)
-** Clean-room CyberGraphX v41-v52 include for Ai XBench 64 / AmigaOS 68k
+** Clean-room CyberGraphX v41-v52 include for AmI x64 / AmigaOS 68k
 */
 
 #ifndef EXEC_LISTS_H

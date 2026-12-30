@@ -150,7 +150,7 @@ static void as_ensure_mbed(void) {
     g_as->mbed_inited = 1;
     mbedtls_entropy_init(&g_as->entropy);
     mbedtls_ctr_drbg_init(&g_as->drbg);
-    const unsigned char pers[] = "AiX-AmiSSL-v5.27";
+    const unsigned char pers[] = "AmI x64-AmiSSL-v5.27";
     mbedtls_ctr_drbg_seed(&g_as->drbg, mbedtls_entropy_func, &g_as->entropy, pers, sizeof(pers) - 1);
     (void)psa_crypto_init();
 }
@@ -329,7 +329,7 @@ ULONG c_amissl_OpenSSL_version(LONG type) {
     switch (type) {
         case 0: return (ULONG)(uintptr_t)"OpenSSL 3.6.2 (AmiSSL 5.27 / Mbed TLS 3.6.2)";
         case 1: return (ULONG)(uintptr_t)"compiler: m68k-linux-gnu-gcc -m68060";
-        case 2: return (ULONG)(uintptr_t)"built on: Ai-X AmigaOS 68060";
+        case 2: return (ULONG)(uintptr_t)"built on: AmI x64 AmigaOS 68060";
         case 3: return (ULONG)(uintptr_t)"platform: amissl-m68k";
         default: return (ULONG)(uintptr_t)"AmiSSL 5.27";
     }
@@ -1004,4 +1004,4 @@ struct Library *amissl_init(struct Library *lib, APTR seglist, struct Library *s
 
 AMINET_LIB_BASE_STUBS(amissl, amissl_init)
 #include "amissl_v5_lvos.inc"
-AMINET_LIB_ROMTAG_EX(amissl, "amissl_v5.library", "amissl_v5 5.27 (Ai-X Mbed TLS 3.6.2)", 5, sizeof(struct AmiSSLLibBase))
+AMINET_LIB_ROMTAG_EX(amissl, "amissl_v5.library", "amissl_v5 5.27 (AmI x64 Mbed TLS 3.6.2)", 5, sizeof(struct AmiSSLLibBase))

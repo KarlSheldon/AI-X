@@ -156,4 +156,4 @@ static const APTR g_amisslmaster_functable[] __attribute__((section(".rodata")))
     (APTR)0xFFFFFFFFUL
 };
 
-AMINET_LIB_ROMTAG_EX(amisslmaster, "amisslmaster.library", "amisslmaster 5.27 (Ai-X mbedTLS 3.6.2)", 5, sizeof(struct AmiSSLMasterBase))
+AMINET_LIB_ROMTAG_EX(amisslmaster, "amisslmaster.library", "amisslmaster 5.27 (AmI x64 mbedTLS 3.6.2)", 5, sizeof(struct AmiSSLMasterBase))

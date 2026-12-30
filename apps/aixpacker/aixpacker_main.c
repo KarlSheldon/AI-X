@@ -153,7 +153,7 @@ static int item_list_add(item_list_t *list, const char *name, const char *fs_pat
         uint8_t *fd = aix_read_file(fs_path, &flen);
         if (!fd) {
             free(it->name);
-            fprintf(stderr, "AiXPacker: cannot read '%s'\n", fs_path);
+            fprintf(stderr, "AmI x64 Packer: cannot read '%s'\n", fs_path);
             return -1;
         }
         it->data = fd;
@@ -175,7 +175,7 @@ static void item_list_free(item_list_t *list) {
 static int collect_path(item_list_t *list, const char *fs_path, const char *arc_name, bool recurse) {
     struct stat st;
     if (stat(fs_path, &st) != 0) {
-        fprintf(stderr, "AiXPacker: '%s': %s\n", fs_path, strerror(errno));
+        fprintf(stderr, "AmI x64 Packer: '%s': %s\n", fs_path, strerror(errno));
         return -1;
     }
     char clean[512];
@@ -185,7 +185,7 @@ static int collect_path(item_list_t *list, const char *fs_path, const char *arc_
     }
     if (S_ISDIR(st.st_mode)) {
         if (!recurse) {
-            fprintf(stderr, "AiXPacker: skipping directory '%s' (use -r)\n", fs_path);
+            fprintf(stderr, "AmI x64 Packer: skipping directory '%s' (use -r)\n", fs_path);
             return 0;
         }
         if (item_list_add(list, clean, fs_path, true, (uint32_t)st.st_mode, (uint32_t)st.st_mtime) != 0) return -1;
@@ -274,7 +274,7 @@ static int collect_dir_contents(item_list_t *list, const char *root, const char 
 /* ==================== Help & info ==================== */
 
 static void print_formats(void) {
-    printf("AiXPacker %s supported archive & compression formats:\n", AIXPACKER_VERSION);
+    printf("AmI x64 Packer %s supported archive & compression formats:\n", AIXPACKER_VERSION);
     printf("  zip          ZIP (Store, DEFLATE, CRC-32)                 [read/write/list/test/del]\n");
     printf("  7z / 7zip    7-Zip (Copy, Deflate, BCJ, LZMA, LZMA2)      [read/write/list/test/del]\n");
     printf("  lha / lzh    Amiga LHA/LZH (-lh0- Store, -lh5- LZSS+Huff) [read/write/list/test/del]\n");
@@ -305,7 +305,7 @@ static void print_help(aix_tool_t tool) {
     else if (tool == TOOL_PP20) nm = "powerpacker";
     else if (tool == TOOL_XPK) nm = "xpk";
 
-    printf("AiXPacker %s (invoked as '%s') - Universal Amiga & Modern Archiver\n\n", AIXPACKER_VERSION, nm);
+    printf("AmI x64 Packer %s (invoked as '%s') - Universal Amiga & Modern Archiver\n\n", AIXPACKER_VERSION, nm);
     printf("Usage:\n");
     printf("  %s <command> [options] <archive> [files...]\n", nm);
     printf("  zip [-r] [-0..-9] <archive.zip> <files...>\n");
@@ -468,7 +468,7 @@ static int read_archive(aix_fmt_t fmt, const uint8_t *d, size_t len, const char 
             return rc;
         }
         default:
-            fprintf(stderr, "AiXPacker: unsupported or unrecognized format for '%s'\n", arc_path);
+            fprintf(stderr, "AmI x64 Packer: unsupported or unrecognized format for '%s'\n", arc_path);
             return -1;
     }
 }
@@ -589,7 +589,7 @@ int main(int argc, char **argv) {
         return (cmd == CMD_HELP) ? 0 : 1;
     }
     if (cmd == CMD_VERSION) {
-        printf("AiXPacker %s (Ai-X 68k Archiver: zip/7z/lha/lhz/rar/tar/gz/bz2/xz/zst/dms/pp20/xpk)\n", AIXPACKER_VERSION);
+        printf("AmI x64 Packer %s (AmI x64 68k Archiver: zip/7z/lha/lhz/rar/tar/gz/bz2/xz/zst/dms/pp20/xpk)\n", AIXPACKER_VERSION);
         return 0;
     }
     if (cmd == CMD_FORMATS) {
@@ -625,7 +625,7 @@ int main(int argc, char **argv) {
     }
 
     if (arg_start >= npos) {
-        fprintf(stderr, "AiXPacker: missing archive/input path\n");
+        fprintf(stderr, "AmI x64 Packer: missing archive/input path\n");
         return 1;
     }
 
@@ -638,7 +638,7 @@ int main(int argc, char **argv) {
     if (cmd == CMD_PACK || (cmd == CMD_ADD && tool == TOOL_PP20)) {
         size_t ilen = 0;
         uint8_t *in = aix_read_file(arc_path, &ilen);
-        if (!in) { fprintf(stderr, "AiXPacker: cannot read '%s'\n", arc_path); return 1; }
+        if (!in) { fprintf(stderr, "AmI x64 Packer: cannot read '%s'\n", arc_path); return 1; }
         char out_path[1040];
         if (dest_arg) map_amiga_path(dest_arg, out_path, sizeof(out_path));
         else if (n_rest >= 1) map_amiga_path(rest[0], out_path, sizeof(out_path));
@@ -660,7 +660,7 @@ int main(int argc, char **argv) {
         free(in);
         if (rc != 0 || aix_write_file(out_path, out.data, out.len, opt.overwrite) != 0) {
             aix_buf_free(&out);
-            fprintf(stderr, "AiXPacker: pack failed (%s)\n", aix_fmt_name(fmt));
+            fprintf(stderr, "AmI x64 Packer: pack failed (%s)\n", aix_fmt_name(fmt));
             return 1;
         }
         if (!opt.quiet) printf("%s: packed %zu -> %zu B -> '%s'\n", aix_fmt_name(fmt), ilen, out.len, out_path);
@@ -671,7 +671,7 @@ int main(int argc, char **argv) {
     if (cmd == CMD_UNPACK) {
         size_t ilen = 0;
         uint8_t *in = aix_read_file(arc_path, &ilen);
-        if (!in) { fprintf(stderr, "AiXPacker: cannot read '%s'\n", arc_path); return 1; }
+        if (!in) { fprintf(stderr, "AmI x64 Packer: cannot read '%s'\n", arc_path); return 1; }
         aix_fmt_t fmt = (forced_fmt != FMT_UNKNOWN) ? forced_fmt : aix_detect_fmt_mem(in, ilen, arc_path);
         char out_path[1024];
         if (dest_arg) map_amiga_path(dest_arg, out_path, sizeof(out_path));
@@ -688,7 +688,7 @@ int main(int argc, char **argv) {
         aix_fmt_t fmt = (forced_fmt != FMT_UNKNOWN) ? forced_fmt : aix_detect_fmt_mem(NULL, 0, arc_path);
         if (fmt == FMT_UNKNOWN) fmt = default_fmt_for_tool(tool);
         if (n_rest < 1) {
-            fprintf(stderr, "AiXPacker: no input files specified for '%s'\n", arc_path);
+            fprintf(stderr, "AmI x64 Packer: no input files specified for '%s'\n", arc_path);
             return 1;
         }
         if (fmt == FMT_DMS) {
@@ -696,7 +696,7 @@ int main(int argc, char **argv) {
             map_amiga_path(rest[0], in_adf, sizeof(in_adf));
             size_t alen = 0;
             uint8_t *adf = aix_read_file(in_adf, &alen);
-            if (!adf) { fprintf(stderr, "AiXPacker: cannot read '%s'\n", in_adf); return 1; }
+            if (!adf) { fprintf(stderr, "AmI x64 Packer: cannot read '%s'\n", in_adf); return 1; }
             aix_buf_t out = {0};
             int rc = aix_dms_create(adf, alen, aix_basename(in_adf), &opt, &out);
             free(adf);
@@ -713,7 +713,7 @@ int main(int argc, char **argv) {
             map_amiga_path(rest[0], in_p, sizeof(in_p));
             size_t ilen = 0;
             uint8_t *in = aix_read_file(in_p, &ilen);
-            if (!in) { fprintf(stderr, "AiXPacker: cannot read '%s'\n", in_p); return 1; }
+            if (!in) { fprintf(stderr, "AmI x64 Packer: cannot read '%s'\n", in_p); return 1; }
             aix_buf_t out = {0};
             int rc = -1;
             if (fmt == FMT_PP20) rc = aix_pp20_compress(in, ilen, opt.level, &out);
@@ -745,7 +745,7 @@ int main(int argc, char **argv) {
             }
         }
         if (list.count == 0) {
-            fprintf(stderr, "AiXPacker: no files collected\n");
+            fprintf(stderr, "AmI x64 Packer: no files collected\n");
             item_list_free(&list);
             return 1;
         }
@@ -754,11 +754,11 @@ int main(int argc, char **argv) {
         if (rc != 0 || aix_write_file(arc_path, out.data, out.len, opt.overwrite) != 0) {
             aix_buf_free(&out);
             item_list_free(&list);
-            fprintf(stderr, "AiXPacker: failed to create %s archive '%s'\n", aix_fmt_name(fmt), arc_path);
+            fprintf(stderr, "AmI x64 Packer: failed to create %s archive '%s'\n", aix_fmt_name(fmt), arc_path);
             return 1;
         }
         if (!opt.quiet) {
-            printf("AiXPacker: created '%s' (%s, %d entries, %zu B)\n",
+            printf("AmI x64 Packer: created '%s' (%s, %d entries, %zu B)\n",
                    arc_path, aix_fmt_name(fmt), list.count, out.len);
         }
         aix_buf_free(&out);
@@ -770,7 +770,7 @@ int main(int argc, char **argv) {
     size_t alen = 0;
     uint8_t *adata = aix_read_file(arc_path, &alen);
     if (!adata) {
-        fprintf(stderr, "AiXPacker: cannot open '%s': %s\n", arc_path, strerror(errno));
+        fprintf(stderr, "AmI x64 Packer: cannot open '%s': %s\n", arc_path, strerror(errno));
         return 1;
     }
     aix_fmt_t fmt = (forced_fmt != FMT_UNKNOWN) ? forced_fmt : aix_detect_fmt_mem(adata, alen, arc_path);
@@ -778,14 +778,14 @@ int main(int argc, char **argv) {
 
     if (cmd == CMD_DELETE) {
         if (n_rest < 1) {
-            fprintf(stderr, "AiXPacker: specify pattern(s) to delete\n");
+            fprintf(stderr, "AmI x64 Packer: specify pattern(s) to delete\n");
             free(adata);
             return 1;
         }
         char tmpl[] = "/tmp/.aixp_del_XXXXXX";
         char *tdir = mkdtemp(tmpl);
         if (!tdir) {
-            fprintf(stderr, "AiXPacker: mkdtemp failed: %s\n", strerror(errno));
+            fprintf(stderr, "AmI x64 Packer: mkdtemp failed: %s\n", strerror(errno));
             free(adata);
             return 1;
         }
@@ -816,7 +816,7 @@ int main(int argc, char **argv) {
         rc = encode_items(fmt, list.items, list.count, &opt, &out);
         if (rc == 0) rc = aix_write_file(arc_path, out.data, out.len, true);
         if (rc == 0 && !opt.quiet) {
-            printf("AiXPacker: updated '%s' (%s, %d entries remaining, %zu B)\n",
+            printf("AmI x64 Packer: updated '%s' (%s, %d entries remaining, %zu B)\n",
                    arc_path, aix_fmt_name(fmt), list.count, out.len);
         }
         aix_buf_free(&out);
@@ -833,7 +833,7 @@ int main(int argc, char **argv) {
         dest = dest_buf;
         if (fmt != FMT_DMS && fmt != FMT_PP20 && fmt != FMT_GZ && fmt != FMT_BZ2 && fmt != FMT_XZ && fmt != FMT_ZST) {
             if (aix_mkdir_p(dest) != 0) {
-                fprintf(stderr, "AiXPacker: cannot create destination '%s'\n", dest);
+                fprintf(stderr, "AmI x64 Packer: cannot create destination '%s'\n", dest);
                 free(adata);
                 return 1;
             }
@@ -852,14 +852,14 @@ int main(int argc, char **argv) {
     int rc = read_archive(fmt, adata, alen, arc_path, dest, &opt, &count);
     free(adata);
     if (rc != 0) {
-        fprintf(stderr, "AiXPacker: operation failed on '%s' (%s)\n", arc_path, aix_fmt_name(fmt));
+        fprintf(stderr, "AmI x64 Packer: operation failed on '%s' (%s)\n", arc_path, aix_fmt_name(fmt));
         return 1;
     }
     if (!opt.quiet) {
         if (cmd == CMD_EXTRACT || cmd == CMD_EXTRACT_FLAT) {
-            printf("AiXPacker: extracted %d item(s) from '%s' -> '%s'\n", count, arc_path, dest);
+            printf("AmI x64 Packer: extracted %d item(s) from '%s' -> '%s'\n", count, arc_path, dest);
         } else if (cmd == CMD_TEST) {
-            printf("AiXPacker: tested %d item(s) OK in '%s'\n", count, arc_path);
+            printf("AmI x64 Packer: tested %d item(s) OK in '%s'\n", count, arc_path);
         }
     }
     return 0;

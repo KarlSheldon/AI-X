@@ -298,7 +298,7 @@ static void generate_sample_notes(const char *path) {
     FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f,
-            "Ai-X OS 3.2 + Aerion Email Client\n"
+            "AmI x64 OS 3.2 + Aerion Email Client\n"
             "=================================\n"
             "- Native MC68060 Workbench binary (/usr/bin/aerion)\n"
             "- Window-attached menus (toolbar.library v47.1)\n"
@@ -562,9 +562,9 @@ void aerion_store_seed_demo(aerion_app_t *app) {
         memset(g, 0, sizeof(*g));
         g->used = true;
         aerion_provider_preset(g, PROV_GMAIL);
-        snprintf(g->name, sizeof(g->name), "Ai-X User");
+        snprintf(g->name, sizeof(g->name), "AmI x64 User");
         snprintf(g->email, sizeof(g->email), "user@gmail.com");
-        snprintf(g->signature, sizeof(g->signature), "Sent from Aerion on Ai-X OS (MC68060)");
+        snprintf(g->signature, sizeof(g->signature), "Sent from Aerion on AmI x64 OS (MC68060)");
         snprintf(g->status, sizeof(g->status), "Ready (configure Google OAuth2 to sync live)");
         aerion_google_load_shared_creds(g);
 
@@ -577,7 +577,7 @@ void aerion_store_seed_demo(aerion_app_t *app) {
         snprintf(am->email, sizeof(am->email), "amiga@workbench.org");
         snprintf(am->imap_host, sizeof(am->imap_host), "imap.workbench.org");
         snprintf(am->smtp_host, sizeof(am->smtp_host), "smtp.workbench.org");
-        snprintf(am->signature, sizeof(am->signature), "-- AmigaOS 3.2 / Ai-X 68060");
+        snprintf(am->signature, sizeof(am->signature), "-- AmigaOS 3.2 / AmI x64 68060");
         snprintf(am->status, sizeof(am->status), "Offline local store");
         am->color_argb = 0xFFE88D2AU;
         app->account_count = 2;
@@ -591,7 +591,7 @@ void aerion_store_seed_demo(aerion_app_t *app) {
         aerion_add_contact(app, "hkdb (Aerion Author)", "hkdb@3df.io", "", "Aerion Project", CONTACT_LOCAL, "");
         aerion_add_contact(app, "Aminet Archive", "uploads@aminet.net", "", "Aminet", CONTACT_CARDDAV, "");
         aerion_add_contact(app, "Google Sync Support", "workspace-noreply@google.com", "", "Google", CONTACT_GOOGLE, "people/c106");
-        aerion_add_contact(app, "Ai-X Release Bot", "releases@aix-os.org", "", "Ai-X OS", CONTACT_LOCAL, "");
+        aerion_add_contact(app, "AmI x64 Release Bot", "releases@aix-os.org", "", "AmI x64 OS", CONTACT_LOCAL, "");
         aerion_add_contact(app, "Developer Mailing List", "dev@amiga.org", "", "Amiga Dev", CONTACT_CARDDAV, "");
         aerion_store_save_contacts(app);
     }
@@ -612,7 +612,7 @@ void aerion_store_seed_demo(aerion_app_t *app) {
         snprintf(m->from_name, sizeof(m->from_name), "Aerion Team");
         snprintf(m->from_addr, sizeof(m->from_addr), "hkdb@3df.io");
         snprintf(m->to, sizeof(m->to), "user@gmail.com");
-        snprintf(m->subject, sizeof(m->subject), "Welcome to Aerion for Ai-X OS!");
+        snprintf(m->subject, sizeof(m->subject), "Welcome to Aerion for AmI x64 OS!");
         snprintf(m->date_str, sizeof(m->date_str), "Today 10:15");
         m->timestamp = (long)time(NULL) - 1200;
         m->flags = MSG_UNREAD | MSG_STARRED | MSG_HAS_ATTACH | MSG_TRACKERS_STRIPPED;
@@ -629,7 +629,7 @@ void aerion_store_seed_demo(aerion_app_t *app) {
                  "The embedded PNG banner below is decoded live via Amiga DataTypes!");
         snprintf(m->rendered, sizeof(m->rendered), "%s", m->body_plain);
         snprintf(m->body_html, sizeof(m->body_html),
-                 "<p>Welcome to <b>Aerion</b> on Ai-X OS!</p>"
+                 "<p>Welcome to <b>Aerion</b> on AmI x64 OS!</p>"
                  "<img src=\"https://open.track/pixel.gif\" width=\"1\" height=\"1\">"
                  "<img src=\"https://mailtrack.io/beacon.png\" width=\"1\" height=\"1\">");
         m->attach_count = 2;
@@ -728,14 +728,14 @@ void aerion_store_seed_demo(aerion_app_t *app) {
         m->account_idx = 0;
         m->folder_role = FLD_SENT;
         snprintf(m->folder_name, sizeof(m->folder_name), "Sent");
-        snprintf(m->from_name, sizeof(m->from_name), "Ai-X User");
+        snprintf(m->from_name, sizeof(m->from_name), "AmI x64 User");
         snprintf(m->from_addr, sizeof(m->from_addr), "user@gmail.com");
         snprintf(m->to, sizeof(m->to), "dev@amiga.org");
         snprintf(m->subject, sizeof(m->subject), "Testing MAILTO: & ribbon.library v47.1");
         snprintf(m->date_str, sizeof(m->date_str), "Dec 28 14:12");
         m->timestamp = (long)time(NULL) - 120000;
         snprintf(m->body_plain, sizeof(m->body_plain),
-                 "Sending this test message from Aerion on Ai-X OS.\n"
+                 "Sending this test message from Aerion on AmI x64 OS.\n"
                  "Tabbed toolbar chrome and window-attached pull-down menus look razor sharp!");
         snprintf(m->rendered, sizeof(m->rendered), "%s", m->body_plain);
 
@@ -758,7 +758,7 @@ void aerion_store_seed_demo(aerion_app_t *app) {
         snprintf(m->body_plain, sizeof(m->body_plain),
                  "Short: Lightweight multi-account mail client (Gmail + Contacts + DataTypes)\n"
                  "Architecture: m68k-amigaos (MC68060)\n"
-                 "Requires: Ai-X OS 3.2, ribbon.library v47.1, toolbar.library v47.1\n");
+                 "Requires: AmI x64 OS 3.2, ribbon.library v47.1, toolbar.library v47.1\n");
         snprintf(m->rendered, sizeof(m->rendered), "%s", m->body_plain);
 
         aerion_store_save_messages(app);

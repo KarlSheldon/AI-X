@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live MC68060 QEMU verification for Ai-X Enhanced System-Wide Clipboard v47.2:
+"""Live MC68060 QEMU verification for AmI x64 Enhanced System-Wide Clipboard v47.2:
 - CLIP:STATUS DOS device handler report (16 units, 64 history, prefs)
 - Multi-unit CLIP:0 & CLIP:5 I/O + CLIP:CLEAR5 selective clear
 - Binary PNG copy via /usr/bin/clipman --copy-file & inline DataTypes preview
@@ -58,7 +58,7 @@ def main():
         print("\n=== [1/6] CLIP:STATUS DOS device handler ===")
         q.send("type CLIP:STATUS")
         out_st, _ = wait_prompt(q, 25)
-        if "Ai-X Enhanced System Clipboard v47.2" not in out_st or "/16 active" not in out_st:
+        if "AmI x64 Enhanced System Clipboard v47.2" not in out_st or "/16 active" not in out_st:
             print(f"FAIL [CLIP:STATUS]: unexpected output: {out_st!r}")
             failures += 1
 

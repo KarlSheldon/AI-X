@@ -854,7 +854,7 @@ const char *aw_user_agent_str(const aw_app_t *app) {
         case 1: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
         case 2: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
         case 3: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
-        default: return "AmigaWeb/2.1 (Ai XBench 64 v0.7; MC68060)";
+        default: return "AmigaWeb/2.1 (AmI x64 v0.7; MC68060)";
     }
 }
 

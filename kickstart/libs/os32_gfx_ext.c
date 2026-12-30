@@ -739,7 +739,7 @@ LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
             if (!g_scene_screens[i]) { slot = i; break; }
         }
         if (slot < 0) return -1;
-        wb_strncpy(g_scene_titles[slot], r->title[0] ? r->title : "Ai X Mixed Screen", 63);
+        wb_strncpy(g_scene_titles[slot], r->title[0] ? r->title : "AmI x64 Mixed Screen", 63);
         g_scene_titles[slot][63] = '\0';
         struct TagItem tags[9]; int t = 0;
         tags[t].ti_Tag = SA_Left;      tags[t].ti_Data = (IPTR)(LONG)r->left; t++;

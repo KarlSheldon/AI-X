@@ -4,7 +4,7 @@
 #include "libraries/gadtools.h"
 #include "intuition/intuition.h"
 
-/* Unified Ai XBench 64 Display & Graphics Preferences:
+/* Unified AmI x64 Display & Graphics Preferences:
  *   - Mesa 3D / OpenGL 3.3 / GLES 3.0 / EGL 1.5 / Vulkan 1.3 / WebGL / Warp3D v4.3
  *   - All Mesa backends: Auto / Intel (Iris/ANV) / AMD (RadeonSI/RADV) /
  *     NVIDIA (Nouveau/NVK) / Software (llvmpipe/lavapipe)

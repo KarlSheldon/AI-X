@@ -1,4 +1,4 @@
-/* AiXOpus - Directory Opus style dual-panel file manager for Ai-X / AmigaOS 68k
+/* AmI x64 Opus - Directory Opus style dual-panel file manager for AmI x64 / AmigaOS 68k
  * Features:
  *   - Window-attached pull-down menus & docked top GlowIcon toolbar (toolbar.library)
  *   - Side-by-side dual lister panels with volume bars, editable path bars, sort & multi-select
@@ -222,7 +222,7 @@ static void setup_chrome(opus_app_t *app) {
     ms.items[k].menu_idx = 0; ms.items[k].flags = 1; strcpy(ms.items[k++].label, "-");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save Config");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Reload Config");
-    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "About AiXOpus");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "About AmI x64 Opus");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
     /* Files (1) */
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Copy -> Dest");
@@ -680,9 +680,9 @@ static void render_modal(opus_app_t *app) {
         int mx = (g_w - mw) / 2, my = (g_h - mh) / 2;
         rect_bevel(mx, my, mw, mh, COL_MODAL_BG, COL_PANE_SRC_BD, COL_BEVEL_LO);
         rect_f(mx + 1, my + 1, mw - 2, 26, COL_MODAL_HDR);
-        draw_str(mx + 10, my + 6, "About AiXOpus", COL_TEXT_DIR, 40);
-        draw_str(mx + 16, my + 42, "AiXOpus v1.0 - Directory Opus Style Manager", 0xFFFFFFFFU, 56);
-        draw_str(mx + 16, my + 66, "Dual-panel file manager for Ai-X / AmigaOS 68k", COL_TEXT, 56);
+        draw_str(mx + 10, my + 6, "About AmI x64 Opus", COL_TEXT_DIR, 40);
+        draw_str(mx + 16, my + 42, "AmI x64 Opus v1.0 - Directory Opus Style Manager", 0xFFFFFFFFU, 56);
+        draw_str(mx + 16, my + 66, "Dual-panel file manager for AmI x64 / AmigaOS 68k", COL_TEXT, 56);
         draw_str(mx + 16, my + 90, "64 definable buttons (4 banks x 16) supporting:", COL_TEXT_DIM, 56);
         draw_str(mx + 16, my + 110, "  BUILTIN ops | SHELL cmds | AREXX | APP launch", COL_TEXT_EXE, 56);
         draw_str(mx + 16, my + 132, "ARexx port: AIXOPUS.1 | Config: ENVARC:Sys/aixopus.cfg", COL_TEXT_DIM, 58);
@@ -1133,7 +1133,7 @@ int main(int argc, char **argv) {
     if (!app->running) { free(app->view_buf); free(app); return 0; }
 
     if (ensure_fb(OPUS_INIT_W, OPUS_INIT_H - OPUS_CHROME_H) != 0) { free(app); return 1; }
-    app->win = amiga_wb_win_open("AiXOpus - Dual-Panel File Manager", OPUS_INIT_W, OPUS_INIT_H, AMIGA_WB_WIN_MENU);
+    app->win = amiga_wb_win_open("AmI x64 Opus - Dual-Panel File Manager", OPUS_INIT_W, OPUS_INIT_H, AMIGA_WB_WIN_MENU);
     if (app->win < 0) {
         printf("[AIXOPUS] No Workbench window; L=%s(%d) R=%s(%d)\n",
                app->pane[0].path, app->pane[0].count, app->pane[1].path, app->pane[1].count);

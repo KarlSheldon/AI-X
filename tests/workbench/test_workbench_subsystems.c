@@ -971,7 +971,7 @@ int main(int argc, char **argv) {
         CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_text == 1 && res.is_mono == 0, "PDF readme colour");
         CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
               prn_pdf_decode_preview(pbuf, plen, &res, NULL, NULL, NULL, &dec_txt, &dec_tlen) == 0 &&
-              dec_txt && strstr(dec_txt, "Welcome to Ai XBench 64 v0.7") != NULL, "PDF readme colour text preview");
+              dec_txt && strstr(dec_txt, "Welcome to AmI x64 v0.7") != NULL, "PDF readme colour text preview");
         free(dec_txt); dec_txt = NULL; free(pbuf); pbuf = NULL;
         if (!dump_dir) remove(op);
 
@@ -3354,14 +3354,12 @@ int main(int argc, char **argv) {
               strstr(ph2, "HH AH L OW") != NULL &&
               strstr(ph2, "W ER L D") != NULL,
               "Narrator translates 'Hello world' to ARPAbet");
-        CHECK(narrator_translate_english("Ai XBench 64 v0.7 ready", 0, ph3, (LONG)sizeof(ph3)) == 0 &&
-              strstr(ph3, "EY AY") != NULL &&
-              strstr(ph3, "EH K S B EH N CH") != NULL &&
+        CHECK(narrator_translate_english("AmI x64 v0.7 ready", 0, ph3, (LONG)sizeof(ph3)) == 0 &&
               strstr(ph3, "S IH K S T IY") != NULL &&
               strstr(ph3, "V ER ZH AH N") != NULL &&
               strstr(ph3, "Z IH R OW") != NULL &&
               strstr(ph3, "S EH V AH N") != NULL,
-              "Narrator translates 'Ai XBench 64 v0.7 ready' cleanly");
+              "Narrator translates 'AmI x64 v0.7 ready' cleanly");
         CHECK(narrator_translate_english("The quick brown fox jumps over the lazy dog", 0, ph4, (LONG)sizeof(ph4)) == 0 &&
               strstr(ph4, "OW V ER") != NULL &&
               strstr(ph4, "L EY Z IY") != NULL,

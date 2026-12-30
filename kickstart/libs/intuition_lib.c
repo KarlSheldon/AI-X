@@ -1102,7 +1102,7 @@ static void draw_screen_bar(struct Screen *scr) {
         }
     } else {
         const char *title = (g_active_win && g_active_win->ScreenTitle) ? g_active_win->ScreenTitle :
-                            (scr->Title ? scr->Title : "Ai XBench 64 v0.7");
+                            (scr->Title ? scr->Title : "AmI x64 v0.7");
         gfx_draw_text_argb(rp, 10, ty, title, -1, bar_fg, 0, FALSE);
         if (scr == g_wb_screen) {
             LONG tray_w = 0;
@@ -1761,7 +1761,7 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
     s->Height   = req_h;
     s->BarHeight = 20;
     s->Title = (STRPTR)sa_get_tag2(SA_Title, NDK_SA_DUMMY + 0x08U,
-                                   (IPTR)(uintptr_t)(ns && ns->DefaultTitle ? ns->DefaultTitle : "Ai XBench 64 v0.7"), tags);
+                                   (IPTR)(uintptr_t)(ns && ns->DefaultTitle ? ns->DefaultTitle : "AmI x64 v0.7"), tags);
     s->DefaultTitle = s->Title;
     ULONG req_depth = (ULONG)sa_get_tag2(SA_Depth, NDK_SA_DUMMY + 0x05U,
                                          ns ? (IPTR)(UBYTE)ns->Depth : (IPTR)4U, tags);
@@ -4538,7 +4538,7 @@ struct Window *BuildEasyRequestArgs(struct Window *parent, const struct EasyStru
         { WA_Left, (ULONG)((scr->Width - w) / 2) },
         { WA_Top,  (ULONG)((scr->Height - h) / 2) },
         { WA_Width, (ULONG)w }, { WA_Height, (ULONG)h },
-        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "Ai XBench 64 v0.7 Request") },
+        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "AmI x64 v0.7 Request") },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)(ctx->rs.nbtns ? &ctx->gads[0] : NULL) },
         { WA_UserData, (ULONG)(uintptr_t)ctx },

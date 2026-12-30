@@ -71,7 +71,7 @@ LONG c_FT_New_Memory_Face(ft_lib_t *l, const UBYTE *mem, ULONG sz, LONG idx, ft_
     f->units_per_em = 2048;
     f->px_w = 16; f->px_h = 16;
     f->num_glyphs = 256;
-    am_strcpy(f->family, "AiX-Sans");
+    am_strcpy(f->family, "AmI x64-Sans");
     if (mem && sz >= 12) {
         ULONG sfnt = am_rd32be(mem);
         if (sfnt == 0x00010000UL || sfnt == 0x4F54544FUL /* OTTO */ || sfnt == 0x74727565UL /* true */) {

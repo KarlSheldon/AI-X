@@ -209,4 +209,4 @@ LONG i2c_abortio(struct Device *dev, struct IORequest *ior) {
 }
 
 AMIGA_DEV_BASE_STUBS(i2c, i2c_init, i2c_open, i2c_close, i2c_beginio, i2c_abortio)
-AMIGA_DEV_ROMTAG(i2c, "i2c.device", "i2c 45.1 (Ai-X LM75/AT24C02/DS1307)", 45, sizeof(i2c_base_t))
+AMIGA_DEV_ROMTAG(i2c, "i2c.device", "i2c 45.1 (AmI x64 LM75/AT24C02/DS1307)", 45, sizeof(i2c_base_t))

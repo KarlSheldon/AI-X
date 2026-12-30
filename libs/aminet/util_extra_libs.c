@@ -282,7 +282,7 @@ void c_MGL_Color3f(ULONG r, ULONG g, ULONG b) {
 }
 void c_MGL_Flush(void) {}
 CONST_STRPTR c_MGL_GetString(ULONG name) {
-    if (name == 0x1F00) return "Ai-X MiniGL";
+    if (name == 0x1F00) return "AmI x64 MiniGL";
     if (name == 0x1F01) return g_agl ? "MiniGL 2.5 (agl.library)" : "MiniGL 2.5 (SW)";
     return "2.5";
 }

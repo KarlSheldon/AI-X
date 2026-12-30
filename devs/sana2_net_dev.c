@@ -9,7 +9,7 @@
 #define SANA2_DEV_NAME "sana2.device"
 #endif
 #ifndef SANA2_DEV_ID
-#define SANA2_DEV_ID "sana2 45.1 (Ai-X SANA-II Rev 3)"
+#define SANA2_DEV_ID "sana2 45.1 (AmI x64 SANA-II Rev 3)"
 #endif
 #ifndef SANA2_PREFIX
 #define SANA2_PREFIX sana2
@@ -266,7 +266,7 @@ LONG s2_abortio(struct Device *dev, struct IORequest *ior) {
 #undef SANA2_DEV_NAME
 #undef SANA2_DEV_ID
 #define SANA2_DEV_NAME S2_STR(SANA2_BASE_NAME) ".device"
-#define SANA2_DEV_ID   S2_STR(SANA2_BASE_NAME) " 45.1 (Ai-X SANA-II Rev 3)"
+#define SANA2_DEV_ID   S2_STR(SANA2_BASE_NAME) " 45.1 (AmI x64 SANA-II Rev 3)"
 #endif
 AMIGA_DEV_BASE_STUBS(s2, s2_init, s2_open, s2_close, s2_beginio, s2_abortio)
 AMIGA_DEV_ROMTAG(s2, SANA2_DEV_NAME, SANA2_DEV_ID, 45, sizeof(struct Sana2Base))

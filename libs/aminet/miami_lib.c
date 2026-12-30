@@ -227,4 +227,4 @@ static const APTR g_miami_functable[] __attribute__((section(".rodata"))) = {
     (APTR)0xFFFFFFFFUL
 };
 
-AMINET_LIB_ROMTAG_EX(miami, "miami.library", "miami 13.5 (Ai-X Roadshow/MiamiDX compat)", 13, sizeof(struct MiamiLibBase))
+AMINET_LIB_ROMTAG_EX(miami, "miami.library", "miami 13.5 (AmI x64 Roadshow/MiamiDX compat)", 13, sizeof(struct MiamiLibBase))

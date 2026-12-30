@@ -50,8 +50,8 @@ static const psd_hw_t g_psd_hw[1] = {
 static const psd_dev_t g_psd_devs[5] = {
     { 0x1B36, 0x000D, 0x09, 0x00, 0x03, 0, "xHCI 3.0 Root Hub",           "QEMU",    "0000", 3 },
     { 0x46F4, 0x0001, 0x08, 0x06, 0x50, 1, "QEMU USB Mass Storage (usb0)","QEMU",    "0001", 3 },
-    { 0x1209, 0x6801, 0x01, 0x03, 0x00, 2, "AmigaOS Virtual USB-MIDI",    "Ai-X",    "MIDI", 2 },
-    { 0x1209, 0x6802, 0x06, 0x01, 0x01, 3, "AmigaOS Virtual USB-Scanner", "Ai-X",    "SCAN", 2 },
+    { 0x1209, 0x6801, 0x01, 0x03, 0x00, 2, "AmigaOS Virtual USB-MIDI",    "AmI x64",    "MIDI", 2 },
+    { 0x1209, 0x6802, 0x06, 0x01, 0x01, 3, "AmigaOS Virtual USB-Scanner", "AmI x64",    "SCAN", 2 },
     { 0x0627, 0x0001, 0x03, 0x01, 0x02, 4, "USB HID Keyboard/Tablet",     "QEMU",    "HID0", 1 },
 };
 

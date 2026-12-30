@@ -1,7 +1,7 @@
 /* Clean-room PCI bridge libraries (0 B ROM cost, on-disk Hunk .library):
  *   -DPCI_OPENPCI    -> openpci.library v2.1
  *   -DPCI_PROMETHEUS -> prometheus.library v2.5
- * Exposes live Ai-X/QEMU PCI device table with Type-0 256-byte config spaces.
+ * Exposes live AmI x64/QEMU PCI device table with Type-0 256-byte config spaces.
  */
 #include "aminet_lib_common.h"
 
@@ -133,7 +133,7 @@ struct Library *opci_init(struct Library *lib, APTR seg, struct Library *sysbase
     pci_init_table();
     return lib;
 }
-ULONG c_pci_bus(void) { return 0x0001UL; /* PCI bus present (Prometheus/Ai-X) */ }
+ULONG c_pci_bus(void) { return 0x0001UL; /* PCI bus present (Prometheus/AmI x64) */ }
 APTR c_pci_find_device(ULONG vendor, ULONG device, pci_dev_t *prev) {
     int i = 0;
     if (prev) { for (; i < 5; i++) if (prev == &g_pci_devs[i]) { i++; break; } }

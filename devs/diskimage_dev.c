@@ -17,10 +17,10 @@
 
 #define DI_DEV_NAME DI_STR(DI_BASE_NAME) ".device"
 #if DI_IS_RAMDISK
-#define DI_DEV_ID   DI_STR(DI_BASE_NAME) " 45.1 (Ai-X Recoverable RAM Disk)"
+#define DI_DEV_ID   DI_STR(DI_BASE_NAME) " 45.1 (AmI x64 Recoverable RAM Disk)"
 #define DI_DEFAULT_SIZE (131072U) /* 256 sectors * 512 B */
 #else
-#define DI_DEV_ID   DI_STR(DI_BASE_NAME) " 45.1 (Ai-X Virtual Disk Image)"
+#define DI_DEV_ID   DI_STR(DI_BASE_NAME) " 45.1 (AmI x64 Virtual Disk Image)"
 #define DI_DEFAULT_SIZE (65536U)  /* 128 sectors * 512 B */
 #endif
 

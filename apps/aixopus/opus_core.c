@@ -342,7 +342,7 @@ void opus_init_default_banks(opus_app_t *app) {
     set_def_btn(app, 27, "Touch",    OPUS_ACT_BUILTIN, 3, RF_S, "TOUCH");
     set_def_btn(app, 28, "ArcList",  OPUS_ACT_SHELL,   4, 0,    "/usr/bin/aixpacker l {f}");
     set_def_btn(app, 29, "DiskFree", OPUS_ACT_SHELL,   1, 0,    "df -h {s}");
-    set_def_btn(app, 30, "RxWBInfo", OPUS_ACT_AREXX,   6, 0,    "ADDRESS REXX; 'SAY \"AiXOpus ARexx OK\"'");
+    set_def_btn(app, 30, "RxWBInfo", OPUS_ACT_AREXX,   6, 0,    "ADDRESS REXX; 'SAY \"AmI x64 Opus ARexx OK\"'");
     set_def_btn(app, 31, "EditBtn",  OPUS_ACT_BUILTIN, 4, 0,    "EDITMODE");
 
     /* Banks 3 & 4: Customizable User Banks */
@@ -368,7 +368,7 @@ int opus_save_config(opus_app_t *app, int save_envarc) {
         if (!paths[pi]) continue;
         FILE *fp = fopen(paths[pi], "w");
         if (!fp) continue;
-        fprintf(fp, "# AiXOpus Button Bank & Pane Configuration v1\n");
+        fprintf(fp, "# AmI x64 Opus Button Bank & Pane Configuration v1\n");
         fprintf(fp, "LEFT\t%s\n", app->pane[0].path);
         fprintf(fp, "RIGHT\t%s\n", app->pane[1].path);
         fprintf(fp, "BANK\t%d\n", app->bank_page);
@@ -1035,14 +1035,14 @@ int opus_exec_builtin(opus_app_t *app, const char *cmd) {
         int i = opus_pane_first_sel(src);
         char defn[OPUS_MAX_NAME + 8];
         snprintf(defn, sizeof(defn), "%s.zip", i >= 0 ? src->entries[i].name : "archive");
-        opus_open_prompt(app, PRM_ARCHIVE_ZIP, "Create ZIP Archive (AiXPacker)", "Archive name:", defn);
+        opus_open_prompt(app, PRM_ARCHIVE_ZIP, "Create ZIP Archive (AmI x64 Packer)", "Archive name:", defn);
         return 0;
     }
     if (strcasecmp(cmd, "LHA") == 0) {
         int i = opus_pane_first_sel(src);
         char defn[OPUS_MAX_NAME + 8];
         snprintf(defn, sizeof(defn), "%s.lha", i >= 0 ? src->entries[i].name : "archive");
-        opus_open_prompt(app, PRM_ARCHIVE_LHA, "Create LHA Archive (AiXPacker)", "Archive name:", defn);
+        opus_open_prompt(app, PRM_ARCHIVE_LHA, "Create LHA Archive (AmI x64 Packer)", "Archive name:", defn);
         return 0;
     }
     if (strcasecmp(cmd, "FIND") == 0) { opus_open_prompt(app, PRM_FIND, "Find Files", "Filename pattern (glob):", "*.c"); return 0; }

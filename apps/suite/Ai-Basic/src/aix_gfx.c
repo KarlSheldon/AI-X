@@ -1,4 +1,4 @@
-/* Native Ai-X OS (MC68060 POSIX + AmigaOS Bridge) backend for Ai-Basic (MetaComCo ABasiC)
+/* Native AmI x64 OS (MC68060 POSIX + AmigaOS Bridge) backend for Ai-Basic (MetaComCo ABasiC)
  * Features:
  *   - Unrolled 4-pixel-per-step 8-bit -> ARGB32 LUT blitter to RTG Workbench window
  *   - Native AHI PCM audio (amiga_audio_ctl) for SOUND / WAVE
@@ -185,7 +185,7 @@ int gfx_plat_open(GfxContext *g, int display_pref, int width, int height,
     sync_lut(g);
 
     if (s_wb_win >= 0) amiga_wb_win_close(s_wb_win);
-    s_wb_win = amiga_wb_win_open_at(title ? title : "ABasiC (Ai-X OS RTG)",
+    s_wb_win = amiga_wb_win_open_at(title ? title : "ABasiC (AmI x64 OS RTG)",
                                     40, 32, (unsigned long)width, (unsigned long)height, 0UL);
     if (s_wb_win < 0) return -1;
     if (s_argb_w != width || s_argb_h != height) {

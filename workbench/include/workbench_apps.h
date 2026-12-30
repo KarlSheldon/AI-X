@@ -328,9 +328,9 @@ typedef struct wb_prefs_state {
     UBYTE prn_port;            /* 0=Parallel, 1=Serial, 2=USB, 3=WiFi */
     UWORD prn_unit_num;        /* 0 */
     char  prn_device_name[32]; /* "parallel.device" */
-    /* Ai XBench 13-Theme Engine (THME) */
+    /* AmI x64 13-Theme Engine (THME) */
     int   theme_id;            /* THEME_WB13 (0) .. THEME_GEM (12), default THEME_WB31 (2) */
-    /* Ai XBench Icon Sets Selector (ICST) */
+    /* AmI x64 Icon Sets Selector (ICST) */
     int   iconset_id;          /* ICONSET_OS13 (0) .. custom, default ICONSET_OS32 (3) */
     char  iconset_slug[32];    /* "os32" etc. */
     BOOL  iconset_override;    /* TRUE = skin all .info icons, FALSE = deficons only */

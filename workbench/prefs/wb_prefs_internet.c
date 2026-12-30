@@ -4,7 +4,7 @@
 #include "libraries/gadtools.h"
 #include "intuition/intuition.h"
 
-/* Ai XBench 64 Internet & AmigaWeb Preferences (SYS:Prefs/Internet)
+/* AmI x64 Internet & AmigaWeb Preferences (SYS:Prefs/Internet)
  *   - Browser User-Agent spoofing: AmigaWeb 2.1 / Chrome 131 / Firefox 133 / Edge 131
  *   - Search engine, JS engine, Home URL
  *   - HTTP/2, Full CA / Insecure TLS, Cache, Low-Memory profile
@@ -23,7 +23,7 @@ static const char *g_ip_ua_labels[4] = {
 };
 static const char *g_ip_ua_keys[4] = { "AmigaWeb", "Chrome", "Firefox", "Edge" };
 static const char *g_ip_ua_strings[4] = {
-    "AmigaWeb/2.1 (Ai XBench 64 v0.7; MC68060)",
+    "AmigaWeb/2.1 (AmI x64 v0.7; MC68060)",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/131.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/131.0 ... Edg/131.0.0.0"

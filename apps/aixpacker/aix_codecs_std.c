@@ -257,7 +257,7 @@ int aix_write_file(const char *path, const uint8_t *data, size_t len, bool overw
     if (!overwrite) {
         struct stat st;
         if (stat(path, &st) == 0) {
-            fprintf(stderr, "AiXPacker: '%s' exists (use -y or -f to overwrite)\n", path);
+            fprintf(stderr, "AmI x64 Packer: '%s' exists (use -y or -f to overwrite)\n", path);
             return -1;
         }
     }
@@ -271,7 +271,7 @@ int aix_write_file(const char *path, const uint8_t *data, size_t len, bool overw
     }
     FILE *fp = fopen(path, "wb");
     if (!fp) {
-        fprintf(stderr, "AiXPacker: cannot write '%s': %s\n", path, strerror(errno));
+        fprintf(stderr, "AmI x64 Packer: cannot write '%s': %s\n", path, strerror(errno));
         return -1;
     }
     size_t wr = len > 0 ? fwrite(data, 1, len, fp) : 0;
@@ -461,11 +461,11 @@ int aix_zip_read(const uint8_t *d, size_t len, const char *dest, const aix_opts_
                                 ok_n++;
                             }
                         } else if (!opt || !opt->quiet) {
-                            fprintf(stderr, "AiXPacker: ZIP deflate failed for '%s'\n", name);
+                            fprintf(stderr, "AmI x64 Packer: ZIP deflate failed for '%s'\n", name);
                         }
                         free(ub);
                     } else if (!opt || !opt->quiet) {
-                        fprintf(stderr, "AiXPacker: unsupported ZIP method %u for '%s'\n", meth, name);
+                        fprintf(stderr, "AmI x64 Packer: unsupported ZIP method %u for '%s'\n", meth, name);
                     }
                 }
             }
@@ -1031,7 +1031,7 @@ int aix_7z_read(const uint8_t *d, size_t len, const char *dest, const aix_opts_t
     if (dest || (opt && opt->test_only)) {
         for (uint64_t fi = 0; fi < st.nfolders; fi++) {
             if (sz_decode_folder(d, len, &st, fi, &solid) != 0) {
-                if (!opt || !opt->quiet) fprintf(stderr, "AiXPacker: 7z decode failed on folder %llu\n", (unsigned long long)fi);
+                if (!opt || !opt->quiet) fprintf(stderr, "AmI x64 Packer: 7z decode failed on folder %llu\n", (unsigned long long)fi);
                 aix_buf_free(&solid);
                 goto fail;
             }

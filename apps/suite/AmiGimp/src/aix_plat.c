@@ -1,4 +1,4 @@
-/* Native Ai-X OS (MC68060 POSIX + AmigaOS Bridge) backend for AmiGimp 3.2
+/* Native AmI x64 OS (MC68060 POSIX + AmigaOS Bridge) backend for AmiGimp 3.2
  * Features:
  *   - Direct RTG ARGB32 Workbench window blitting (amiga_wb_win_blit)
  *   - Native window-attached pull-down menus (toolbar.library)
@@ -170,7 +170,7 @@ int ag_plat_run(AgApp *app)
     if (h > 640) h = 640;
     app->win_w = w; app->win_h = h;
 
-    wb_win = amiga_wb_win_open_at("AmiGimp 3.2 (Ai-X OS RTG)", 20, 26,
+    wb_win = amiga_wb_win_open_at("AmiGimp 3.2 (AmI x64 OS RTG)", 20, 26,
                                   (unsigned long)w, (unsigned long)h, AMIGA_WB_WIN_MENU);
     if (wb_win < 0) {
         fprintf(stderr, "AmiGimp: failed to open Workbench window\n");

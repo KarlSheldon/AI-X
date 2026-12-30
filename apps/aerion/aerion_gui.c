@@ -616,7 +616,7 @@ static void exec_action(aerion_app_t *app, int id) {
         case ID_NEW_CONTACT: {
             char em[64];
             snprintf(em, sizeof(em), "contact%d@amiga.org", app->contact_count + 1);
-            aerion_add_contact(app, "New Contact", em, "", "Ai-X OS", CONTACT_LOCAL, "");
+            aerion_add_contact(app, "New Contact", em, "", "AmI x64 OS", CONTACT_LOCAL, "");
             aerion_store_save_contacts(app);
             app->sel_contact = app->contact_count - 1;
             app->view_mode = VIEW_CONTACTS;
@@ -1719,7 +1719,7 @@ int main(int argc, char **argv) {
 
     app->win_w = 1000;
     app->win_h = 560;
-    app->wb_win = amiga_wb_win_open_at("Aerion Mail 0.3.8 (Ai-X OS)", 12, 24,
+    app->wb_win = amiga_wb_win_open_at("Aerion Mail 0.3.8 (AmI x64 OS)", 12, 24,
                                        (unsigned long)app->win_w, (unsigned long)app->win_h,
                                        AMIGA_WB_WIN_MENU);
     if (app->wb_win < 0) {

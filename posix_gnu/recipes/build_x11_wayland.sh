@@ -61,13 +61,13 @@ ${AR} rcs "${SYSROOT}/usr/lib/libaix_disp_out.a" "${BLD}/aix_disp_out.o" "${BLD}
 
 echo "=== [X11/Wayland] Writing pkg-config files ==="
 for spec in \
-    "x11:X11 Core Client Library (Ai X native 68k):1.8.7:-lX11" \
+    "x11:X11 Core Client Library (AmI x64 native 68k):1.8.7:-lX11" \
     "xext:X11 Extensions (MIT-SHM):1.3.5:-lXext -lX11" \
     "xrandr:X11 RandR Extension:1.5.4:-lXrandr -lX11" \
     "xrender:X11 Render Extension:0.9.11:-lXrender -lX11" \
-    "wayland-client:Wayland Client Library (Ai X native 68k):1.22.0:-lwayland-client" \
-    "wayland-server:Wayland Server Library (Ai X native 68k):1.22.0:-lwayland-server" \
-    "wayland-egl:Wayland EGL Mesa3D Library (Ai X native 68k):1.22.0:-lwayland-egl -lwayland-client -lGL -lm"; do
+    "wayland-client:Wayland Client Library (AmI x64 native 68k):1.22.0:-lwayland-client" \
+    "wayland-server:Wayland Server Library (AmI x64 native 68k):1.22.0:-lwayland-server" \
+    "wayland-egl:Wayland EGL Mesa3D Library (AmI x64 native 68k):1.22.0:-lwayland-egl -lwayland-client -lGL -lm"; do
     IFS=: read -r nm desc ver libs <<< "${spec}"
     cat > "${SYSROOT}/usr/lib/pkgconfig/${nm}.pc" <<EOF
 prefix=/usr

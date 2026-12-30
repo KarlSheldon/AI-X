@@ -187,4 +187,4 @@ static const APTR g_genesis_functable[] __attribute__((section(".rodata"))) = {
     (APTR)0xFFFFFFFFUL
 };
 
-AMINET_LIB_ROMTAG_EX(genesis, "genesis.library", "genesis 4.5 (Ai-X AmiTCP/Genesis compat)", 4, sizeof(struct GenesisBase))
+AMINET_LIB_ROMTAG_EX(genesis, "genesis.library", "genesis 4.5 (AmI x64 AmiTCP/Genesis compat)", 4, sizeof(struct GenesisBase))

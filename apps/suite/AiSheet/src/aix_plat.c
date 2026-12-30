@@ -1,4 +1,4 @@
-/* Native Ai-X OS (MC68060 POSIX + AmigaOS Bridge) backend for AiSheet 1.0
+/* Native AmI x64 OS (MC68060 POSIX + AmigaOS Bridge) backend for AiSheet 1.0
  * Features:
  *   - Direct RTG ARGB32 Workbench window blitting (amiga_wb_win_blit)
  *   - Native window-attached pull-down menus (toolbar.library)
@@ -103,7 +103,7 @@ int as_plat_init(AsApp *app)
     if (h > 640) h = 640;
     app->win_w = w; app->win_h = h;
 
-    s_wb_win = amiga_wb_win_open_at("AiSheet 1.0 (Ai-X OS RTG)", 24, 24,
+    s_wb_win = amiga_wb_win_open_at("AiSheet 1.0 (AmI x64 OS RTG)", 24, 24,
                                     (unsigned long)w, (unsigned long)h, AMIGA_WB_WIN_MENU);
     if (s_wb_win < 0) return 0;
     attach_as_menus(s_wb_win);

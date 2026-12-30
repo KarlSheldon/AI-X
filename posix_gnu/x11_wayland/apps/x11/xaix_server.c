@@ -337,7 +337,7 @@ static void handle_setup(int ci, const uint8_t *req) {
     x_client_t *c = &g_clients[ci];
     c->byte_order = (req[0] == 'l') ? 'l' : 'B';
     c->setup_done = 1;
-    const char *vendor = "Ai-X Native X11R7 Server (XaiX)";
+    const char *vendor = "AmI x64 Native X11R7 Server (XaiX)";
     uint16_t vlen = (uint16_t)strlen(vendor);
     uint16_t vpad = (uint16_t)((4U - (vlen & 3U)) & 3U);
     uint32_t body_len = 32U + vlen + vpad + 8U + 40U + 8U + 24U;

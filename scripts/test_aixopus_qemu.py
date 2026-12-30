@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live QEMU verification for AiXOpus dual-panel file manager, menus, toolbar,
+"""Live QEMU verification for AmI x64 Opus dual-panel file manager, menus, toolbar,
 definable 4x16 button bank, Button Editor modal, Viewer, ARexx, and file ops."""
 import os
 import sys
@@ -66,7 +66,7 @@ def main():
         print("\n=== [5/5] Functional file ops + custom Shell/ARexx button + Viewer + Save ===")
         q.send("mkdir /ram/opus_src /ram/opus_dst")
         q.read_until("1.SYS:>", 20)
-        q.send("echo HelloFromAiXOpus > /ram/opus_src/hello.txt")
+        q.send("echo HelloFromAmIx64Opus > /ram/opus_src/hello.txt")
         q.read_until("1.SYS:>", 20)
         q.send(
             '/usr/bin/aixopus --left /ram/opus_src --right /ram/opus_dst '

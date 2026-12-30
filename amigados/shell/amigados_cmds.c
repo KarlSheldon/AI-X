@@ -2556,8 +2556,8 @@ int dcmd_version(const char *args) {
             req_rev = arr[1] ? (int)(*(LONG *)(uintptr_t)arr[1]) : 0;
             has_req = 1;
         }
-        kcon_puts("Kickstart version 40.68, Workbench version 40.42 (Ai X Rom v.07 / Ai XBench 64 v0.7)\n");
-        if (full) kcon_puts("Ai XBench 64 v0.7 / Ai X Rom v.07 / Ai X Shell (compatible with Kickstart/Workbench 3.1/3.2 & AmigaDOS).\n");
+        kcon_puts("Kickstart version 40.68, Workbench version 40.42 (AmI x64 Rom v.07 / AmI x64 v0.7)\n");
+        if (full) kcon_puts("AmI x64 v0.7 / AmI x64 Rom v.07 / AmI x64 Shell (compatible with Kickstart/Workbench 3.1/3.2 & AmigaDOS).\n");
         dos_free_args(ra);
         return (!has_req || 40 > req_ver || (40 == req_ver && 68 >= req_rev)) ? 0 : 5;
     }
@@ -3620,7 +3620,7 @@ int dcmd_diskchange(const char *args) {
 
 int dcmd_ed(const char *args) {
     if (wb_desktop_is_running()) { wb_launch_named_app("TextEdit", args); return 0; }
-    if (!args || !args[0]) { kcon_puts("Ed: usage: Ed <file> (Ai XBench 64 v0.7 launches TextEdit)\n"); return 5; }
+    if (!args || !args[0]) { kcon_puts("Ed: usage: Ed <file> (AmI x64 v0.7 launches TextEdit)\n"); return 5; }
     return dcmd_more_cli(args);
 }
 
@@ -3866,7 +3866,7 @@ int dcmd_install(const char *args) {
         dos_free_args(ra);
         return 10;
     }
-    if (arr[2]) kcon_printf("Install: %s bootblock appears valid (Ai X Rom v.07 %s).\n", drv, arr[3] ? "FFS" : "PFS3/FFS");
+    if (arr[2]) kcon_printf("Install: %s bootblock appears valid (AmI x64 Rom v.07 %s).\n", drv, arr[3] ? "FFS" : "PFS3/FFS");
     else if (arr[1]) kcon_printf("Install: %s bootblock marked non-bootable.\n", drv);
     else kcon_printf("Install: %s bootblock verified/ready (%s).\n", drv, arr[3] ? "FFS" : "PFS3/FFS");
     dos_free_args(ra);
@@ -3908,7 +3908,7 @@ int dcmd_newcli(const char *args) {
     } else if (wb_desktop_is_running()) {
         wb_shell_open();
     } else {
-        kcon_puts("NewShell: interactive Ai X Shell already active (use LoadWB for multi-window Ai X Shell).\n");
+        kcon_puts("NewShell: interactive AmI x64 Shell already active (use LoadWB for multi-window AmI x64 Shell).\n");
     }
     dos_free_args(ra);
     return rc;
@@ -4012,7 +4012,7 @@ int dcmd_setpatch(const char *args) {
         g_cpu_flags &= ~0x03U;
     }
     if (!arr[0]) {
-        kcon_puts("SetPatch 47.1 installed 68060 & Ai X Rom v.07 patches (KS 40.68 compat).\n");
+        kcon_puts("SetPatch 47.1 installed 68060 & AmI x64 Rom v.07 patches (KS 40.68 compat).\n");
     }
     dos_free_args(ra);
     return 0;
@@ -4610,7 +4610,7 @@ int dcmd_help(const char *args) {
             kcon_puts((const char *)buf); kcon_putc('\n'); k68_free(buf); return 0;
         }
     }
-    kcon_puts("Ai X Shell Commands (AmigaDOS 3.1/3.2 compatible):\n");
+    kcon_puts("AmI x64 Shell Commands (AmigaDOS 3.1/3.2 compatible):\n");
     kcon_puts("  Files:   Dir List CD Assign MakeDir MakePath Delete Copy Rename MakeLink Protect FileNote SetDate Touch Type Search Sort Join Compare MD5Sum CRC32 Find\n");
     kcon_puts("  System:  Date Version CPU CPUCheck Avail Info Status Break ChangeTaskPri AddBuffers Relabel Lock Install SetClock DiskDoctor FastMemFirst Cls\n");
     kcon_puts("  Env/Scr: Set Get Unset SetEnv GetEnv UnsetEnv Path Resident Alias Which Fault Why Wait If Execute Skip EndSkip Lab Ask Quit SetEcho History Echo Eval\n");
@@ -4647,7 +4647,7 @@ int dcmd_nofastmem(const char *args) {
 
 int dcmd_showconfig_cli(const char *args) {
     (void)args;
-    kcon_puts("=== Ai XBench 64 v0.7 / Ai X Rom v.07 System Configuration ===\n");
+    kcon_puts("=== AmI x64 v0.7 / AmI x64 Rom v.07 System Configuration ===\n");
     kcon_puts("CPU: 68060 / 68060FPU / 68060MMU (compat. Kickstart 40.68, Workbench 40.42)\n");
     kcon_printf("ExecBase: 0x%08X | AttnFlags: 0x%04X | RAM Free: %u KB\n",
                 (unsigned)(uintptr_t)g_sysbase, (unsigned)g_sysbase->AttnFlags,

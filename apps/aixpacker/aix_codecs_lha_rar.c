@@ -466,11 +466,11 @@ int aix_lha_read(const uint8_t *d, size_t len, const char *dest, const aix_opts_
                         ok_n++;
                     }
                 } else if (!opt || !opt->quiet) {
-                    fprintf(stderr, "AiXPacker: lh5 decode failed for '%s'\n", name);
+                    fprintf(stderr, "AmI x64 Packer: lh5 decode failed for '%s'\n", name);
                 }
                 free(ub);
             } else if (!opt || !opt->quiet) {
-                fprintf(stderr, "AiXPacker: unsupported LHA method '%s' for '%s'\n", meth, name);
+                fprintf(stderr, "AmI x64 Packer: unsupported LHA method '%s' for '%s'\n", meth, name);
             }
         } else {
             ok_n++;
@@ -564,7 +564,7 @@ int aix_rar_read(const uint8_t *d, size_t len, const char *dest, const aix_opts_
     if (out_n) *out_n = 0;
     if (len < 8 || memcmp(d, "Rar!\x1A\x07\x01\x00", 8) != 0) {
         if (len >= 7 && memcmp(d, "Rar!\x1A\x07\x00", 7) == 0) {
-            fprintf(stderr, "AiXPacker: RAR4 legacy format detected (RAR5 supported natively)\n");
+            fprintf(stderr, "AmI x64 Packer: RAR4 legacy format detected (RAR5 supported natively)\n");
             return -1;
         }
         return -1;
@@ -622,7 +622,7 @@ int aix_rar_read(const uint8_t *d, size_t len, const char *dest, const aix_opts_
                         ok_n++;
                     }
                 } else if (!opt || !opt->quiet) {
-                    fprintf(stderr, "AiXPacker: RAR5 method %d compression for '%s' is proprietary (Store supported)\n", method, name);
+                    fprintf(stderr, "AmI x64 Packer: RAR5 method %d compression for '%s' is proprietary (Store supported)\n", method, name);
                 }
             } else {
                 ok_n++;
@@ -768,7 +768,7 @@ int aix_dms_read(const uint8_t *d, size_t len, const char *dest, const aix_opts_
                 }
             } else {
                 if (!opt || !opt->quiet)
-                    fprintf(stderr, "AiXPacker: DMS track %u uses mode %u (%s) — header verified\n",
+                    fprintf(stderr, "AmI x64 Packer: DMS track %u uses mode %u (%s) — header verified\n",
                             trk, cm, (cm < 7) ? modes[cm] : "?");
                 if (dest) {
                     aix_buf_free(&adf);

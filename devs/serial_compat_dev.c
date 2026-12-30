@@ -20,7 +20,7 @@
 
 #define SER_BACKEND_STR SR_STR(SER_BACKEND)
 #define SR_DEV_NAME SR_STR(SER_BASE_NAME) ".device"
-#define SR_DEV_ID   SR_STR(SER_BASE_NAME) " 45.1 (Ai-X " SER_BACKEND_STR " Compat)"
+#define SR_DEV_ID   SR_STR(SER_BASE_NAME) " 45.1 (AmI x64 " SER_BACKEND_STR " Compat)"
 #define SR_UNITS    4U
 #define SR_RING_CAP 1024U
 

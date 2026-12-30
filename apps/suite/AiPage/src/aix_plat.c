@@ -1,4 +1,4 @@
-/* Native Ai-X OS (MC68060 POSIX + AmigaOS Bridge) backend for AiPage 2.0
+/* Native AmI x64 OS (MC68060 POSIX + AmigaOS Bridge) backend for AiPage 2.0
  * Features:
  *   - Direct RTG ARGB32 Workbench window blitting (amiga_wb_win_blit)
  *   - Native window-attached pull-down menus (toolbar.library)
@@ -202,7 +202,7 @@ int ap_plat_run(ApApp *app)
     if (h > 640) h = 640;
     app->win_w = w; app->win_h = h;
 
-    wb_win = amiga_wb_win_open_at("AiPage 2.0 (Ai-X OS RTG)", 28, 28,
+    wb_win = amiga_wb_win_open_at("AiPage 2.0 (AmI x64 OS RTG)", 28, 28,
                                   (unsigned long)w, (unsigned long)h, AMIGA_WB_WIN_MENU);
     if (wb_win < 0) {
         fprintf(stderr, "AiPage: failed to open Workbench window\n");

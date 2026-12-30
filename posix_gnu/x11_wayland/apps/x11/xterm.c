@@ -18,16 +18,16 @@ int main(int argc, char **argv) {
     if (!dpy) { fprintf(stderr, "xterm: cannot open display\n"); return 1; }
     int W = 380, H = 148;
     Window win = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), x, y, (unsigned)W, (unsigned)H, 2, 0xFF475569U, 0xFF0C1118U);
-    XStoreName(dpy, win, "xterm - Ai-X Shell");
+    XStoreName(dpy, win, "xterm - AmI x64 Shell");
     XSelectInput(dpy, win, ExposureMask | KeyPressMask);
     XMapWindow(dpy, win);
     GC gc = XCreateGC(dpy, win, 0, NULL);
 
     static const char *lines[] = {
-        "Ai-X X11R7 Terminal (MC68060 / ELF32)",
+        "AmI x64 X11R7 Terminal (MC68060 / ELF32)",
         "----------------------------------------",
         "root@amiga060:~# uname -a",
-        "Ai-X 3.2.47 amiga060 m68k GNU/Linux",
+        "AmI x64 3.2.47 amiga060 m68k GNU/Linux",
         "root@amiga060:~# xdpyinfo | head -n 2",
         "name of display: :0",
         "extensions: MIT-SHM RANDR RENDER GLX",

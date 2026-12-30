@@ -1588,11 +1588,11 @@ def main():
     guides = {
         "Workbench.guide": (
             "@database Workbench.guide\n"
-            "@node MAIN \"Ai XBench 64 v0.7 Reference\"\n"
-            "Welcome to Ai XBench 64 v0.7 (compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, AmigaDOS).\n\n"
+            "@node MAIN \"AmI x64 v0.7 Reference\"\n"
+            "Welcome to AmI x64 v0.7 (compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, AmigaDOS).\n\n"
             "Manuals:\n"
             "  @{\"AmigaDOS Commands\" link AmigaDOS.guide/MAIN}\n"
-            "  @{\"Ai X Shell Guide\" link Shell.guide/MAIN}\n"
+            "  @{\"AmI x64 Shell Guide\" link Shell.guide/MAIN}\n"
             "  @{\"Preferences\" link Prefs.guide/MAIN}\n"
             "  @{\"Utilities\" link Utilities.guide/MAIN}\n"
             "  @{\"Tools\" link Tools.guide/MAIN}\n"
@@ -1603,9 +1603,9 @@ def main():
         ),
         "AmigaDOS.guide": (
             "@database AmigaDOS.guide\n"
-            "@node MAIN \"Ai X Shell / AmigaDOS 3.1/3.2 Reference\"\n"
+            "@node MAIN \"AmI x64 Shell / AmigaDOS 3.1/3.2 Reference\"\n"
             "All C: commands reside in SYS:C/ and Rexxc:.\n"
-            "Use 'Help <Command>' in Ai X Shell for full per-command usage.\n"
+            "Use 'Help <Command>' in AmI x64 Shell for full per-command usage.\n"
             "New OS 3.2 utilities: DiskDoctor, FastMemFirst, CRC32, WBRun, Open, Flush.\n"
             "@endnode\n"
         ),
@@ -1685,8 +1685,8 @@ def main():
         ),
         "Shell.guide": (
             "@database Shell.guide\n"
-            "@node MAIN \"Ai X Shell Guide\"\n"
-            "Ai X Shell (AmigaDOS compatible) supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
+            "@node MAIN \"AmI x64 Shell Guide\"\n"
+            "AmI x64 Shell (AmigaDOS compatible) supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
             "and vertical/horizontal scrollbars. Type 'Help <cmd>' for command help.\n"
             "@endnode\n"
         ),
@@ -1717,7 +1717,7 @@ def main():
         "MD5Sum": ("FILE/M/A", "Computes RFC 1321 MD5 checksum(s) of file(s).", "MD5Sum S:Startup-Sequence"),
         "Compare": ("FILE1/A,FILE2/A,QUIET/S", "Compares two files byte-for-byte (RC=0 equal, RC=5 differ).", "Compare RAM:a.txt RAM:b.txt"),
         "Touch": ("FILE/M/A", "Updates timestamp or creates empty file(s).", "Touch RAM:stamp.txt"),
-        "Cls": ("", "Clears the Ai X Shell console screen.", "Cls"),
+        "Cls": ("", "Clears the AmI x64 Shell console screen.", "Cls"),
         "History": ("CLEAR/S", "Displays or clears interactive command history (!! / !<n>).", "History"),
         "SetEcho": ("ON/S,OFF/S", "Enables or disables command tracing during Execute scripts.", "SetEcho ON"),
         "Execute": ("FILE/A,ARGS/F", "Executes an AmigaDOS script (.KEY/.BRA/.KET/.DEF/.DOL/.DOT).", "Execute S:SPat Echo SYS:C/#?"),
@@ -1904,7 +1904,7 @@ def main():
     mod_rm = os.path.join(sys_dir, "Modules", "README.txt")
     with open(mod_rm, "w") as f:
         f.write("SYS:Modules/ - Place disk/RAM-loadable Hunk .library/.device modules here.\n"
-                "Run 'LoadModule LIST' or 'LoadModule AUTO' in Ai X Shell.\n")
+                "Run 'LoadModule LIST' or 'LoadModule AUTO' in AmI x64 Shell.\n")
     with open(mod_rm + ".info", "wb") as f:
         f.write(build_info_bytes(4, (75, 120, 185), default_tool="SYS:Utilities/More"))
 
@@ -1913,7 +1913,7 @@ def main():
         "DPat": ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat_{$$}.tmp\nExecute T:dpat_{$$}.tmp\nDelete >NIL: T:dpat_{$$}.tmp\n",
         "PCD": ".key dir\n.bra {\n.ket }\nSet _pcd_cur \"`CD`\"\nIf \"{dir}\" EQ \"\"\n  If EXISTS ENV:OLDCD\n    CD \"$OLDCD\"\n  EndIf\nElse\n  CD \"{dir}\"\nEndIf\nSetEnv OLDCD \"$_pcd_cur\"\nUnSet _pcd_cur\n",
         "Ed-Startup": "; AmigaOS68k Ed Startup\n",
-        "Shell-Startup": "; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
+        "Shell-Startup": "; AmI x64 Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
         "Network-Startup": "; AmigaOS68k Network Startup (DHCP auto-configured by e1000e)\n",
     }
     for sname, sbody in s_scripts.items():
@@ -2269,7 +2269,7 @@ def main():
     build_iconsets.build_all_iconsets(os.path.join(sys_dir, "Prefs", "Presets", "IconSets"))
     with open(os.path.join(sys_dir, "Locale", "Help", "english", "ICONSET.help"), "w") as f:
         f.write(
-            "ICONSET — Ai XBench 64 v0.7 Icon Set Selector\n"
+            "ICONSET — AmI x64 v0.7 Icon Set Selector\n"
             "Usage: ICONSET [LIST | SHOW | SET <slug|name|id> [SAVE] [BORDERLESS|FRAMED] | MATCH [SAVE] | RESCAN]\n"
             "Built-in clean-room sets: os13, os20, os31, os32, os4, mac, windows, beos, next.\n"
             "Custom packs placed in SYS:Prefs/Presets/IconSets/<Name>/ are auto-discovered.\n"
@@ -2335,7 +2335,7 @@ def main():
     with open(os.path.join(samp, "bounce.anim"), "wb") as f:
         f.write(b"FORM" + wbe32(4 + len(anim_body)) + b"ANIM" + anim_body)
     with open(os.path.join(samp, "readme.txt"), "w") as f:
-        f.write("Welcome to Ai XBench 64 v0.7 (Workbench 3.1/3.2 compatible)!\n"
+        f.write("Welcome to AmI x64 v0.7 (Workbench 3.1/3.2 compatible)!\n"
                 "All Kickstart/Workbench libraries, Intuition, Font engines\n"
                 "(Bitmap, Intellifont, TrueType, OpenType CFF), Icons, Datatypes,\n"
                 "Monitors (RTG_GOP, PAL, NTSC, Multiscan, DblPAL, A2024, Euro36/72),\n"
@@ -2344,7 +2344,7 @@ def main():
         f.write(
             "@database AmigaOS68k\n"
             "@node MAIN \"Welcome to AmigaOS68k Workbench 3.2\"\n"
-            "Ai X Rom v.07 / Ai XBench 64 v0.7 (compat. Kickstart 40.68 / Workbench 47.10) on MC68060\n"
+            "AmI x64 Rom v.07 / AmI x64 v0.7 (compat. Kickstart 40.68 / Workbench 47.10) on MC68060\n"
             "Explore topics:\n"
             "  @{\"Font Engines\" link FONTS}  @{\"Datatypes\" link DT}  @{\"GNU & POSIX\" link GNU}\n"
             "@endnode\n"
@@ -2363,7 +2363,7 @@ def main():
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
             "@node GNU \"POSIX + glibc 2.39 + Native GCC 13.3\"\n"
-            "Full native compilation inside Ai X Shell: gcc, g++, make, bash, coreutils.\n"
+            "Full native compilation inside AmI x64 Shell: gcc, g++, make, bash, coreutils.\n"
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
         )
@@ -3476,7 +3476,7 @@ def main():
         ],
     }
     app_tooltypes = {
-        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/Ai X Shell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
+        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/AmI x64 Shell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
         ("Utilities", "Clock"): ["DIGITAL=NO", "SECONDS=YES"],
         ("Utilities", "MultiView"): ["WINDOW=YES", "CLIPUNIT=0"],
         ("Utilities", "More"): ["WINDOW=YES"],
@@ -3628,6 +3628,109 @@ def main():
         if os.path.exists(os.path.join(samp, nm)):
             with open(os.path.join(samp, nm + ".info"), "wb") as f:
                 f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/UnArc"))
+
+    # Stage AmI x64 launch splash logo & whoosh sound assets
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    logo_src = os.path.join(repo_root, "assets", "branding", "ami_x64_logo_tagline_cutout.png")
+    presets_dir = os.path.join(sys_dir, "Prefs", "Presets")
+    os.makedirs(presets_dir, exist_ok=True)
+    if os.path.exists(logo_src):
+        shutil.copy2(logo_src, os.path.join(presets_dir, "AmI_x64_Logo.png"))
+        shutil.copy2(logo_src, os.path.join(samp, "amix64_logo.png"))
+        with open(os.path.join(samp, "amix64_logo.png.info"), "wb") as f:
+            f.write(build_info_bytes(4, (30, 90, 210), default_tool="SYS:Utilities/MultiView"))
+        try:
+            from PIL import Image as _PILImage
+            _im = _PILImage.open(logo_src).convert("RGBA")
+            _bbox = _im.getbbox()
+            if _bbox:
+                _pad = 12
+                _x0 = max(0, _bbox[0] - _pad)
+                _y0 = max(0, _bbox[1] - _pad)
+                _x1 = min(_im.width, _bbox[2] + _pad)
+                _y1 = min(_im.height, _bbox[3] + _pad)
+                _im = _im.crop((_x0, _y0, _x1, _y1))
+            _tw = 660
+            _th = max(1, int(round(_im.height * (_tw / float(_im.width)))))
+            _im = _im.resize((_tw, _th), _PILImage.Resampling.LANCZOS)
+            _px = _im.tobytes()  # R,G,B,A
+            # Convert RGBA -> big-endian ARGB (m68k native ULONG layout)
+            _out = bytearray(16 + _tw * _th * 4)
+            _out[0:4] = b"AMIX"
+            struct.pack_into(">III", _out, 4, _tw, _th, 1)
+            _j = 16
+            for _i in range(0, len(_px), 4):
+                _r, _g, _b, _a = _px[_i], _px[_i + 1], _px[_i + 2], _px[_i + 3]
+                _out[_j] = _a
+                _out[_j + 1] = _r
+                _out[_j + 2] = _g
+                _out[_j + 3] = _b
+                _j += 4
+            with open(os.path.join(presets_dir, "amix64_splash.argb"), "wb") as _f:
+                _f.write(_out)
+            print(f"[build_wb_assets] Staged AmI x64 splash logo: {_tw}x{_th} ARGB ({len(_out)//1024} KiB)")
+        except Exception as _e:
+            print(f"[build_wb_assets] Warning: could not build amix64_splash.argb: {_e}")
+
+    # Synthesize a crisp 0.78 s stereo 22050 Hz cinematic whoosh WAV
+    try:
+        _sr = 22050
+        _n = int(_sr * 0.78)
+        _rng = 0x5A17C3D1
+        _lp_l = _bp_l = _lp_r = _bp_r = 0.0
+        _phase = 0.0
+        _pcm = bytearray(_n * 4)
+        for _i in range(_n):
+            _t = _i / float(_n - 1)
+            # Smooth bell-shaped whoosh envelope (fast rise, silky tail)
+            _env = (math.sin(math.pi * _t) ** 1.35) * (1.0 - 0.15 * _t)
+            # Sweep resonant bandpass cutoff: 180 Hz -> 2600 Hz -> 620 Hz
+            _sweep = math.sin(math.pi * (_t ** 0.78))
+            _fc = 180.0 + 2420.0 * (_sweep ** 1.15)
+            _f = 2.0 * math.sin(math.pi * min(_fc, _sr * 0.35) / _sr)
+            _q = 0.42
+            # Xorshift32 noise
+            _rng ^= ((_rng << 13) & 0xFFFFFFFF)
+            _rng ^= (_rng >> 17)
+            _rng ^= ((_rng << 5) & 0xFFFFFFFF)
+            _nl = ((_rng & 0xFFFF) / 32768.0) - 1.0
+            _rng ^= ((_rng << 13) & 0xFFFFFFFF)
+            _rng ^= (_rng >> 17)
+            _rng ^= ((_rng << 5) & 0xFFFFFFFF)
+            _nr = ((_rng & 0xFFFF) / 32768.0) - 1.0
+            # State-variable bandpass filter L/R
+            _hp_l = _nl - _lp_l - _q * _bp_l
+            _bp_l += _f * _hp_l
+            _lp_l += _f * _bp_l
+            _hp_r = _nr - _lp_r - _q * _bp_r
+            _bp_r += _f * _hp_r
+            _lp_r += _f * _bp_r
+            # Subtle airy harmonic sheen
+            _phase += 2.0 * math.pi * (240.0 + 760.0 * _sweep) / _sr
+            _shimmer = 0.14 * math.sin(_phase) * (_sweep ** 1.5)
+            # Left->right gentle pan during dissolve
+            _pan = 0.25 + 0.50 * _t
+            _pan_l = math.cos(_pan * math.pi * 0.5) * 1.15
+            _pan_r = math.sin(_pan * math.pi * 0.5) * 1.15
+            _sl = max(-1.0, min(1.0, ((_bp_l * 0.85 + _lp_l * 0.22 + _shimmer) * _env * _pan_l)))
+            _sr_s = max(-1.0, min(1.0, ((_bp_r * 0.85 + _lp_r * 0.22 + _shimmer) * _env * _pan_r)))
+            struct.pack_into("<hh", _pcm, _i * 4, int(_sl * 24000.0), int(_sr_s * 24000.0))
+        _wav = bytearray(44)
+        _wav[0:4] = b"RIFF"
+        struct.pack_into("<I", _wav, 4, 36 + len(_pcm))
+        _wav[8:16] = b"WAVEfmt "
+        struct.pack_into("<IHHIIHH", _wav, 16, 16, 1, 2, _sr, _sr * 4, 4, 16)
+        _wav[36:40] = b"data"
+        struct.pack_into("<I", _wav, 40, len(_pcm))
+        _wav.extend(_pcm)
+        with open(os.path.join(presets_dir, "amix64_whoosh.wav"), "wb") as _wf:
+            _wf.write(_wav)
+        with open(os.path.join(samp, "amix64_whoosh.wav"), "wb") as _wf:
+            _wf.write(_wav)
+        with open(os.path.join(samp, "amix64_whoosh.wav.info"), "wb") as _wf:
+            _wf.write(build_info_bytes(4, (60, 170, 90), default_tool="SYS:Utilities/MultiView"))
+    except Exception as _e:
+        print(f"[build_wb_assets] Warning: could not build amix64_whoosh.wav: {_e}")
 
     print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.4, Samples + CrossPlatform + Containers) in {sys_dir}")
 

@@ -15,7 +15,7 @@ void                  wl_egl_window_destroy(struct wl_egl_window *egl_window);
 void                  wl_egl_window_resize(struct wl_egl_window *egl_window, int width, int height, int dx, int dy);
 void                  wl_egl_window_get_attached_size(struct wl_egl_window *egl_window, int *width, int *height);
 
-/* Ai X Mesa3D direct Wayland-EGL bridge (zero-copy memfd + aiXGLCreateContext) */
+/* AmI x64 Mesa3D direct Wayland-EGL bridge (zero-copy memfd + aiXGLCreateContext) */
 void                 *wl_egl_get_gl_ctx(struct wl_egl_window *egl_window);
 uint32_t             *wl_egl_get_pixels(struct wl_egl_window *egl_window);
 int                   wl_egl_swap_buffers(struct wl_egl_window *egl_window);

@@ -24,4 +24,4 @@ static const APTR g_amisslext_functable[] __attribute__((section(".rodata"))) = 
     (APTR)0xFFFFFFFFUL
 };
 
-AMINET_LIB_ROMTAG(amisslext, "amisslext.library", "amisslext 5.27 (Ai-X AmiSSL v5 ext)", 5)
+AMINET_LIB_ROMTAG(amisslext, "amisslext.library", "amisslext 5.27 (AmI x64 AmiSSL v5 ext)", 5)

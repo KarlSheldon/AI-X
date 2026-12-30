@@ -172,4 +172,4 @@ static const APTR g_miamipanel_functable[] __attribute__((section(".rodata"))) =
     (APTR)0xFFFFFFFFUL
 };
 
-AMINET_LIB_ROMTAG(miamipanel, "miamipanel.library", "miamipanel 1.2 (Ai-X MiamiDX compat)", 1)
+AMINET_LIB_ROMTAG(miamipanel, "miamipanel.library", "miamipanel 1.2 (AmI x64 MiamiDX compat)", 1)

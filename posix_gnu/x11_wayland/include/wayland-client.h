@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/* Wire format opcodes for Ai X Wayland core + xdg_shell */
+/* Wire format opcodes for AmI x64 Wayland core + xdg_shell */
 #define WL_DISPLAY_ID 1U
 
 /* wl_display requests */

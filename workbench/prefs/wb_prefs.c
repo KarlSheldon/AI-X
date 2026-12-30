@@ -1635,7 +1635,7 @@ void wb_app_prefs_workbench(void) {
     st->glist = glist;
     struct TagItem wt[] = {
         { WA_Left, 384 }, { WA_Top, 42 }, { WA_Width, 376 }, { WA_Height, 214 },
-        { WA_Title, (IPTR)"Ai XBench 64 v0.7 Preferences" },
+        { WA_Title, (IPTR)"AmI x64 v0.7 Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -2904,7 +2904,7 @@ void wb_app_prefs_themes(void) {
     st->glist = glist;
     struct TagItem wt[] = {
         { WA_Left, 180 }, { WA_Top, 110 }, { WA_Width, 580 }, { WA_Height, 314 },
-        { WA_Title, (IPTR)"Themes Preferences (Ai XBench 64 v0.7)" },
+        { WA_Title, (IPTR)"Themes Preferences (AmI x64 v0.7)" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };

@@ -90,4 +90,4 @@ static const APTR g_miamibpf_functable[] __attribute__((section(".rodata"))) = {
     (APTR)0xFFFFFFFFUL
 };
 
-AMINET_LIB_ROMTAG_EX(miamibpf, "miamibpf.library", "miamibpf 1.3 (Ai-X Roadshow BPF compat)", 1, sizeof(struct MiamiBPFBase))
+AMINET_LIB_ROMTAG_EX(miamibpf, "miamibpf.library", "miamibpf 1.3 (AmI x64 Roadshow BPF compat)", 1, sizeof(struct MiamiBPFBase))

@@ -1,4 +1,4 @@
-/* Ai-X Clipboard Preferences v47.2 (/usr/bin/clipprefs, SYS:Prefs/Clipboard)
+/* AmI x64 Clipboard Preferences v47.2 (/usr/bin/clipprefs, SYS:Prefs/Clipboard)
  * Authentic AmigaOS 3.2 Prefs editor controlling the kernel enhanced clipboard:
  *   - 4 cards: History & Storage, Units & AmigaOS Formats, Privacy & Formatting, Interface & Live Status
  *   - Bottom Save / Use / Defaults / Cancel bar + Project/Edit window menus
@@ -118,7 +118,7 @@ static void render_ui(clipprefs_app_t *a) {
 
     /* Header strip */
     clip_fb_rect(fb, W, H, 0, 0, W, 34, pal.panel_alt);
-    clip_fb_text(fb, W, H, 14, 9, "Clipboard Preferences  -  Ai-X Enhanced Clipboard v47.2 (16 Units / 64 History)", pal.text, (W - 28) / 8);
+    clip_fb_text(fb, W, H, 14, 9, "Clipboard Preferences  -  AmI x64 Enhanced Clipboard v47.2 (16 Units / 64 History)", pal.text, (W - 28) / 8);
     clip_fb_rect(fb, W, H, 0, 34, W, 1, pal.border);
 
     int pad = 12;
@@ -450,7 +450,7 @@ int main(int argc, char **argv) {
                 if (m == 0) {
                     if (it == 0) { (void)amiga_clip_set_prefs(&a->prefs, 1); a->orig = a->prefs; snprintf(a->status, sizeof(a->status), "Saved preferences"); a->dirty = 1; }
                     else if (it == 1) { (void)amiga_clip_set_prefs(&a->prefs, 0); snprintf(a->status, sizeof(a->status), "Applied preferences"); a->dirty = 1; }
-                    else if (it == 3) { snprintf(a->status, sizeof(a->status), "Ai-X Clipboard Preferences v47.2 | ARexx CLIPPREFS.1"); a->dirty = 1; }
+                    else if (it == 3) { snprintf(a->status, sizeof(a->status), "AmI x64 Clipboard Preferences v47.2 | ARexx CLIPPREFS.1"); a->dirty = 1; }
                     else if (it == 5) a->running = 0;
                 } else if (m == 1) {
                     if (it == 0) { prefs_defaults(&a->prefs); snprintf(a->status, sizeof(a->status), "Reset to defaults"); a->dirty = 1; }

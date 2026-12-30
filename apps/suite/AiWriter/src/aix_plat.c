@@ -1,4 +1,4 @@
-/* Native Ai-X OS (MC68060 POSIX + AmigaOS Bridge) backend for AiWriter 1.0
+/* Native AmI x64 OS (MC68060 POSIX + AmigaOS Bridge) backend for AiWriter 1.0
  * Features:
  *   - Direct RTG ARGB32 Workbench window blitting (amiga_wb_win_blit)
  *   - Native window-attached pull-down menus (toolbar.library)
@@ -304,7 +304,7 @@ int fw_plat_run_gui(FwApp *app)
     if (h > 640) h = 640;
     app->win_w = w; app->win_h = h;
 
-    wb_win = amiga_wb_win_open_at("AiWriter 1.0 (Ai-X OS RTG)", 16, 24,
+    wb_win = amiga_wb_win_open_at("AiWriter 1.0 (AmI x64 OS RTG)", 16, 24,
                                   (unsigned long)w, (unsigned long)h, AMIGA_WB_WIN_MENU);
     if (wb_win < 0) {
         fprintf(stderr, "AiWriter: failed to open Workbench window\n");
