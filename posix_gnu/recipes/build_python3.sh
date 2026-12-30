@@ -5,7 +5,10 @@ set -euo pipefail
 # + AmI x64 ARexx Python bridge for MC68060 in build/m68k-sysroot.
 #
 # Usage:
-#   bash posix_gnu/recipes/build_python3.sh [deps|python|wheels|arexx|all]
+#   bash posix_gnu/recipes/build_python3.sh [deps|python|wheels|arexx|pyc|all]
+#
+# Builds static non-PIC python3.12 (--disable-shared, -Wl,-export-dynamic for
+# lib-dynload/*.so extensions) with PEP 552 unchecked-hash precompiled .pyc files.
 #
 # Dependencies cross-compiled into build/m68k-sysroot/usr:
 #   - bzip2 1.0.8 (shared libbz2.so.1.0 + PIC for _bz2 extension)
@@ -348,8 +351,8 @@ EOF
         export RANLIB="m68k-linux-gnu-ranlib"
         export READELF="m68k-linux-gnu-readelf"
         export STRIP="m68k-linux-gnu-strip"
-        export CFLAGS="${SYS_CFLAGS} -fPIC"
-        export CXXFLAGS="${SYS_CFLAGS} -fPIC"
+        export CFLAGS="${SYS_CFLAGS}"
+        export CXXFLAGS="${SYS_CFLAGS}"
         export CPPFLAGS="${SYS_CPPFLAGS} -I${SYSROOT}/usr/include/ncursesw"
         export LDFLAGS="${SYS_LDFLAGS} --sysroot=${SYSROOT} -Wl,-rpath-link,${SYSROOT}/lib:${SYSROOT}/usr/lib"
         export LIBS=""
@@ -384,7 +387,7 @@ EOF
             --with-system-expat \
             --with-computed-gotos=yes \
             --with-ensurepip=no \
-            --enable-shared \
+            --disable-shared \
             --enable-ipv6 \
             --enable-loadable-sqlite-extensions \
             --disable-test-modules \
@@ -396,10 +399,10 @@ EOF
         make install DESTDIR="${SYSROOT}"
     )
 
-    # Mirror libpython3.12.so.1.0 to /lib for fast dynamic loading
-    mirror_so "libpython${PY_MM}.so.1.0"
+    # Remove any leftover shared libpython from earlier --enable-shared builds
+    rm -f "${SYSROOT}/lib/libpython${PY_MM}.so"* "${SYSROOT}/usr/lib/libpython${PY_MM}.so"*
 
-    # Strip interpreter and all extension .so modules
+    # Strip interpreter (--strip-unneeded keeps .dynsym for -export-dynamic) and extension .so modules
     for bin in "${SYSROOT}/usr/bin/python${PY_MM}"; do
         if [ -f "${bin}" ] && [ ! -L "${bin}" ]; then
             m68k-linux-gnu-strip --strip-unneeded "${bin}" || true
@@ -471,13 +474,32 @@ EOF
         fi
     done
 
-    # Verify ELF architecture
-    file "${SYSROOT}/usr/bin/python${PY_MM}"
-    m68k-linux-gnu-readelf -d "${SYSROOT}/usr/bin/python${PY_MM}" | grep -E "NEEDED|RPATH|RUNPATH" || true
+    # Verify ELF architecture, static linkage (no libpython NEEDED), low reloc count, and exported C API
+    local py_bin="${SYSROOT}/usr/bin/python${PY_MM}"
+    file "${py_bin}"
+    m68k-linux-gnu-readelf -d "${py_bin}" | grep -E "NEEDED|RPATH|RUNPATH" || true
+    if m68k-linux-gnu-readelf -d "${py_bin}" | grep -q "libpython"; then
+        echo "ERROR: ${py_bin} unexpectedly links against shared libpython!" >&2
+        exit 1
+    fi
+    local reloc_cnt
+    reloc_cnt="$(m68k-linux-gnu-readelf -r "${py_bin}" | wc -l)"
+    echo "=== ${py_bin} relocation lines: ${reloc_cnt} ==="
+    if [ "${reloc_cnt}" -gt 1500 ]; then
+        echo "ERROR: ${py_bin} has too many relocations (${reloc_cnt} > 1500)!" >&2
+        exit 1
+    fi
+    if ! m68k-linux-gnu-readelf -W --dyn-syms "${py_bin}" | grep -q "PyModule_Create2"; then
+        echo "ERROR: ${py_bin} does not export PyModule_Create2 in .dynsym (missing -export-dynamic)!" >&2
+        exit 1
+    fi
+
+    # Precompile PEP 552 unchecked-hash .pyc bytecode across stdlib & site-packages
+    precompile_pyc
 
     rm -rf "${BLD_DIR}/python-${PY_VER}"
     touch "${SYSROOT}/.stamp_python312"
-    echo "[DONE] CPython ${PY_VER} installed into ${SYSROOT}/usr"
+    echo "[DONE] Static CPython ${PY_VER} installed into ${SYSROOT}/usr"
 }
 
 install_wheels() {
@@ -673,6 +695,7 @@ PYEOF
     # Write a concise installed wheels manifest for PyIDE Help & Pip tab
     ls -1 "${wheel_dir}"/*.whl | xargs -n1 basename > "${SYSROOT}/usr/share/python-wheels/MANIFEST.txt"
     echo "[DONE] Installed $(wc -l < "${SYSROOT}/usr/share/python-wheels/MANIFEST.txt") wheels into ${site_dir} and ${wheel_dir}"
+    precompile_pyc
 }
 
 install_arexx_bridge() {
@@ -839,6 +862,23 @@ def ping(port: str) -> bool:
     return res.rc == 0
 EOF
     echo "[DONE] Installed ${site_dir}/arexx.py"
+    precompile_pyc
+}
+
+precompile_pyc() {
+    local py_lib="${SYSROOT}/usr/lib/python${PY_MM}"
+    if [ ! -d "${py_lib}" ]; then
+        echo "[SKIP] ${py_lib} not present yet; skipping .pyc precompilation"
+        return 0
+    fi
+    echo "=== Precompiling PEP 552 unchecked-hash .pyc bytecode in ${py_lib} ==="
+    "${BUILD_PY}" -m compileall -q -f -j "${JOBS}" \
+        --invalidation-mode=unchecked-hash \
+        -d "/usr/lib/python${PY_MM}" \
+        "${py_lib}" || true
+    local pyc_cnt
+    pyc_cnt="$(find "${py_lib}" -name '*.pyc' | wc -l)"
+    echo "[DONE] Generated ${pyc_cnt} .pyc bytecode files"
 }
 
 case "${MODE}" in
@@ -846,14 +886,16 @@ case "${MODE}" in
     python) build_python ;;
     wheels) install_wheels ;;
     arexx)  install_arexx_bridge ;;
+    pyc)    precompile_pyc ;;
     all)
         build_deps
         build_python
         install_wheels
         install_arexx_bridge
+        precompile_pyc
         ;;
     *)
-        echo "Usage: $0 [deps|python|wheels|arexx|all]" >&2
+        echo "Usage: $0 [deps|python|wheels|arexx|pyc|all]" >&2
         exit 1
         ;;
 esac

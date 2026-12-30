@@ -1335,7 +1335,7 @@ int main(int argc, char **argv) {
     if (init_tab) {
         if (strcasecmp(init_tab, "repl") == 0) {
             g_view = VIEW_REPL;
-            repl_append(">>> # Try clicking SysInfo or ARexx above, or type Python code below\n");
+            repl_append(">>> # Click 'sys info' or 'arexx.ports' above, or type Python code below\n");
             repl_append(">>> # Example: import sys, sqlite3, arexx; print(sys.version, arexx.ports())\n");
             strcpy(g_repl_input, "import arexx; print(arexx.ports())");
         } else if (strcasecmp(init_tab, "help") == 0) {
