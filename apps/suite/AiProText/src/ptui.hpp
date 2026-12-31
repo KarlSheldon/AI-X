@@ -24,13 +24,23 @@ enum Cmd {
     C_SPELL, C_SPELLWORD, C_THES, C_COUNT, C_CALC, C_AUTOCORR, C_LIVESPELL, C_RECORD, C_PLAY, C_RUNREXX, C_CMDLINE,
     C_PAGESETUP, C_INSCMD, C_PREVIEW, C_PRINT, C_PRINTIMG, C_EXPPDF, C_EXPPS, C_PRINTSETUP,
     C_CHARSET, C_EOL,
-    C_HELP, C_REXXHELP, C_ABOUT, C_MERGE
+    C_HELP, C_REXXHELP, C_ABOUT, C_MERGE,
+    C_SPLIT, C_SWITCHPANE, C_RULER, C_FONT, C_SYNTAX, C_AUTOINDENT, C_STATS,
+    C_SYN0 = 300, C_SYN1, C_SYN2, C_SYN3, C_SYN4, C_SYN5, C_SYN6, C_SYN7
 };
 
 struct DocView {
     std::unique_ptr<pt::Doc> d;
     int top = 0, left = 0;
     pt::PrintSettings ps;
+    std::string syn;                  // syntax language id ("" = plain text)
+    std::string synLang;              // language the cached states belong to
+    std::string saveFmt;              // rtf/doc/html/md when the file came from a rich format ("" = text)
+    int fontSize = 16;                // editor cell height in pixels (12..32)
+    bool fontBold = false;
+    bool lossyWarned = false;
+    std::vector<int> synState;        // per-line highlight state cache
+    size_t synKey = 0; int synValid = 0;
 };
 
 struct Fld {

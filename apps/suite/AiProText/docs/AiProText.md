@@ -115,3 +115,16 @@ Host unit tests: `cd tests && g++ -std=c++17 -I../src test_core.cpp ../src/pt*.c
 
 Target: `ninja aiprotext_m68k` (part of `suite_apps_m68k`). The binary is staged as
 `SYS:Apps/AiProText/AiProText` (and `/usr/bin/aiprotext`).
+
+## Update: split screen, fonts, spelling, syntax, code pages
+
+- **Split screen**: View > Split (Ctrl+Tab or View > Switch pane to change pane; clicking a pane activates it).
+- **Tab ruler** under the toolbars: click = right margin, Shift+click = tab width.
+- **Fonts**: one font/size for the whole document (editor screen is fixed-pitch Topaz, scaled 12-32 px); Helvetica/Times/Courier apply to print, preview and PDF/PS.
+- **Inline spell check**: misspelled words are drawn in red while typing.
+- **Formats**: .txt .asc .rtf .doc (import of Word97 text; export is RTF-in-.doc). Code page chosen on save (ASCII/ANSI/cp437/...), detected on import with a preview dialog.
+- **Status bar**: Page x of y, words, paragraphs, letters.
+- **Syntax menu** (default plain text, auto-indent): C, C++, Pascal, Amiga BASIC, ARexx, AmigaDOS shell. Add languages with `.syn` files in `support/Syntax` - see [SyntaxDefinitions.md](SyntaxDefinitions.md).
+- **Keys**: Ctrl-Q opens the command line (ARexx verbs); close the window to quit.
+- **ARexx verbs added**: SYNTAX, LOADSYNTAX, AUTOINDENT, CODEPAGE, STATS, SETFONT, OPENASK, SPLIT, SWITCHPANE, RULER, FONT. In command-line arguments use `~n`, `~t`, `~xHH` for escapes (the Amiga shell eats backslashes).
+- **Limits**: menus <=8 titles/48 items, ribbon <=8 tabs/48 items (platform limits).
