@@ -3429,6 +3429,7 @@ def main():
         ("Apps/AiSheet", (50,145,85)),
         ("Apps/AiPage", (155,85,175)),
         ("Apps/AmiGimp", (205,120,55)),
+        ("Apps/AiProText", (60,150,215)),
         ("Development/AmigaBasic", (60,155,115)),
         ("Development/Ai-Basic", (45,140,165)),
     ]

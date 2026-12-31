@@ -775,6 +775,8 @@ def main():
              ["abasic", "ABasiC", "ai-basic", "aibasic"]),
             ("Apps", "AmiGimp", "AmiGimp", "suite_AmiGimp", (205, 120, 55),
              ["amigimp", "AmiGimp"]),
+            ("Apps", "AiProText", "AiProText", "suite_AiProText", (60, 150, 215),
+             ["aiprotext", "AiProText"]),
         ]
         _img_dir = os.path.dirname(os.path.abspath(__file__))
         if _img_dir not in sys.path:
