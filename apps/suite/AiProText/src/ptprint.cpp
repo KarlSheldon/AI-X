@@ -1,5 +1,6 @@
 #include "ptprint.hpp"
 #include "ptconv.hpp"
+#include "ptfont.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -351,6 +352,7 @@ static void runLines(Builder &B, const std::vector<std::string> &lines, std::vec
         else if (c == "PL") { double h = sz(e.pageH); if (h > 1) { e.pageH = h; B.geom(); } }
         else if (c == "ZM") { e.tm = e.bm = e.sm = 0; e.em = e.om = -1; B.geom(); }
         else if (c == "LS") { e.lineSpacing = atof(targ.c_str()); if (e.lineSpacing < 0.5) e.lineSpacing = 1; B.geom(); }
+        else if (c == "FF") { std::string u = up(targ); e.fontFamily = (u.compare(0, 1, "H") == 0 || u.compare(0, 4, "SANS") == 0 || u.compare(0, 5, "ARIAL") == 0) ? FF_HELVETICA : (u.compare(0, 1, "T") == 0 || u.compare(0, 5, "SERIF") == 0 || u.compare(0, 5, "ROMAN") == 0) ? FF_TIMES : FF_COURIER; }
         else if (c == "RJ") e.justify = onOff(targ, true);
         else if (c == "BL") e.blankSuppress = onOff(targ, true);
         else if (c == "WO") e.widowOrphan = onOff(targ, true);
@@ -452,8 +454,8 @@ std::string renderPS(const Layout &L, const PrintSettings &ps) {
     snprintf(b, sizeof b, "%%%%BoundingBox: 0 0 %d %d\n%%%%Creator: AiProText (AmI x64)\n%%%%Title: %s\n%%%%Pages: %d\n%%%%Orientation: %s\n%%%%EndComments\n", (int)W, (int)H, ps.jobTitle.c_str(), (int)pg.size(), e.landscape ? "Landscape" : "Portrait");
     o += b;
     o += "/ISO { dup length dict begin { 1 index /FID ne {def} {pop pop} ifelse } forall /Encoding ISOLatin1Encoding def currentdict end } def\n";
-    const char *fn[4] = {"Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"};
-    for (int k = 0; k < 4; k++) { snprintf(b, sizeof b, "/F%d /%s findfont ISO definefont pop\n", k, fn[k]); o += b; }
+    const int fam = e.fontFamily;
+    for (int k = 0; k < 4; k++) { snprintf(b, sizeof b, "/F%d /%s findfont ISO definefont pop\n", k, psFontName(fam, (k & 1) != 0, (k & 2) != 0)); o += b; }
     snprintf(b, sizeof b, "/fs %d def\n", e.fontPt); o += b;
     int idx = 0;
     for (int copy = 0; copy < std::max(1, ps.copies); copy++) for (int pi : pg) {
@@ -462,6 +464,16 @@ std::string renderPS(const Layout &L, const PrintSettings &ps) {
         snprintf(b, sizeof b, "<< /PageSize [%d %d] >> setpagedevice\n", (int)W, (int)H); o += b;
         double x0 = p.lm * 72, y = H - e.tm * 72 - e.fontPt;
         auto emit = [&](const std::string &line, double yy) {
+            if (fam != FF_COURIER) {
+                for (auto &fr : fragmentLine(line, e, L.charW)) {
+                    int f = (fr.b ? 1 : 0) + (fr.i ? 2 : 0);
+                    double xx = x0 + fr.x;
+                    snprintf(b, sizeof b, "/F%d findfont fs scalefont setfont %.2f %.2f moveto (", f, xx, yy); o += b;
+                    o += psEsc(fr.text); o += ") show\n";
+                    if (fr.u) { snprintf(b, sizeof b, "newpath %.2f %.2f moveto %.2f %.2f lineto 0.5 setlinewidth stroke\n", xx, yy - 1.5, xx + textWidth(fam, fr.b, fr.i, fr.text, e.fontPt), yy - 1.5); o += b; }
+                }
+                return;
+            }
             for (auto &sp : spans(line)) {
                 int f = (sp.b ? 1 : 0) + (sp.i ? 2 : 0);
                 double xx = x0 + sp.col * L.charW;
@@ -483,6 +495,7 @@ std::string renderPS(const Layout &L, const PrintSettings &ps) {
 std::string renderPDF(const Layout &L, const PrintSettings &ps) {
     std::vector<int> pg = pagesToPrint(L, ps);
     const PrintSettings &e = L.eff; int W = (int)(e.pageW * 72 + 0.5), H = (int)(e.pageH * 72 + 0.5);
+    const int fam = e.fontFamily;
     std::vector<std::string> objs; std::string out = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"; std::vector<size_t> off;
     int np = (int)pg.size() * std::max(1, ps.copies);
     // objects: 1 catalog, 2 pages, 3..6 fonts, then (page, content) pairs
@@ -494,6 +507,14 @@ std::string renderPDF(const Layout &L, const PrintSettings &ps) {
         const Page &p = L.pages[pi]; std::string c;
         double x0 = p.lm * 72, y = H - e.tm * 72 - e.fontPt;
         auto emit = [&](const std::string &line, double yy) {
+            if (fam != FF_COURIER) {
+                for (auto &fr : fragmentLine(line, e, L.charW)) {
+                    int f = (fr.b ? 1 : 0) + (fr.i ? 2 : 0); double xx = x0 + fr.x;
+                    snprintf(b, sizeof b, "BT /F%d %d Tf %.2f %.2f Td (", f + 1, e.fontPt, xx, yy); c += b; c += psEsc(fr.text); c += ") Tj ET\n";
+                    if (fr.u) { snprintf(b, sizeof b, "%.2f %.2f %.2f 0.5 re f\n", xx, yy - 2.0, textWidth(fam, fr.b, fr.i, fr.text, e.fontPt)); c += b; }
+                }
+                return;
+            }
             for (auto &sp : spans(line)) {
                 int f = (sp.b ? 1 : 0) + (sp.i ? 2 : 0); double xx = x0 + sp.col * L.charW;
                 snprintf(b, sizeof b, "BT /F%d %d Tf %.2f %.2f Td (", f + 1, e.fontPt, xx, yy); c += b; c += psEsc(sp.t); c += ") Tj ET\n";
@@ -513,8 +534,7 @@ std::string renderPDF(const Layout &L, const PrintSettings &ps) {
     std::vector<std::string> all(6 + (size_t)np * 2 + 1);
     all[1] = "<< /Type /Catalog /Pages 2 0 R >>";
     snprintf(b, sizeof b, "<< /Type /Pages /Kids [%s] /Count %d >>", kids.c_str(), np); all[2] = b;
-    const char *fn[4] = {"Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"};
-    for (int k = 0; k < 4; k++) { snprintf(b, sizeof b, "<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", fn[k]); all[3 + k] = b; }
+    for (int k = 0; k < 4; k++) { snprintf(b, sizeof b, "<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", psFontName(fam, (k & 1) != 0, (k & 2) != 0)); all[3 + k] = b; }
     for (int k = 0; k < np; k++) {
         all[pageObjBase + k * 2] = pageObjs[k];
         snprintf(b, sizeof b, "<< /Length %d >>\nstream\n", (int)contents[k].size());
@@ -541,6 +561,36 @@ std::string renderPlain(const Layout &L, const PrintSettings &ps) {
         if (!p.footer.empty()) o += "\n" + pad + p.footer + "\n";
     }
     return o;
+}
+std::vector<TextFrag> fragmentLine(const std::string &line, const PrintSettings &ps, double charW) {
+    struct VC { char ch; bool b, i, u; };
+    std::vector<VC> v; bool b = false, i = false, u = false;
+    for (char c : line) {
+        if (c == STY_BOLD) b = !b; else if (c == STY_ITALIC) i = !i; else if (c == STY_UNDER) u = !u;
+        else v.push_back({c, b, i, u});
+    }
+    std::vector<TextFrag> out; const int fam = ps.fontFamily; const double pt = ps.fontPt;
+    double pos = 0; bool gap = true; int gapCol = 0;
+    size_t k = 0, n = v.size();
+    while (k < n) {
+        if (v[k].ch == ' ') {
+            size_t e = k; while (e < n && v[e].ch == ' ') e++;
+            if (k == 0 || e - k >= 2 || e == n) { gap = true; gapCol = (int)e; k = e; continue; }
+        }
+        double x = pos;
+        if (gap) {
+            x = gapCol * charW;
+            if (!out.empty()) { double minx = pos + glyphWidth(fam, out.back().b, out.back().i, ' ') * pt / 1000.0; if (x < minx) x = minx; }
+        }
+        TextFrag f; f.x = x; f.b = v[k].b; f.i = v[k].i; f.u = v[k].u;
+        while (k < n && v[k].b == f.b && v[k].i == f.i && v[k].u == f.u) {
+            if (v[k].ch == ' ') { size_t e = k; while (e < n && v[e].ch == ' ') e++; if (e - k >= 2 || e == n) break; }
+            f.text += v[k].ch; k++;
+        }
+        pos = x + textWidth(fam, f.b, f.i, f.text, pt); gap = false;
+        if (!f.text.empty()) out.push_back(f);
+    }
+    return out;
 }
 std::string stripPrintCommands(const std::string &text) {
     std::string r; for (auto &l : splitLines(text)) { if (l.size() >= 1 && l[0] == '<') continue; if (l.size() >= 3 && l[0] == '>' && isalpha((unsigned char)l[1]) && isalpha((unsigned char)l[2])) continue; r += l; r += '\n'; }

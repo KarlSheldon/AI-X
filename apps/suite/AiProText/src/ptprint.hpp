@@ -18,6 +18,7 @@ struct PrintSettings {
     std::string header, footer, evenHeader, oddHeader, evenFooter, oddFooter;
     std::string printerDriver = "PostScript";
     std::string jobTitle = "AiProText";
+    int fontFamily = 0;       // FF_COURIER / FF_HELVETICA / FF_TIMES (see ptfont.hpp). Whole document uses this family; fontPt is the size.
     int paperPreset = 0;   // 0 A4, 1 Letter, 2 Legal, 3 A5
 };
 
@@ -44,6 +45,10 @@ std::string renderPDF(const Layout &L, const PrintSettings &ps);
 std::string renderPlain(const Layout &L, const PrintSettings &ps);   // paginated text with form feeds
 std::vector<int> pagesToPrint(const Layout &L, const PrintSettings &ps);
 std::string mergeExpand(const std::string &text, std::vector<std::string> *msgs);   // mail-merge program (SV/DF/RU/IF/RP...)
+// Text fragment placed at an absolute x (points from the left margin origin `lm`) so centred / justified / columnar text keeps its grid position.
+// Runs of two or more spaces (and leading spaces) become gaps; each fragment is set proportionally in the chosen family.
+struct TextFrag { double x = 0; std::string text; bool b = false, i = false, u = false; };
+std::vector<TextFrag> fragmentLine(const std::string &line, const PrintSettings &ps, double charW);   // honours STY_* codes from ptconv.hpp (they toggle b/i/u and are not printed)
 std::string stripPrintCommands(const std::string &text);              // remove > and < lines (for conversion)
 
 } // namespace pt

@@ -1,4 +1,5 @@
 #include "ptconv.hpp"
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,11 @@ const std::vector<FormatInfo> &formats() {
         {"cp437", "Plain text (IBM PC / CP437)", ".txt", true, true},
         {"atarist", "Plain text (Atari ST)", ".txt", true, true},
         {"ascii", "Plain text (7-bit ASCII)", ".txt", false, true},
+        {"asc", "ASCII text (7-bit, accents folded)", ".asc", true, true},
+        {"win1252", "Plain text (Windows ANSI / CP1252)", ".txt", true, true},
+        {"iso8859_15", "Plain text (ISO-8859-15, Latin-9)", ".txt", true, true},
+        {"cp850", "Plain text (IBM PC / CP850)", ".txt", true, true},
+        {"doc", "Microsoft Word .doc (import binary; export RTF)", ".doc", true, true},
         {"rtf", "Rich Text Format", ".rtf", true, true},
         {"html", "HTML", ".html", true, true},
         {"md", "Markdown", ".md", true, true},
@@ -36,38 +42,77 @@ static const unsigned char cp437_lo[128] = {  // 0x80..0xFF -> latin1 (0 = none)
     0,0xDF,0,0,0,0,0xB5,0,0,0,0,0,0,0,0,0,
     0,0xB1,0,0,0,0,0xF7,0,0xB0,0xB7,0xB7,0,0,0xB2,'#',0xA0};
 
-static std::string cpToLatin1(const std::string &s, bool atari) {
+static const unsigned char cp850_lo[128] = {
+    0xC7,0xFC,0xE9,0xE2,0xE4,0xE0,0xE5,0xE7,0xEA,0xEB,0xE8,0xEF,0xEE,0xEC,0xC4,0xC5,
+    0xC9,0xE6,0xC6,0xF4,0xF6,0xF2,0xFB,0xF9,0xFF,0xD6,0xDC,0xF8,0xA3,0xD8,0xD7,'f',
+    0xE1,0xED,0xF3,0xFA,0xF1,0xD1,0xAA,0xBA,0xBF,0xAE,0xAC,0xBD,0xBC,0xA1,0xAB,0xBB,
+    '#','#','#','|','+',0xC1,0xC2,0xC0,0xA9,'+','|','+','+',0xA2,0xA5,'+',
+    '+','+','+','+','-','+',0xE3,0xC3,'+','+','+','+','+','=','+',0xA4,
+    0xF0,0xD0,0xCA,0xCB,0xC8,'i',0xCD,0xCE,0xCF,'+','+','#','#',0xA6,0xCC,'#',
+    0xD3,0xDF,0xD4,0xD2,0xF5,0xD5,0xB5,0xFE,0xDE,0xDA,0xDB,0xD9,0xFD,0xDD,0xAF,0xB4,
+    0xAD,0xB1,'=',0xBE,0xB6,0xA7,0xF7,0xB8,0xB0,0xA8,0xB7,0xB9,0xB3,0xB2,'#',0xA0};
+
+// kind: 0 = cp437, 1 = atari ST, 2 = cp850
+static const unsigned char *cpTable(int kind) { return kind == 2 ? cp850_lo : cp437_lo; }
+static std::string cpToLatin1(const std::string &s, int kind) {
+    const unsigned char *t = cpTable(kind);
     std::string r; r.reserve(s.size());
     for (unsigned char c : s) {
         if (c < 0x80) { r += (char)c; continue; }
-        unsigned char m = cp437_lo[c - 0x80];
-        if (atari && c == 0x9E) m = 0xDF;
+        unsigned char m = t[c - 0x80];
+        if (kind == 1 && c == 0x9E) m = 0xDF;
         r += (char)(m ? m : '?');
     }
     return r;
 }
-static std::string latin1ToCp(const std::string &s, bool atari) {
-    static std::map<unsigned char, unsigned char> rev, revA;
-    if (rev.empty()) {
-        for (int i = 0; i < 128; i++) { unsigned char m = cp437_lo[i]; if (m >= 0x80 && !rev.count(m)) rev[m] = (unsigned char)(0x80 + i); }
-        revA = rev; revA[0xDF] = 0x9E;
+static std::string latin1ToCp(const std::string &s, int kind) {
+    static unsigned char rev[3][256]; static bool built[3] = {false, false, false};
+    if (!built[kind]) {
+        const unsigned char *t = cpTable(kind);
+        for (int i = 127; i >= 0; i--) { unsigned char m = t[i]; if (m >= 0x80) rev[kind][m] = (unsigned char)(0x80 + i); }
+        if (kind == 1) rev[kind][0xDF] = 0x9E;
+        built[kind] = true;
     }
-    auto &t = atari ? revA : rev;
-    std::string r;
+    std::string r; r.reserve(s.size());
     for (unsigned char c : s) {
         if (c < 0x80) r += (char)c;
-        else { auto it = t.find(c); r += (char)(it == t.end() ? '?' : it->second); }
+        else { unsigned char m = rev[kind][c]; r += (char)(m ? m : '?'); }
     }
     return r;
 }
+static const char *w1252Fold(unsigned char c) {
+    switch (c) {
+        case 0x80: return "EUR"; case 0x82: return ","; case 0x83: return "f"; case 0x84: return "\""; case 0x85: return "...";
+        case 0x86: case 0x87: return "+"; case 0x88: return "^"; case 0x89: return "o/oo"; case 0x8A: return "S"; case 0x8B: return "<";
+        case 0x8C: return "OE"; case 0x8E: return "Z"; case 0x91: case 0x92: return "'"; case 0x93: case 0x94: return "\"";
+        case 0x95: return "\xB7"; case 0x96: case 0x97: return "-"; case 0x98: return "~"; case 0x99: return "(tm)";
+        case 0x9A: return "s"; case 0x9B: return ">"; case 0x9C: return "oe"; case 0x9E: return "z"; case 0x9F: return "Y";
+        default: return "?";
+    }
+}
 static std::string win1252ToLatin1(const std::string &s) {
     std::string r;
+    for (unsigned char c : s) { if (c >= 0x80 && c <= 0x9F) r += w1252Fold(c); else r += (char)c; }
+    return r;
+}
+static std::string iso15ToLatin1(const std::string &s) {
+    std::string r;
     for (unsigned char c : s) {
-        if (c >= 0x80 && c <= 0x9F) {
-            switch (c) { case 0x91: case 0x92: r += '\''; break; case 0x93: case 0x94: r += '"'; break;
-                case 0x96: case 0x97: r += '-'; break; case 0x85: r += "..."; break; case 0x95: r += (char)0xB7; break;
-                case 0x80: r += "EUR"; break; case 0x99: r += "(tm)"; break; default: r += '?'; }
-        } else r += (char)c;
+        switch (c) {
+            case 0xA4: r += "EUR"; break; case 0xA6: r += 'S'; break; case 0xA8: r += 's'; break; case 0xB4: r += 'Z'; break;
+            case 0xB8: r += 'z'; break; case 0xBC: r += "OE"; break; case 0xBD: r += "oe"; break; case 0xBE: r += 'Y'; break;
+            default: r += (char)c;
+        }
+    }
+    return r;
+}
+// internal Latin-1 -> single-byte set that is Latin-1 except for the listed code points ('?')
+static std::string latin1ToSingle(const std::string &s, bool iso15) {
+    std::string r; r.reserve(s.size());
+    for (unsigned char c : s) {
+        if (c >= 0x80 && c <= 0x9F) r += '?';
+        else if (iso15 && (c == 0xA4 || c == 0xA6 || c == 0xA8 || c == 0xB4 || c == 0xB8 || c == 0xBC || c == 0xBD || c == 0xBE)) r += '?';
+        else r += (char)c;
     }
     return r;
 }
@@ -131,18 +176,30 @@ static std::string toAscii(const std::string &s) {
     }
     return r;
 }
-std::string convertCharset(const std::string &s, const std::string &from, const std::string &to) {
+static std::string csNorm(const std::string &c) {
+    if (c == "asc") return "ascii"; if (c == "txt" || c == "iso8859_1" || c == "iso-8859-1") return "latin1";
+    if (c == "cp1252" || c == "ansi") return "win1252"; if (c == "latin9" || c == "iso-8859-15") return "iso8859_15";
+    if (c == "cp1250" ) return "win1252";
+    return c;
+}
+std::string convertCharset(const std::string &s, const std::string &from0, const std::string &to0) {
+    std::string from = csNorm(from0), to = csNorm(to0);
     if (from == to) return s;
     std::string l1;
     if (from == "utf8") l1 = utf8ToLatin1(s);
-    else if (from == "cp437") l1 = cpToLatin1(s, false);
-    else if (from == "atarist") l1 = cpToLatin1(s, true);
+    else if (from == "cp437") l1 = cpToLatin1(s, 0);
+    else if (from == "atarist") l1 = cpToLatin1(s, 1);
+    else if (from == "cp850") l1 = cpToLatin1(s, 2);
     else if (from == "win1252") l1 = win1252ToLatin1(s);
+    else if (from == "iso8859_15") l1 = iso15ToLatin1(s);
     else l1 = s;
     if (to == "utf8") return latin1ToUtf8(l1);
-    if (to == "cp437") return latin1ToCp(l1, false);
-    if (to == "atarist") return latin1ToCp(l1, true);
+    if (to == "cp437") return latin1ToCp(l1, 0);
+    if (to == "atarist") return latin1ToCp(l1, 1);
+    if (to == "cp850") return latin1ToCp(l1, 2);
     if (to == "ascii") return toAscii(l1);
+    if (to == "win1252") return latin1ToSingle(l1, false);
+    if (to == "iso8859_15") return latin1ToSingle(l1, true);
     return l1;
 }
 std::string normalizeEol(const std::string &s) {
@@ -253,12 +310,13 @@ static std::string expFtxt(const std::string &t) {
     std::string r = "FORM"; be32(r, (unsigned)(4 + chrs.size())); r += "FTXT"; r += chrs; return r;
 }
 std::string exportAs(const std::string &fmt, const std::string &text, const std::string &title, int) {
-    if (fmt == "rtf") return expRtf(text, title);
+    if (fmt == "rtf" || fmt == "doc") return expRtf(text, title);   // "doc": RTF payload, Word opens it
     if (fmt == "html") return expHtml(text, title);
     if (fmt == "md") return expMd(text);
     if (fmt == "ftxt") return expFtxt(text);
     std::string p = stripStyles(text);
-    if (fmt == "utf8" || fmt == "cp437" || fmt == "atarist" || fmt == "ascii") return convertCharset(p, "latin1", fmt);
+    if (fmt == "utf8" || fmt == "cp437" || fmt == "atarist" || fmt == "ascii" || fmt == "asc" || fmt == "win1252" || fmt == "iso8859_15" || fmt == "cp850")
+        return convertCharset(p, "latin1", fmt);
     return p;   // txt / latin1
 }
 
@@ -391,14 +449,298 @@ static std::string impWs(const std::string &d) {
     }
     return r;
 }
-std::string importAs(const std::string &fmt, const std::string &data) {
-    std::string t;
+// ---------------------------------------------------------------- Word 97-2003 .doc (OLE2 compound file)
+static bool inb(const std::string &d, size_t off, size_t n) { return off <= d.size() && n <= d.size() - off; }
+static unsigned r16(const std::string &d, size_t o) { return inb(d, o, 2) ? ((unsigned char)d[o] | ((unsigned)(unsigned char)d[o + 1] << 8)) : 0; }
+static unsigned r32(const std::string &d, size_t o) { return inb(d, o, 4) ? (r16(d, o) | (r16(d, o + 2) << 16)) : 0; }
+
+namespace {
+struct Cfb {
+    const std::string &d;
+    unsigned ssz = 512, mssz = 64, cutoff = 4096;
+    std::vector<unsigned> fat, mfat; std::string mini;
+    struct Ent { std::string name; int type; unsigned start, size; };
+    std::vector<Ent> ents;
+    explicit Cfb(const std::string &data) : d(data) {}
+    std::string chain(unsigned start, size_t maxBytes) const {
+        std::string out; unsigned sec = start; size_t guard = fat.size() + 2;
+        while (sec < 0xFFFFFFFAu && sec < fat.size() && guard-- && out.size() < maxBytes) {
+            size_t off = ((size_t)sec + 1) * ssz;
+            if (off >= d.size()) break;
+            size_t n = std::min<size_t>(ssz, d.size() - off);
+            out.append(d, off, n);
+            if (n < ssz) break;
+            sec = fat[sec];
+        }
+        if (out.size() > maxBytes) out.resize(maxBytes);
+        return out;
+    }
+    std::string miniChain(unsigned start, size_t maxBytes) const {
+        std::string out; unsigned sec = start; size_t guard = mfat.size() + 2;
+        while (sec < 0xFFFFFFFAu && sec < mfat.size() && guard-- && out.size() < maxBytes) {
+            size_t off = (size_t)sec * mssz;
+            if (off >= mini.size()) break;
+            size_t n = std::min<size_t>(mssz, mini.size() - off);
+            out.append(mini, off, n);
+            sec = mfat[sec];
+        }
+        if (out.size() > maxBytes) out.resize(maxBytes);
+        return out;
+    }
+    bool parse() {
+        if (d.size() < 512 || memcmp(d.data(), "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8) != 0) return false;
+        unsigned sh = r16(d, 0x1E), msh = r16(d, 0x20);
+        if (sh != 9 && sh != 12) return false;
+        if (msh < 4 || msh > 9) return false;
+        ssz = 1u << sh; mssz = 1u << msh; cutoff = r32(d, 0x38);
+        unsigned nFat = r32(d, 0x2C), dirStart = r32(d, 0x30), mfStart = r32(d, 0x3C), nMf = r32(d, 0x40), difStart = r32(d, 0x44), nDif = r32(d, 0x48);
+        std::vector<unsigned> fatSecs;
+        for (int i = 0; i < 109; i++) { unsigned v = r32(d, 0x4C + i * 4); if (v < 0xFFFFFFFAu) fatSecs.push_back(v); }
+        unsigned ds = difStart;
+        for (unsigned i = 0; i < nDif && i < 4096 && ds < 0xFFFFFFFAu; i++) {
+            size_t off = ((size_t)ds + 1) * ssz; if (!inb(d, off, ssz)) break;
+            for (unsigned k = 0; k < ssz / 4 - 1; k++) { unsigned v = r32(d, off + k * 4); if (v < 0xFFFFFFFAu) fatSecs.push_back(v); }
+            ds = r32(d, off + ssz - 4);
+        }
+        (void)nFat;
+        for (unsigned fs : fatSecs) {
+            size_t off = ((size_t)fs + 1) * ssz; if (!inb(d, off, ssz)) continue;
+            for (unsigned k = 0; k < ssz / 4; k++) fat.push_back(r32(d, off + k * 4));
+            if (fat.size() > 8u * 1024 * 1024) break;
+        }
+        if (fat.empty()) return false;
+        std::string dir = chain(dirStart, (size_t)d.size());
+        for (size_t o = 0; o + 128 <= dir.size(); o += 128) {
+            unsigned nl = r16(dir, o + 64); Ent e; e.type = (unsigned char)dir[o + 66];
+            if (nl < 2 || nl > 64) { e.type = 0; }
+            else for (unsigned k = 0; k + 2 <= nl; k += 2) { unsigned ch = r16(dir, o + k); if (ch) e.name += ch < 0x80 ? (char)ch : '?'; }
+            e.start = r32(dir, o + 116); e.size = r32(dir, o + 120);
+            ents.push_back(e);
+        }
+        if (ents.empty() || ents[0].type != 5) return false;
+        mfat.clear();
+        if (nMf) { std::string m = chain(mfStart, (size_t)nMf * ssz); for (size_t o = 0; o + 4 <= m.size(); o += 4) mfat.push_back(r32(m, o)); }
+        mini = chain(ents[0].start, ents[0].size);
+        return true;
+    }
+    bool stream(const char *name, std::string &out) const {
+        for (size_t i = 1; i < ents.size(); i++) {
+            if (ents[i].type != 2) continue;
+            const std::string &n = ents[i].name;
+            if (n.size() != strlen(name)) continue;
+            bool eq = true; for (size_t k = 0; k < n.size(); k++) if (tolower((unsigned char)n[k]) != tolower((unsigned char)name[k])) eq = false;
+            if (!eq) continue;
+            out = ents[i].size < cutoff ? miniChain(ents[i].start, ents[i].size) : chain(ents[i].start, ents[i].size);
+            return true;
+        }
+        return false;
+    }
+};
+}
+
+// Decode a run of Word text code units (8-bit cp1252 or UTF-16) into raw Latin-1-ish text; applies the field state machine.
+namespace {
+struct WordDec {
+    std::string out; std::vector<unsigned char> fields; int notResult = 0; int over = 0;
+    void unit(unsigned u, bool wide) {
+        switch (u) {
+            case 0x13: if (fields.size() < 256) { fields.push_back(0); notResult++; } else over++; return;
+            case 0x14: if (!fields.empty() && over == 0 && !fields.back()) { fields.back() = 1; notResult--; } return;
+            case 0x15: if (over > 0) over--; else if (!fields.empty()) { if (!fields.back()) notResult--; fields.pop_back(); } return;
+        }
+        if (notResult > 0) return;
+        if (u == 0x0D || u == 0x0B || u == 0x0A) out += '\n';
+        else if (u == 0x07) out += '\a';
+        else if (u == 0x0C) out += '\f';
+        else if (u == 0x09) out += '\t';
+        else if (u == 0x1E) out += '-';
+        else if (u < 0x20) {}
+        else if (u < 0x80 || (u >= 0xA0 && u < 0x100)) out += (char)u;
+        else if (!wide) out += w1252Fold((unsigned char)u);
+        else if (u >= 0x80 && u < 0xA0) out += w1252Fold((unsigned char)u);
+        else if (u >= 0xDC00 && u <= 0xDFFF) {}
+        else if (u >= 0x2028 && u <= 0x2029) out += '\n';
+        else out += foldCp(u);
+    }
+};
+}
+
+std::string wordDocToText(const std::string &data, bool *ok) {
+    if (ok) *ok = false;
+    Cfb cf(data);
+    if (!cf.parse()) return "";
+    std::string wd;
+    if (!cf.stream("WordDocument", wd) || wd.size() < 0x40) return "";
+    unsigned ident = r16(wd, 0), nFib = r16(wd, 2), flags = r16(wd, 10);
+    if (ident != 0xA5EC && ident != 0xA5DC) return "";
+    if (flags & 0x0100) return "";   // encrypted
+    unsigned ccp = nFib >= 0xC1 ? r32(wd, 0x4C) : 0;
+    unsigned long limit = ccp ? ccp : 0xFFFFFFFFul;
+    WordDec dec; bool any = false;
+    if (nFib >= 0xC1 && wd.size() >= 0x1AA) {
+        std::string tbl;
+        bool have = cf.stream((flags & 0x0200) ? "1Table" : "0Table", tbl);
+        if (!have) have = cf.stream((flags & 0x0200) ? "0Table" : "1Table", tbl);
+        unsigned fcClx = r32(wd, 0x1A2), lcbClx = r32(wd, 0x1A6);
+        if (have && lcbClx >= 5 && inb(tbl, fcClx, lcbClx)) {
+            size_t p = fcClx, end = (size_t)fcClx + lcbClx;
+            while (p + 5 <= end) {
+                unsigned char t = (unsigned char)tbl[p];
+                if (t == 1) { p += 3 + r16(tbl, p + 1); continue; }
+                if (t != 2) break;
+                unsigned lcb = r32(tbl, p + 1); size_t plc = p + 5;
+                if (lcb < 16 || !inb(tbl, plc, lcb)) break;
+                size_t n = (lcb - 4) / 12;
+                for (size_t i = 0; i < n; i++) {
+                    unsigned c0 = r32(tbl, plc + 4 * i), c1 = r32(tbl, plc + 4 * (i + 1));
+                    unsigned fc = r32(tbl, plc + 4 * (n + 1) + 8 * i + 2);
+                    if (c1 <= c0 || c0 >= limit) continue;
+                    if (c1 > limit) c1 = (unsigned)limit;
+                    size_t len = c1 - c0;
+                    bool comp = (fc & 0x40000000u) != 0; size_t off = comp ? (size_t)((fc & 0x3FFFFFFFu) / 2) : (size_t)fc;
+                    if (!inb(wd, off, 0)) continue;
+                    size_t avail = wd.size() - off; size_t bytes = comp ? len : len * 2;
+                    if (bytes > avail) { bytes = avail; len = comp ? avail : avail / 2; }
+                    for (size_t k = 0; k < len; k++) dec.unit(comp ? (unsigned char)wd[off + k] : r16(wd, off + 2 * k), !comp);
+                    any = true;
+                }
+                break;
+            }
+        }
+    }
+    if (!any) {   // pre-Word97 / no usable piece table: contiguous 8-bit text between fcMin and fcMac
+        unsigned fcMin = r32(wd, 0x18), fcMac = r32(wd, 0x1C);
+        if (fcMac > fcMin && inb(wd, fcMin, 0)) {
+            size_t len = std::min<size_t>(fcMac - fcMin, wd.size() - fcMin);
+            if (ccp && len > ccp) len = ccp;
+            for (size_t k = 0; k < len; k++) dec.unit((unsigned char)wd[fcMin + k], false);
+            any = true;
+        }
+    }
+    if (!any) return "";
+    std::string r; r.reserve(dec.out.size());
+    for (size_t i = 0; i < dec.out.size(); i++) {
+        char c = dec.out[i];
+        if (c == '\a') { if (i + 1 < dec.out.size() && dec.out[i + 1] == '\a') { r += '\n'; i++; } else r += '\t'; }
+        else r += c;
+    }
+    if (ok) *ok = true;
+    return r;
+}
+
+// ---------------------------------------------------------------- charset list / detection
+const std::vector<CharsetInfo> &charsets() {
+    static const std::vector<CharsetInfo> v = {
+        {"ascii", "ASCII (7-bit)"}, {"win1252", "Windows ANSI (CP1252)"}, {"latin1", "ISO-8859-1 Latin-1 (Amiga)"},
+        {"iso8859_15", "ISO-8859-15 Latin-9 (with Euro)"}, {"utf8", "UTF-8 (Unicode)"}, {"cp437", "IBM PC CP437"},
+        {"cp850", "IBM PC CP850 (Western Europe)"}, {"atarist", "Atari ST"},
+    };
+    return v;
+}
+
+static bool guessLess(const CharsetGuess &a, const CharsetGuess &b) { return a.score > b.score; }
+std::vector<CharsetGuess> detectCharset(const std::string &d) {
+    std::vector<CharsetGuess> v;
+    size_t hi = 0, c1 = 0, c1smart = 0, c1undef = 0, box = 0, lower = 0, seqs = 0, bad = 0, euro = 0;
+    for (unsigned char c : d) {
+        if (c < 0x80) continue;
+        hi++;
+        if (c <= 0x9F) { c1++; if (c == 0x80 || c == 0x85 || (c >= 0x91 && c <= 0x97) || c == 0x99) c1smart++; if (c == 0x81 || c == 0x8D || c == 0x8F || c == 0x90 || c == 0x9D) c1undef++; }
+        if (c >= 0xB0 && c <= 0xDF) box++;
+        if (c >= 0xE0) lower++;
+        if (c == 0xA4) euro++;
+    }
+    for (size_t i = 0; i < d.size();) {   // UTF-8 validity
+        unsigned char c = d[i];
+        if (c < 0x80) { i++; continue; }
+        int n = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+        bool good = n > 0 && c >= 0xC2 && c <= 0xF4;
+        if (good) for (int k = 1; k <= n; k++) if (i + k >= d.size() || ((unsigned char)d[i + k] & 0xC0) != 0x80) { good = false; break; }
+        if (good) { seqs++; i += n + 1; } else { bad++; i++; }
+    }
+    if (hi == 0) { v.push_back({"ascii", 100, "pure 7-bit text"}); v.push_back({"latin1", 50, "identical for 7-bit data"}); v.back().score = 40; return v; }
+    char nb[96];
+    // UTF-8
+    { CharsetGuess g; g.id = "utf8";
+      if (seqs > 0 && bad == 0) { g.score = seqs >= 3 ? 98 : 90; snprintf(nb, sizeof nb, "valid UTF-8 sequences: %u", (unsigned)seqs); g.note = nb; }
+      else if (seqs > 0) { g.score = 25; snprintf(nb, sizeof nb, "valid UTF-8 sequences: %u, invalid bytes: %u", (unsigned)seqs, (unsigned)bad); g.note = nb; }
+      else { g.score = 2; g.note = "no valid UTF-8 sequences"; }
+      v.push_back(g); }
+    size_t hb = hi;
+    bool boxy = box >= 3 && box * 2 >= hb;
+    // CP437
+    int s437 = 20; std::string n437 = "accented letters possible";
+    if (boxy) { s437 = 85; snprintf(nb, sizeof nb, "box-drawing bytes (B0-DF): %u", (unsigned)box); n437 = nb; }
+    else if (c1 > 0 && c1smart == 0 && c1undef == 0) { s437 = 55; n437 = "accent bytes in 80-9F, no typographic quotes"; }
+    if (bad == 0 && seqs > 0) s437 = 5;
+    v.push_back({"cp437", s437, n437});
+    v.push_back({"cp850", boxy ? s437 - 8 : s437 - 10, "like CP437 with more Latin letters"});
+    // Windows 1252
+    int s1252; std::string n1252;
+    if (c1 > 0 && c1undef == 0) { s1252 = 40 + (int)(50 * c1smart / c1); n1252 = c1smart ? "typographic quotes/dashes in 80-9F" : "bytes 80-9F present"; if (boxy) s1252 -= 25; }
+    else if (c1 > 0) { s1252 = 15; n1252 = "undefined bytes in 80-9F"; }
+    else { s1252 = 35; n1252 = "no 80-9F bytes (same as Latin-1)"; }
+    if (bad == 0 && seqs > 0) s1252 = 5;
+    v.push_back({"win1252", s1252, n1252});
+    // Latin-1 / Latin-9
+    int sl1 = c1 > 0 ? 12 : 50; std::string nl1 = c1 ? "unexpected control bytes 80-9F" : "A0-FF accented letters (Amiga / ISO-8859-1)";
+    if (c1 == 0 && !boxy && lower * 2 > hb) { sl1 += 20; nl1 = "A0-FF lowercase accented letters (Amiga / ISO-8859-1)"; }
+    if (c1 == 0 && boxy) sl1 = 30;
+    if (bad == 0 && seqs > 0) sl1 = 4;
+    v.push_back({"latin1", sl1, nl1});
+    if (euro > 0 && c1 == 0 && !boxy) v.push_back({"iso8859_15", sl1 + 5, "byte A4 present (Euro sign in Latin-9)"});
+    else v.push_back({"iso8859_15", sl1 - 8 > 0 ? sl1 - 8 : 1, "like Latin-1 with Euro"});
+    std::stable_sort(v.begin(), v.end(), guessLess);
+    return v;
+}
+
+std::string charsetPreview(const std::string &data, const std::string &cs, size_t maxChars) {
+    size_t take = std::min(data.size(), maxChars * 4 + 8);
+    std::string r = convertCharset(data.substr(0, take), cs, "latin1");
+    std::string o; o.reserve(maxChars);
+    for (unsigned char c : r) {
+        if (o.size() >= maxChars) break;
+        if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') o += '?';
+        else if (c >= 0x7F && c < 0xA0) o += '?';
+        else o += (char)c;
+    }
+    return o;
+}
+
+int unrepresentableCount(const std::string &t, const std::string &cs0) {
+    std::string cs = csNorm(cs0);
+    if (cs == "utf8") return 0;
+    bool bad[256]; bool built = false; int n = 0;
+    for (unsigned char c : t) {
+        if (c < 0x80) continue;
+        if (!built) {
+            for (int k = 0; k < 256; k++) {
+                std::string one(1, (char)k);
+                if (cs == "latin1") bad[k] = k >= 0x80 && k < 0xA0;
+                else bad[k] = convertCharset(one, "latin1", cs) == "?";
+            }
+            built = true;
+        }
+        if (bad[c]) n++;
+    }
+    return n;
+}
+
+static bool isOle(const std::string &d) { return d.size() >= 8 && memcmp(d.data(), "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8) == 0; }
+std::string importAs(const std::string &fmt0, const std::string &data0) {
+    std::string fmt = fmt0, data = data0, t;
+    if (fmt == "doc") {   // route by content: real Word binary, RTF saved as .doc, or plain text
+        if (isOle(data)) { bool ok = false; t = wordDocToText(data, &ok); return normalizeEol(t); }
+        size_t k = 0; while (k < data.size() && k < 8 && (data[k] == ' ' || data[k] == '\n' || data[k] == '\r')) k++;
+        if (data.compare(k, 5, "{\\rtf") == 0) fmt = "rtf";
+        else fmt = looksUtf8(data) ? "utf8" : "win1252";
+    }
     if (fmt == "rtf") t = impRtf(data);
     else if (fmt == "html") t = impHtml(data);
     else if (fmt == "md") t = impMd(data);
     else if (fmt == "ftxt") t = impFtxt(data);
     else if (fmt == "ws") t = impWs(data);
-    else if (fmt == "utf8" || fmt == "cp437" || fmt == "atarist" || fmt == "win1252") t = convertCharset(data, fmt, "latin1");
+    else if (fmt == "utf8" || fmt == "cp437" || fmt == "atarist" || fmt == "win1252" || fmt == "cp850" || fmt == "iso8859_15") t = convertCharset(data, fmt, "latin1");
     else t = data;
     if (fmt == "rtf" || fmt == "html" || fmt == "md") { std::string tt = convertCharset(t, "latin1", "latin1"); return normalizeEol(tt); }
     return normalizeEol(t);
@@ -406,13 +748,16 @@ std::string importAs(const std::string &fmt, const std::string &data) {
 std::string detectFormat(const std::string &path, const std::string &d) {
     std::string ext; size_t dot = path.rfind('.');
     if (dot != std::string::npos) for (size_t i = dot + 1; i < path.size(); i++) ext += (char)tolower((unsigned char)path[i]);
+    if (isOle(d)) return "doc";
     if (d.compare(0, 5, "{\\rtf") == 0) return "rtf";
     if (d.size() > 12 && d.compare(0, 4, "FORM") == 0 && d.compare(8, 4, "FTXT") == 0) return "ftxt";
+    if (ext == "doc") return "doc";
+    if (ext == "rtf") return "rtf";
     if (ext == "html" || ext == "htm") return "html";
     if (ext == "md" || ext == "markdown") return "md";
     if (ext == "ws" || ext == "wsd") return "ws";
     if (looksUtf8(d)) return "utf8";
-    return "txt";
+    return "txt";   // .txt / .asc / unknown
 }
 
 } // namespace pt

@@ -93,8 +93,12 @@ See `examples/letter.txt` and `examples/merge.txt`.
 
 * **Print** writes the laid-out text (margins, headers, page breaks) to `SYS:T` and hands it to the
   system print requester (a real printer if configured, otherwise the PDF default).
-* **Export PDF / PostScript** write the full layout (proportional-free Courier with bold, italic,
-  underline) directly.
+* **Export PDF / PostScript** write the full layout (bold, italic, underline) directly. The font
+  family is Courier by default; `>FF Helvetica` (or `>FF Times`, `>FF Courier`) selects another
+  family for the document (the last `>FF` wins; the point size stays the print setting). Layout
+  and pagination always use the Courier character grid (columns stay aligned); text inside a
+  line is set proportionally in Helvetica/Times, and runs of two or more spaces keep their grid
+  position. Latin-1 accents print correctly in all families.
 * **Print page image** prints the preview rendering of the current page.
 
 ## Known limits (honest list)

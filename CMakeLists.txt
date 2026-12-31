@@ -2259,7 +2259,8 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         set(SUITE_PT_DIR ${SUITE_ROOT}/AiProText)
         set(SUITE_PT_SRC
             ${SUITE_PT_DIR}/src/main.cpp ${SUITE_PT_DIR}/src/ptdoc.cpp ${SUITE_PT_DIR}/src/ptconv.cpp
-            ${SUITE_PT_DIR}/src/ptprint.cpp ${SUITE_PT_DIR}/src/ptspell.cpp)
+            ${SUITE_PT_DIR}/src/ptprint.cpp ${SUITE_PT_DIR}/src/ptspell.cpp
+            ${SUITE_PT_DIR}/src/ptsyntax.cpp ${SUITE_PT_DIR}/src/ptfont.cpp)
         set(AIPROTEXT_BIN ${CMAKE_BINARY_DIR}/suite_AiProText)
         add_custom_command(
             OUTPUT ${AIPROTEXT_BIN}
@@ -2280,7 +2281,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -o ${AIPROTEXT_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIPROTEXT_BIN} ${AIPROTEXT_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AIPROTEXT_BIN}.unstripped
-            DEPENDS ${SUITE_PT_SRC} ${SUITE_PT_DIR}/src/ptui.hpp ${SUITE_PT_DIR}/src/ptdoc.hpp ${SUITE_PT_DIR}/src/ptprint.hpp ${SUITE_PT_DIR}/src/ptconv.hpp ${SUITE_PT_DIR}/src/ptspell.hpp ${NDK_LIBAMIGA_ELF}
+            DEPENDS ${SUITE_PT_SRC} ${SUITE_PT_DIR}/src/ptui.hpp ${SUITE_PT_DIR}/src/ptdoc.hpp ${SUITE_PT_DIR}/src/ptprint.hpp ${SUITE_PT_DIR}/src/ptconv.hpp ${SUITE_PT_DIR}/src/ptspell.hpp ${SUITE_PT_DIR}/src/ptsyntax.hpp ${SUITE_PT_DIR}/src/ptfont.hpp ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(aiprotext_m68k ALL DEPENDS ${AIPROTEXT_BIN})
 
